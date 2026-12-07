@@ -95,6 +95,9 @@ from market import router as market_router, resolve_coingecko_instrument, resolv
 from onboarding import router as onboarding_router
 from telegram_router import router as telegram_router
 from integrations import router as integrations_router
+from mcp_server.router import router as mcp_tokens_router
+from mcp_server.oauth_ui import router as mcp_oauth_ui_router
+from mcp_server.server import get_mcp_app, get_mcp_oauth_starlette_routes
 from tg_bot.bot import run_bot as telegram_run_bot, stop_bot as telegram_stop_bot
 from tg_bot.scheduler import start_scheduler as telegram_start_scheduler, stop_scheduler as telegram_stop_scheduler
 from market_utils import CRYPTO_BOARD_ID, is_crypto_item, is_crypto_type, is_moex_item, is_moex_type
@@ -123,6 +126,8 @@ from counterparty_settlements import (
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    from mcp_server.server import mcp_lifespan
+
     # startup
     try:
         await telegram_run_bot()
@@ -132,13 +137,21 @@ async def lifespan(app: FastAPI):
             "Telegram bot failed to start (network error), API will run without bot: %s",
             e,
         )
-    yield
+    async with mcp_lifespan():
+        yield
     # shutdown
     await telegram_stop_bot()
     telegram_stop_scheduler()
 
 
-app = FastAPI(title="Финатик API", version="0.1.0", lifespan=lifespan)
+# redirect_slashes=False: so /mcp (without trailing slash) reaches the MCP ASGI app
+# instead of a 307 redirect that many MCP clients do not follow on POST.
+app = FastAPI(
+    title="Финатик API",
+    version="0.1.0",
+    lifespan=lifespan,
+    redirect_slashes=False,
+)
 
 _FX_CACHE: dict[str, tuple[datetime, list[FxRateOut]]] = {}
 _FX_CACHE_TTL = timedelta(hours=1)
@@ -204,10 +217,40 @@ app.include_router(market_router)
 app.include_router(onboarding_router)
 app.include_router(telegram_router)
 app.include_router(integrations_router)
+app.include_router(mcp_tokens_router)
+app.include_router(mcp_oauth_ui_router)
+
+# Streamable HTTP MCP endpoint: https://<host>/mcp
+# Register both /mcp and /mcp/ as ASGI routes (Mount would 307 /mcp → /mcp/).
+from starlette.routing import Route
+
+_mcp_asgi = get_mcp_app()
+app.router.routes.insert(
+    0, Route("/mcp", endpoint=_mcp_asgi, methods=["GET", "POST", "DELETE"])
+)
+app.router.routes.insert(
+    0, Route("/mcp/", endpoint=_mcp_asgi, methods=["GET", "POST", "DELETE"])
+)
+# ChatGPT sometimes uses the connector base URL without /mcp and POSTs to "/".
+# Accept Streamable HTTP there too (do not bind GET / — keep /docs etc.).
+app.router.routes.insert(
+    0, Route("/", endpoint=_mcp_asgi, methods=["POST", "DELETE"])
+)
+# OAuth AS discovery + /authorize /token /register (ChatGPT), mounted at API root.
+for _oauth_route in reversed(get_mcp_oauth_starlette_routes()):
+    app.router.routes.insert(0, _oauth_route)
 
 UPLOADS_DIR = Path(__file__).resolve().parent / "uploads"
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/uploads", StaticFiles(directory=str(UPLOADS_DIR)), name="uploads")
+# CodecPro for MCP OAuth HTML fallback (same font as frontend AuthShell).
+_OAUTH_FONTS_DIR = Path(__file__).resolve().parent.parent / "frontend" / "public" / "fonts"
+if _OAUTH_FONTS_DIR.is_dir():
+    app.mount(
+        "/oauth-static/fonts",
+        StaticFiles(directory=str(_OAUTH_FONTS_DIR)),
+        name="oauth-static-fonts",
+    )
 
 from fastapi.middleware.cors import CORSMiddleware
 

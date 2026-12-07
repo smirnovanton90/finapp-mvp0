@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from auth import get_current_user
 from config import settings
 from db import get_db
-from models import Counterparty, CounterpartyIndustry, User
+from models import Counterparty, CounterpartyIndustry, User, UserCounterpartyState
 from opf_reference import LEGAL_FORMS
 from schemas import (
     CounterpartyCreate,
@@ -20,6 +20,8 @@ from schemas import (
     CounterpartyIndustryOut,
     CounterpartyOut,
     CounterpartyPageOut,
+    CounterpartySynonymsAdd,
+    CounterpartySynonymsUpdate,
     CounterpartyUpdate,
     LegalFormOut,
 )
@@ -67,11 +69,77 @@ def _safe_synonyms(value: object) -> list:
     return []
 
 
-def counterparty_to_out(cp: Counterparty) -> CounterpartyOut:
+def _merge_synonyms(base: list[str], user_synonyms: list[str]) -> list[str]:
+    """Base (shared) synonyms first, then personal — without case-insensitive duplicates."""
+    seen: set[str] = set()
+    out: list[str] = []
+    for syn in list(base) + list(user_synonyms):
+        key = _normalize_synonym_key(syn)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        out.append(syn.strip())
+    return out
+
+
+def load_user_counterparty_synonyms_map(
+    db: Session, user_id: int
+) -> dict[int, list[str]]:
+    rows = list(
+        db.execute(
+            select(UserCounterpartyState).where(UserCounterpartyState.user_id == user_id)
+        ).scalars()
+    )
+    return {row.counterparty_id: _safe_synonyms(row.synonyms) for row in rows}
+
+
+def get_or_create_user_counterparty_state(
+    db: Session, user_id: int, counterparty_id: int
+) -> UserCounterpartyState:
+    state = db.get(UserCounterpartyState, (user_id, counterparty_id))
+    if state is None:
+        state = UserCounterpartyState(
+            user_id=user_id,
+            counterparty_id=counterparty_id,
+            synonyms=[],
+        )
+        db.add(state)
+        db.flush()
+    return state
+
+
+def counterparty_to_out(
+    cp: Counterparty,
+    *,
+    user_synonyms: list[str] | None = None,
+) -> CounterpartyOut:
     """Собрать CounterpartyOut из ORM-объекта, гарантируя корректное поле synonyms."""
     apply_logo_url(cp)
     apply_photo_url(cp)
-    synonyms = _safe_synonyms(getattr(cp, "synonyms", None))
+    base_synonyms = _safe_synonyms(getattr(cp, "synonyms", None))
+    personal = _safe_synonyms(user_synonyms)
+    # For user-owned counterparties personal synonyms live on the row itself.
+    if cp.owner_user_id is not None:
+        return CounterpartyOut(
+            id=cp.id,
+            entity_type=cp.entity_type,
+            industry_id=cp.industry_id,
+            name=cp.name or "",
+            full_name=cp.full_name,
+            legal_form=cp.legal_form,
+            inn=cp.inn,
+            first_name=cp.first_name,
+            last_name=cp.last_name,
+            middle_name=cp.middle_name,
+            synonyms=base_synonyms,
+            user_synonyms=[],
+            license_status=cp.license_status,
+            logo_url=cp.logo_url,
+            photo_url=cp.photo_url,
+            owner_user_id=cp.owner_user_id,
+            created_at=cp.created_at,
+            deleted_at=cp.deleted_at,
+        )
     return CounterpartyOut(
         id=cp.id,
         entity_type=cp.entity_type,
@@ -83,7 +151,8 @@ def counterparty_to_out(cp: Counterparty) -> CounterpartyOut:
         first_name=cp.first_name,
         last_name=cp.last_name,
         middle_name=cp.middle_name,
-        synonyms=synonyms,
+        synonyms=_merge_synonyms(base_synonyms, personal),
+        user_synonyms=personal,
         license_status=cp.license_status,
         logo_url=cp.logo_url,
         photo_url=cp.photo_url,
@@ -91,6 +160,15 @@ def counterparty_to_out(cp: Counterparty) -> CounterpartyOut:
         created_at=cp.created_at,
         deleted_at=cp.deleted_at,
     )
+
+
+def _counterparties_to_out(
+    db: Session, user: User, rows: list[Counterparty]
+) -> list[CounterpartyOut]:
+    syn_map = load_user_counterparty_synonyms_map(db, user.id)
+    return [
+        counterparty_to_out(row, user_synonyms=syn_map.get(row.id)) for row in rows
+    ]
 
 
 def normalize_text(value: str | None) -> str | None:
@@ -178,6 +256,19 @@ def ensure_synonyms_unique(
         if name_key:
             occupied.add(name_key)
         for syn in cp.synonyms or []:
+            key = _normalize_synonym_key(syn)
+            if key:
+                occupied.add(key)
+    # Personal synonyms on default counterparties (scoped to this user).
+    state_stmt = select(UserCounterpartyState).where(
+        UserCounterpartyState.user_id == user.id
+    )
+    if exclude_id is not None:
+        state_stmt = state_stmt.where(
+            UserCounterpartyState.counterparty_id != exclude_id
+        )
+    for state in db.execute(state_stmt).scalars().all():
+        for syn in _safe_synonyms(state.synonyms):
             key = _normalize_synonym_key(syn)
             if key:
                 occupied.add(key)
@@ -325,7 +416,7 @@ def list_counterparties(
                 detail="Колонка counterparties.synonyms отсутствует. Выполните миграцию: cd backend && .venv\\Scripts\\python -m alembic upgrade head",
             ) from e
         raise
-    return [counterparty_to_out(row) for row in rows]
+    return _counterparties_to_out(db, user, rows)
 
 
 @router.get("/page", response_model=CounterpartyPageOut)
@@ -399,7 +490,7 @@ def list_counterparties_page(
         rows = rows[:limit]
     next_cursor = str(rows[-1].id) if rows else None
     try:
-        items = [counterparty_to_out(row) for row in rows]
+        items = _counterparties_to_out(db, user, rows)
     except Exception as e:
         raise HTTPException(
             status_code=500,
@@ -471,7 +562,7 @@ def create_counterparty(
             raise HTTPException(status_code=400, detail="Контрагент с таким ИНН уже существует.")
         raise HTTPException(status_code=400, detail="Контрагент с такими реквизитами уже существует.")
     db.refresh(counterparty)
-    return counterparty_to_out(counterparty)
+    return counterparty_to_out(counterparty, user_synonyms=[])
 
 
 @router.patch("/{counterparty_id}", response_model=CounterpartyOut)
@@ -532,7 +623,117 @@ def update_counterparty(
             raise HTTPException(status_code=400, detail="Контрагент с таким ИНН уже существует.")
         raise HTTPException(status_code=400, detail="Контрагент с такими реквизитами уже существует.")
     db.refresh(counterparty)
-    return counterparty_to_out(counterparty)
+    return counterparty_to_out(counterparty, user_synonyms=[])
+
+
+def _fetch_visible_counterparty(
+    db: Session, user: User, counterparty_id: int
+) -> Counterparty:
+    counterparty = db.get(Counterparty, counterparty_id)
+    if not counterparty or counterparty.owner_user_id not in (None, user.id):
+        raise HTTPException(status_code=404, detail="Контрагент не найден.")
+    if counterparty.deleted_at is not None and counterparty.owner_user_id is not None:
+        raise HTTPException(status_code=400, detail="Нельзя редактировать удаленного контрагента.")
+    return counterparty
+
+
+def _out_for_user(db: Session, user: User, counterparty: Counterparty) -> CounterpartyOut:
+    if counterparty.owner_user_id is not None:
+        return counterparty_to_out(counterparty, user_synonyms=[])
+    state = db.get(UserCounterpartyState, (user.id, counterparty.id))
+    return counterparty_to_out(
+        counterparty,
+        user_synonyms=_safe_synonyms(state.synonyms if state else None),
+    )
+
+
+@router.patch("/{counterparty_id}/synonyms", response_model=CounterpartyOut)
+def update_counterparty_synonyms(
+    counterparty_id: int,
+    payload: CounterpartySynonymsUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Replace synonyms. For default CPs writes to user_counterparty_state only."""
+    counterparty = _fetch_visible_counterparty(db, user, counterparty_id)
+    ensure_synonyms_unique(
+        db=db, user=user, synonyms=payload.synonyms, exclude_id=counterparty.id
+    )
+    if counterparty.owner_user_id is None:
+        state = get_or_create_user_counterparty_state(db, user.id, counterparty.id)
+        state.synonyms = payload.synonyms
+    else:
+        if counterparty.owner_user_id != user.id:
+            raise HTTPException(status_code=404, detail="Контрагент не найден.")
+        counterparty.synonyms = payload.synonyms
+    db.commit()
+    db.refresh(counterparty)
+    return _out_for_user(db, user, counterparty)
+
+
+@router.post("/{counterparty_id}/synonyms", response_model=CounterpartyOut)
+def add_counterparty_synonyms(
+    counterparty_id: int,
+    payload: CounterpartySynonymsAdd,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Append synonyms. For default CPs appends to the current user's personal list."""
+    counterparty = _fetch_visible_counterparty(db, user, counterparty_id)
+    if counterparty.owner_user_id is None:
+        state = get_or_create_user_counterparty_state(db, user.id, counterparty.id)
+        current = _safe_synonyms(state.synonyms)
+        key_seen = {_normalize_synonym_key(s) for s in current}
+        # Also skip duplicates of shared/base synonyms.
+        for syn in _safe_synonyms(counterparty.synonyms):
+            key_seen.add(_normalize_synonym_key(syn))
+        to_add: list[str] = []
+        for s in payload.add:
+            key = _normalize_synonym_key(s)
+            if key and key not in key_seen:
+                to_add.append(s.strip())
+                key_seen.add(key)
+        if not to_add:
+            return _out_for_user(db, user, counterparty)
+        ensure_synonyms_unique(
+            db=db, user=user, synonyms=to_add, exclude_id=counterparty.id
+        )
+        new_list = current + to_add
+        if len(new_list) > 50:
+            raise HTTPException(
+                status_code=400,
+                detail="Не более 50 пользовательских синонимов у контрагента.",
+            )
+        state.synonyms = new_list
+        db.commit()
+        db.refresh(counterparty)
+        return _out_for_user(db, user, counterparty)
+
+    if counterparty.owner_user_id != user.id:
+        raise HTTPException(status_code=404, detail="Контрагент не найден.")
+    current = _safe_synonyms(counterparty.synonyms)
+    key_seen = {_normalize_synonym_key(s) for s in current}
+    to_add = []
+    for s in payload.add:
+        key = _normalize_synonym_key(s)
+        if key and key not in key_seen:
+            to_add.append(s.strip())
+            key_seen.add(key)
+    if not to_add:
+        return counterparty_to_out(counterparty, user_synonyms=[])
+    ensure_synonyms_unique(
+        db=db, user=user, synonyms=to_add, exclude_id=counterparty.id
+    )
+    new_list = current + to_add
+    if len(new_list) > 50:
+        raise HTTPException(
+            status_code=400,
+            detail="Не более 50 синонимов у контрагента.",
+        )
+    counterparty.synonyms = new_list
+    db.commit()
+    db.refresh(counterparty)
+    return counterparty_to_out(counterparty, user_synonyms=[])
 
 
 @router.delete("/{counterparty_id}")
@@ -567,7 +768,7 @@ def update_counterparty_deleted_at(
     counterparty.deleted_at = deleted_dt
     db.commit()
     db.refresh(counterparty)
-    return counterparty_to_out(counterparty)
+    return _out_for_user(db, user, counterparty)
 
 
 @router.get("/{counterparty_id}/logo")
@@ -627,7 +828,7 @@ async def upload_counterparty_logo(
     counterparty.logo_data = data
     db.commit()
     db.refresh(counterparty)
-    return counterparty_to_out(counterparty)
+    return counterparty_to_out(counterparty, user_synonyms=[])
 
 
 @router.get("/{counterparty_id}/photo")
@@ -687,4 +888,4 @@ async def upload_counterparty_photo(
     counterparty.photo_data = data
     db.commit()
     db.refresh(counterparty)
-    return counterparty_to_out(counterparty)
+    return counterparty_to_out(counterparty, user_synonyms=[])

@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Finatic · Актив</title>
+    <style>
+      :root {
+        --modal-bg: #25243f;
+        --text: rgba(255, 255, 255, 0.85);
+        --muted: rgba(197, 191, 241, 0.6);
+        --accent: #7f5cff;
+        --accent2: #5544d1;
+        --green: #009a62;
+        --red: #fb4c4f;
+        --pink: linear-gradient(90deg, #2491ff 0%, #6c5dd7 45%, #b33f77 100%);
+        --font: "Segoe UI", Candara, "Lucida Grande", ui-sans-serif, system-ui, sans-serif;
+        --icon-shadow: drop-shadow(0 34px 48.8px rgba(0, 0, 0, 0.25));
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; padding: 0; background: transparent; color: var(--text); font-family: var(--font); }
+      .card { position: relative; background: var(--modal-bg); border-radius: 8px; overflow: hidden; }
+      .stripe { position: absolute; left: 0; top: 0; bottom: 0; width: 7px; border-radius: 6px 0 0 6px; }
+      .inner { padding: 12px 12px 12px 19px; }
+      .row { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+      .icon-wrap { width: 100px; height: 100px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
+      .icon { width: 100px; height: 100px; border-radius: 8px; overflow: hidden; display: flex; align-items: center; justify-content: center; filter: var(--icon-shadow); }
+      .icon img { width: 100px; height: 100px; object-fit: cover; display: block; }
+      .icon-fallback { width: 60%; height: 60%; color: var(--accent); }
+      .center { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+      .type-row { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+      .type-label { font-size: 14px; color: var(--muted); }
+      .chip {
+        display: inline-flex; align-items: center; border-radius: 9px; padding: 2px 8px;
+        font-size: 11px; font-weight: 600; text-transform: uppercase;
+        background: rgba(85, 68, 209, 0.2); color: var(--accent2);
+      }
+      .chip.usd { background: rgba(46, 125, 50, 0.2); color: #2e7d32; }
+      .chip.eur { background: rgba(0, 51, 153, 0.2); color: #003399; }
+      .title { margin: 0 0 4px; font-size: 24px; font-weight: 500; line-height: 1.25; word-break: break-word; }
+      .meta { font-size: 14px; color: var(--muted); }
+      .values { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-top: 4px; }
+      .amount-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; }
+      .amount {
+        font-size: 24px; font-weight: 500; font-variant-numeric: tabular-nums;
+        background: var(--pink); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+      }
+      .empty { margin: 0; padding: 16px; color: var(--muted); font-size: 14px; text-align: center; }
+    </style>
+  </head>
+  <body>
+    <div class="card" id="root"><p class="empty">Загрузка карточки…</p></div>
+    <script>
+      const root = document.getElementById("root");
+      let rendered = false;
+      const TYPE_LABELS = {
+        cash: "Наличные", bank_account: "Банковский счёт", bank_card: "Банковская карта",
+        bank_card_debit: "Банковская карта (дебетовая)", bank_card_credit: "Банковская карта (кредитная)",
+        savings_account: "Накопительный счет", e_wallet: "Электронный кошелек", brokerage: "Брокерский счёт",
+        deposit: "Вклад", securities: "Акции", bonds: "Облигации", etf: "ETF", bpif: "БПИФ", pif: "ПИФ",
+        iis: "ИИС", precious_metals: "Драгоценные металлы", crypto: "Криптовалюта",
+        loan_to_third_party: "Предоставленные займы третьим лицам",
+        third_party_receivables: "Долги третьих лиц", counterparty_settlements: "Взаиморасчёты",
+        real_estate: "Квартира", townhouse: "Дом / таунхаус", land_plot: "Земельный участок",
+        garage: "Гараж / машиноместо", commercial_real_estate: "Коммерческая недвижимость",
+        real_estate_share: "Доля в недвижимости", car: "Автомобиль", motorcycle: "Мотоцикл",
+        boat: "Катер / лодка", trailer: "Прицеп", special_vehicle: "Спецтехника",
+        jewelry: "Драгоценности", electronics: "Техника и электроника", art: "Ценные предметы искусства",
+        collectibles: "Коллекционные вещи", other_valuables: "Прочие ценные вещи",
+        npf: "НПФ", investment_life_insurance: "ИСЖ", business_share: "Доля в бизнесе",
+        sole_proprietor: "ИП (оценка бизнеса)", other_asset: "Прочие активы",
+        credit_card_debt: "Задолженность по кредитной карте", consumer_loan: "Потребительский кредит",
+        mortgage: "Ипотека", car_loan: "Автокредит", education_loan: "Образовательный кредит",
+        installment: "Рассрочка", microloan: "МФО", private_loan: "Полученные займы от третьих лиц",
+        third_party_payables: "Долги третьим лицам", tax_debt: "Налоги и обязательные платежи",
+        other_liability: "Прочие обязательства"
+      };
+
+      function esc(v) {
+        return String(v ?? "").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
+      }
+      function looksLikeCard(d) {
+        return !!(d && typeof d === "object" && (d.id != null || d.name || d.type_code));
+      }
+      function normalize(output) {
+        if (!output || typeof output !== "object") return null;
+        if (looksLikeCard(output)) return output;
+        if (looksLikeCard(output.structuredContent)) return output.structuredContent;
+        if (looksLikeCard(output.result)) return output.result;
+        if (looksLikeCard(output.data)) return output.data;
+        if (looksLikeCard(output.item)) return output.item;
+        return null;
+      }
+      function readOutput() {
+        const oai = window.openai || {};
+        return normalize(oai.toolOutput) || normalize(oai.toolResult) || normalize(oai.widgetState) || normalize(oai);
+      }
+      function formatMinor(cents) {
+        const n = Number(cents);
+        if (!Number.isFinite(n)) return "—";
+        return (n / 100).toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      }
+      function walletSvg() {
+        return '<svg class="icon-fallback" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg>';
+      }
+      function chipClass(code) {
+        const c = String(code || "").toUpperCase();
+        if (c === "USD") return "chip usd";
+        if (c === "EUR") return "chip eur";
+        return "chip";
+      }
+
+      function render(output) {
+        const data = normalize(output) || readOutput();
+        if (!looksLikeCard(data)) return false;
+        rendered = true;
+        const isAsset = (data.kind || "ASSET") !== "LIABILITY";
+        const stripe = isAsset ? "var(--green)" : "var(--red)";
+        const typeLabel = data.type_label || TYPE_LABELS[data.type_code] || data.type_code || "Актив";
+        const currency = data.currency_code || "RUB";
+        const photo = data.photo_data_url || null;
+        const name = data.name || "Без названия";
+        const rub = data.current_value_rub;
+        const bal = data.current_balance_minor;
+        const signedRub = isAsset
+          ? (rub < 0 ? "-" + formatMinor(Math.abs(rub)) : formatMinor(rub))
+          : "-" + formatMinor(Math.abs(rub ?? bal ?? 0));
+        const icon = photo
+          ? `<div class="icon"><img src="${esc(photo)}" alt="${esc(name)}" /></div>`
+          : `<div class="icon">${walletSvg()}</div>`;
+        const institution = data.institution_name
+          ? `<div class="meta">${esc(data.institution_name)}</div>`
+          : "";
+        const counterparty = data.counterparty_name
+          ? `<div class="meta">${esc(data.counterparty_name)}</div>`
+          : "";
+        const fxLine = currency !== "RUB" && bal != null
+          ? `<div class="amount-row"><span class="${chipClass(currency)}">${esc(currency)}</span><span class="meta">${formatMinor(Math.abs(bal))}</span></div>`
+          : "";
+
+        root.innerHTML = `
+          <div class="stripe" style="background:${stripe}"></div>
+          <div class="inner">
+            <div class="row">
+              <div class="icon-wrap">${icon}</div>
+              <div class="center">
+                <div class="type-row">
+                  <span class="type-label">${esc(typeLabel)}</span>
+                  <span class="${chipClass(currency)}">${esc(currency)}</span>
+                </div>
+                <h3 class="title">${esc(name)}</h3>
+                ${institution}${counterparty}
+              </div>
+            </div>
+            <div class="values">
+              <div class="amount-row">
+                <span class="chip">RUB</span>
+                <span class="amount">${esc(signedRub)}</span>
+              </div>
+              ${fxLine}
+            </div>
+          </div>`;
+        return true;
+      }
+      function tryRender(c) {
+        if (rendered) return true;
+        if (render(c)) return true;
+        return render(readOutput());
+      }
+      tryRender(window.openai && window.openai.toolOutput);
+      window.addEventListener("openai:set_globals", function (e) {
+        var g = (e.detail && e.detail.globals) || {};
+        tryRender(g.toolOutput || g.toolResult);
+      });
+      var tries = 0;
+      var timer = setInterval(function () {
+        tries += 1;
+        if (rendered || tries > 40) {
+          clearInterval(timer);
+          if (!rendered) root.innerHTML = '<p class="empty">Не удалось получить данные карточки из ChatGPT (toolOutput пуст).</p>';
+        } else tryRender();
+      }, 250);
+    </script>
+  </body>
+</html>

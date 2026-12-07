@@ -71,6 +71,9 @@ class User(Base):
         back_populates="user"
     )
     counterparties: Mapped[list["Counterparty"]] = relationship(back_populates="owner")
+    counterparty_states: Mapped[list["UserCounterpartyState"]] = relationship(
+        back_populates="user"
+    )
     onboarding_states: Mapped[list["OnboardingState"]] = relationship(
         back_populates="user"
     )
@@ -79,6 +82,124 @@ class User(Base):
     )
     user_integrations: Mapped[list["UserIntegration"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
+    )
+    mcp_personal_access_tokens: Mapped[list["McpPersonalAccessToken"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+
+
+class McpPersonalAccessToken(Base):
+    """Scoped bearer token for MCP clients (Inspector / automation)."""
+
+    __tablename__ = "mcp_personal_access_tokens"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    user: Mapped["User"] = relationship(back_populates="mcp_personal_access_tokens")
+
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    token_prefix: Mapped[str] = mapped_column(String(32), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    scopes: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class McpOAuthClient(Base):
+    """OAuth 2.1 dynamic client registration store for MCP ChatGPT connectors."""
+
+    __tablename__ = "mcp_oauth_clients"
+
+    client_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    client_secret_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    client_id_issued_at: Mapped[int] = mapped_column(Integer, nullable=False)
+    client_secret_expires_at: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    redirect_uris: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    grant_types: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    response_types: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    token_endpoint_auth_method: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    scope: Mapped[str | None] = mapped_column(Text, nullable=True)
+    client_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    client_uri: Mapped[str | None] = mapped_column(Text, nullable=True)
+    metadata_extra: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class McpOAuthAuthCode(Base):
+    __tablename__ = "mcp_oauth_auth_codes"
+
+    code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    client_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("mcp_oauth_clients.client_id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    redirect_uri: Mapped[str] = mapped_column(Text, nullable=False)
+    redirect_uri_provided_explicitly: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="true"
+    )
+    scopes: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    code_challenge: Mapped[str] = mapped_column(String(128), nullable=False)
+    resource: Mapped[str | None] = mapped_column(Text, nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class McpOAuthToken(Base):
+    __tablename__ = "mcp_oauth_tokens"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    token_type: Mapped[str] = mapped_column(String(20), nullable=False)  # access | refresh
+    client_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("mcp_oauth_clients.client_id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    scopes: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    resource: Mapped[str | None] = mapped_column(Text, nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Link access↔refresh for joint revocation (hash of the sibling token).
+    sibling_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        CheckConstraint("token_type in ('access','refresh')", name="ck_mcp_oauth_tokens_type"),
+    )
+
+
+class McpOAuthLoginSession(Base):
+    """Transient authorize state between /authorize → login → consent → code."""
+
+    __tablename__ = "mcp_oauth_login_sessions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    client_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("mcp_oauth_clients.client_id", ondelete="CASCADE"), nullable=False
+    )
+    params: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    user_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=True
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
 
@@ -277,6 +398,9 @@ class Counterparty(Base):
     industry: Mapped[Optional["CounterpartyIndustry"]] = relationship(
         back_populates="counterparties"
     )
+    user_states: Mapped[list["UserCounterpartyState"]] = relationship(
+        back_populates="counterparty"
+    )
 
     __table_args__ = (
         CheckConstraint(
@@ -291,6 +415,35 @@ class Counterparty(Base):
             postgresql_where=text("inn IS NOT NULL"),
         ),
     )
+
+
+class UserCounterpartyState(Base):
+    """Per-user overrides for counterparties (e.g. personal synonyms on defaults)."""
+
+    __tablename__ = "user_counterparty_state"
+
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    counterparty_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("counterparties.id", ondelete="CASCADE"), primary_key=True
+    )
+    synonyms: Mapped[list] = mapped_column(
+        JSONB, default=list, nullable=False, server_default="[]"
+    )
+
+    created_at: Mapped[DateTime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[DateTime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    user: Mapped["User"] = relationship(back_populates="counterparty_states")
+    counterparty: Mapped["Counterparty"] = relationship(back_populates="user_states")
 
 
 class Category(Base):
@@ -879,7 +1032,8 @@ class Transaction(Base):
         CheckConstraint("amount_rub >= 0", name="ck_transactions_amount_non_negative"),
         CheckConstraint(
             "(source is null) or (source in ("
-            "'AUTO_ITEM_OPENING','AUTO_ITEM_CLOSING','AUTO_ITEM_COMMISSION','MANUAL','TBANK_IMPORT'"
+            "'AUTO_ITEM_OPENING','AUTO_ITEM_CLOSING','AUTO_ITEM_COMMISSION','MANUAL',"
+            "'TBANK_IMPORT','AI_MCP_IMPORT'"
             "))",
             name="ck_transactions_source",
         ),

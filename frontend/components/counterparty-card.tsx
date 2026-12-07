@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef } from "react";
-import { MoreVertical, Pencil, Trash2, User, Building2 } from "lucide-react";
+import { MoreVertical, Pencil, Tags, Trash2, User, Building2 } from "lucide-react";
 import { useImagePreloader } from "@/hooks/use-image-preloader";
 import { IconButton } from "@/components/ui/icon-button";
 import {
@@ -42,6 +42,8 @@ export interface CounterpartyCardProps {
   industryLabel?: string;
   legalFormLabel?: string;
   onEdit?: (counterparty: CounterpartyOut) => void;
+  /** Edit personal synonyms on a default (system) counterparty. */
+  onEditSynonyms?: (counterparty: CounterpartyOut) => void;
   onDelete?: (counterparty: CounterpartyOut) => void;
   onReady?: () => void;
 }
@@ -51,11 +53,13 @@ export function CounterpartyCard({
   industryLabel = "",
   legalFormLabel = "",
   onEdit,
+  onEditSynonyms,
   onDelete,
   onReady,
 }: CounterpartyCardProps) {
   const isDeleted = Boolean(counterparty.deleted_at);
   const isUser = Boolean(counterparty.owner_user_id);
+  const showDefaultSynonymsMenu = !isUser && !isDeleted && Boolean(onEditSynonyms);
   const title =
     counterparty.entity_type === "PERSON"
       ? buildPersonName(counterparty)
@@ -179,8 +183,8 @@ export function CounterpartyCard({
             )}
           </div>
 
-          {/* Меню */}
-          {isUser && (
+          {/* Меню: полное для своих; для системных — только персональные синонимы */}
+          {(isUser || showDefaultSynonymsMenu) && (
             <div className="shrink-0 flex flex-col items-center gap-1">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -189,13 +193,19 @@ export function CounterpartyCard({
                   </IconButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-56">
-                  {!isDeleted && onEdit && (
+                  {isUser && !isDeleted && onEdit && (
                     <DropdownMenuItem onClick={() => onEdit(counterparty)}>
                       <Pencil className="mr-2 h-4 w-4" />
                       Редактировать
                     </DropdownMenuItem>
                   )}
-                  {onDelete && (
+                  {showDefaultSynonymsMenu && (
+                    <DropdownMenuItem onClick={() => onEditSynonyms?.(counterparty)}>
+                      <Tags className="mr-2 h-4 w-4" />
+                      Синонимы
+                    </DropdownMenuItem>
+                  )}
+                  {isUser && onDelete && (
                     <>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem
@@ -209,13 +219,15 @@ export function CounterpartyCard({
                   )}
                 </DropdownMenuContent>
               </DropdownMenu>
-              <IconButton
-                appearance="inactive"
-                aria-label="Добавлено пользователем"
-                disabled
-              >
-                <User className="h-4 w-4" />
-              </IconButton>
+              {isUser && (
+                <IconButton
+                  appearance="inactive"
+                  aria-label="Добавлено пользователем"
+                  disabled
+                >
+                  <User className="h-4 w-4" />
+                </IconButton>
+              )}
             </div>
           )}
         </div>

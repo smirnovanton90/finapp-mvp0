@@ -26,6 +26,7 @@ import {
   fetchCounterpartyIndustries,
   fetchLegalForms,
   updateCounterparty,
+  updateCounterpartySynonyms,
   uploadCounterpartyLogo,
   uploadCounterpartyPhoto,
 } from "@/lib/api";
@@ -38,7 +39,13 @@ import { CounterpartyCard } from "@/components/counterparty-card";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { cn } from "@/lib/utils";
-import { ACCENT, ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK, SIDEBAR_TEXT_ACTIVE } from "@/lib/colors";
+import {
+  ACCENT,
+  ACCENT2,
+  ACTIVE_TEXT_DARK,
+  PLACEHOLDER_COLOR_DARK,
+  SIDEBAR_TEXT_ACTIVE,
+} from "@/lib/colors";
 import { EmptyState } from "@/components/empty-state";
 
 const MAX_LOGO_BYTES = 2 * 1024 * 1024;
@@ -92,6 +99,12 @@ export default function CounterpartiesPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [editing, setEditing] = useState<CounterpartyOut | null>(null);
+
+  const [synonymsTarget, setSynonymsTarget] = useState<CounterpartyOut | null>(null);
+  const [isSynonymsDialogOpen, setIsSynonymsDialogOpen] = useState(false);
+  const [defaultUserSynonyms, setDefaultUserSynonyms] = useState<string[]>([]);
+  const [synonymsFormError, setSynonymsFormError] = useState<string | null>(null);
+  const [isSynonymsSubmitting, setIsSynonymsSubmitting] = useState(false);
 
   const [deleteTarget, setDeleteTarget] = useState<CounterpartyOut | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -556,6 +569,63 @@ export default function CounterpartiesPage() {
     }
   };
 
+  const openDefaultSynonymsEditor = (counterparty: CounterpartyOut) => {
+    setSynonymsTarget(counterparty);
+    setDefaultUserSynonyms(counterparty.user_synonyms ?? []);
+    setSynonymsFormError(null);
+    setIsSynonymsDialogOpen(true);
+  };
+
+  const defaultBaseSynonyms = useMemo(() => {
+    if (!synonymsTarget) return [];
+    const userKeys = new Set(
+      (synonymsTarget.user_synonyms ?? []).map((s) => s.trim().toLocaleLowerCase("ru"))
+    );
+    return (synonymsTarget.synonyms ?? []).filter(
+      (s) => !userKeys.has(s.trim().toLocaleLowerCase("ru"))
+    );
+  }, [synonymsTarget]);
+
+  const handleSynonymsSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!synonymsTarget) return;
+    setSynonymsFormError(null);
+    const synonymsList = defaultUserSynonyms
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+    if (synonymsList.length > MAX_SYNONYMS) {
+      setSynonymsFormError(`Не более ${MAX_SYNONYMS} синонимов.`);
+      return;
+    }
+    for (const s of synonymsList) {
+      if (s.length > MAX_SYNONYM_LENGTH) {
+        setSynonymsFormError(
+          `Каждый синоним не более ${MAX_SYNONYM_LENGTH} символов.`
+        );
+        return;
+      }
+    }
+    setIsSynonymsSubmitting(true);
+    try {
+      await updateCounterpartySynonyms(synonymsTarget.id, synonymsList);
+      await loadAll();
+      setIsSynonymsDialogOpen(false);
+      setSynonymsTarget(null);
+    } catch (e: any) {
+      const msg = e?.message ?? "";
+      const synonymConflict =
+        typeof msg === "string" &&
+        (msg.includes("синоним") || msg.includes("уже используется"));
+      setSynonymsFormError(
+        synonymConflict
+          ? "Один из синонимов уже используется другим контрагентом."
+          : msg || "Не удалось сохранить синонимы."
+      );
+    } finally {
+      setIsSynonymsSubmitting(false);
+    }
+  };
+
   const handleDelete = async () => {
     if (!deleteTarget) return;
     setIsDeleting(true);
@@ -839,6 +909,74 @@ export default function CounterpartiesPage() {
         </div>
       </FormModal>
 
+      <FormModal
+        open={isSynonymsDialogOpen}
+        onOpenChange={(open) => {
+          setIsSynonymsDialogOpen(open);
+          if (!open) {
+            setSynonymsTarget(null);
+            setSynonymsFormError(null);
+            setDefaultUserSynonyms([]);
+          }
+        }}
+        title="Синонимы контрагента"
+        icon={<Users className="w-8 h-8" style={{ color: ACTIVE_TEXT_DARK }} />}
+        formError={synonymsFormError}
+        onSubmit={handleSynonymsSubmit}
+        onCancel={() => {
+          setIsSynonymsDialogOpen(false);
+          setSynonymsTarget(null);
+          setSynonymsFormError(null);
+        }}
+        submitLabel={isSynonymsSubmitting ? "Сохраняем..." : "Сохранить"}
+        loading={isSynonymsSubmitting}
+        size="medium"
+      >
+        <div className="grid gap-4">
+          {synonymsTarget && (
+            <div className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+              {buildPersonName(synonymsTarget)}
+              <span className="block mt-1">
+                Для контрагентов по умолчанию можно добавить только свои синонимы — реквизиты
+                справочника не меняются.
+              </span>
+            </div>
+          )}
+          {defaultBaseSynonyms.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                Системные синонимы
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {defaultBaseSynonyms.map((chip) => (
+                  <span
+                    key={chip}
+                    className="inline-flex items-center rounded-md border px-2 py-1 text-sm font-normal"
+                    style={{
+                      borderColor: ACCENT2,
+                      backgroundColor: "rgba(85, 68, 209, 0.15)",
+                      color: ACTIVE_TEXT_DARK,
+                      opacity: 0.75,
+                    }}
+                  >
+                    {chip}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+          <ChipsInput
+            label="Мои синонимы"
+            labelHint="Эти названия используются только у вас при импорте банковских выписок."
+            value={defaultUserSynonyms}
+            onChange={setDefaultUserSynonyms}
+            placeholder="Введите синоним и нажмите Enter"
+            maxItems={MAX_SYNONYMS}
+            maxLengthPerItem={MAX_SYNONYM_LENGTH}
+          />
+        </div>
+      </FormModal>
+
       {mounted && typeof document !== "undefined" && (() => {
         const el = document.getElementById(filtersSlotId);
         return el ? createPortal(
@@ -1017,6 +1155,7 @@ export default function CounterpartiesPage() {
                           setEditing(c);
                           setIsDialogOpen(true);
                         }}
+                        onEditSynonyms={openDefaultSynonymsEditor}
                         onDelete={(c) => setDeleteTarget(c)}
                         onReady={() => {
                           if (!readyCardSetRef.current.has(item.id)) {

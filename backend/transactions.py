@@ -1101,6 +1101,24 @@ def _create_transaction_impl(db: Session, user: User, data: TransactionCreate) -
                 status_code=400,
                 detail="Нет доступной категории. Создайте категорию или укажите category_id.",
             )
+    if (
+        category is not None
+        and data.direction in ("INCOME", "EXPENSE")
+        and category.scope not in (data.direction, "BOTH")
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "CATEGORY_SCOPE_MISMATCH",
+                "message": (
+                    f"Category {category.id} scope={category.scope} "
+                    f"does not match direction={data.direction}"
+                ),
+                "category_id": category.id,
+                "category_scope": category.scope,
+                "direction": data.direction,
+            },
+        )
 
     wall = as_wall_clock(data.transaction_date)
     try:
@@ -1292,13 +1310,12 @@ def get_transaction(
     return tx
 
 
-@router.patch("/{tx_id}", response_model=TransactionOut)
-def update_transaction(
+def _update_transaction_impl(
+    db: Session,
+    user: User,
     tx_id: int,
     data: TransactionCreate,
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-):
+) -> Transaction:
     tx = (
         db.query(Transaction)
         .filter(Transaction.id == tx_id, Transaction.user_id == user.id)
@@ -1699,6 +1716,17 @@ def update_transaction(
     return tx
 
 
+@router.patch("/{tx_id}", response_model=TransactionOut)
+def update_transaction(
+    tx_id: int,
+    data: TransactionCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    return _update_transaction_impl(db, user, tx_id, data)
+
+
+
 def _rollback_transaction_balance(db: Session, user: User, tx: Transaction) -> None:
     """Reverse the balance impact of an ACTUAL transaction (without setting deleted_at)."""
     if tx.transaction_type != "ACTUAL" or not tx.balance_applied:
@@ -1953,13 +1981,9 @@ def update_transaction_status(
         db.refresh(tx)
     return tx
 
-@router.post("/{tx_id}/split", response_model=TransactionSplitOut)
-def split_transaction(
-    tx_id: int,
-    data: TransactionSplitCreate,
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-):
+def _load_transaction_for_update(
+    db: Session, user: User, tx_id: int, *, for_split: bool = False
+) -> Transaction:
     tx = (
         db.query(Transaction)
         .filter(Transaction.id == tx_id, Transaction.user_id == user.id)
@@ -1969,7 +1993,19 @@ def split_transaction(
     if not tx:
         raise HTTPException(status_code=404, detail="Transaction not found")
     if tx.deleted_at is not None:
-        raise HTTPException(status_code=400, detail="Cannot split deleted transaction")
+        detail = "Cannot split deleted transaction" if for_split else "Cannot edit deleted transaction"
+        raise HTTPException(status_code=400, detail=detail)
+    return tx
+
+
+def _split_transaction_impl(
+    db: Session,
+    user: User,
+    tx: Transaction,
+    data: TransactionSplitCreate,
+    *,
+    commit: bool = True,
+) -> TransactionSplitOut:
     if tx.transaction_type != "ACTUAL":
         raise HTTPException(status_code=400, detail="Can only split ACTUAL transactions")
     if tx.parent_transaction_id is not None:
@@ -2042,7 +2078,7 @@ def split_transaction(
             transaction_type=tx.transaction_type,
             status=tx.status,
             category_id=cat_id,
-            comment=tx.comment,
+            comment=part_data.comment if part_data.comment is not None else tx.comment,
             related_item_id=tx.related_item_id,
             asset_link_type=tx.asset_link_type,
             parent_transaction_id=tx.id,
@@ -2053,9 +2089,24 @@ def split_transaction(
         db.refresh(part_tx)
         parts_out.append(part_tx)
 
-    db.commit()
-    db.refresh(tx)
+    if commit:
+        db.commit()
+        db.refresh(tx)
+    else:
+        db.flush()
+        db.refresh(tx)
     return TransactionSplitOut(parent=tx, parts=parts_out)
+
+
+@router.post("/{tx_id}/split", response_model=TransactionSplitOut)
+def split_transaction(
+    tx_id: int,
+    data: TransactionSplitCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    tx = _load_transaction_for_update(db, user, tx_id, for_split=True)
+    return _split_transaction_impl(db, user, tx, data, commit=True)
 
 
 def _do_unsplit(db: Session, user: User, parent: Transaction) -> None:

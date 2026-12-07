@@ -1,0 +1,1553 @@
+"""MCP tool registrations for Finatic."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from typing import Any, Literal
+
+from fastapi import HTTPException
+from mcp.server.auth.middleware.auth_context import get_access_token
+from mcp.server.auth.provider import AccessToken
+import base64
+
+from mcp.server.fastmcp import FastMCP, Image
+from mcp.types import ToolAnnotations
+
+from config import settings
+from db import SessionLocal
+from mcp_server.auth import require_scope
+from mcp_server import services
+from mcp_server.images import OpenAIFile
+from mcp_server.ui_widgets import (
+    category_widget_meta,
+    counterparty_widget_meta,
+    goal_widget_meta,
+    item_widget_meta,
+    transaction_widget_meta,
+)
+from models import User
+
+
+def _mcp_image(data: bytes, fmt: str) -> Image:
+    f = (fmt or "png").lower()
+    if f == "jpg":
+        f = "jpeg"
+    return Image(data=data, format=f)
+
+
+def _image_data_url(data: bytes, mime: str) -> str:
+    b64 = base64.b64encode(data).decode("ascii")
+    return f"data:{mime};base64,{b64}"
+
+
+def _thumbnail_jpeg(data: bytes, *, max_dim: int = 256, quality: int = 72) -> tuple[bytes, str]:
+    """Compact thumbnail for widget structuredContent (avoids ChatGPT app timeouts)."""
+    from io import BytesIO
+
+    from PIL import Image as PilImage
+
+    image = PilImage.open(BytesIO(data))
+    image.load()
+    if image.mode not in ("RGB", "L"):
+        if "A" in image.getbands():
+            bg = PilImage.new("RGB", image.size, (255, 255, 255))
+            rgba = image.convert("RGBA")
+            bg.paste(rgba, mask=rgba.split()[-1])
+            image = bg
+        else:
+            image = image.convert("RGB")
+    elif image.mode == "L":
+        image = image.convert("RGB")
+    w, h = image.size
+    longest = max(w, h)
+    if longest > max_dim:
+        scale = max_dim / float(longest)
+        image = image.resize(
+            (max(1, int(w * scale)), max(1, int(h * scale))),
+            PilImage.Resampling.LANCZOS,
+        )
+    out = BytesIO()
+    image.save(out, format="JPEG", quality=quality, optimize=True)
+    return out.getvalue(), "image/jpeg"
+
+
+def _card_payload(
+    card: dict[str, Any],
+    *,
+    include_image: bool,
+    image_data: bytes | None = None,
+) -> dict[str, Any]:
+    """Plain dict → FastMCP structuredContent → window.openai.toolOutput in ChatGPT."""
+    structured = dict(card)
+    # Drop heavy URL fields from widget payload; thumbnail goes via data URL.
+    structured.pop("photo_url", None)
+    structured.pop("logo_url", None)
+    if include_image and image_data:
+        thumb, thumb_mime = _thumbnail_jpeg(image_data)
+        data_url = _image_data_url(thumb, thumb_mime)
+        structured["photo_data_url"] = data_url
+        if card.get("entity_type") == "LEGAL":
+            structured["logo_data_url"] = data_url
+    return structured
+
+
+def _counterparty_card_payload(
+    card: dict[str, Any],
+    *,
+    include_image: bool,
+    image_data: bytes | None = None,
+) -> dict[str, Any]:
+    return _card_payload(card, include_image=include_image, image_data=image_data)
+
+
+def _parse_optional_date(value: str | None) -> date | None:
+    if not value:
+        return None
+    return date.fromisoformat(value)
+
+
+def _parse_optional_datetime(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    return datetime.fromisoformat(value)
+
+
+def _bulk_filters(
+    *,
+    comment_query: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    item_ids: list[int] | None = None,
+    category_ids: list[int] | None = None,
+    counterparty_ids: list[int] | None = None,
+    direction: list[str] | None = None,
+    status: list[str] | None = None,
+    transaction_type: list[str] | None = None,
+    sources: list[str] | None = None,
+    exclude_sources: list[str] | None = None,
+) -> dict[str, Any] | None:
+    filters = {
+        "comment_query": comment_query,
+        "date_from": _parse_optional_date(date_from),
+        "date_to": _parse_optional_date(date_to),
+        "item_ids": item_ids,
+        "category_ids": category_ids,
+        "counterparty_ids": counterparty_ids,
+        "direction": direction,
+        "status": status,
+        "transaction_type": transaction_type,
+        "sources": sources,
+        "exclude_sources": exclude_sources,
+    }
+    if not any(v is not None for v in filters.values()):
+        return None
+    return filters
+
+
+def _mcp_error(exc: Exception) -> dict[str, Any]:
+    if isinstance(exc, HTTPException):
+        err = services._normalize_mcp_error(exc.detail)
+        return {"ok": False, "status_code": exc.status_code, **err}
+    return {"ok": False, **services._normalize_mcp_error(str(exc))}
+
+
+def _access() -> AccessToken:
+    token = get_access_token()
+    if token is not None and token.subject:
+        return token
+    # Optional no-auth mode (mcp_auth_disabled): act as configured MCP_DEV_USER_ID.
+    if settings.mcp_auth_disabled:
+        return AccessToken(
+            token="mcp-no-auth",
+            client_id="finatic-mcp",
+            scopes=["mcp:read", "mcp:write"],
+            expires_at=None,
+            subject=str(settings.mcp_dev_user_id),
+            claims={"mcp_auth_disabled": True},
+        )
+    raise PermissionError("Unauthorized: OAuth or PAT Bearer token required")
+
+
+def register_tools(mcp: FastMCP) -> None:
+    @mcp.tool(
+        name="get_accounts",
+        description=(
+            "List money accounts and non-instrument assets/liabilities. "
+            "Use account id in create_transactions. Field units: "
+            "current_balance_minor = balance in minor units of currency_code "
+            "(kopecks for RUB, cents for USD/TRY/etc); "
+            "current_value_rub = same balance converted to RUB kopecks via FX; "
+            "fx_rate_to_rub = RUB per 1 unit of currency_code; "
+            "fx_rate_at = ISO date of that FX rate; "
+            "institution_name = bank or broker when known; "
+            "synonyms = alternate names for statement matching. "
+            "Also returns card_last4, account_last7, type_code, kind, and role "
+            "(cash_account|settlement|credit_liability|liability|other) for debts/loans."
+        ),
+    )
+    def get_accounts(include_closed: bool = False) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:read")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            return {"accounts": services.get_accounts(db, user, include_closed=include_closed)}
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="get_categories",
+        description=(
+            "List the user's category tree (id, name, scope, synonyms, children). "
+            "Use category_id when creating income/expense. Disabled categories are omitted."
+        ),
+    )
+    def get_categories() -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:read")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            return {"categories": services.get_categories(db, user)}
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="get_assets",
+        description=(
+            "List MOEX/crypto instrument positions (ticker, lots/units). "
+            "Empty array means the user has no instrument positions in DB — "
+            "not a connection error. Brokerage cash accounts (type_code=brokerage) "
+            "are returned by get_accounts, not here."
+        ),
+    )
+    def get_assets(include_closed: bool = False) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:read")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            return {"assets": services.get_assets(db, user, include_closed=include_closed)}
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="get_counterparties",
+        description=(
+            "Search counterparties by name/INN. Returns id, names, has_photo/has_logo, "
+            "photo_url/logo_url. To show the picture in chat, call get_counterparty "
+            "(include_image=true) or get_entity_image — do not rely on photo_url alone."
+        ),
+    )
+    def get_counterparties(query: str | None = None, limit: int = 50) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:read")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            return {
+                "counterparties": services.get_counterparties(
+                    db, user, query=query, limit=limit
+                )
+            }
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="get_counterparty",
+        description=(
+            "Get one counterparty card by id and render the Finatic UI widget in ChatGPT. "
+            "With include_image=true (default), includes a photo/logo thumbnail data URL "
+            "for the widget (do not rely on external photo_url)."
+        ),
+        meta=counterparty_widget_meta(),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            destructiveHint=False,
+            openWorldHint=False,
+        ),
+    )
+    def get_counterparty(
+        counterparty_id: int, include_image: bool = True
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:read")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                card = services.get_counterparty(db, user, counterparty_id)
+                image_data = None
+                if include_image and (card.get("has_photo") or card.get("has_logo")):
+                    image_data, _fmt, _mime = services.get_entity_image_bytes(
+                        db, user, entity_type="counterparty", entity_id=counterparty_id
+                    )
+                return _counterparty_card_payload(
+                    card,
+                    include_image=bool(image_data),
+                    image_data=image_data,
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="get_entity_image",
+        description=(
+            "Return the stored image for counterparty | category | item as an MCP image "
+            "(inline in chat). Prefer this over opening photo_url."
+        ),
+        structured_output=False,
+    )
+    def get_entity_image(
+        entity_type: Literal["counterparty", "category", "item"],
+        entity_id: int,
+    ) -> Any:
+        access = _access()
+        require_scope(access, "mcp:read")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                data, fmt, mime = services.get_entity_image_bytes(
+                    db, user, entity_type=entity_type, entity_id=entity_id
+                )
+                meta = {
+                    "ok": True,
+                    "entity_type": entity_type,
+                    "entity_id": entity_id,
+                    "mime_type": mime,
+                    "bytes": len(data),
+                }
+                return [meta, _mcp_image(data, fmt)]
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="get_item",
+        description=(
+            "Get one asset/account/liability card by item id and render the Finatic UI widget. "
+            "Works for ids from get_accounts and get_assets. "
+            "With include_image=true (default), embeds a photo thumbnail when available."
+        ),
+        meta=item_widget_meta(),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            destructiveHint=False,
+            openWorldHint=False,
+        ),
+    )
+    def get_item(item_id: int, include_image: bool = True) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:read")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                card = services.get_item(db, user, item_id)
+                image_data = None
+                if include_image and card.get("has_photo"):
+                    image_data, _fmt, _mime = services.get_entity_image_bytes(
+                        db, user, entity_type="item", entity_id=item_id
+                    )
+                return _card_payload(
+                    card, include_image=bool(image_data), image_data=image_data
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="get_category",
+        description=(
+            "Get one category card by id and render the Finatic UI widget in ChatGPT. "
+            "With include_image=true (default), embeds category photo thumbnail when available."
+        ),
+        meta=category_widget_meta(),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            destructiveHint=False,
+            openWorldHint=False,
+        ),
+    )
+    def get_category(category_id: int, include_image: bool = True) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:read")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                card = services.get_category(db, user, category_id)
+                image_data = None
+                if include_image and card.get("has_photo"):
+                    image_data, _fmt, _mime = services.get_entity_image_bytes(
+                        db, user, entity_type="category", entity_id=category_id
+                    )
+                return _card_payload(
+                    card, include_image=bool(image_data), image_data=image_data
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="get_goals",
+        description=(
+            "List user goals (id, name, period, category_id, amount_rub). "
+            "Use before update_goal / delete_goal. For a UI card call get_goal."
+        ),
+    )
+    def get_goals(include_deleted: bool = False) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:read")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            return {"goals": services.get_goals(db, user, include_deleted=include_deleted)}
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="get_goal",
+        description=(
+            "Get one goal card by id and render the Finatic UI widget (progress for current period). "
+            "With include_image=true (default), embeds the linked category photo when available."
+        ),
+        meta=goal_widget_meta(),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            destructiveHint=False,
+            openWorldHint=False,
+        ),
+    )
+    def get_goal(goal_id: int, include_image: bool = True) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:read")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                card = services.get_goal(db, user, goal_id)
+                image_data = None
+                if include_image and card.get("has_photo") and card.get("category_id"):
+                    image_data, _fmt, _mime = services.get_entity_image_bytes(
+                        db,
+                        user,
+                        entity_type="category",
+                        entity_id=int(card["category_id"]),
+                    )
+                return _card_payload(
+                    card, include_image=bool(image_data), image_data=image_data
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="get_transaction",
+        description=(
+            "Get one transaction card by id and render the Finatic UI widget in ChatGPT. "
+            "With include_image=true (default), embeds category photo thumbnail when available."
+        ),
+        meta=transaction_widget_meta(),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            destructiveHint=False,
+            openWorldHint=False,
+        ),
+    )
+    def get_transaction(
+        transaction_id: int, include_image: bool = True
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:read")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                card = services.get_transaction(db, user, transaction_id)
+                return services.enrich_transaction_card_images(
+                    db, user, card, include_image=include_image
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="search_transactions",
+        description=(
+            "Search existing transactions (recent first by transaction_date). "
+            "Hard max limit=100. Response.count is page size; response.total_matching is the "
+            "full DB count for the filters (use this or get_transaction_stats for totals). "
+            "Parameters: limit, date_from, date_to (YYYY-MM-DD), item_ids, "
+            "category_ids, counterparty_ids, comment_query, direction (INCOME|EXPENSE|TRANSFER), "
+            "status (CONFIRMED|UNCONFIRMED|REALIZED), transaction_type (ACTUAL|PLANNED), "
+            "sources (include only these source codes), exclude_sources (omit these). "
+            "For income/expense analytics exclude system bookkeeping with "
+            "exclude_sources=['AUTO_ITEM_OPENING','AUTO_ITEM_CLOSING','AUTO_ITEM_COMMISSION'] "
+            "(AUTO_ITEM_OPENING is opening balance, not earned cash). "
+            "Other sources: MANUAL, TBANK_IMPORT, AI_MCP_IMPORT. "
+            "For habits use transaction_type=['ACTUAL'] and status=['CONFIRMED']. "
+            "amount_minor is minor units of currency_code (kopecks/cents). "
+            "Response includes ids plus *_name / category_path / currency_code / source."
+        ),
+    )
+    def search_transactions(
+        limit: int = 30,
+        comment_query: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        item_ids: list[int] | None = None,
+        category_ids: list[int] | None = None,
+        counterparty_ids: list[int] | None = None,
+        direction: list[str] | None = None,
+        status: list[str] | None = None,
+        transaction_type: list[str] | None = None,
+        sources: list[str] | None = None,
+        exclude_sources: list[str] | None = None,
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:read")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            parsed_from = date.fromisoformat(date_from) if date_from else None
+            parsed_to = date.fromisoformat(date_to) if date_to else None
+            return services.search_transactions(
+                db,
+                user,
+                limit=limit,
+                comment_query=comment_query,
+                date_from=parsed_from,
+                date_to=parsed_to,
+                item_ids=item_ids,
+                category_ids=category_ids,
+                counterparty_ids=counterparty_ids,
+                direction=direction,
+                status=status,
+                transaction_type=transaction_type,
+                sources=sources,
+                exclude_sources=exclude_sources,
+            )
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="get_transaction_stats",
+        description=(
+            "Aggregate transaction statistics in the database without downloading rows. "
+            "Returns total count, by_direction / by_status / by_transaction_type / by_source, "
+            "by_currency sums (amount_minor never mixed across currencies), top_categories, "
+            "date_min/date_max. Same filters as search_transactions: date_from, date_to, "
+            "item_ids, category_ids, counterparty_ids, comment_query, direction, status, "
+            "transaction_type, sources, exclude_sources. "
+            "For P&L without opening balances use "
+            "exclude_sources=['AUTO_ITEM_OPENING','AUTO_ITEM_CLOSING','AUTO_ITEM_COMMISSION']. "
+            "Prefer this over paging search when you only need counts."
+        ),
+    )
+    def get_transaction_stats(
+        comment_query: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        item_ids: list[int] | None = None,
+        category_ids: list[int] | None = None,
+        counterparty_ids: list[int] | None = None,
+        direction: list[str] | None = None,
+        status: list[str] | None = None,
+        transaction_type: list[str] | None = None,
+        sources: list[str] | None = None,
+        exclude_sources: list[str] | None = None,
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:read")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            parsed_from = date.fromisoformat(date_from) if date_from else None
+            parsed_to = date.fromisoformat(date_to) if date_to else None
+            return services.get_transaction_stats(
+                db,
+                user,
+                comment_query=comment_query,
+                date_from=parsed_from,
+                date_to=parsed_to,
+                item_ids=item_ids,
+                category_ids=category_ids,
+                counterparty_ids=counterparty_ids,
+                direction=direction,
+                status=status,
+                transaction_type=transaction_type,
+                sources=sources,
+                exclude_sources=exclude_sources,
+            )
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="get_user_context",
+        description=(
+            "Compact personal context for import: accounts, assets, categories, recent examples, "
+            "and Finatic accounting rules. Call this before creating transactions from a statement."
+        ),
+    )
+    def get_user_context() -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:read")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            return services.get_user_context(db, user)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="create_transactions",
+        description=(
+            "Create one or more transactions with status UNCONFIRMED (import UX). "
+            "transaction_type: ACTUAL (default, statement/fact) or PLANNED (future payment). "
+            "Each item needs resolved IDs: primary_item_id, category_id (scope must match "
+            "direction: INCOME/BOTH or EXPENSE/BOTH), counterparty_id or counterparty_item_id "
+            "for TRANSFER, amount in minor units, direction, transaction_date (ISO-8601). "
+            "Optional parts=[{amount, category_id, comment?}] splits an ACTUAL parent by category "
+            "(receipt flow: parent.comment=store; part.comment=items). "
+            "Also supports asset_link_type, related_item_id, is_split_parent, parent_transaction_id. "
+            "After create, offer confirm_transactions with returned ids. "
+            "Do not invent IDs — resolve via get_* / get_user_context first."
+        ),
+    )
+    def create_transactions(transactions: list[dict[str, Any]]) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        if not transactions:
+            return {"created": 0, "total": 0, "results": [], "error": "transactions list is empty"}
+        if len(transactions) > 200:
+            return {
+                "created": 0,
+                "total": len(transactions),
+                "results": [],
+                "error": "Batch too large; max 200 transactions per call",
+            }
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            return services.create_transactions_batch(db, user, transactions)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="split_transaction",
+        description=(
+            "Split an existing ACTUAL transaction into category parts. "
+            "parts=[{amount|amount_rub, category_id, comment?}]. "
+            "Sum of parts must not exceed parent amount."
+        ),
+    )
+    def split_transaction(tx_id: int, parts: list[dict[str, Any]]) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.split_transaction_mcp(db, user, tx_id, parts)
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="create_debt_transaction",
+        description=(
+            "Create a debt / взаиморасчёты TRANSFER like the app Debts wizard. "
+            "debt_direction: I_PAID (you paid / lent) or THEY_PAID (they paid / you borrowed). "
+            "Requires counterparty_id, primary_item_id (cash account), amount, transaction_date, "
+            "and xor counterparty_settlements_item_id | new_settlement_name. "
+            "Creates UNCONFIRMED with source AI_MCP_IMPORT."
+        ),
+    )
+    def create_debt_transaction(payload: dict[str, Any]) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.create_debt_transaction_mcp(db, user, payload)
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="create_they_paid_for_me",
+        description=(
+            "Create «someone paid for me»: EXPENSE from взаиморасчёты of who_paid to where_paid. "
+            "Requires who_paid_counterparty_id, where_paid_counterparty_id, amount, and xor "
+            "counterparty_settlements_item_id | new_settlement_name. Optional category_id, comment."
+        ),
+    )
+    def create_they_paid_for_me(payload: dict[str, Any]) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.create_they_paid_for_me_mcp(db, user, payload)
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="create_loan_repayment",
+        description=(
+            "Create a credit/loan repayment like the app wizard: total EXPENSE split into "
+            "interest (ASSET_EXPENSE on liability) + principal TRANSFER to liability. "
+            "Args: pay_from_item_id, liability_item_id, total_amount, interest_amount, "
+            "category_id, transaction_date (ISO), optional comment. Same currency required. "
+            "Returns parent_id, interest_id, principal_id (UNCONFIRMED)."
+        ),
+    )
+    def create_loan_repayment(
+        pay_from_item_id: int,
+        liability_item_id: int,
+        total_amount: int,
+        interest_amount: int,
+        transaction_date: str,
+        category_id: int | None = None,
+        comment: str | None = None,
+        timezone: str | None = None,
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.create_loan_repayment_mcp(
+                    db,
+                    user,
+                    pay_from_item_id=pay_from_item_id,
+                    liability_item_id=liability_item_id,
+                    total_amount=total_amount,
+                    interest_amount=interest_amount,
+                    category_id=category_id,
+                    transaction_date=datetime.fromisoformat(transaction_date),
+                    comment=comment,
+                    timezone=timezone,
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="confirm_transactions",
+        description=(
+            "Set transaction status (default CONFIRMED). Pass ids after create_transactions, "
+            "or filters (same as search_transactions). With filters only, apply defaults to false "
+            "(preview matched/sample); set apply=true to write. Max 200."
+        ),
+    )
+    def confirm_transactions(
+        ids: list[int] | None = None,
+        status: str = "CONFIRMED",
+        apply: bool | None = None,
+        comment_query: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        item_ids: list[int] | None = None,
+        category_ids: list[int] | None = None,
+        counterparty_ids: list[int] | None = None,
+        direction: list[str] | None = None,
+        status_filter: list[str] | None = None,
+        transaction_type: list[str] | None = None,
+        sources: list[str] | None = None,
+        exclude_sources: list[str] | None = None,
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.confirm_transactions_batch(
+                    db,
+                    user,
+                    ids=ids,
+                    filters=_bulk_filters(
+                        comment_query=comment_query,
+                        date_from=date_from,
+                        date_to=date_to,
+                        item_ids=item_ids,
+                        category_ids=category_ids,
+                        counterparty_ids=counterparty_ids,
+                        direction=direction,
+                        status=status_filter,
+                        transaction_type=transaction_type,
+                        sources=sources,
+                        exclude_sources=exclude_sources,
+                    ),
+                    status=status,
+                    apply=apply,
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="update_transaction",
+        description=(
+            "Update one transaction by id with a partial patch "
+            "(comment, category_id, amounts, accounts, direction, dates, asset_link_type, status, …). "
+            "Uses the same validation as the app edit form."
+        ),
+    )
+    def update_transaction(tx_id: int, patch: dict[str, Any]) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.update_transaction_partial(db, user, tx_id, patch or {})
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="update_transactions",
+        description=(
+            "Bulk-safe update by ids or search filters. Allowed patch: comment, "
+            "comment_find+comment_replace (substring), category_id, counterparty_id, status. "
+            "For amount/account changes use update_transaction. "
+            "Filters without ids: apply defaults false (preview); set apply=true to write. Max 200."
+        ),
+    )
+    def update_transactions(
+        patch: dict[str, Any],
+        ids: list[int] | None = None,
+        apply: bool | None = None,
+        comment_query: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        item_ids: list[int] | None = None,
+        category_ids: list[int] | None = None,
+        counterparty_ids: list[int] | None = None,
+        direction: list[str] | None = None,
+        status: list[str] | None = None,
+        transaction_type: list[str] | None = None,
+        sources: list[str] | None = None,
+        exclude_sources: list[str] | None = None,
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.update_transactions_batch(
+                    db,
+                    user,
+                    ids=ids,
+                    filters=_bulk_filters(
+                        comment_query=comment_query,
+                        date_from=date_from,
+                        date_to=date_to,
+                        item_ids=item_ids,
+                        category_ids=category_ids,
+                        counterparty_ids=counterparty_ids,
+                        direction=direction,
+                        status=status,
+                        transaction_type=transaction_type,
+                        sources=sources,
+                        exclude_sources=exclude_sources,
+                    ),
+                    patch=patch or {},
+                    apply=apply,
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="delete_transaction",
+        description="Soft-delete one transaction by id (rolls back ACTUAL balances; handles split parents).",
+    )
+    def delete_transaction(tx_id: int) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.delete_transactions_batch(db, user, ids=[tx_id], apply=True)
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="delete_transactions",
+        description=(
+            "Soft-delete many transactions by ids or search filters. "
+            "Filters without ids: apply defaults false (preview); set apply=true to delete. Max 200."
+        ),
+    )
+    def delete_transactions(
+        ids: list[int] | None = None,
+        apply: bool | None = None,
+        comment_query: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        item_ids: list[int] | None = None,
+        category_ids: list[int] | None = None,
+        counterparty_ids: list[int] | None = None,
+        direction: list[str] | None = None,
+        status: list[str] | None = None,
+        transaction_type: list[str] | None = None,
+        sources: list[str] | None = None,
+        exclude_sources: list[str] | None = None,
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.delete_transactions_batch(
+                    db,
+                    user,
+                    ids=ids,
+                    filters=_bulk_filters(
+                        comment_query=comment_query,
+                        date_from=date_from,
+                        date_to=date_to,
+                        item_ids=item_ids,
+                        category_ids=category_ids,
+                        counterparty_ids=counterparty_ids,
+                        direction=direction,
+                        status=status,
+                        transaction_type=transaction_type,
+                        sources=sources,
+                        exclude_sources=exclude_sources,
+                    ),
+                    apply=apply,
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="create_counterparty",
+        description=(
+            "Create a user-owned counterparty. "
+            "entity_type: LEGAL (company: name required; optional inn, legal_form, full_name, industry_id) "
+            "or PERSON (person: first_name+last_name and/or name). "
+            "Optional synonyms[]. Optional logo_base64 (LEGAL) or photo_base64 (PERSON): "
+            "PNG/JPEG/WebP base64 or data URL, max 2MB and 1024px. "
+            "Resolve industry via existing data; do not invent IDs. "
+            "Use returned id in create_transactions / create_debt_transaction."
+        ),
+    )
+    def create_counterparty(payload: dict[str, Any]) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.create_counterparty_mcp(db, user, payload)
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="create_category",
+        description=(
+            "Create a user-owned category. Requires name and scope: INCOME | EXPENSE | BOTH. "
+            "Optional parent_id (must be visible; scope must match parent unless parent is BOTH), "
+            "icon_name, synonyms[], photo_base64 (PNG/JPEG/WebP base64 or data URL, max 2MB/1024px). "
+            "Use returned id in create_transactions / create_goal."
+        ),
+    )
+    def create_category(payload: dict[str, Any]) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.create_category_mcp(db, user, payload)
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="create_goal",
+        description=(
+            "Create a savings/income goal. Requires name, period (MONTHLY|WEEKLY|YEARLY|CUSTOM), "
+            "category_id (INCOME/BOTH category), amount_rub in kopecks (>=0). "
+            "For CUSTOM also custom_start_date and custom_end_date (YYYY-MM-DD)."
+        ),
+    )
+    def create_goal(payload: dict[str, Any]) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.create_goal_mcp(db, user, payload)
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="create_item",
+        description=(
+            "Create an account, asset or liability (Item). "
+            "Required: kind (ASSET|LIABILITY), type_code, name, open_date (YYYY-MM-DD), "
+            "initial_balance_minor (minor units of currency_code; default currency RUB). "
+            "Common type_code: bank_account, bank_card, deposit, cash, e_wallet, brokerage, "
+            "consumer_loan, mortgage, car_loan, counterparty_settlements, etc. "
+            "Optional: counterparty_id (bank/broker), card_last4, account_last7, interest_rate, "
+            "credit_limit, synonyms, instrument fields for MOEX/crypto. "
+            "For counterparty_settlements: counterparty_id required. "
+            "Optional photo_base64 (PNG/JPEG/WebP base64 or data URL, max 2MB/1024px). "
+            "Do not invent type_code or counterparty_id — resolve via get_accounts / get_counterparties."
+        ),
+    )
+    def create_item(payload: dict[str, Any]) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.create_item_mcp(db, user, payload)
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="update_counterparty",
+        description=(
+            "Update a user-owned counterparty (same fields as create_counterparty). "
+            "Optional logo_base64 (LEGAL) / photo_base64 (PERSON) replaces the image. "
+            "Default/global counterparties cannot be edited."
+        ),
+    )
+    def update_counterparty(counterparty_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.update_counterparty_mcp(db, user, counterparty_id, payload)
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="delete_counterparty",
+        description="Soft-delete a user-owned counterparty.",
+    )
+    def delete_counterparty(counterparty_id: int) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.delete_counterparty_mcp(db, user, counterparty_id)
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="update_category",
+        description=(
+            "Update category fields available in the app: scope, enabled (visibility), "
+            "icon_name, synonyms (replace), add_synonyms, and/or photo_base64. "
+            "There is no rename API — create a new category if the name must change. "
+            "Global categories: visibility/icon/synonyms only (not scope/delete/photo)."
+        ),
+    )
+    def update_category(
+        category_id: int,
+        scope: str | None = None,
+        enabled: bool | None = None,
+        cascade_visibility: bool = True,
+        icon_name: str | None = None,
+        synonyms: list[str] | None = None,
+        add_synonyms: list[str] | None = None,
+        photo_base64: str | None = None,
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.update_category_mcp(
+                    db,
+                    user,
+                    category_id,
+                    scope=scope,
+                    enabled=enabled,
+                    cascade_visibility=cascade_visibility,
+                    icon_name=icon_name,
+                    synonyms=synonyms,
+                    add_synonyms=add_synonyms,
+                    photo_base64=photo_base64,
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="delete_category",
+        description=(
+            "Archive (soft-delete) a user-owned category. "
+            "cascade=true (default) archives descendants; cascade=false reparents children."
+        ),
+    )
+    def delete_category(category_id: int, cascade: bool = True) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.delete_category_mcp(db, user, category_id, cascade=cascade)
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="update_goal",
+        description=(
+            "Update a goal. Payload same as create_goal: name, period, category_id, "
+            "amount_rub; CUSTOM needs custom_start_date/custom_end_date."
+        ),
+    )
+    def update_goal(goal_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.update_goal_mcp(db, user, goal_id, payload)
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="delete_goal",
+        description="Soft-delete a goal.",
+    )
+    def delete_goal(goal_id: int) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.delete_goal_mcp(db, user, goal_id)
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="update_item",
+        description=(
+            "Update an account/asset/liability. Payload same shape as create_item "
+            "(full ItemCreate). Optional photo_base64 replaces the photo. "
+            "counterparty_settlements items cannot be edited. "
+            "Optional purge_card_transactions for card re-link."
+        ),
+    )
+    def update_item(
+        item_id: int,
+        payload: dict[str, Any],
+        purge_card_transactions: bool = False,
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.update_item_mcp(
+                    db,
+                    user,
+                    item_id,
+                    payload,
+                    purge_card_transactions=purge_card_transactions,
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="archive_item",
+        description="Archive (soft-delete) an account/asset/liability. Not for counterparty_settlements.",
+    )
+    def archive_item(item_id: int) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.archive_item_mcp(db, user, item_id)
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="close_item",
+        description=(
+            "Close an account/asset/liability. Requires closing_date (YYYY-MM-DD). "
+            "If balance != 0: set transfer_to_item_id or write_off=true. "
+            "Optional close_cards for linked cards."
+        ),
+    )
+    def close_item(item_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.close_item_mcp(db, user, item_id, payload)
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="add_item_synonyms",
+        description="Append synonyms to an account/asset/liability (max 50 total).",
+    )
+    def add_item_synonyms(item_id: int, add: list[str]) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.add_item_synonyms_mcp(db, user, item_id, add)
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="add_counterparty_synonyms",
+        description=(
+            "Append synonyms to a counterparty for the current user (max 50). "
+            "For default/system counterparties (owner_user_id=null) synonyms are stored "
+            "per-user and do not change the global catalog; for user-owned counterparties "
+            "they are appended to the shared synonyms list. "
+            "Use to personalize bank-statement matching."
+        ),
+    )
+    def add_counterparty_synonyms(
+        counterparty_id: int, add: list[str]
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.add_counterparty_synonyms_mcp(
+                    db, user, counterparty_id, add
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="upload_entity_image",
+        description=(
+            "Upload or replace an image on a Finatic entity from a ChatGPT-attached file. "
+            "Prefer this over base64 tools when the user attaches a photo in chat. "
+            "entity_type: counterparty | category | item. "
+            "For counterparties: LEGAL→logo, PERSON→photo. "
+            "Server downloads file.download_url, resizes to max 1024px, strips EXIF, stores. "
+            "On success returns JSON metadata plus the saved image as MCP image content "
+            "so it can be shown inline in chat. "
+            "For base64/URL without ChatGPT file object use set_*_photo / set_counterparty_logo."
+        ),
+        annotations=ToolAnnotations(
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        ),
+        meta={"openai/fileParams": ["file"]},
+        structured_output=False,
+    )
+    def upload_entity_image(
+        entity_type: Literal["counterparty", "category", "item"],
+        entity_id: int,
+        file: OpenAIFile,
+    ) -> Any:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                result = services.upload_entity_image_mcp(
+                    db,
+                    user,
+                    entity_type=entity_type,
+                    entity_id=entity_id,
+                    file=file,
+                )
+                try:
+                    data, fmt, _mime = services.get_entity_image_bytes(
+                        db, user, entity_type=entity_type, entity_id=entity_id
+                    )
+                    return [result, _mcp_image(data, fmt)]
+                except Exception:  # noqa: BLE001 — metadata alone is enough if preview fails
+                    return result
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="set_counterparty_logo",
+        description=(
+            "Upload/replace logo for a LEGAL user-owned counterparty. "
+            "Prefer upload_entity_image when the user attaches a file in ChatGPT. "
+            "Fallback: image_base64 or image_url (PNG/JPEG/WebP)."
+        ),
+    )
+    def set_counterparty_logo(
+        counterparty_id: int,
+        image_base64: str | None = None,
+        image_url: str | None = None,
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.set_counterparty_logo_mcp(
+                    db,
+                    user,
+                    counterparty_id,
+                    image_base64,
+                    image_url=image_url,
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="set_counterparty_photo",
+        description=(
+            "Upload/replace photo for a PERSON user-owned counterparty. "
+            "Prefer upload_entity_image when the user attaches a file in ChatGPT. "
+            "Fallback: image_base64 or image_url (PNG/JPEG/WebP)."
+        ),
+    )
+    def set_counterparty_photo(
+        counterparty_id: int,
+        image_base64: str | None = None,
+        image_url: str | None = None,
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.set_counterparty_photo_mcp(
+                    db,
+                    user,
+                    counterparty_id,
+                    image_base64,
+                    image_url=image_url,
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="set_category_photo",
+        description=(
+            "Upload/replace photo for a user-owned category. "
+            "Prefer upload_entity_image when the user attaches a file in ChatGPT. "
+            "Fallback: image_base64 or image_url (PNG/JPEG/WebP)."
+        ),
+    )
+    def set_category_photo(
+        category_id: int,
+        image_base64: str | None = None,
+        image_url: str | None = None,
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.set_category_photo_mcp(
+                    db, user, category_id, image_base64, image_url=image_url
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="set_item_photo",
+        description=(
+            "Upload/replace photo for an account/asset/liability. "
+            "Prefer upload_entity_image when the user attaches a file in ChatGPT. "
+            "Fallback: image_base64 or image_url (PNG/JPEG/WebP)."
+        ),
+    )
+    def set_item_photo(
+        item_id: int,
+        image_base64: str | None = None,
+        image_url: str | None = None,
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.set_item_photo_mcp(
+                    db, user, item_id, image_base64, image_url=image_url
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()

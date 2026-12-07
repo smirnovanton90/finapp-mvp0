@@ -10,6 +10,7 @@ import { buildCategoryLookup, makeCategoryPathKey } from "@/lib/categories";
 import { getTypeOptionsForKind, normalizeDisplayTypeCode } from "@/lib/item-type-options";
 import {
   addCategorySynonyms,
+  addCounterpartySynonyms,
   addItemSynonyms,
   createItem,
   createCategory,
@@ -293,6 +294,14 @@ export async function executeImportDzen(
 
       if (state.linkEnabled && state.linkedCounterpartyId != null) {
         counterpartyNameToId.set(cp.name, state.linkedCounterpartyId);
+        const nameToAdd = cp.name.trim();
+        if (nameToAdd) {
+          try {
+            await addCounterpartySynonyms(state.linkedCounterpartyId, [nameToAdd]);
+          } catch {
+            // Не блокируем импорт, если синоним уже есть или конфликт.
+          }
+        }
       } else {
         const synonymsList = (state.synonyms ?? [])
           .map((s) => s.trim())

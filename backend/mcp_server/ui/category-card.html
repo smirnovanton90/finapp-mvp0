@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Finatic · Категория</title>
+    <style>
+      :root {
+        --modal-bg: #25243f;
+        --text: rgba(255, 255, 255, 0.85);
+        --muted: rgba(197, 191, 241, 0.6);
+        --accent: #7f5cff;
+        --accent2: #5544d1;
+        --chip-bg: rgba(85, 68, 209, 0.15);
+        --green: #009a62;
+        --red: #fb4c4f;
+        --font: "Segoe UI", Candara, "Lucida Grande", ui-sans-serif, system-ui, sans-serif;
+        --icon-shadow: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.2));
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; padding: 0; background: transparent; color: var(--text); font-family: var(--font); }
+      .card { position: relative; background: var(--modal-bg); border-radius: 8px; overflow: hidden; }
+      .stripe { position: absolute; left: 0; top: 0; bottom: 0; width: 7px; border-radius: 6px 0 0 6px; }
+      .inner { padding: 12px 12px 12px 16px; display: flex; align-items: center; gap: 16px; }
+      .icon-wrap { width: 64px; height: 64px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; filter: var(--icon-shadow); }
+      .icon { width: 64px; height: 64px; border-radius: 8px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+      .icon img { width: 64px; height: 64px; object-fit: contain; display: block; }
+      .icon-fallback { width: 60%; height: 60%; color: var(--accent); }
+      .body { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 12px; }
+      .text { min-width: 0; }
+      .title { font-size: 28px; font-weight: 500; line-height: 1.15; word-break: break-word; }
+      .parent { margin-top: 6px; font-size: 12px; line-height: 1.35; }
+      .parent .label { color: var(--muted); }
+      .scope { margin-top: 6px; font-size: 12px; letter-spacing: 0.04em; color: var(--muted); text-transform: uppercase; }
+      .chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; flex-shrink: 0; }
+      .chip {
+        display: inline-flex; align-items: center; max-width: 200px; padding: 4px 8px;
+        border: 1px solid var(--accent2); border-radius: 6px; background: var(--chip-bg);
+        color: var(--text); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      .empty { margin: 0; padding: 16px; color: var(--muted); font-size: 12px; text-align: center; }
+    </style>
+  </head>
+  <body>
+    <div class="card" id="root"><p class="empty">Загрузка карточки…</p></div>
+    <script>
+      const root = document.getElementById("root");
+      let rendered = false;
+      const SCOPE_LABELS = { INCOME: "Доход", EXPENSE: "Расход", BOTH: "Доход и расход" };
+
+      function esc(v) {
+        return String(v ?? "").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
+      }
+      function looksLikeCard(d) {
+        return !!(d && typeof d === "object" && (d.id != null || d.name || d.scope));
+      }
+      function normalize(output) {
+        if (!output || typeof output !== "object") return null;
+        if (looksLikeCard(output)) return output;
+        if (looksLikeCard(output.structuredContent)) return output.structuredContent;
+        if (looksLikeCard(output.result)) return output.result;
+        if (looksLikeCard(output.data)) return output.data;
+        if (looksLikeCard(output.category)) return output.category;
+        return null;
+      }
+      function readOutput() {
+        const oai = window.openai || {};
+        return normalize(oai.toolOutput) || normalize(oai.toolResult) || normalize(oai.widgetState) || normalize(oai);
+      }
+      function folderSvg() {
+        return '<svg class="icon-fallback" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>';
+      }
+
+      function render(output) {
+        const data = normalize(output) || readOutput();
+        if (!looksLikeCard(data)) return false;
+        rendered = true;
+        const scope = data.scope || "";
+        const stripe = scope === "INCOME" ? "var(--green)" : scope === "EXPENSE" ? "var(--red)" : "var(--accent)";
+        const photo = data.photo_data_url || null;
+        const name = data.name || "Категория";
+        const synonyms = Array.isArray(data.synonyms) ? data.synonyms.filter(Boolean) : [];
+        const icon = photo
+          ? `<div class="icon"><img src="${esc(photo)}" alt="${esc(name)}" /></div>`
+          : `<div class="icon">${folderSvg()}</div>`;
+        const parent = data.parent_name
+          ? `<div class="parent"><span class="label">Родитель </span>${esc(data.parent_name)}</div>`
+          : "";
+        const chips = synonyms.length
+          ? `<div class="chips">${synonyms.map((c) => `<span class="chip" title="${esc(c)}">${esc(c)}</span>`).join("")}</div>`
+          : "";
+
+        root.innerHTML = `
+          <div class="stripe" style="background:${stripe}"></div>
+          <div class="inner">
+            <div class="icon-wrap">${icon}</div>
+            <div class="body">
+              <div class="text">
+                <div class="title">${esc(name)}</div>
+                ${parent}
+                <div class="scope">${esc(SCOPE_LABELS[scope] || scope)}</div>
+              </div>
+              ${chips}
+            </div>
+          </div>`;
+        return true;
+      }
+      function tryRender(c) {
+        if (rendered) return true;
+        if (render(c)) return true;
+        return render(readOutput());
+      }
+      tryRender(window.openai && window.openai.toolOutput);
+      window.addEventListener("openai:set_globals", function (e) {
+        var g = (e.detail && e.detail.globals) || {};
+        tryRender(g.toolOutput || g.toolResult);
+      });
+      var tries = 0;
+      var timer = setInterval(function () {
+        tries += 1;
+        if (rendered || tries > 40) {
+          clearInterval(timer);
+          if (!rendered) root.innerHTML = '<p class="empty">Не удалось получить данные карточки из ChatGPT (toolOutput пуст).</p>';
+        } else tryRender();
+      }, 250);
+    </script>
+  </body>
+</html>

@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Finatic · Контрагент</title>
+    <style>
+      /* Tokens from frontend/lib/colors.ts + CounterpartyCard layout */
+      :root {
+        --modal-bg: #25243f;
+        --text: rgba(255, 255, 255, 0.85);
+        --muted: rgba(197, 191, 241, 0.6);
+        --accent2: #5544d1;
+        --chip-bg: rgba(85, 68, 209, 0.15);
+        --font: "Segoe UI", Candara, "Lucida Grande", ui-sans-serif, system-ui, sans-serif;
+        --icon-shadow: drop-shadow(0 34px 48.8px rgba(0, 0, 0, 0.25));
+      }
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        padding: 0;
+        background: transparent;
+        color: var(--text);
+        font-family: var(--font);
+      }
+      body { padding: 0; }
+      .card {
+        background: var(--modal-bg);
+        border-radius: 8px;
+        overflow: hidden;
+      }
+      .card-inner { padding: 12px; }
+      .row {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 12px;
+      }
+      .icon-wrap {
+        width: 100px;
+        height: 100px;
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .icon {
+        width: 100px;
+        height: 100px;
+        border-radius: 8px;
+        overflow: hidden;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        filter: var(--icon-shadow);
+      }
+      .icon img {
+        width: 100px;
+        height: 100px;
+        object-fit: contain;
+        display: block;
+        filter: var(--icon-shadow);
+      }
+      .icon-fallback {
+        width: 60%;
+        height: 60%;
+        color: var(--muted);
+      }
+      .center {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+      }
+      .entity-label {
+        width: 100%;
+        margin-bottom: 4px;
+        font-size: 14px;
+        font-weight: 400;
+        color: var(--muted);
+      }
+      .title {
+        margin: 0 0 4px;
+        max-width: 100%;
+        font-size: 24px;
+        font-weight: 500;
+        line-height: 1.25;
+        color: var(--text);
+        word-break: break-word;
+      }
+      .meta {
+        width: 100%;
+        margin: 0 0 4px;
+        font-size: 14px;
+        font-weight: 400;
+        color: var(--muted);
+        word-break: break-word;
+      }
+      .chips {
+        width: 100%;
+        margin-top: 6px;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 8px;
+      }
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        max-width: 200px;
+        padding: 4px 8px;
+        border: 1px solid var(--accent2);
+        border-radius: 6px;
+        background: var(--chip-bg);
+        color: var(--text);
+        font-size: 14px;
+        font-weight: 400;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .extra {
+        margin-top: 8px;
+        text-align: center;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .extra div {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .empty {
+        margin: 0;
+        padding: 16px;
+        color: var(--muted);
+        font-size: 14px;
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card" id="root">
+      <p class="empty">Загрузка карточки…</p>
+    </div>
+    <script>
+      const root = document.getElementById("root");
+      let rendered = false;
+
+      function esc(value) {
+        return String(value ?? "")
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;");
+      }
+
+      function looksLikeCard(data) {
+        return !!(
+          data &&
+          typeof data === "object" &&
+          (data.id != null || data.name || data.first_name || data.last_name || data.entity_type)
+        );
+      }
+
+      function normalize(output) {
+        if (!output || typeof output !== "object") return null;
+        if (looksLikeCard(output)) return output;
+        if (looksLikeCard(output.structuredContent)) return output.structuredContent;
+        if (looksLikeCard(output.result)) return output.result;
+        if (looksLikeCard(output.data)) return output.data;
+        if (looksLikeCard(output.counterparty)) return output.counterparty;
+        return null;
+      }
+
+      function readOutput() {
+        const oai = window.openai || {};
+        return (
+          normalize(oai.toolOutput) ||
+          normalize(oai.toolResult) ||
+          normalize(oai.widgetState) ||
+          normalize(oai)
+        );
+      }
+
+      function personTitle(data) {
+        const parts = [data.last_name, data.first_name, data.middle_name].filter(Boolean);
+        return parts.join(" ") || data.name || "Контрагент";
+      }
+
+      function entityLabel(type) {
+        if (type === "LEGAL") return "ЮЛ/ИП";
+        if (type === "PERSON") return "ФЛ";
+        return type || "—";
+      }
+
+      function userIconSvg() {
+        return (
+          '<svg class="icon-fallback" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/>' +
+          '<circle cx="12" cy="7" r="4"/>' +
+          "</svg>"
+        );
+      }
+
+      function buildingIconSvg() {
+        return (
+          '<svg class="icon-fallback" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/>' +
+          '<path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/>' +
+          '<path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"/>' +
+          '<path d="M10 6h4"/><path d="M10 10h4"/><path d="M10 14h4"/><path d="M10 18h4"/>' +
+          "</svg>"
+        );
+      }
+
+      function render(output) {
+        const data = normalize(output) || readOutput();
+        if (!looksLikeCard(data)) return false;
+        rendered = true;
+
+        const isLegal = data.entity_type === "LEGAL";
+        const isPerson = data.entity_type === "PERSON";
+        const title = isPerson ? personTitle(data) : data.name || "Контрагент";
+        const photo = data.photo_data_url || data.logo_data_url || null;
+        const synonyms = Array.isArray(data.synonyms)
+          ? data.synonyms.filter(Boolean)
+          : [];
+
+        const iconHtml = photo
+          ? `<div class="icon"><img src="${esc(photo)}" alt="${esc(title)}" /></div>`
+          : `<div class="icon">${isPerson ? userIconSvg() : buildingIconSvg()}</div>`;
+
+        let centerMeta = "";
+        if (isLegal && data.full_name && String(data.full_name).trim()) {
+          const form = data.legal_form ? `${esc(data.legal_form)} ` : "";
+          centerMeta += `<div class="meta">${form}«${esc(String(data.full_name).trim())}»</div>`;
+        }
+        if (isLegal && data.inn) {
+          centerMeta += `<div class="meta">ИНН: ${esc(data.inn)}</div>`;
+        }
+
+        const chipsHtml = synonyms.length
+          ? `<div class="chips">${synonyms
+              .map((chip) => `<span class="chip" title="${esc(chip)}">${esc(chip)}</span>`)
+              .join("")}</div>`
+          : "";
+
+        let extra = "";
+        if (isPerson && (data.full_name || data.inn)) {
+          const parts = [];
+          if (data.full_name) parts.push(`<div>${esc(data.full_name)}</div>`);
+          if (data.inn) parts.push(`<div>ИНН: ${esc(data.inn)}</div>`);
+          extra = `<div class="extra">${parts.join("")}</div>`;
+        }
+
+        root.innerHTML = `
+          <div class="card-inner">
+            <div class="row">
+              <div class="icon-wrap">${iconHtml}</div>
+              <div class="center">
+                <div class="entity-label">${esc(entityLabel(data.entity_type))}</div>
+                <h3 class="title">${esc(title)}</h3>
+                ${centerMeta}
+                ${chipsHtml}
+              </div>
+            </div>
+            ${extra}
+          </div>
+        `;
+        return true;
+      }
+
+      function tryRender(candidate) {
+        if (rendered) return true;
+        if (render(candidate)) return true;
+        return render(readOutput());
+      }
+
+      tryRender(window.openai && window.openai.toolOutput);
+
+      window.addEventListener("openai:set_globals", function (event) {
+        var globals = (event.detail && event.detail.globals) || {};
+        tryRender(globals.toolOutput || globals.toolResult);
+      });
+
+      var tries = 0;
+      var timer = setInterval(function () {
+        tries += 1;
+        if (rendered || tries > 40) {
+          clearInterval(timer);
+          if (!rendered) {
+            root.innerHTML =
+              '<p class="empty">Не удалось получить данные карточки из ChatGPT (toolOutput пуст).</p>';
+          }
+          return;
+        }
+        tryRender();
+      }, 250);
+    </script>
+  </body>
+</html>

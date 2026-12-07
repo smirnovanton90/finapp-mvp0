@@ -918,8 +918,13 @@ class TransactionStatusUpdate(BaseModel):
 
 class TransactionSplitPartCreate(BaseModel):
     # Сумма части в валюте счёта primary (минорные единицы). В API поле называется amount_rub.
-    amount_rub: int = Field(..., ge=0)
+    amount_rub: int = Field(
+        ...,
+        ge=0,
+        validation_alias=AliasChoices("amount_rub", "amount", "amount_primary_minor"),
+    )
     category_id: int | None = None
+    comment: str | None = None
 
 
 class TransactionSplitCreate(BaseModel):
@@ -1376,8 +1381,11 @@ class CounterpartyOut(CounterpartyBase):
     owner_user_id: int | None
     created_at: datetime
     deleted_at: datetime | None
+    # Effective synonyms for matching/display: base + user overrides for defaults.
+    # user_synonyms: only personal synonyms (editable for default counterparties).
+    user_synonyms: list[str] = Field(default_factory=list)
 
-    @field_validator("synonyms", mode="before")
+    @field_validator("synonyms", "user_synonyms", mode="before")
     @classmethod
     def ensure_synonyms_list(cls, value: object) -> list[str]:
         """При чтении из ORM гарантировать список (на случай None или строки из БД)."""
@@ -1395,6 +1403,60 @@ class CounterpartyOut(CounterpartyBase):
 
     class Config:
         from_attributes = True
+
+
+class CounterpartySynonymsUpdate(BaseModel):
+    synonyms: list[str] = Field(default_factory=list)
+
+    @field_validator("synonyms", mode="before")
+    @classmethod
+    def normalize_synonyms(cls, value: object) -> list[str]:
+        if value is None:
+            return []
+        if isinstance(value, list):
+            result = []
+            for item in value:
+                if isinstance(item, str):
+                    s = item.strip()
+                    if s:
+                        if len(s) > MAX_SYNONYM_LENGTH:
+                            raise ValueError(
+                                f"Каждый синоним не должен превышать {MAX_SYNONYM_LENGTH} символов."
+                            )
+                        result.append(s)
+            if len(result) > MAX_SYNONYMS_COUNT:
+                raise ValueError(
+                    f"Не более {MAX_SYNONYMS_COUNT} синонимов на контрагента."
+                )
+            return result
+        return []
+
+
+class CounterpartySynonymsAdd(BaseModel):
+    add: list[str] = Field(default_factory=list)
+
+    @field_validator("add", mode="before")
+    @classmethod
+    def normalize_add(cls, value: object) -> list[str]:
+        if value is None:
+            return []
+        if isinstance(value, list):
+            result = []
+            for item in value:
+                if isinstance(item, str):
+                    s = item.strip()
+                    if s:
+                        if len(s) > MAX_SYNONYM_LENGTH:
+                            raise ValueError(
+                                f"Каждый синоним не должен превышать {MAX_SYNONYM_LENGTH} символов."
+                            )
+                        result.append(s)
+            if len(result) > MAX_SYNONYMS_COUNT:
+                raise ValueError(
+                    f"Не более {MAX_SYNONYMS_COUNT} синонимов для добавления."
+                )
+            return result
+        return []
 
 
 class DashboardCashflowMonthOut(BaseModel):

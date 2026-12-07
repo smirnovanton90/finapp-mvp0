@@ -50,6 +50,8 @@ class Settings(BaseSettings):
         return _parse_env_bool(v)
 
     public_base_url: str = "http://localhost:8000"
+    # Web app origin for MCP OAuth login/consent UI (AuthShell + NextAuth session).
+    frontend_public_url: str = "http://localhost:3000"
     moex_base_url: str = "https://iss.moex.com/iss"
     moex_timeout_seconds: int = 20
 
@@ -58,6 +60,10 @@ class Settings(BaseSettings):
     coingecko_api_key: str | None = None
     coingecko_timeout_seconds: int = 15
 
+    # Yandex OAuth (same app as NextAuth web login; used by MCP consent screen)
+    yandex_client_id: str | None = None
+    yandex_client_secret: str | None = None
+
     # Telegram bot
     telegram_bot_token: str | None = None
 
@@ -65,5 +71,17 @@ class Settings(BaseSettings):
     yougile_api_key: str | None = None
     yougile_base_url: str = "https://ru.yougile.com/api-v2"
     yougile_column_id: str | None = None
+
+    # MCP auth: False = OAuth 2.1 (ChatGPT) + PAT; True = open /mcp as mcp_dev_user_id.
+    # NEVER leave True on a publicly reachable tunnel/production host.
+    mcp_auth_disabled: bool = False
+    mcp_dev_user_id: int = 1
+
+    @field_validator("mcp_auth_disabled", mode="before")
+    @classmethod
+    def _coerce_mcp_auth_disabled(cls, v: object) -> bool:
+        if v is None:
+            return False
+        return _parse_env_bool(v)
 
 settings = Settings()

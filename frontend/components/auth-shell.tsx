@@ -13,6 +13,12 @@ export const AUTH_PRIMARY_STYLE = {
     "linear-gradient(315deg, #9487F3 0%, #6C5DD7 57%, #6C5DD7 79%, #483BA6 100%)",
 } as CSSProperties;
 
+/** Same glass vars as FormModal cancel button. */
+export const AUTH_GLASS_STYLE = {
+  "--glass-bg": "rgba(108, 93, 215, 0.22)",
+  "--glass-bg-hover": "rgba(108, 93, 215, 0.4)",
+} as CSSProperties;
+
 export function AuthShell({ children }: { children: ReactNode }) {
   return (
     <main
@@ -28,7 +34,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
           Полная картина Ваших финансов
         </p>
       </section>
-      <section className="mt-5 flex w-full flex-col justify-center md:mt-0 md:h-auto md:w-[520px] md:shrink-0 md:pl-9 md:pr-12">
+      <section className="mt-5 flex w-full flex-col justify-center md:mt-0 md:h-auto md:w-[520px] md:shrink-0 md:overflow-y-auto md:pl-9 md:pr-12">
         <div className="flex w-full flex-col gap-[18px] md:gap-4">{children}</div>
       </section>
     </main>

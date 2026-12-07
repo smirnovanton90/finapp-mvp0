@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Finatic · Транзакция</title>
+    <style>
+      /* Tokens / layout from TransactionMobileCard */
+      :root {
+        --modal-bg: #25243f;
+        --body-bg: rgba(93, 95, 215, 0.4);
+        --text: rgba(255, 255, 255, 0.85);
+        --muted: rgba(255, 255, 255, 0.55);
+        --accent: #7f5cff;
+        --accent2: #5544d1;
+        --green: #34d399;
+        --red: #fb4c4f;
+        --chip-text: #191732;
+        --font: "Segoe UI", Candara, "Lucida Grande", ui-sans-serif, system-ui, sans-serif;
+      }
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        padding: 0;
+        background: transparent;
+        color: var(--text);
+        font-family: var(--font);
+      }
+      .card {
+        border-radius: 10px;
+        overflow: hidden;
+        width: 100%;
+        text-align: left;
+      }
+      .card.planned { border: 2px dashed var(--accent2); }
+      .head {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 12px 24px;
+        background: var(--modal-bg);
+      }
+      /* IconWell: no background/border — same as mobile card */
+      .well {
+        display: grid;
+        place-items: center;
+        flex-shrink: 0;
+        overflow: hidden;
+        background: transparent;
+      }
+      .well.s36 { width: 36px; height: 36px; }
+      .well.s24 { width: 24px; height: 24px; }
+      /* CategoryMark CardIcon fills the well; AccountMark/CounterpartyMark use 20px in 24px well */
+      .well.s36 img {
+        width: 36px;
+        height: 36px;
+        object-fit: contain;
+        display: block;
+        background: transparent;
+      }
+      .well.s24 img {
+        width: 20px;
+        height: 20px;
+        object-fit: contain;
+        display: block;
+        background: transparent;
+      }
+      .well svg { display: block; background: transparent; }
+      .title {
+        flex: 1;
+        min-width: 0;
+        margin: 0;
+        font-size: 16px;
+        font-weight: 600;
+        line-height: 14px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        color: var(--text);
+      }
+      .status {
+        width: 16px;
+        height: 16px;
+        flex-shrink: 0;
+        border-radius: 4px;
+        display: grid;
+        place-items: center;
+        background: transparent;
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35);
+      }
+      .status.ok {
+        background: var(--green);
+        box-shadow: none;
+      }
+      .time {
+        flex-shrink: 0;
+        margin: 0;
+        font-size: 14px;
+        font-weight: 400;
+        line-height: 16px;
+        color: var(--muted);
+      }
+      .body {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        padding: 12px 24px;
+        background: var(--body-bg);
+      }
+      .card.planned .body { background: transparent; }
+      .main {
+        display: flex;
+        align-items: stretch;
+        gap: 12px;
+      }
+      .amount-box {
+        flex-shrink: 0;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        border-radius: 10px;
+        padding: 12px 24px;
+        background: var(--modal-bg);
+      }
+      .amount-row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .amount {
+        margin: 0;
+        font-size: 24px;
+        font-weight: 700;
+        line-height: 28px;
+        letter-spacing: -0.4px;
+        font-variant-numeric: tabular-nums;
+      }
+      .chip {
+        display: inline-flex;
+        height: 24px;
+        flex-shrink: 0;
+        align-items: center;
+        justify-content: center;
+        border-radius: 4px;
+        padding: 0 8px;
+        font-size: 12px;
+        font-weight: 400;
+        line-height: 1;
+        color: var(--chip-text);
+      }
+      .chip.income { background: var(--green); }
+      .chip.expense { background: var(--red); }
+      .chip.transfer {
+        background: var(--accent);
+        color: var(--text);
+      }
+      .rub {
+        margin: 4px 0 0;
+        font-size: 14px;
+        font-weight: 400;
+        line-height: 16px;
+        color: var(--muted);
+      }
+      .meta {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 12px;
+      }
+      .line {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-width: 0;
+      }
+      .line p {
+        margin: 0;
+        flex: 1;
+        min-width: 0;
+        font-size: 14px;
+        font-weight: 400;
+        line-height: 16px;
+        color: var(--text);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .line p.cp { color: #fff; }
+      .transfer {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+      }
+      .transfer-row {
+        display: flex;
+        width: 100%;
+        align-items: center;
+        gap: 12px;
+      }
+      .arrow {
+        font-size: 20px;
+        font-weight: 600;
+        line-height: 1;
+        color: #fff;
+      }
+      .comment {
+        display: flex;
+        width: 100%;
+        min-width: 0;
+        align-items: center;
+        border-radius: 10px;
+        padding: 8px 12px;
+        background: var(--modal-bg);
+        color: #fff;
+        font-size: 14px;
+        font-weight: 400;
+        line-height: 16px;
+      }
+      .comment span {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .empty {
+        margin: 0;
+        padding: 16px;
+        border-radius: 10px;
+        background: var(--modal-bg);
+        color: var(--muted);
+        font-size: 14px;
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"><p class="empty">Загрузка карточки…</p></div>
+    <script>
+      const root = document.getElementById("root");
+      let rendered = false;
+
+      function esc(v) {
+        return String(v ?? "")
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;");
+      }
+      function looksLikeCard(d) {
+        return !!(
+          d &&
+          typeof d === "object" &&
+          (d.id != null || d.direction || d.amount_minor != null || d.amount != null)
+        );
+      }
+      function normalize(output) {
+        if (!output || typeof output !== "object") return null;
+        if (looksLikeCard(output)) return output;
+        if (looksLikeCard(output.structuredContent)) return output.structuredContent;
+        if (looksLikeCard(output.result)) return output.result;
+        if (looksLikeCard(output.data)) return output.data;
+        if (looksLikeCard(output.transaction)) return output.transaction;
+        return null;
+      }
+      function readOutput() {
+        const oai = window.openai || {};
+        return (
+          normalize(oai.toolOutput) ||
+          normalize(oai.toolResult) ||
+          normalize(oai.widgetState) ||
+          normalize(oai)
+        );
+      }
+      function formatAmount(cents) {
+        const n = Number(cents);
+        if (!Number.isFinite(n)) return "—";
+        const formatted = new Intl.NumberFormat("ru-RU", {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        }).format(n / 100);
+        if (formatted.includes(",")) return formatted.replace(/,?0+$/, "");
+        return formatted;
+      }
+      function formatTxTime(value) {
+        if (!value) return "";
+        if (!/[T\s]\d{1,2}:\d{2}/.test(String(value))) return "";
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return "";
+        if (date.getHours() === 0 && date.getMinutes() === 0 && date.getSeconds() === 0) {
+          return "";
+        }
+        return date.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+      }
+      function currencyLabel(code) {
+        const value = String(code || "RUB").toUpperCase();
+        return value === "RUB" ? "RUR" : value;
+      }
+      function categoryTitle(data) {
+        if (data.direction === "TRANSFER") return "Перевод";
+        const path = String(data.category_path || "");
+        if (path) {
+          const parts = path.split(/\s*\/\s*/).map((p) => p.trim()).filter(Boolean);
+          for (let i = parts.length - 1; i >= 0; i -= 1) {
+            if (parts[i] && parts[i] !== "-") return parts[i];
+          }
+        }
+        if (data.category_name && String(data.category_name).trim()) {
+          return String(data.category_name).trim();
+        }
+        return "Без категории";
+      }
+      function checkSvg(color) {
+        return (
+          '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="' +
+          color +
+          '" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<path d="M20 6 9 17l-5-5"/></svg>'
+        );
+      }
+      function walletSvg() {
+        return (
+          '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.55)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
+          '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/>' +
+          '<path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg>'
+        );
+      }
+      function userSvg() {
+        return (
+          '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.85)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
+          '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>'
+        );
+      }
+      function buildingSvg() {
+        return (
+          '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.85)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
+          '<path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/>' +
+          '<path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/>' +
+          '<path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"/>' +
+          '<path d="M10 6h4"/><path d="M10 10h4"/><path d="M10 14h4"/><path d="M10 18h4"/></svg>'
+        );
+      }
+      function tagSvg() {
+        return (
+          '<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.85)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
+          '<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/>' +
+          '<circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/></svg>'
+        );
+      }
+      function iconWell(sizeClass, content) {
+        return `<span class="well ${sizeClass}">${content}</span>`;
+      }
+      function imgOrFallback(src, fallbackHtml, sizeClass) {
+        if (src) {
+          return iconWell(sizeClass, `<img src="${esc(src)}" alt="" />`);
+        }
+        return iconWell(sizeClass, fallbackHtml);
+      }
+      function amountWithChip(text, color, currency, tone) {
+        return (
+          `<div class="amount-row">` +
+          `<p class="amount" style="color:${color}">${esc(text)}</p>` +
+          `<span class="chip ${tone}">${esc(currency)}</span>` +
+          `</div>`
+        );
+      }
+      function accountLine(name, iconSrc) {
+        return (
+          `<div class="line">` +
+          imgOrFallback(iconSrc, walletSvg(), "s24") +
+          `<p>${esc(name || "Счёт не указан")}</p>` +
+          `</div>`
+        );
+      }
+      function counterpartyLine(name, iconSrc, entityType) {
+        const fb = entityType === "PERSON" ? userSvg() : buildingSvg();
+        return (
+          `<div class="line">` +
+          imgOrFallback(iconSrc, fb, "s24") +
+          `<p class="cp">${esc(name)}</p>` +
+          `</div>`
+        );
+      }
+
+      function render(output) {
+        const data = normalize(output) || readOutput();
+        if (!looksLikeCard(data)) return false;
+        rendered = true;
+
+        const isTransfer = data.direction === "TRANSFER";
+        const isIncome = data.direction === "INCOME";
+        const isPlanned = data.transaction_type === "PLANNED" && data.status !== "REALIZED";
+        const isConfirmed = data.status === "CONFIRMED" || data.status === "REALIZED";
+        const amount = Math.abs(Number(data.amount_minor ?? data.amount) || 0);
+        const destAmount = Math.abs(
+          Number(data.amount_counterparty_minor ?? data.amount_counterparty ?? amount) || 0
+        );
+        const primaryCurrency = currencyLabel(data.currency_code);
+        const destinationCurrency = currencyLabel(
+          data.counterparty_currency_code || data.currency_code
+        );
+        const tone = isTransfer ? "transfer" : isIncome ? "income" : "expense";
+        const amountColor = isTransfer
+          ? "rgba(255,255,255,0.85)"
+          : isIncome
+            ? "var(--green)"
+            : "var(--red)";
+        const signedAmount = `${isIncome ? "+" : "-"}${formatAmount(amount)}`;
+        const destinationAmount = `+${formatAmount(destAmount)}`;
+        const title = categoryTitle(data);
+        const timeLabel = formatTxTime(data.transaction_date);
+        const commentText = String(data.comment || "").trim();
+
+        const categoryMark = isTransfer
+          ? iconWell("s24", '<span style="width:14px;height:14px;display:block"></span>')
+          : imgOrFallback(data.category_icon_data_url || data.photo_data_url, tagSvg(), "s36");
+
+        const statusMark =
+          `<span class="status ${isConfirmed ? "ok" : ""}" aria-label="${
+            isConfirmed ? "Подтверждена" : "Не подтверждена"
+          }">` +
+          checkSvg(isConfirmed ? "#fff" : "rgba(255,255,255,0.55)") +
+          `</span>`;
+
+        let bodyHtml;
+        if (isTransfer) {
+          bodyHtml =
+            `<div class="transfer">` +
+            `<div class="transfer-row">` +
+            `<div class="amount-box">${amountWithChip(
+              signedAmount,
+              amountColor,
+              primaryCurrency,
+              "transfer"
+            )}</div>` +
+            accountLine(data.primary_item_name, data.primary_item_icon_data_url) +
+            `</div>` +
+            `<div class="arrow">↓</div>` +
+            `<div class="transfer-row">` +
+            `<div class="amount-box">${amountWithChip(
+              destinationAmount,
+              amountColor,
+              destinationCurrency,
+              "transfer"
+            )}</div>` +
+            accountLine(
+              data.counterparty_item_name,
+              data.counterparty_item_icon_data_url
+            ) +
+            `</div>` +
+            `</div>`;
+        } else {
+          const cpBlock =
+            data.counterparty_name
+              ? counterpartyLine(
+                  data.counterparty_name,
+                  data.counterparty_icon_data_url,
+                  data.counterparty_entity_type
+                )
+              : "";
+          bodyHtml =
+            `<div class="main">` +
+            `<div class="amount-box">${amountWithChip(
+              signedAmount,
+              amountColor,
+              primaryCurrency,
+              tone
+            )}</div>` +
+            `<div class="meta">` +
+            accountLine(data.primary_item_name, data.primary_item_icon_data_url) +
+            cpBlock +
+            `</div>` +
+            `</div>`;
+        }
+
+        const commentHtml = commentText
+          ? `<div class="comment"><span>💬 ${esc(commentText)}</span></div>`
+          : "";
+
+        root.innerHTML =
+          `<article class="card ${isPlanned ? "planned" : ""}">` +
+          `<div class="head">` +
+          categoryMark +
+          `<p class="title">${esc(title)}</p>` +
+          statusMark +
+          (timeLabel ? `<p class="time">${esc(timeLabel)}</p>` : "") +
+          `</div>` +
+          `<div class="body">${bodyHtml}${commentHtml}</div>` +
+          `</article>`;
+        return true;
+      }
+
+      function tryRender(candidate) {
+        if (rendered) return true;
+        if (render(candidate)) return true;
+        return render(readOutput());
+      }
+
+      tryRender(window.openai && window.openai.toolOutput);
+      window.addEventListener("openai:set_globals", function (event) {
+        var globals = (event.detail && event.detail.globals) || {};
+        tryRender(globals.toolOutput || globals.toolResult);
+      });
+      var tries = 0;
+      var timer = setInterval(function () {
+        tries += 1;
+        if (rendered || tries > 40) {
+          clearInterval(timer);
+          if (!rendered) {
+            root.innerHTML =
+              '<p class="empty">Не удалось получить данные карточки из ChatGPT (toolOutput пуст).</p>';
+          }
+          return;
+        }
+        tryRender();
+      }, 250);
+    </script>
+  </body>
+</html>

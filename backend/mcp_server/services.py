@@ -1,0 +1,2461 @@
+"""Shared AI/MCP services over existing Finatic queries and create path."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, time, timezone
+from typing import Any
+
+from fastapi import HTTPException
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session, selectinload
+
+from market_utils import is_crypto_item, is_crypto_type, is_moex_item, is_moex_type
+from models import Category, Counterparty, Goal, Item, Transaction, User, UserCategoryState
+from schemas import (
+    CategoryCreate,
+    CategoryIconUpdate,
+    CategoryScopeUpdate,
+    CategorySynonymsAdd,
+    CategorySynonymsUpdate,
+    CategoryVisibilityUpdate,
+    CounterpartyCreate,
+    CounterpartyUpdate,
+    GoalCreate,
+    ItemCloseRequest,
+    ItemCreate,
+    ItemSynonymsAdd,
+    TransactionCreate,
+    TransactionDebtsCreate,
+    TransactionSplitCreate,
+    TransactionSplitPartCreate,
+    TransactionTheyPaidForMeCreate,
+)
+from transactions import (
+    _create_transaction_impl,
+    _split_transaction_impl,
+    _update_transaction_impl,
+    _apply_transaction_soft_delete,
+    _do_unsplit,
+    create_debts_transaction,
+    create_they_paid_for_me_transaction,
+)
+
+AI_MCP_IMPORT_SOURCE = "AI_MCP_IMPORT"
+SETTLEMENT_TYPE = "counterparty_settlements"
+CREDIT_LIABILITY_TYPES = {
+    "consumer_loan",
+    "mortgage",
+    "car_loan",
+    "education_loan",
+    "installment",
+    "microloan",
+}
+BULK_MAX = 200
+BULK_SAFE_PATCH_FIELDS = {"comment", "comment_find", "comment_replace", "category_id", "counterparty_id", "status"}
+
+ACCOUNT_TYPE_CODES = {
+    "bank_account",
+    "bank_card",
+    "deposit",
+    "savings_account",
+    "brokerage",
+    "e_wallet",
+    "cash",
+    "consumer_loan",
+    "mortgage",
+    "car_loan",
+    "education_loan",
+    "installment",
+    "microloan",
+    "npf",
+    "investment_life_insurance",
+}
+
+
+PROVIDER_LABELS = {
+    "TBANK_INVEST": "Т-Инвестиции",
+}
+
+ITEM_TYPE_LABELS: dict[str, str] = {
+    "cash": "Наличные",
+    "bank_account": "Банковский счёт",
+    "bank_card": "Банковская карта",
+    "bank_card_debit": "Банковская карта (дебетовая)",
+    "bank_card_credit": "Банковская карта (кредитная)",
+    "savings_account": "Накопительный счет",
+    "e_wallet": "Электронный кошелек",
+    "brokerage": "Брокерский счёт",
+    "deposit": "Вклад",
+    "securities": "Акции",
+    "bonds": "Облигации",
+    "etf": "ETF",
+    "bpif": "БПИФ",
+    "pif": "ПИФ",
+    "iis": "ИИС",
+    "precious_metals": "Драгоценные металлы",
+    "crypto": "Криптовалюта",
+    "loan_to_third_party": "Предоставленные займы третьим лицам",
+    "third_party_receivables": "Долги третьих лиц",
+    "counterparty_settlements": "Взаиморасчёты",
+    "real_estate": "Квартира",
+    "townhouse": "Дом / таунхаус",
+    "land_plot": "Земельный участок",
+    "garage": "Гараж / машиноместо",
+    "commercial_real_estate": "Коммерческая недвижимость",
+    "real_estate_share": "Доля в недвижимости",
+    "car": "Автомобиль",
+    "motorcycle": "Мотоцикл",
+    "boat": "Катер / лодка",
+    "trailer": "Прицеп",
+    "special_vehicle": "Спецтехника",
+    "jewelry": "Драгоценности",
+    "electronics": "Техника и электроника",
+    "art": "Ценные предметы искусства",
+    "collectibles": "Коллекционные вещи",
+    "other_valuables": "Прочие ценные вещи",
+    "npf": "НПФ",
+    "investment_life_insurance": "ИСЖ",
+    "business_share": "Доля в бизнесе",
+    "sole_proprietor": "ИП (оценка бизнеса)",
+    "other_asset": "Прочие активы",
+    "credit_card_debt": "Задолженность по кредитной карте",
+    "consumer_loan": "Потребительский кредит",
+    "mortgage": "Ипотека",
+    "car_loan": "Автокредит",
+    "education_loan": "Образовательный кредит",
+    "installment": "Рассрочка",
+    "microloan": "МФО",
+    "private_loan": "Полученные займы от третьих лиц",
+    "third_party_payables": "Долги третьим лицам",
+    "tax_debt": "Налоги и обязательные платежи",
+    "other_liability": "Прочие обязательства",
+}
+
+
+def _institution_name(item: Item, broker_provider_by_item: dict[int, str] | None = None) -> str | None:
+    """Bank/broker name: item counterparty first, else linked integration provider."""
+    cp = getattr(item, "counterparty", None)
+    if cp is not None and (cp.name or "").strip():
+        return cp.name.strip()
+    if broker_provider_by_item:
+        provider = broker_provider_by_item.get(item.id)
+        if provider:
+            return PROVIDER_LABELS.get(provider, provider)
+    return None
+
+
+def _balance_with_fx(
+    db: Session, item: Item, as_of_date: date
+) -> dict[str, Any]:
+    """Balance fields with live FX (same semantics as items API).
+
+    Lazy-import main helpers to avoid circular import at module load.
+    current_balance_minor — minor units of currency_code
+    current_value_rub — RUB kopecks equivalent
+    fx_rate_to_rub — RUB per 1 unit of currency_code (None if rate missing)
+    fx_rate_at — ISO date of the FX rate used
+    """
+    # Import after app boot: main mounts mcp_server at import time.
+    from main import _convert_amount_between_currencies, _get_fx_rate_for_date
+    from models import FxRate
+
+    balance_minor = int(item.current_balance_minor)
+    currency = (item.currency_code or "RUB").upper()
+    if currency == "RUB":
+        return {
+            "current_balance_minor": balance_minor,
+            "current_value_rub": balance_minor,
+            "fx_rate_to_rub": 1.0,
+            "fx_rate_at": as_of_date.isoformat(),
+        }
+
+    rate = _get_fx_rate_for_date(as_of_date, currency, db)
+    value_rub = _convert_amount_between_currencies(
+        balance_minor, currency, "RUB", as_of_date, db
+    )
+    rate_at: date | None = None
+    if rate is not None and rate > 0:
+        rate_at = db.execute(
+            select(FxRate.rate_date)
+            .where(
+                FxRate.char_code == currency,
+                FxRate.rate_date <= as_of_date,
+                FxRate.rate > 0,
+            )
+            .order_by(FxRate.rate_date.desc())
+            .limit(1)
+        ).scalar()
+        if rate_at is None:
+            rate_at = as_of_date
+
+    return {
+        "current_balance_minor": balance_minor,
+        "current_value_rub": int(value_rub),
+        "fx_rate_to_rub": float(rate) if rate is not None and rate > 0 else None,
+        "fx_rate_at": rate_at.isoformat() if rate_at else None,
+    }
+
+
+def _item_brief(
+    item: Item,
+    *,
+    db: Session | None = None,
+    as_of_date: date | None = None,
+    broker_provider_by_item: dict[int, str] | None = None,
+    include_balance: bool = True,
+) -> dict[str, Any]:
+    if item.type_code == SETTLEMENT_TYPE:
+        role = "settlement"
+    elif item.type_code in CREDIT_LIABILITY_TYPES:
+        role = "credit_liability"
+    elif item.kind == "LIABILITY":
+        role = "liability"
+    elif item.type_code in ACCOUNT_TYPE_CODES:
+        role = "cash_account"
+    else:
+        role = "other"
+    brief: dict[str, Any] = {
+        "id": item.id,
+        "name": item.name,
+        "kind": item.kind,
+        "type_code": item.type_code,
+        "role": role,
+        "currency_code": item.currency_code,
+        "card_last4": item.card_last4,
+        "account_last7": item.account_last7,
+        "synonyms": item.synonyms or [],
+        "institution_name": _institution_name(item, broker_provider_by_item),
+        "counterparty_id": item.counterparty_id,
+        "instrument_id": item.instrument_id,
+        "instrument_board_id": item.instrument_board_id,
+        "closed_at": item.closed_at.isoformat() if item.closed_at else None,
+        "archived_at": item.archived_at.isoformat() if item.archived_at else None,
+    }
+    if include_balance:
+        if db is None:
+            raise ValueError("db is required when include_balance=True")
+        brief.update(_balance_with_fx(db, item, as_of_date or date.today()))
+    return brief
+
+
+def _broker_provider_by_item(db: Session, user_id: int) -> dict[int, str]:
+    from models import BrokerAccountLink, UserIntegration
+
+    rows = db.execute(
+        select(BrokerAccountLink.item_id, UserIntegration.provider)
+        .join(UserIntegration, UserIntegration.id == BrokerAccountLink.integration_id)
+        .where(
+            UserIntegration.user_id == user_id,
+            BrokerAccountLink.item_id.is_not(None),
+        )
+    ).all()
+    return {int(item_id): provider for item_id, provider in rows if item_id is not None}
+
+
+def get_accounts(db: Session, user: User, *, include_closed: bool = False) -> list[dict[str, Any]]:
+    stmt = (
+        select(Item)
+        .where(Item.user_id == user.id, Item.archived_at.is_(None))
+        .options(selectinload(Item.counterparty))
+    )
+    if not include_closed:
+        stmt = stmt.where(Item.closed_at.is_(None))
+    stmt = stmt.order_by(Item.name.asc(), Item.id.asc())
+    items = list(db.execute(stmt).scalars())
+    broker_map = _broker_provider_by_item(db, user.id)
+    as_of = date.today()
+    result = []
+    for item in items:
+        # Investment instruments are exposed via get_assets.
+        if is_moex_type(item.type_code) or is_crypto_type(item.type_code):
+            continue
+        if item.type_code in ACCOUNT_TYPE_CODES or item.kind in ("ASSET", "LIABILITY"):
+            result.append(
+                _item_brief(item, db=db, as_of_date=as_of, broker_provider_by_item=broker_map)
+            )
+    return result
+
+
+def get_assets(db: Session, user: User, *, include_closed: bool = False) -> list[dict[str, Any]]:
+    stmt = (
+        select(Item)
+        .where(Item.user_id == user.id, Item.archived_at.is_(None))
+        .options(selectinload(Item.counterparty))
+    )
+    if not include_closed:
+        stmt = stmt.where(Item.closed_at.is_(None))
+    stmt = stmt.order_by(Item.name.asc(), Item.id.asc())
+    items = list(db.execute(stmt).scalars())
+    broker_map = _broker_provider_by_item(db, user.id)
+    as_of = date.today()
+    result = []
+    for item in items:
+        if is_moex_item(item) or is_crypto_item(item) or is_moex_type(item.type_code) or is_crypto_type(
+            item.type_code
+        ):
+            brief = _item_brief(
+                item, db=db, as_of_date=as_of, broker_provider_by_item=broker_map
+            )
+            brief["position_lots"] = item.position_lots
+            brief["lot_size"] = item.lot_size
+            brief["quantity_units"] = float(item.quantity_units) if item.quantity_units is not None else None
+            result.append(brief)
+    return result
+
+
+def _category_node(category: Category, enabled: bool = True) -> dict[str, Any]:
+    # UserCategoryState has enabled/icon_override only — no custom_name.
+    return {
+        "id": category.id,
+        "name": category.name,
+        "parent_id": category.parent_id,
+        "scope": category.scope,
+        "synonyms": category.synonyms or [],
+        "enabled": enabled,
+        "children": [],
+    }
+
+
+def get_categories(
+    db: Session, user: User, *, include_disabled: bool = False
+) -> list[dict[str, Any]]:
+    categories = list(
+        db.execute(
+            select(Category).where(
+                or_(Category.owner_user_id.is_(None), Category.owner_user_id == user.id),
+                Category.archived_at.is_(None),
+            )
+        ).scalars()
+    )
+    states = list(
+        db.execute(select(UserCategoryState).where(UserCategoryState.user_id == user.id)).scalars()
+    )
+    # Missing state => enabled (same as UI defaults).
+    enabled_map = {s.category_id: bool(s.enabled) for s in states}
+    nodes: dict[int, dict[str, Any]] = {}
+    for c in categories:
+        enabled = enabled_map.get(c.id, True)
+        if not include_disabled and not enabled:
+            continue
+        nodes[c.id] = _category_node(c, enabled=enabled)
+    roots: list[dict[str, Any]] = []
+    for node in nodes.values():
+        parent = nodes.get(node["parent_id"]) if node["parent_id"] else None
+        if parent:
+            parent["children"].append(node)
+        else:
+            roots.append(node)
+
+    def sort_tree(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        items.sort(key=lambda n: (n["name"].lower(), n["id"]))
+        for n in items:
+            sort_tree(n["children"])
+        return items
+
+    return sort_tree(roots)
+
+
+def _category_name_maps(
+    db: Session, user: User
+) -> tuple[dict[int, str], dict[int, str]]:
+    """Return (id→name, id→path) for categories visible to the user."""
+    categories = list(
+        db.execute(
+            select(Category).where(
+                or_(Category.owner_user_id.is_(None), Category.owner_user_id == user.id),
+            )
+        ).scalars()
+    )
+    by_id = {c.id: c for c in categories}
+    names = {c.id: c.name for c in categories}
+    paths: dict[int, str] = {}
+
+    def path_for(cid: int) -> str:
+        if cid in paths:
+            return paths[cid]
+        parts: list[str] = []
+        seen: set[int] = set()
+        cur: int | None = cid
+        while cur is not None and cur in by_id and cur not in seen:
+            seen.add(cur)
+            cat = by_id[cur]
+            parts.append(cat.name)
+            cur = cat.parent_id
+        paths[cid] = " / ".join(reversed(parts))
+        return paths[cid]
+
+    for cid in by_id:
+        path_for(cid)
+    return names, paths
+
+
+def get_counterparties(
+    db: Session,
+    user: User,
+    *,
+    query: str | None = None,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    limit = max(1, min(limit, 200))
+    stmt = select(Counterparty).where(
+        or_(Counterparty.owner_user_id.is_(None), Counterparty.owner_user_id == user.id),
+        Counterparty.deleted_at.is_(None),
+    )
+    if query and (q := query.strip()):
+        pattern = f"%{q}%"
+        stmt = stmt.where(
+            or_(
+                Counterparty.name.ilike(pattern),
+                func.coalesce(Counterparty.full_name, "").ilike(pattern),
+                func.coalesce(Counterparty.inn, "").ilike(pattern),
+            )
+        )
+    stmt = stmt.order_by(Counterparty.name.asc(), Counterparty.id.asc()).limit(limit)
+    rows = list(db.execute(stmt).scalars())
+    from counterparties import (
+        apply_logo_url,
+        apply_photo_url,
+        counterparty_to_out,
+        load_user_counterparty_synonyms_map,
+    )
+
+    from mcp_server.images import default_counterparty_has_branded_static
+
+    syn_map = load_user_counterparty_synonyms_map(db, user.id)
+    result = []
+    for c in rows:
+        apply_logo_url(c)
+        apply_photo_url(c)
+        out = counterparty_to_out(c, user_synonyms=syn_map.get(c.id))
+        is_default = out.owner_user_id is None
+        has_static = is_default and default_counterparty_has_branded_static(
+            inn=out.inn, entity_type=out.entity_type
+        )
+        result.append(
+            {
+                "id": out.id,
+                "name": out.name,
+                "full_name": out.full_name,
+                "inn": out.inn,
+                "entity_type": out.entity_type,
+                "first_name": out.first_name,
+                "last_name": out.last_name,
+                "middle_name": out.middle_name,
+                "is_default": is_default,
+                "synonyms": out.synonyms or [],
+                "user_synonyms": out.user_synonyms or [],
+                "has_logo": bool(c.logo_data)
+                or (is_default and out.entity_type == "LEGAL" and has_static),
+                "has_photo": bool(c.photo_data)
+                or (is_default and out.entity_type == "PERSON" and has_static),
+                "logo_url": out.logo_url,
+                "photo_url": out.photo_url,
+            }
+        )
+    return result
+
+
+def get_counterparty(
+    db: Session, user: User, counterparty_id: int
+) -> dict[str, Any]:
+    from counterparties import _out_for_user
+
+    counterparty = db.get(Counterparty, counterparty_id)
+    if not counterparty:
+        raise HTTPException(status_code=404, detail="Контрагент не найден.")
+    if counterparty.owner_user_id not in (None, user.id):
+        raise HTTPException(status_code=404, detail="Контрагент не найден.")
+    if counterparty.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="Контрагент не найден.")
+    out = _out_for_user(db, user, counterparty)
+    brief = _counterparty_brief(out)
+    is_default = out.owner_user_id is None
+    brief["is_default"] = is_default
+    # Defaults: icons live in frontend static files, not logo_data/photo_data.
+    if is_default and out.entity_type == "LEGAL":
+        brief["has_logo"] = True
+        brief["has_photo"] = False
+    elif is_default and out.entity_type == "PERSON":
+        brief["has_logo"] = False
+        brief["has_photo"] = True
+    else:
+        brief["has_logo"] = bool(counterparty.logo_data)
+        brief["has_photo"] = bool(counterparty.photo_data)
+    brief["user_synonyms"] = out.user_synonyms or []
+    return brief
+
+
+def get_item(db: Session, user: User, item_id: int) -> dict[str, Any]:
+    item = db.execute(
+        select(Item)
+        .where(Item.id == item_id, Item.user_id == user.id)
+        .options(selectinload(Item.counterparty))
+    ).scalar_one_or_none()
+    if not item:
+        raise HTTPException(status_code=404, detail="Актив / счёт не найден.")
+    broker_map = _broker_provider_by_item(db, user.id)
+    brief = _item_brief(
+        item, db=db, as_of_date=date.today(), broker_provider_by_item=broker_map
+    )
+    brief["type_label"] = ITEM_TYPE_LABELS.get(item.type_code, item.type_code)
+    brief["has_photo"] = bool(item.photo_data)
+    brief["counterparty_name"] = (
+        item.counterparty.name if item.counterparty is not None else None
+    )
+    if is_moex_item(item) or is_crypto_item(item) or is_moex_type(item.type_code) or is_crypto_type(
+        item.type_code
+    ):
+        brief["position_lots"] = item.position_lots
+        brief["lot_size"] = item.lot_size
+        brief["quantity_units"] = (
+            float(item.quantity_units) if item.quantity_units is not None else None
+        )
+    return brief
+
+
+def get_category(db: Session, user: User, category_id: int) -> dict[str, Any]:
+    from categories import apply_category_photo_url, fetch_category
+
+    category = fetch_category(db, user, category_id)
+    apply_category_photo_url(category)
+    parent_name = None
+    if category.parent_id:
+        parent = db.get(Category, category.parent_id)
+        if parent is not None:
+            parent_name = parent.name
+    state = db.execute(
+        select(UserCategoryState).where(
+            UserCategoryState.user_id == user.id,
+            UserCategoryState.category_id == category.id,
+        )
+    ).scalar_one_or_none()
+    enabled = True if state is None else bool(state.enabled)
+    brief = _category_brief(category)
+    brief["parent_name"] = parent_name
+    brief["enabled"] = enabled
+    brief["has_photo"] = bool(category.photo_data)
+    brief["is_default"] = category.owner_user_id is None
+    return brief
+
+
+def get_goal(db: Session, user: User, goal_id: int) -> dict[str, Any]:
+    from goals import _current_goal_range, goal_progress
+    from timezones import effective_timezone
+    from zoneinfo import ZoneInfo
+
+    goal = db.get(Goal, goal_id)
+    if not goal or goal.user_id != user.id or goal.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="Цель не найдена.")
+    brief = _goal_brief(goal)
+    cat_names, cat_paths = _category_name_maps(db, user)
+    category = db.get(Category, goal.category_id)
+    scope = category.scope if category is not None else None
+    brief["category_name"] = cat_names.get(goal.category_id)
+    brief["category_path"] = cat_paths.get(goal.category_id)
+    brief["category_scope"] = scope
+    brief["is_income_goal"] = scope == "INCOME"
+    brief["has_photo"] = bool(getattr(category, "photo_data", None)) if category else False
+    zone = ZoneInfo(effective_timezone(user))
+    today = datetime.now(zone).date()
+    current = _current_goal_range(goal, today)
+    brief["period_start"] = current[0].isoformat() if current else None
+    brief["period_end"] = current[1].isoformat() if current else None
+    progress_rows = goal_progress(
+        include_deleted=False, include_history=False, db=db, user=user
+    )
+    match = next((row for row in progress_rows if row.goal_id == goal.id), None)
+    brief["current_rub_cents"] = int(match.rub_cents) if match else 0
+    return brief
+
+
+def get_transaction(db: Session, user: User, transaction_id: int) -> dict[str, Any]:
+    tx = db.execute(
+        select(Transaction)
+        .where(
+            Transaction.id == transaction_id,
+            Transaction.user_id == user.id,
+            Transaction.deleted_at.is_(None),
+        )
+        .options(
+            selectinload(Transaction.primary_item).selectinload(Item.counterparty),
+            selectinload(Transaction.counterparty_item).selectinload(Item.counterparty),
+            selectinload(Transaction.related_item),
+            selectinload(Transaction.counterparty),
+            selectinload(Transaction.category),
+        )
+    ).scalar_one_or_none()
+    if not tx:
+        raise HTTPException(status_code=404, detail="Транзакция не найдена.")
+    cat_names, cat_paths = _category_name_maps(db, user)
+    primary = tx.primary_item
+    counterparty_item = tx.counterparty_item
+    cat_id = tx.category_id
+    category = tx.category
+    cp = tx.counterparty
+    primary_cp = primary.counterparty if primary is not None else None
+    dest_cp = counterparty_item.counterparty if counterparty_item is not None else None
+    return {
+        "id": tx.id,
+        "transaction_date": tx.transaction_date.isoformat(),
+        "direction": tx.direction,
+        "transaction_type": tx.transaction_type,
+        "status": tx.status,
+        "amount_minor": tx.amount_primary_minor,
+        "amount": tx.amount_primary_minor,
+        "amount_counterparty_minor": tx.amount_counterparty,
+        "currency_code": primary.currency_code if primary is not None else None,
+        "counterparty_currency_code": (
+            counterparty_item.currency_code if counterparty_item is not None else None
+        ),
+        "primary_item_id": tx.primary_item_id,
+        "primary_item_name": primary.name if primary is not None else None,
+        "primary_item_type_code": primary.type_code if primary is not None else None,
+        "primary_item_has_photo": bool(getattr(primary, "photo_data", None)) if primary else False,
+        "primary_item_counterparty_id": primary.counterparty_id if primary is not None else None,
+        "primary_item_counterparty_entity_type": (
+            primary_cp.entity_type if primary_cp is not None else None
+        ),
+        "primary_item_counterparty_inn": primary_cp.inn if primary_cp is not None else None,
+        "counterparty_item_id": tx.counterparty_item_id,
+        "counterparty_item_name": (
+            counterparty_item.name if counterparty_item is not None else None
+        ),
+        "counterparty_item_type_code": (
+            counterparty_item.type_code if counterparty_item is not None else None
+        ),
+        "counterparty_item_has_photo": (
+            bool(getattr(counterparty_item, "photo_data", None)) if counterparty_item else False
+        ),
+        "counterparty_item_counterparty_id": (
+            counterparty_item.counterparty_id if counterparty_item is not None else None
+        ),
+        "counterparty_item_counterparty_entity_type": (
+            dest_cp.entity_type if dest_cp is not None else None
+        ),
+        "counterparty_item_counterparty_inn": dest_cp.inn if dest_cp is not None else None,
+        "counterparty_id": tx.counterparty_id,
+        "counterparty_name": cp.name if cp is not None else None,
+        "counterparty_entity_type": cp.entity_type if cp is not None else None,
+        "counterparty_inn": cp.inn if cp is not None else None,
+        "counterparty_has_logo": bool(getattr(cp, "logo_data", None)) if cp else False,
+        "counterparty_has_photo": bool(getattr(cp, "photo_data", None)) if cp else False,
+        "category_id": cat_id,
+        "category_name": cat_names.get(cat_id) if cat_id is not None else None,
+        "category_path": cat_paths.get(cat_id) if cat_id is not None else None,
+        "category_icon_name": getattr(category, "icon_name", None) if category else None,
+        "comment": tx.comment,
+        "related_item_id": tx.related_item_id,
+        "related_item_name": tx.related_item.name if tx.related_item is not None else None,
+        "asset_link_type": tx.asset_link_type,
+        "source": tx.source,
+        "has_photo": bool(getattr(category, "photo_data", None)) if category else False,
+    }
+
+
+def _thumb_data_url(data: bytes, mime: str, *, preserve_alpha: bool = False) -> str:
+    """Compact data-URL thumbnail.
+
+    For UI marks (category/account/counterparty) use preserve_alpha=True so
+    transparent PNGs are not flattened onto a white square backdrop.
+    """
+    import base64
+    from io import BytesIO
+
+    from PIL import Image as PilImage
+
+    image = PilImage.open(BytesIO(data))
+    image.load()
+    has_alpha = "A" in image.getbands() or image.mode == "P"
+    w, h = image.size
+    longest = max(w, h)
+    max_dim = 96
+    if longest > max_dim:
+        scale = max_dim / float(longest)
+        image = image.resize(
+            (max(1, int(w * scale)), max(1, int(h * scale))),
+            PilImage.Resampling.LANCZOS,
+        )
+    out = BytesIO()
+    if preserve_alpha and has_alpha:
+        image = image.convert("RGBA")
+        image.save(out, format="PNG", optimize=True)
+        b64 = base64.b64encode(out.getvalue()).decode("ascii")
+        return f"data:image/png;base64,{b64}"
+    if image.mode not in ("RGB", "L"):
+        if "A" in image.getbands():
+            bg = PilImage.new("RGB", image.size, (255, 255, 255))
+            rgba = image.convert("RGBA")
+            bg.paste(rgba, mask=rgba.split()[-1])
+            image = bg
+        else:
+            image = image.convert("RGB")
+    elif image.mode == "L":
+        image = image.convert("RGB")
+    image.save(out, format="JPEG", quality=70, optimize=True)
+    b64 = base64.b64encode(out.getvalue()).decode("ascii")
+    return f"data:image/jpeg;base64,{b64}"
+
+
+def _resolve_counterparty_icon_bytes(
+    db: Session, user: User, counterparty_id: int | None
+) -> tuple[bytes, str, str] | None:
+    if not counterparty_id:
+        return None
+    try:
+        return get_entity_image_bytes(
+            db, user, entity_type="counterparty", entity_id=int(counterparty_id)
+        )
+    except HTTPException:
+        return None
+
+
+def _resolve_item_mark_bytes(
+    db: Session,
+    user: User,
+    *,
+    item_id: int | None,
+    item_type_code: str | None,
+    item_has_photo: bool,
+    item_counterparty_id: int | None,
+) -> tuple[bytes, str, str] | None:
+    from mcp_server.images import asset_type_static_image
+
+    # Match AssetItemIcon priority: linked counterparty → item photo → type 3D icon.
+    if item_counterparty_id:
+        icon = _resolve_counterparty_icon_bytes(db, user, item_counterparty_id)
+        if icon is not None:
+            return icon
+    if item_has_photo and item_id:
+        try:
+            return get_entity_image_bytes(db, user, entity_type="item", entity_id=int(item_id))
+        except HTTPException:
+            pass
+    return asset_type_static_image(item_type_code)
+
+
+def enrich_transaction_card_images(
+    db: Session, user: User, card: dict[str, Any], *, include_image: bool
+) -> dict[str, Any]:
+    """Attach compact data-URL icons for the mobile-style MCP transaction widget."""
+    from mcp_server.images import category_static_image
+
+    out = dict(card)
+    if not include_image:
+        return out
+
+    # Category mark
+    cat_bytes = None
+    if card.get("category_id") and card.get("has_photo"):
+        try:
+            cat_bytes, _fmt, _mime = get_entity_image_bytes(
+                db, user, entity_type="category", entity_id=int(card["category_id"])
+            )
+        except HTTPException:
+            cat_bytes = None
+    if cat_bytes is None:
+        static = category_static_image(card.get("category_icon_name"))
+        if static is not None:
+            cat_bytes = static[0]
+    if cat_bytes:
+        out["category_icon_data_url"] = _thumb_data_url(
+            cat_bytes, "image/png", preserve_alpha=True
+        )
+
+    primary = _resolve_item_mark_bytes(
+        db,
+        user,
+        item_id=card.get("primary_item_id"),
+        item_type_code=card.get("primary_item_type_code"),
+        item_has_photo=bool(card.get("primary_item_has_photo")),
+        item_counterparty_id=card.get("primary_item_counterparty_id"),
+    )
+    if primary is not None:
+        out["primary_item_icon_data_url"] = _thumb_data_url(
+            primary[0], primary[2], preserve_alpha=True
+        )
+
+    dest = _resolve_item_mark_bytes(
+        db,
+        user,
+        item_id=card.get("counterparty_item_id"),
+        item_type_code=card.get("counterparty_item_type_code"),
+        item_has_photo=bool(card.get("counterparty_item_has_photo")),
+        item_counterparty_id=card.get("counterparty_item_counterparty_id"),
+    )
+    if dest is not None:
+        out["counterparty_item_icon_data_url"] = _thumb_data_url(
+            dest[0], dest[2], preserve_alpha=True
+        )
+
+    cp_icon = _resolve_counterparty_icon_bytes(db, user, card.get("counterparty_id"))
+    if cp_icon is not None:
+        out["counterparty_icon_data_url"] = _thumb_data_url(
+            cp_icon[0], cp_icon[2], preserve_alpha=True
+        )
+
+    return out
+
+
+def get_entity_image_bytes(
+    db: Session, user: User, *, entity_type: str, entity_id: int
+) -> tuple[bytes, str, str]:
+    """Return (bytes, pillow_format, mime) for an entity image the user can access."""
+    kind = (entity_type or "").strip().lower()
+    if kind == "counterparty":
+        from mcp_server.images import default_counterparty_static_image
+
+        counterparty = db.get(Counterparty, entity_id)
+        if not counterparty or counterparty.owner_user_id not in (None, user.id):
+            raise HTTPException(status_code=404, detail="Контрагент не найден.")
+        if counterparty.deleted_at is not None:
+            raise HTTPException(status_code=404, detail="Контрагент не найден.")
+        if counterparty.entity_type == "LEGAL":
+            data = counterparty.logo_data
+            mime = counterparty.logo_mime or "image/png"
+            label = "logo"
+        else:
+            data = counterparty.photo_data
+            mime = counterparty.photo_mime or "image/jpeg"
+            label = "photo"
+        if data:
+            fmt = "JPEG" if "jpeg" in mime else "PNG" if "png" in mime else "WEBP"
+            return bytes(data), fmt, mime
+        # Default counterparties: logos are static PNGs in the frontend public folder.
+        if counterparty.owner_user_id is None:
+            static = default_counterparty_static_image(
+                entity_type=counterparty.entity_type,
+                inn=counterparty.inn,
+                include_generic_fallback=True,
+            )
+            if static is not None:
+                return static
+        raise HTTPException(status_code=404, detail=f"У контрагента нет {label}.")
+
+    if kind == "category":
+        from categories import fetch_category
+
+        category = fetch_category(db, user, entity_id)
+        if not category.photo_data:
+            raise HTTPException(status_code=404, detail="У категории нет фото.")
+        mime = category.photo_mime or "image/png"
+        fmt = "JPEG" if "jpeg" in mime else "PNG" if "png" in mime else "WEBP"
+        return bytes(category.photo_data), fmt, mime
+
+    if kind == "item":
+        item = db.get(Item, entity_id)
+        if not item or item.user_id != user.id:
+            raise HTTPException(status_code=404, detail="Item not found.")
+        if not item.photo_data:
+            raise HTTPException(status_code=404, detail="У актива/счёта нет фото.")
+        mime = item.photo_mime or "image/png"
+        fmt = "JPEG" if "jpeg" in mime else "PNG" if "png" in mime else "WEBP"
+        return bytes(item.photo_data), fmt, mime
+
+    raise HTTPException(
+        status_code=400,
+        detail="entity_type must be counterparty | category | item",
+    )
+
+
+def _normalize_source_list(values: list[str] | None) -> list[str] | None:
+    if not values:
+        return None
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in values:
+        if raw is None:
+            continue
+        code = str(raw).strip().upper()
+        if not code or code in seen:
+            continue
+        seen.add(code)
+        out.append(code)
+    return out or None
+
+
+def _apply_transaction_filters(
+    stmt,
+    user: User,
+    *,
+    comment_query: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    item_ids: list[int] | None = None,
+    category_ids: list[int] | None = None,
+    counterparty_ids: list[int] | None = None,
+    direction: list[str] | None = None,
+    status: list[str] | None = None,
+    transaction_type: list[str] | None = None,
+    sources: list[str] | None = None,
+    exclude_sources: list[str] | None = None,
+):
+    stmt = stmt.where(
+        Transaction.user_id == user.id,
+        Transaction.deleted_at.is_(None),
+        Transaction.is_split_parent.is_(False),
+    )
+    if date_from:
+        stmt = stmt.where(Transaction.transaction_date >= datetime.combine(date_from, time.min))
+    if date_to:
+        stmt = stmt.where(Transaction.transaction_date <= datetime.combine(date_to, time.max))
+    if status:
+        stmt = stmt.where(Transaction.status.in_(status))
+    if transaction_type:
+        stmt = stmt.where(Transaction.transaction_type.in_(transaction_type))
+    if direction:
+        stmt = stmt.where(Transaction.direction.in_(direction))
+    sources_norm = _normalize_source_list(sources)
+    exclude_norm = _normalize_source_list(exclude_sources)
+    if sources_norm:
+        stmt = stmt.where(Transaction.source.in_(sources_norm))
+    if exclude_norm:
+        stmt = stmt.where(
+            or_(Transaction.source.is_(None), Transaction.source.notin_(exclude_norm))
+        )
+    if category_ids:
+        stmt = stmt.where(Transaction.category_id.in_(category_ids))
+    if counterparty_ids:
+        stmt = stmt.where(Transaction.counterparty_id.in_(counterparty_ids))
+    if item_ids:
+        stmt = stmt.where(
+            or_(
+                Transaction.primary_item_id.in_(item_ids),
+                Transaction.counterparty_item_id.in_(item_ids),
+            )
+        )
+    if comment_query and (trimmed := comment_query.strip()):
+        stmt = stmt.where(Transaction.comment.ilike(f"%{trimmed}%"))
+    return stmt
+
+
+def search_transactions(
+    db: Session,
+    user: User,
+    *,
+    limit: int = 30,
+    comment_query: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    item_ids: list[int] | None = None,
+    category_ids: list[int] | None = None,
+    counterparty_ids: list[int] | None = None,
+    direction: list[str] | None = None,
+    status: list[str] | None = None,
+    transaction_type: list[str] | None = None,
+    sources: list[str] | None = None,
+    exclude_sources: list[str] | None = None,
+) -> dict[str, Any]:
+    limit = max(1, min(limit, 100))
+    filter_kwargs = dict(
+        comment_query=comment_query,
+        date_from=date_from,
+        date_to=date_to,
+        item_ids=item_ids,
+        category_ids=category_ids,
+        counterparty_ids=counterparty_ids,
+        direction=direction,
+        status=status,
+        transaction_type=transaction_type,
+        sources=sources,
+        exclude_sources=exclude_sources,
+    )
+    stmt = _apply_transaction_filters(select(Transaction), user, **filter_kwargs)
+    stmt = (
+        stmt.options(
+            selectinload(Transaction.chain),
+            selectinload(Transaction.primary_item),
+            selectinload(Transaction.counterparty_item),
+            selectinload(Transaction.related_item),
+            selectinload(Transaction.counterparty),
+            selectinload(Transaction.category),
+        )
+        .order_by(
+            Transaction.transaction_date.desc(),
+            Transaction.created_at.desc(),
+            Transaction.id.desc(),
+        )
+        .limit(limit)
+    )
+    rows = list(db.execute(stmt).scalars())
+    total_matching = int(
+        db.execute(
+            _apply_transaction_filters(
+                select(func.count(Transaction.id)),
+                user,
+                **filter_kwargs,
+            )
+        ).scalar()
+        or 0
+    )
+    cat_names, cat_paths = _category_name_maps(db, user)
+
+    items_out: list[dict[str, Any]] = []
+    for t in rows:
+        primary = t.primary_item
+        currency = primary.currency_code if primary is not None else None
+        cat_id = t.category_id
+        items_out.append(
+            {
+                "id": t.id,
+                "transaction_date": t.transaction_date.isoformat(),
+                "direction": t.direction,
+                "transaction_type": t.transaction_type,
+                "status": t.status,
+                "amount_minor": t.amount_primary_minor,
+                "amount": t.amount_primary_minor,  # alias for older clients
+                "currency_code": currency,
+                "primary_item_id": t.primary_item_id,
+                "primary_item_name": primary.name if primary is not None else None,
+                "counterparty_item_id": t.counterparty_item_id,
+                "counterparty_item_name": (
+                    t.counterparty_item.name if t.counterparty_item is not None else None
+                ),
+                "counterparty_id": t.counterparty_id,
+                "counterparty_name": t.counterparty.name if t.counterparty is not None else None,
+                "category_id": cat_id,
+                "category_name": cat_names.get(cat_id) if cat_id is not None else None,
+                "category_path": cat_paths.get(cat_id) if cat_id is not None else None,
+                "comment": t.comment,
+                "related_item_id": t.related_item_id,
+                "related_item_name": t.related_item.name if t.related_item is not None else None,
+                "asset_link_type": t.asset_link_type,
+                "source": t.source,
+            }
+        )
+    return {
+        "items": items_out,
+        "count": len(items_out),  # rows in this page
+        "total_matching": total_matching,  # full DB match for current filters
+        "limit": limit,
+        "has_more": total_matching > len(items_out),
+    }
+
+
+def get_transaction_stats(
+    db: Session,
+    user: User,
+    *,
+    comment_query: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    item_ids: list[int] | None = None,
+    category_ids: list[int] | None = None,
+    counterparty_ids: list[int] | None = None,
+    direction: list[str] | None = None,
+    status: list[str] | None = None,
+    transaction_type: list[str] | None = None,
+    sources: list[str] | None = None,
+    exclude_sources: list[str] | None = None,
+) -> dict[str, Any]:
+    """Aggregate transaction counts/sums in DB — use instead of paging search for totals."""
+    filter_kwargs = dict(
+        comment_query=comment_query,
+        date_from=date_from,
+        date_to=date_to,
+        item_ids=item_ids,
+        category_ids=category_ids,
+        counterparty_ids=counterparty_ids,
+        direction=direction,
+        status=status,
+        transaction_type=transaction_type,
+        sources=sources,
+        exclude_sources=exclude_sources,
+    )
+
+    total_stmt = _apply_transaction_filters(
+        select(func.count(Transaction.id)), user, **filter_kwargs
+    )
+    total = int(db.execute(total_stmt).scalar() or 0)
+
+    range_stmt = _apply_transaction_filters(
+        select(
+            func.min(Transaction.transaction_date),
+            func.max(Transaction.transaction_date),
+        ),
+        user,
+        **filter_kwargs,
+    )
+    min_dt, max_dt = db.execute(range_stmt).one()
+
+    def _group_count(column) -> dict[str, int]:
+        stmt = _apply_transaction_filters(
+            select(column, func.count(Transaction.id)), user, **filter_kwargs
+        ).group_by(column)
+        out: dict[str, int] = {}
+        for key, cnt in db.execute(stmt).all():
+            if key is None:
+                continue
+            out[str(key)] = int(cnt)
+        return out
+
+    by_direction = _group_count(Transaction.direction)
+    by_status = _group_count(Transaction.status)
+    by_transaction_type = _group_count(Transaction.transaction_type)
+    by_source = _group_count(Transaction.source)
+
+    # Sums are per primary-item currency (do not mix currencies).
+    currency_stmt = _apply_transaction_filters(
+        select(
+            Item.currency_code,
+            Transaction.direction,
+            func.count(Transaction.id),
+            func.coalesce(func.sum(Transaction.amount_primary_minor), 0),
+        ),
+        user,
+        **filter_kwargs,
+    ).join(Item, Item.id == Transaction.primary_item_id).group_by(
+        Item.currency_code, Transaction.direction
+    )
+    by_currency: dict[str, dict[str, Any]] = {}
+    for cur, dir_val, cnt, amount_sum in db.execute(currency_stmt).all():
+        code = (cur or "RUB").upper()
+        bucket = by_currency.setdefault(
+            code, {"count": 0, "sum_amount_minor": 0, "by_direction": {}}
+        )
+        bucket["count"] += int(cnt)
+        bucket["sum_amount_minor"] += int(amount_sum or 0)
+        directions = bucket["by_direction"]
+        entry = directions.setdefault(str(dir_val), {"count": 0, "sum_amount_minor": 0})
+        entry["count"] += int(cnt)
+        entry["sum_amount_minor"] += int(amount_sum or 0)
+
+    top_cat_stmt = (
+        _apply_transaction_filters(
+            select(
+                Transaction.category_id,
+                func.count(Transaction.id),
+                func.coalesce(func.sum(Transaction.amount_primary_minor), 0),
+            ),
+            user,
+            **filter_kwargs,
+        )
+        .where(Transaction.category_id.is_not(None))
+        .group_by(Transaction.category_id)
+        .order_by(func.count(Transaction.id).desc())
+        .limit(15)
+    )
+    cat_names, cat_paths = _category_name_maps(db, user)
+    top_categories = [
+        {
+            "category_id": int(cid),
+            "category_name": cat_names.get(int(cid)),
+            "category_path": cat_paths.get(int(cid)),
+            "count": int(cnt),
+            "sum_amount_minor": int(amount_sum or 0),
+        }
+        for cid, cnt, amount_sum in db.execute(top_cat_stmt).all()
+    ]
+
+    return {
+        "total": total,
+        "date_min": min_dt.isoformat() if min_dt else None,
+        "date_max": max_dt.isoformat() if max_dt else None,
+        "by_direction": by_direction,
+        "by_status": by_status,
+        "by_transaction_type": by_transaction_type,
+        "by_source": by_source,
+        "by_currency": by_currency,
+        "top_categories": top_categories,
+        "filters_applied": {
+            "date_from": date_from.isoformat() if date_from else None,
+            "date_to": date_to.isoformat() if date_to else None,
+            "direction": direction,
+            "status": status,
+            "transaction_type": transaction_type,
+            "item_ids": item_ids,
+            "category_ids": category_ids,
+            "counterparty_ids": counterparty_ids,
+            "comment_query": comment_query,
+            "sources": _normalize_source_list(sources),
+            "exclude_sources": _normalize_source_list(exclude_sources),
+        },
+        "notes": [
+            "sum_amount_minor is never mixed across currencies — see by_currency.",
+            "Use search_transactions for samples (max 100 rows); use this tool for totals.",
+            "AUTO_ITEM_OPENING / AUTO_ITEM_CLOSING / AUTO_ITEM_COMMISSION are system "
+            "bookkeeping rows (opening balances etc.), not cash earned/spent. For P&L "
+            "analytics prefer exclude_sources=['AUTO_ITEM_OPENING','AUTO_ITEM_CLOSING',"
+            "'AUTO_ITEM_COMMISSION'].",
+            "Known source values: MANUAL, TBANK_IMPORT, AI_MCP_IMPORT, AUTO_ITEM_OPENING, "
+            "AUTO_ITEM_CLOSING, AUTO_ITEM_COMMISSION.",
+        ],
+    }
+
+
+def get_user_context(db: Session, user: User) -> dict[str, Any]:
+    """Compact context for LLM: accounts, top categories usage hints, recent examples."""
+    accounts = get_accounts(db, user)
+    assets = get_assets(db, user)
+    categories = get_categories(db, user)
+
+    # Habit examples: confirmed actuals only (planned future dates drown recent history).
+    # Exclude auto opening/closing/commission so examples look like real cashflow.
+    recent = search_transactions(
+        db,
+        user,
+        limit=15,
+        transaction_type=["ACTUAL"],
+        status=["CONFIRMED"],
+        exclude_sources=[
+            "AUTO_ITEM_OPENING",
+            "AUTO_ITEM_CLOSING",
+            "AUTO_ITEM_COMMISSION",
+        ],
+    )
+    examples = recent["items"]
+
+    return {
+        "user": {
+            "id": user.id,
+            "name": user.name or user.login,
+            "timezone": user.timezone,
+            "accounting_start_date": (
+                user.accounting_start_date.isoformat() if user.accounting_start_date else None
+            ),
+        },
+        "accounts": accounts,
+        "assets": assets,
+        "categories": categories,
+        "recent_transaction_examples": examples,
+        "rules": [
+            "Amounts are non-negative integers in minor currency units (kopecks/cents).",
+            "Direction is INCOME, EXPENSE or TRANSFER — never encode direction in the amount sign.",
+            "Create only ACTUAL transactions; MCP always writes status=UNCONFIRMED.",
+            "category.scope must be INCOME/BOTH for income and EXPENSE/BOTH for expense.",
+            "For TRANSFER set counterparty_item_id and leave category_id/counterparty_id/related_item_id null.",
+            "Resolve account/category/counterparty IDs via tools before create_transactions.",
+            "Prefer existing categories and counterparties; do not invent IDs.",
+            "get_assets lists MOEX/crypto instrument positions only; brokerage cash accounts are in accounts.",
+            "create_transactions errors include error_code for machine retry (e.g. CATEGORY_SCOPE_MISMATCH).",
+        ],
+    }
+
+
+_ERROR_CODE_HINTS: list[tuple[str, str]] = [
+    ("CATEGORY_SCOPE_MISMATCH", "CATEGORY_SCOPE_MISMATCH"),
+    ("Category is disabled", "CATEGORY_DISABLED"),
+    ("Category is archived", "CATEGORY_ARCHIVED"),
+    ("Category is not available", "CATEGORY_FORBIDDEN"),
+    ("Invalid category_id", "CATEGORY_NOT_FOUND"),
+    ("counterparty_item_id is required for TRANSFER", "TRANSFER_TARGET_REQUIRED"),
+    ("Transfer items must be different", "TRANSFER_SAME_ACCOUNT"),
+    ("amount_counterparty is required", "CROSS_CURRENCY_AMOUNT_REQUIRED"),
+    ("Invalid counterparty", "COUNTERPARTY_NOT_FOUND"),
+    ("primary_item", "ACCOUNT_NOT_FOUND"),
+    ("Item not found", "ACCOUNT_NOT_FOUND"),
+    ("amount", "INVALID_AMOUNT"),
+]
+
+
+def _normalize_mcp_error(detail: Any, fallback: str | None = None) -> dict[str, Any]:
+    """Map FastAPI/Pydantic errors to machine-readable MCP codes."""
+    if isinstance(detail, dict) and detail.get("code"):
+        return {
+            "error_code": str(detail["code"]),
+            "error": str(detail.get("message") or detail["code"]),
+            "error_detail": detail,
+        }
+
+    text = ""
+    if isinstance(detail, str):
+        text = detail
+    elif isinstance(detail, list):
+        # Pydantic v2 style errors
+        parts = []
+        for item in detail:
+            if isinstance(item, dict):
+                parts.append(str(item.get("msg") or item))
+            else:
+                parts.append(str(item))
+        text = "; ".join(parts)
+    elif detail is not None:
+        text = str(detail)
+    elif fallback:
+        text = fallback
+    else:
+        text = "Unknown error"
+
+    code = "VALIDATION_ERROR"
+    lowered = text.lower()
+    for needle, mapped in _ERROR_CODE_HINTS:
+        if needle.lower() in lowered or needle in text:
+            code = mapped
+            break
+    if "ge=0" in lowered or "greater than or equal" in lowered:
+        code = "INVALID_AMOUNT"
+    return {"error_code": code, "error": text}
+
+
+def _parse_parts(raw_parts: Any) -> list[TransactionSplitPartCreate] | None:
+    if raw_parts is None:
+        return None
+    if not isinstance(raw_parts, list) or not raw_parts:
+        raise HTTPException(status_code=400, detail="parts must be a non-empty list")
+    return [TransactionSplitPartCreate.model_validate(p) for p in raw_parts]
+
+
+def create_transactions_batch(
+    db: Session,
+    user: User,
+    payloads: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Create transactions as UNCONFIRMED; optional transaction_type and parts split."""
+    results: list[dict[str, Any]] = []
+    for index, raw in enumerate(payloads):
+        try:
+            payload = dict(raw or {})
+            parts_raw = payload.pop("parts", None)
+            tx_type = str(payload.get("transaction_type") or "ACTUAL").strip().upper()
+            if tx_type not in ("ACTUAL", "PLANNED"):
+                raise HTTPException(
+                    status_code=400,
+                    detail="transaction_type must be ACTUAL or PLANNED",
+                )
+            parts = _parse_parts(parts_raw)
+            if parts is not None and tx_type != "ACTUAL":
+                raise HTTPException(
+                    status_code=400,
+                    detail="SPLIT_REQUIRES_ACTUAL: parts are only allowed for ACTUAL transactions",
+                )
+            data = TransactionCreate.model_validate(
+                {
+                    **payload,
+                    "transaction_type": tx_type,
+                    "status": "UNCONFIRMED",
+                }
+            )
+            tx = _create_transaction_impl(db, user, data)
+            tx.source = AI_MCP_IMPORT_SOURCE
+            db.add(tx)
+            db.flush()
+            part_ids: list[int] = []
+            if parts is not None:
+                split_out = _split_transaction_impl(
+                    db,
+                    user,
+                    tx,
+                    TransactionSplitCreate(parts=parts),
+                    commit=False,
+                )
+                part_ids = [p.id for p in split_out.parts]
+            db.commit()
+            db.refresh(tx)
+            row: dict[str, Any] = {
+                "index": index,
+                "ok": True,
+                "id": tx.id,
+                "status": tx.status,
+                "source": tx.source,
+                "transaction_type": tx.transaction_type,
+            }
+            if part_ids:
+                row["part_ids"] = part_ids
+                row["is_split_parent"] = True
+            results.append(row)
+        except HTTPException as exc:
+            db.rollback()
+            err = _normalize_mcp_error(exc.detail)
+            results.append(
+                {
+                    "index": index,
+                    "ok": False,
+                    "status_code": exc.status_code,
+                    **err,
+                }
+            )
+        except Exception as exc:  # noqa: BLE001 — surface validation errors to MCP client
+            db.rollback()
+            err = _normalize_mcp_error(getattr(exc, "errors", lambda: None)() or str(exc))
+            results.append(
+                {
+                    "index": index,
+                    "ok": False,
+                    **err,
+                }
+            )
+    created = sum(1 for r in results if r.get("ok"))
+    return {"created": created, "total": len(payloads), "results": results}
+
+
+def split_transaction_mcp(
+    db: Session,
+    user: User,
+    tx_id: int,
+    parts: list[dict[str, Any]],
+) -> dict[str, Any]:
+    tx = (
+        db.query(Transaction)
+        .filter(Transaction.id == tx_id, Transaction.user_id == user.id)
+        .with_for_update()
+        .first()
+    )
+    if not tx:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    if tx.deleted_at is not None:
+        raise HTTPException(status_code=400, detail="Cannot split deleted transaction")
+    parsed = _parse_parts(parts)
+    assert parsed is not None
+    out = _split_transaction_impl(db, user, tx, TransactionSplitCreate(parts=parsed), commit=True)
+    return {
+        "ok": True,
+        "parent_id": out.parent.id,
+        "part_ids": [p.id for p in out.parts],
+        "parts": [
+            {
+                "id": p.id,
+                "amount_minor": p.amount_primary_minor,
+                "category_id": p.category_id,
+                "comment": p.comment,
+            }
+            for p in out.parts
+        ],
+    }
+
+
+def _mark_ai_source(db: Session, tx: Transaction) -> Transaction:
+    tx.source = AI_MCP_IMPORT_SOURCE
+    if tx.status is None or tx.status == "CONFIRMED":
+        tx.status = "UNCONFIRMED"
+    db.add(tx)
+    db.commit()
+    db.refresh(tx)
+    return tx
+
+
+def create_debt_transaction_mcp(db: Session, user: User, payload: dict[str, Any]) -> dict[str, Any]:
+    data = TransactionDebtsCreate.model_validate({**payload, "status": "UNCONFIRMED"})
+    tx = create_debts_transaction(data, db, user)
+    tx = _mark_ai_source(db, tx)
+    return {"ok": True, "id": tx.id, "status": tx.status, "source": tx.source, "direction": tx.direction}
+
+
+def create_they_paid_for_me_mcp(db: Session, user: User, payload: dict[str, Any]) -> dict[str, Any]:
+    data = TransactionTheyPaidForMeCreate.model_validate(payload)
+    tx = create_they_paid_for_me_transaction(data, db, user)
+    tx = _mark_ai_source(db, tx)
+    return {"ok": True, "id": tx.id, "status": tx.status, "source": tx.source, "direction": tx.direction}
+
+
+def create_loan_repayment_mcp(
+    db: Session,
+    user: User,
+    *,
+    pay_from_item_id: int,
+    liability_item_id: int,
+    total_amount: int,
+    interest_amount: int,
+    category_id: int | None,
+    transaction_date: datetime,
+    comment: str | None = None,
+    timezone: str | None = None,
+) -> dict[str, Any]:
+    if total_amount < 0 or interest_amount < 0:
+        raise HTTPException(status_code=400, detail="Amounts must be non-negative")
+    if interest_amount > total_amount:
+        raise HTTPException(status_code=400, detail="interest_amount cannot exceed total_amount")
+    pay_from = db.get(Item, pay_from_item_id)
+    liability = db.get(Item, liability_item_id)
+    if not pay_from or pay_from.user_id != user.id:
+        raise HTTPException(status_code=400, detail="pay_from_item_id not found")
+    if not liability or liability.user_id != user.id:
+        raise HTTPException(status_code=400, detail="liability_item_id not found")
+    if (pay_from.currency_code or "RUB").upper() != (liability.currency_code or "RUB").upper():
+        raise HTTPException(status_code=400, detail="pay_from and liability must share the same currency")
+    principal = total_amount - interest_amount
+    base = {
+        "transaction_date": transaction_date,
+        "timezone": timezone,
+        "primary_item_id": pay_from_item_id,
+        "transaction_type": "ACTUAL",
+        "status": "UNCONFIRMED",
+        "comment": comment,
+    }
+    parent = _create_transaction_impl(
+        db,
+        user,
+        TransactionCreate.model_validate(
+            {
+                **base,
+                "amount_primary_minor": total_amount,
+                "direction": "EXPENSE",
+                "category_id": category_id,
+                "is_split_parent": True,
+            }
+        ),
+    )
+    parent.source = AI_MCP_IMPORT_SOURCE
+    db.add(parent)
+    db.flush()
+    interest_tx = None
+    if interest_amount > 0:
+        interest_tx = _create_transaction_impl(
+            db,
+            user,
+            TransactionCreate.model_validate(
+                {
+                    **base,
+                    "amount_primary_minor": interest_amount,
+                    "direction": "EXPENSE",
+                    "category_id": category_id,
+                    "related_item_id": liability_item_id,
+                    "asset_link_type": "ASSET_EXPENSE",
+                    "parent_transaction_id": parent.id,
+                }
+            ),
+        )
+        interest_tx.source = AI_MCP_IMPORT_SOURCE
+        db.add(interest_tx)
+        db.flush()
+    principal_tx = None
+    if principal > 0:
+        principal_tx = _create_transaction_impl(
+            db,
+            user,
+            TransactionCreate.model_validate(
+                {
+                    **base,
+                    "amount_primary_minor": principal,
+                    "direction": "TRANSFER",
+                    "counterparty_item_id": liability_item_id,
+                    "category_id": None,
+                    "parent_transaction_id": parent.id,
+                }
+            ),
+        )
+        principal_tx.source = AI_MCP_IMPORT_SOURCE
+        db.add(principal_tx)
+        db.flush()
+    db.commit()
+    return {
+        "ok": True,
+        "parent_id": parent.id,
+        "interest_id": interest_tx.id if interest_tx else None,
+        "principal_id": principal_tx.id if principal_tx else None,
+        "status": "UNCONFIRMED",
+    }
+
+
+def _transaction_to_create_dict(tx: Transaction) -> dict[str, Any]:
+    return {
+        "transaction_date": tx.transaction_date,
+        "primary_item_id": tx.primary_item_id,
+        "counterparty_item_id": tx.counterparty_item_id,
+        "counterparty_id": tx.counterparty_id,
+        "amount_primary_minor": tx.amount_primary_minor,
+        "amount_counterparty": tx.amount_counterparty,
+        "primary_quantity_lots": tx.primary_quantity_lots,
+        "counterparty_quantity_lots": tx.counterparty_quantity_lots,
+        "primary_quantity_units": float(tx.primary_quantity_units)
+        if tx.primary_quantity_units is not None
+        else None,
+        "counterparty_quantity_units": float(tx.counterparty_quantity_units)
+        if tx.counterparty_quantity_units is not None
+        else None,
+        "direction": tx.direction,
+        "transaction_type": tx.transaction_type,
+        "category_id": tx.category_id,
+        "comment": tx.comment,
+        "related_item_id": tx.related_item_id,
+        "asset_link_type": tx.asset_link_type,
+        "status": tx.status,
+        "parent_transaction_id": tx.parent_transaction_id,
+        "is_split_parent": bool(tx.is_split_parent),
+    }
+
+
+def _tx_sample_row(tx: Transaction) -> dict[str, Any]:
+    return {
+        "id": tx.id,
+        "transaction_date": tx.transaction_date.isoformat() if tx.transaction_date else None,
+        "direction": tx.direction,
+        "status": tx.status,
+        "amount_minor": tx.amount_primary_minor,
+        "comment": tx.comment,
+        "category_id": tx.category_id,
+        "source": tx.source,
+    }
+
+
+def _select_transactions_for_bulk(
+    db: Session,
+    user: User,
+    *,
+    ids: list[int] | None,
+    filters: dict[str, Any] | None,
+    limit: int = BULK_MAX,
+) -> list[Transaction]:
+    if ids:
+        rows = list(
+            db.execute(
+                select(Transaction).where(
+                    Transaction.user_id == user.id,
+                    Transaction.id.in_(ids),
+                    Transaction.deleted_at.is_(None),
+                )
+            ).scalars()
+        )
+        by_id = {t.id: t for t in rows}
+        return [by_id[i] for i in ids if i in by_id]
+    flt = filters or {}
+    stmt = _apply_transaction_filters(
+        select(Transaction),
+        user,
+        comment_query=flt.get("comment_query"),
+        date_from=flt.get("date_from"),
+        date_to=flt.get("date_to"),
+        item_ids=flt.get("item_ids"),
+        category_ids=flt.get("category_ids"),
+        counterparty_ids=flt.get("counterparty_ids"),
+        direction=flt.get("direction"),
+        status=flt.get("status"),
+        transaction_type=flt.get("transaction_type"),
+        sources=flt.get("sources"),
+        exclude_sources=flt.get("exclude_sources"),
+    ).order_by(Transaction.id.asc()).limit(max(1, min(limit, BULK_MAX)))
+    return list(db.execute(stmt).scalars())
+
+
+def confirm_transactions_batch(
+    db: Session,
+    user: User,
+    *,
+    ids: list[int] | None = None,
+    filters: dict[str, Any] | None = None,
+    status: str = "CONFIRMED",
+    apply: bool | None = None,
+) -> dict[str, Any]:
+    if status not in ("CONFIRMED", "UNCONFIRMED", "REALIZED"):
+        raise HTTPException(status_code=400, detail="Invalid status")
+    using_filters = bool(filters) and not ids
+    do_apply = True if ids and apply is None else bool(apply)
+    rows = _select_transactions_for_bulk(db, user, ids=ids, filters=filters)
+    sample = [_tx_sample_row(t) for t in rows[:20]]
+    if not do_apply:
+        return {
+            "apply": False,
+            "matched": len(rows),
+            "sample": sample,
+            "target_status": status,
+            "using_filters": using_filters,
+        }
+    if len(rows) > BULK_MAX:
+        raise HTTPException(status_code=400, detail=f"Batch too large; max {BULK_MAX}")
+    updated = 0
+    results = []
+    for tx in rows:
+        before = tx.status
+        if tx.status != status:
+            tx.status = status
+            db.add(tx)
+            updated += 1
+        results.append({"id": tx.id, "ok": True, "status": status, "changed": before != status})
+    db.commit()
+    return {"apply": True, "matched": len(rows), "updated": updated, "results": results}
+
+
+def update_transaction_partial(
+    db: Session,
+    user: User,
+    tx_id: int,
+    patch: dict[str, Any],
+) -> dict[str, Any]:
+    tx = (
+        db.query(Transaction)
+        .filter(Transaction.id == tx_id, Transaction.user_id == user.id)
+        .first()
+    )
+    if not tx or tx.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    merged = _transaction_to_create_dict(tx)
+    allowed = {
+        "comment",
+        "category_id",
+        "counterparty_id",
+        "primary_item_id",
+        "counterparty_item_id",
+        "amount",
+        "amount_primary_minor",
+        "amount_counterparty",
+        "direction",
+        "transaction_date",
+        "transaction_type",
+        "related_item_id",
+        "asset_link_type",
+        "status",
+        "primary_quantity_lots",
+        "counterparty_quantity_lots",
+        "primary_quantity_units",
+        "counterparty_quantity_units",
+        "timezone",
+    }
+    unknown = [k for k in patch if k not in allowed]
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"Unsupported patch fields: {unknown}")
+    for key, value in patch.items():
+        if key in ("amount", "amount_primary_minor"):
+            merged["amount_primary_minor"] = value
+        else:
+            merged[key] = value
+    data = TransactionCreate.model_validate(merged)
+    updated = _update_transaction_impl(db, user, tx_id, data)
+    return {
+        "ok": True,
+        "id": updated.id,
+        "status": updated.status,
+        "comment": updated.comment,
+        "category_id": updated.category_id,
+        "amount_minor": updated.amount_primary_minor,
+    }
+
+
+def update_transactions_batch(
+    db: Session,
+    user: User,
+    *,
+    ids: list[int] | None = None,
+    filters: dict[str, Any] | None = None,
+    patch: dict[str, Any],
+    apply: bool | None = None,
+) -> dict[str, Any]:
+    unsafe = [k for k in patch if k not in BULK_SAFE_PATCH_FIELDS]
+    if unsafe:
+        return {
+            "ok": False,
+            "error_code": "BULK_UNSAFE_FIELDS",
+            "error": (
+                "Bulk update only allows comment/comment_find/comment_replace/"
+                "category_id/counterparty_id/status. Use update_transaction for other fields."
+            ),
+            "fields": unsafe,
+        }
+    using_filters = bool(filters) and not ids
+    do_apply = True if ids and apply is None else bool(apply)
+    rows = _select_transactions_for_bulk(db, user, ids=ids, filters=filters)
+    sample = [_tx_sample_row(t) for t in rows[:20]]
+    if not do_apply:
+        return {"apply": False, "matched": len(rows), "sample": sample, "using_filters": using_filters}
+    if len(rows) > BULK_MAX:
+        raise HTTPException(status_code=400, detail=f"Batch too large; max {BULK_MAX}")
+
+    find = patch.get("comment_find")
+    replace = patch.get("comment_replace")
+    updated = 0
+    results = []
+    for tx in rows:
+        try:
+            if tx.direction == "TRANSFER" and (
+                "category_id" in patch or "counterparty_id" in patch
+            ):
+                results.append(
+                    {
+                        "id": tx.id,
+                        "ok": False,
+                        "error_code": "TRANSFER_FIELD_FORBIDDEN",
+                        "error": "category_id/counterparty_id not allowed for TRANSFER",
+                    }
+                )
+                continue
+            changed = False
+            if "comment" in patch:
+                tx.comment = patch.get("comment")
+                changed = True
+            if find is not None:
+                current = tx.comment or ""
+                if str(find) in current:
+                    tx.comment = current.replace(str(find), "" if replace is None else str(replace))
+                    changed = True
+            if "category_id" in patch:
+                tx.category_id = patch.get("category_id")
+                changed = True
+            if "counterparty_id" in patch:
+                tx.counterparty_id = patch.get("counterparty_id")
+                changed = True
+            if "status" in patch and patch["status"] in ("CONFIRMED", "UNCONFIRMED", "REALIZED"):
+                tx.status = patch["status"]
+                changed = True
+            if changed:
+                db.add(tx)
+                updated += 1
+            results.append({"id": tx.id, "ok": True, "changed": changed})
+        except Exception as exc:  # noqa: BLE001
+            results.append({"id": tx.id, "ok": False, "error": str(exc)})
+    db.commit()
+    return {"apply": True, "matched": len(rows), "updated": updated, "results": results}
+
+
+def delete_transactions_batch(
+    db: Session,
+    user: User,
+    *,
+    ids: list[int] | None = None,
+    filters: dict[str, Any] | None = None,
+    apply: bool | None = None,
+) -> dict[str, Any]:
+    using_filters = bool(filters) and not ids
+    do_apply = True if ids and apply is None else bool(apply)
+    rows = _select_transactions_for_bulk(db, user, ids=ids, filters=filters)
+    sample = [_tx_sample_row(t) for t in rows[:20]]
+    if not do_apply:
+        return {"apply": False, "matched": len(rows), "sample": sample, "using_filters": using_filters}
+    if len(rows) > BULK_MAX:
+        raise HTTPException(status_code=400, detail=f"Batch too large; max {BULK_MAX}")
+
+    deleted = 0
+    skipped = 0
+    results = []
+    parent_ids_to_check: set[int] = set()
+    for tx in rows:
+        if tx.deleted_at is not None:
+            skipped += 1
+            results.append({"id": tx.id, "ok": True, "skipped": True})
+            continue
+        locked = (
+            db.query(Transaction)
+            .filter(Transaction.id == tx.id, Transaction.user_id == user.id)
+            .with_for_update()
+            .first()
+        )
+        if not locked or locked.deleted_at is not None:
+            skipped += 1
+            results.append({"id": tx.id, "ok": True, "skipped": True})
+            continue
+        if locked.is_split_parent:
+            children = (
+                db.query(Transaction)
+                .filter(
+                    Transaction.parent_transaction_id == locked.id,
+                    Transaction.user_id == user.id,
+                    Transaction.deleted_at.is_(None),
+                )
+                .with_for_update()
+                .all()
+            )
+            for child in children:
+                _apply_transaction_soft_delete(db, user, child)
+            locked.deleted_at = datetime.now(timezone.utc)
+            deleted += 1
+        else:
+            if locked.parent_transaction_id is not None:
+                parent_ids_to_check.add(int(locked.parent_transaction_id))
+            _apply_transaction_soft_delete(db, user, locked)
+            deleted += 1
+        results.append({"id": tx.id, "ok": True, "deleted": True})
+    db.commit()
+
+    for parent_id in parent_ids_to_check:
+        remaining = (
+            db.query(Transaction)
+            .filter(
+                Transaction.parent_transaction_id == parent_id,
+                Transaction.user_id == user.id,
+                Transaction.deleted_at.is_(None),
+            )
+            .count()
+        )
+        if remaining == 0:
+            parent = (
+                db.query(Transaction)
+                .filter(Transaction.id == parent_id, Transaction.user_id == user.id)
+                .with_for_update()
+                .first()
+            )
+            if parent and parent.is_split_parent:
+                _do_unsplit(db, user, parent)
+                db.commit()
+
+    return {
+        "apply": True,
+        "matched": len(rows),
+        "deleted": deleted,
+        "skipped": skipped,
+        "results": results,
+    }
+
+
+def _counterparty_brief(out: Any) -> dict[str, Any]:
+    from counterparties import counterparty_to_out
+
+    if hasattr(out, "model_dump"):
+        body = out.model_dump()
+    else:
+        body = counterparty_to_out(out).model_dump()
+    return {
+        "id": body.get("id"),
+        "entity_type": body.get("entity_type"),
+        "name": body.get("name"),
+        "full_name": body.get("full_name"),
+        "inn": body.get("inn"),
+        "first_name": body.get("first_name"),
+        "last_name": body.get("last_name"),
+        "middle_name": body.get("middle_name"),
+        "legal_form": body.get("legal_form"),
+        "industry_id": body.get("industry_id"),
+        "synonyms": body.get("synonyms") or [],
+        "user_synonyms": body.get("user_synonyms") or [],
+        "logo_url": body.get("logo_url"),
+        "photo_url": body.get("photo_url"),
+    }
+
+
+def _pop_image_fields(payload: dict[str, Any]) -> tuple[str | None, str | None]:
+    """Extract optional image fields from create/update payloads."""
+    data = dict(payload or {})
+    logo = data.pop("logo_base64", None)
+    photo = data.pop("photo_base64", None)
+    # Mutate caller's dict so schema validation does not see unknown fields.
+    payload.clear()
+    payload.update(data)
+    return (
+        str(logo) if logo is not None else None,
+        str(photo) if photo is not None else None,
+    )
+
+
+def _resolve_image_input(
+    *,
+    image_base64: str | None = None,
+    file: Any = None,
+    image_url: str | None = None,
+    max_bytes: int,
+    max_dim: int,
+    label: str,
+) -> tuple[bytes, str, str]:
+    from mcp_server.images import (
+        OpenAIFile,
+        decode_image_base64,
+        download_url_bytes,
+        load_image_from_openai_file,
+        process_image_bytes,
+    )
+
+    if file is not None:
+        return load_image_from_openai_file(
+            file, max_bytes=max_bytes, max_dim=max_dim, label=label
+        )
+    if image_url:
+        data = download_url_bytes(image_url)
+        return process_image_bytes(data, max_bytes=max_bytes, max_dim=max_dim, label=label)
+    if image_base64:
+        return decode_image_base64(
+            image_base64, max_bytes=max_bytes, max_dim=max_dim, label=label
+        )
+    raise HTTPException(
+        status_code=400,
+        detail="Provide file (ChatGPT download_url), image_url, or image_base64.",
+    )
+
+
+def set_counterparty_logo_mcp(
+    db: Session,
+    user: User,
+    counterparty_id: int,
+    image_base64: str | None = None,
+    *,
+    file: Any = None,
+    image_url: str | None = None,
+) -> dict[str, Any]:
+    from counterparties import MAX_LOGO_BYTES, MAX_LOGO_DIM, counterparty_to_out
+
+    counterparty = db.get(Counterparty, counterparty_id)
+    if not counterparty or counterparty.owner_user_id != user.id:
+        raise HTTPException(status_code=404, detail="Контрагент не найден.")
+    if counterparty.deleted_at is not None:
+        raise HTTPException(status_code=400, detail="Нельзя редактировать удаленного контрагента.")
+    if counterparty.entity_type != "LEGAL":
+        raise HTTPException(status_code=400, detail="Логотип доступен только для ЮЛ/ИП.")
+
+    data, _fmt, mime = _resolve_image_input(
+        image_base64=image_base64,
+        file=file,
+        image_url=image_url,
+        max_bytes=MAX_LOGO_BYTES,
+        max_dim=MAX_LOGO_DIM,
+        label="логотипа",
+    )
+    counterparty.logo_mime = mime
+    counterparty.logo_data = data
+    db.commit()
+    db.refresh(counterparty)
+    return {"ok": True, **_counterparty_brief(counterparty_to_out(counterparty))}
+
+
+def set_counterparty_photo_mcp(
+    db: Session,
+    user: User,
+    counterparty_id: int,
+    image_base64: str | None = None,
+    *,
+    file: Any = None,
+    image_url: str | None = None,
+) -> dict[str, Any]:
+    from counterparties import MAX_LOGO_BYTES, MAX_LOGO_DIM, counterparty_to_out
+
+    counterparty = db.get(Counterparty, counterparty_id)
+    if not counterparty or counterparty.owner_user_id != user.id:
+        raise HTTPException(status_code=404, detail="Контрагент не найден.")
+    if counterparty.deleted_at is not None:
+        raise HTTPException(status_code=400, detail="Нельзя редактировать удаленного контрагента.")
+    if counterparty.entity_type != "PERSON":
+        raise HTTPException(status_code=400, detail="Фотография доступна только для физических лиц.")
+
+    data, _fmt, mime = _resolve_image_input(
+        image_base64=image_base64,
+        file=file,
+        image_url=image_url,
+        max_bytes=MAX_LOGO_BYTES,
+        max_dim=MAX_LOGO_DIM,
+        label="фотографии",
+    )
+    counterparty.photo_mime = mime
+    counterparty.photo_data = data
+    db.commit()
+    db.refresh(counterparty)
+    return {"ok": True, **_counterparty_brief(counterparty_to_out(counterparty))}
+
+
+def set_category_photo_mcp(
+    db: Session,
+    user: User,
+    category_id: int,
+    image_base64: str | None = None,
+    *,
+    file: Any = None,
+    image_url: str | None = None,
+) -> dict[str, Any]:
+    from categories import (
+        MAX_PHOTO_BYTES,
+        MAX_PHOTO_DIM,
+        build_category_out,
+        fetch_category,
+        invalidate_category_cache,
+    )
+    from sqlalchemy import func
+
+    category = fetch_category(db, user, category_id)
+    if category.owner_user_id != user.id:
+        raise HTTPException(
+            status_code=403,
+            detail="Загрузить фото может только владелец категории.",
+        )
+
+    data, _fmt, mime = _resolve_image_input(
+        image_base64=image_base64,
+        file=file,
+        image_url=image_url,
+        max_bytes=MAX_PHOTO_BYTES,
+        max_dim=MAX_PHOTO_DIM,
+        label="изображения",
+    )
+    category.photo_mime = mime
+    category.photo_data = data
+    category.photo_updated_at = func.now()
+    db.commit()
+    db.refresh(category)
+    invalidate_category_cache(user.id)
+    state = db.execute(
+        select(UserCategoryState).where(
+            UserCategoryState.user_id == user.id,
+            UserCategoryState.category_id == category_id,
+        )
+    ).scalar_one_or_none()
+    return {"ok": True, **_category_brief(build_category_out(category, state))}
+
+
+def set_item_photo_mcp(
+    db: Session,
+    user: User,
+    item_id: int,
+    image_base64: str | None = None,
+    *,
+    file: Any = None,
+    image_url: str | None = None,
+) -> dict[str, Any]:
+    from main import (
+        ALLOWED_ITEM_PHOTO_FORMATS,
+        MAX_ITEM_PHOTO_BYTES,
+        MAX_ITEM_PHOTO_DIM,
+        _FORMAT_TO_MIME,
+        _apply_item_photo_url,
+    )
+    from sqlalchemy import func
+
+    item = db.get(Item, item_id)
+    if not item or item.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Item not found.")
+    if item.archived_at is not None:
+        raise HTTPException(status_code=400, detail="Cannot edit archived item.")
+
+    data, fmt, mime = _resolve_image_input(
+        image_base64=image_base64,
+        file=file,
+        image_url=image_url,
+        max_bytes=MAX_ITEM_PHOTO_BYTES,
+        max_dim=MAX_ITEM_PHOTO_DIM,
+        label="фотографии",
+    )
+    if fmt not in ALLOWED_ITEM_PHOTO_FORMATS:
+        raise HTTPException(status_code=400, detail="Недопустимый формат изображения.")
+    item.photo_mime = _FORMAT_TO_MIME.get(fmt, mime)
+    item.photo_data = data
+    item.photo_updated_at = func.now()
+    db.commit()
+    db.refresh(item)
+    _apply_item_photo_url(item)
+    brief = _item_brief(item, db=db, as_of_date=date.today(), include_balance=True)
+    brief["photo_url"] = getattr(item, "photo_url", None)
+    return {"ok": True, **brief}
+
+
+def upload_entity_image_mcp(
+    db: Session,
+    user: User,
+    *,
+    entity_type: str,
+    entity_id: int,
+    file: Any = None,
+    image_base64: str | None = None,
+    image_url: str | None = None,
+) -> dict[str, Any]:
+    """Upload/replace image for counterparty / category / item (ChatGPT fileParams-friendly)."""
+    kind = (entity_type or "").strip().lower()
+    if kind not in {"counterparty", "category", "item"}:
+        raise HTTPException(
+            status_code=400,
+            detail="entity_type must be counterparty | category | item",
+        )
+
+    if kind == "counterparty":
+        counterparty = db.get(Counterparty, entity_id)
+        if not counterparty or counterparty.owner_user_id != user.id:
+            raise HTTPException(status_code=404, detail="Контрагент не найден.")
+        if counterparty.entity_type == "LEGAL":
+            result = set_counterparty_logo_mcp(
+                db, user, entity_id, image_base64, file=file, image_url=image_url
+            )
+            result["image_kind"] = "logo"
+        else:
+            result = set_counterparty_photo_mcp(
+                db, user, entity_id, image_base64, file=file, image_url=image_url
+            )
+            result["image_kind"] = "photo"
+        result["entity_type"] = "counterparty"
+        return result
+
+    if kind == "category":
+        result = set_category_photo_mcp(
+            db, user, entity_id, image_base64, file=file, image_url=image_url
+        )
+        result["entity_type"] = "category"
+        result["image_kind"] = "photo"
+        return result
+
+    result = set_item_photo_mcp(
+        db, user, entity_id, image_base64, file=file, image_url=image_url
+    )
+    result["entity_type"] = "item"
+    result["image_kind"] = "photo"
+    return result
+
+
+
+def _category_brief(out: Any) -> dict[str, Any]:
+    if hasattr(out, "model_dump"):
+        body = out.model_dump()
+    else:
+        body = {
+            "id": out.id,
+            "name": out.name,
+            "parent_id": out.parent_id,
+            "scope": out.scope,
+            "synonyms": getattr(out, "synonyms", None) or [],
+            "icon_name": getattr(out, "icon_name", None),
+            "enabled": getattr(out, "enabled", True),
+            "photo_url": getattr(out, "photo_url", None),
+        }
+    return {
+        "id": body.get("id"),
+        "name": body.get("name"),
+        "parent_id": body.get("parent_id"),
+        "scope": body.get("scope"),
+        "synonyms": body.get("synonyms") or [],
+        "icon_name": body.get("icon_name"),
+        "enabled": body.get("enabled", True),
+        "photo_url": body.get("photo_url"),
+    }
+
+
+def _goal_brief(goal: Any) -> dict[str, Any]:
+    return {
+        "id": goal.id,
+        "name": goal.name,
+        "period": goal.period,
+        "category_id": goal.category_id,
+        "amount_rub": goal.amount_rub,
+        "custom_start_date": goal.custom_start_date.isoformat()
+        if goal.custom_start_date
+        else None,
+        "custom_end_date": goal.custom_end_date.isoformat() if goal.custom_end_date else None,
+        "deleted_at": goal.deleted_at.isoformat() if getattr(goal, "deleted_at", None) else None,
+    }
+
+
+def get_goals(db: Session, user: User, *, include_deleted: bool = False) -> list[dict[str, Any]]:
+    from goals import list_goals
+
+    goals = list_goals(include_deleted=include_deleted, deleted_only=False, db=db, user=user)
+    return [_goal_brief(g) for g in goals]
+
+
+def create_counterparty_mcp(db: Session, user: User, payload: dict[str, Any]) -> dict[str, Any]:
+    from counterparties import create_counterparty
+
+    body = dict(payload or {})
+    logo_b64, photo_b64 = _pop_image_fields(body)
+    data = CounterpartyCreate.model_validate(body)
+    out = create_counterparty(data, db, user)
+    result = {"ok": True, **_counterparty_brief(out)}
+    cp_id = result["id"]
+    if logo_b64:
+        result = set_counterparty_logo_mcp(db, user, cp_id, logo_b64)
+    if photo_b64:
+        result = set_counterparty_photo_mcp(db, user, cp_id, photo_b64)
+    return result
+
+
+def update_counterparty_mcp(
+    db: Session, user: User, counterparty_id: int, payload: dict[str, Any]
+) -> dict[str, Any]:
+    from counterparties import update_counterparty
+
+    body = dict(payload or {})
+    logo_b64, photo_b64 = _pop_image_fields(body)
+    result: dict[str, Any] | None = None
+    if body:
+        data = CounterpartyUpdate.model_validate(body)
+        out = update_counterparty(counterparty_id, data, db, user)
+        result = {"ok": True, **_counterparty_brief(out)}
+    if logo_b64:
+        result = set_counterparty_logo_mcp(db, user, counterparty_id, logo_b64)
+    if photo_b64:
+        result = set_counterparty_photo_mcp(db, user, counterparty_id, photo_b64)
+    if result is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Provide counterparty fields and/or logo_base64/photo_base64",
+        )
+    return result
+
+
+def delete_counterparty_mcp(db: Session, user: User, counterparty_id: int) -> dict[str, Any]:
+    from counterparties import delete_counterparty
+
+    out = delete_counterparty(counterparty_id, db, user)
+    return {"ok": True, "id": counterparty_id, **(out if isinstance(out, dict) else {})}
+
+
+def create_category_mcp(db: Session, user: User, payload: dict[str, Any]) -> dict[str, Any]:
+    from categories import create_category
+
+    body = dict(payload or {})
+    _logo, photo_b64 = _pop_image_fields(body)
+    data = CategoryCreate.model_validate(body)
+    out = create_category(data, db, user)
+    result = {"ok": True, **_category_brief(out)}
+    if photo_b64:
+        result = set_category_photo_mcp(db, user, result["id"], photo_b64)
+    return result
+
+
+def update_category_mcp(
+    db: Session,
+    user: User,
+    category_id: int,
+    *,
+    scope: str | None = None,
+    enabled: bool | None = None,
+    cascade_visibility: bool = True,
+    icon_name: str | None = None,
+    synonyms: list[str] | None = None,
+    add_synonyms: list[str] | None = None,
+    photo_base64: str | None = None,
+) -> dict[str, Any]:
+    """Patch category fields available in the app (no rename endpoint exists)."""
+    from categories import (
+        add_category_synonyms,
+        update_category_icon,
+        update_category_scope,
+        update_category_synonyms,
+        update_category_visibility,
+    )
+
+    if all(
+        v is None
+        for v in (scope, enabled, icon_name, synonyms, add_synonyms, photo_base64)
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Provide at least one of: scope, enabled, icon_name, synonyms, "
+                "add_synonyms, photo_base64"
+            ),
+        )
+
+    out: Any = None
+    if scope is not None:
+        out = update_category_scope(
+            category_id, CategoryScopeUpdate.model_validate({"scope": scope}), db, user
+        )
+    if enabled is not None:
+        out = update_category_visibility(
+            category_id,
+            CategoryVisibilityUpdate(enabled=enabled),
+            cascade=cascade_visibility,
+            db=db,
+            user=user,
+        )
+    if icon_name is not None:
+        # Explicit nulling: pass empty string to clear via normalize_icon if supported.
+        out = update_category_icon(
+            category_id, CategoryIconUpdate(icon_name=icon_name or None), db, user
+        )
+    if synonyms is not None:
+        out = update_category_synonyms(
+            category_id, CategorySynonymsUpdate(synonyms=synonyms), db, user
+        )
+    if add_synonyms:
+        out = add_category_synonyms(
+            category_id, CategorySynonymsAdd(add=add_synonyms), db, user
+        )
+    if photo_base64:
+        return set_category_photo_mcp(db, user, category_id, photo_base64)
+    assert out is not None
+    return {"ok": True, **_category_brief(out)}
+
+
+def delete_category_mcp(
+    db: Session, user: User, category_id: int, *, cascade: bool = True
+) -> dict[str, Any]:
+    from categories import delete_category
+
+    out = delete_category(category_id, cascade=cascade, db=db, user=user)
+    return {"ok": True, "id": category_id, **(out if isinstance(out, dict) else {})}
+
+
+def create_goal_mcp(db: Session, user: User, payload: dict[str, Any]) -> dict[str, Any]:
+    from goals import create_goal
+
+    data = GoalCreate.model_validate(payload)
+    goal = create_goal(data, db, user)
+    return {"ok": True, **_goal_brief(goal)}
+
+
+def update_goal_mcp(
+    db: Session, user: User, goal_id: int, payload: dict[str, Any]
+) -> dict[str, Any]:
+    from goals import update_goal
+
+    data = GoalCreate.model_validate(payload)
+    goal = update_goal(goal_id, data, db, user)
+    return {"ok": True, **_goal_brief(goal)}
+
+
+def delete_goal_mcp(db: Session, user: User, goal_id: int) -> dict[str, Any]:
+    from goals import delete_goal
+
+    out = delete_goal(goal_id, db, user)
+    return {"ok": True, "id": goal_id, **(out if isinstance(out, dict) else {})}
+
+
+def create_item_mcp(db: Session, user: User, payload: dict[str, Any]) -> dict[str, Any]:
+    # Lazy import: main mounts mcp_server at import time.
+    from main import create_item
+
+    body = dict(payload or {})
+    _logo, photo_b64 = _pop_image_fields(body)
+    data = ItemCreate.model_validate(body)
+    item = create_item(data, db, user)
+    if photo_b64:
+        return set_item_photo_mcp(db, user, item.id, photo_b64)
+    brief = _item_brief(item, db=db, as_of_date=date.today(), include_balance=True)
+    brief["photo_url"] = getattr(item, "photo_url", None)
+    return {"ok": True, **brief}
+
+
+def update_item_mcp(
+    db: Session,
+    user: User,
+    item_id: int,
+    payload: dict[str, Any],
+    *,
+    purge_card_transactions: bool = False,
+) -> dict[str, Any]:
+    from main import update_item
+
+    body = dict(payload or {})
+    _logo, photo_b64 = _pop_image_fields(body)
+    result: dict[str, Any] | None = None
+    if body:
+        data = ItemCreate.model_validate(body)
+        item = update_item(
+            item_id,
+            data,
+            purge_card_transactions=purge_card_transactions,
+            db=db,
+            user=user,
+        )
+        brief = _item_brief(item, db=db, as_of_date=date.today(), include_balance=True)
+        brief["photo_url"] = getattr(item, "photo_url", None)
+        result = {"ok": True, **brief}
+    if photo_b64:
+        result = set_item_photo_mcp(db, user, item_id, photo_b64)
+    if result is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Provide item fields and/or photo_base64",
+        )
+    return result
+
+
+def archive_item_mcp(db: Session, user: User, item_id: int) -> dict[str, Any]:
+    from main import archive_item
+
+    item = archive_item(item_id, db, user)
+    brief = _item_brief(item, db=db, as_of_date=date.today(), include_balance=True)
+    return {"ok": True, **brief}
+
+
+def close_item_mcp(
+    db: Session, user: User, item_id: int, payload: dict[str, Any]
+) -> dict[str, Any]:
+    from main import close_item
+
+    data = ItemCloseRequest.model_validate(payload)
+    item = close_item(item_id, close_cards=bool(data.close_cards), payload=data, db=db, user=user)
+    brief = _item_brief(item, db=db, as_of_date=date.today(), include_balance=True)
+    return {"ok": True, **brief}
+
+
+def add_item_synonyms_mcp(
+    db: Session, user: User, item_id: int, add: list[str]
+) -> dict[str, Any]:
+    from main import add_item_synonyms
+
+    item = add_item_synonyms(item_id, ItemSynonymsAdd(add=add), db, user)
+    brief = _item_brief(item, db=db, as_of_date=date.today(), include_balance=True)
+    return {"ok": True, **brief}
+
+
+def add_counterparty_synonyms_mcp(
+    db: Session, user: User, counterparty_id: int, add: list[str]
+) -> dict[str, Any]:
+    from counterparties import add_counterparty_synonyms
+    from schemas import CounterpartySynonymsAdd
+
+    out = add_counterparty_synonyms(
+        counterparty_id, CounterpartySynonymsAdd(add=add), db, user
+    )
+    return {
+        "ok": True,
+        **_counterparty_brief(out),
+        "is_default": out.owner_user_id is None,
+    }

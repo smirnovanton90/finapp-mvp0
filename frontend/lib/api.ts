@@ -263,7 +263,10 @@ export type CounterpartyOut = {
   first_name: string | null;
   last_name: string | null;
   middle_name: string | null;
+  /** Effective synonyms for matching (base + personal for defaults). */
   synonyms: string[];
+  /** Personal synonyms only (editable for default counterparties). */
+  user_synonyms?: string[];
   license_status: string | null;
   logo_url: string | null;
   photo_url: string | null;
@@ -1158,6 +1161,30 @@ export async function updateCounterparty(
   const res = await authFetch(`${API_BASE}/counterparties/${id}`, {
     method: "PATCH",
     body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
+
+export async function updateCounterpartySynonyms(
+  id: number,
+  synonyms: string[]
+): Promise<CounterpartyOut> {
+  const res = await authFetch(`${API_BASE}/counterparties/${id}/synonyms`, {
+    method: "PATCH",
+    body: JSON.stringify({ synonyms }),
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
+
+export async function addCounterpartySynonyms(
+  id: number,
+  add: string[]
+): Promise<CounterpartyOut> {
+  const res = await authFetch(`${API_BASE}/counterparties/${id}/synonyms`, {
+    method: "POST",
+    body: JSON.stringify({ add }),
   });
   if (!res.ok) throw new Error(await readError(res));
   return res.json();

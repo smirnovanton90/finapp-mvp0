@@ -141,9 +141,25 @@ def create_mcp() -> FastMCP:
     return mcp
 
 
+def _public_base_is_https() -> bool:
+    return (settings.public_base_url or "").strip().lower().startswith("https://")
+
+
 def get_mcp_oauth_starlette_routes() -> list[Route]:
     """OAuth AS + protected-resource discovery routes for mounting on FastAPI root."""
     if settings.mcp_auth_disabled:
+        return []
+
+    # MCP SDK rejects non-HTTPS issuers. Keep the rest of the API up on plain HTTP
+    # (e.g. IP deploy); ChatGPT OAuth needs HTTPS via tunnel/domain later.
+    if not _public_base_is_https():
+        import logging
+
+        logging.getLogger(__name__).warning(
+            "MCP OAuth routes disabled: PUBLIC_BASE_URL must be HTTPS (got %r). "
+            "API and /mcp still start; set an https PUBLIC_BASE_URL for ChatGPT OAuth.",
+            settings.public_base_url,
+        )
         return []
 
     provider = get_oauth_provider()

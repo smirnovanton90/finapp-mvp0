@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -19,6 +20,9 @@ from models import AiChatMessage, AiChatThread, AiProviderConnection, User
 logger = logging.getLogger(__name__)
 
 MAX_TOOL_ROUNDS = 16
+# Синхронный Reasoner на минуты держит worker/DB; без лимита остальные запросы «висят».
+MAX_CONCURRENT_AI_TURNS = 2
+_AI_TURN_SEM = threading.Semaphore(MAX_CONCURRENT_AI_TURNS)
 PROVIDER_DEEPSEEK = "deepseek"
 PROVIDER_YANDEX = "yandex"
 SYSTEM_PROMPT = (
@@ -371,6 +375,34 @@ def _persist(
 
 
 def run_chat_turn(
+    db: Session,
+    user: User,
+    thread: AiChatThread,
+    user_text: str,
+    *,
+    model: str | None = None,
+    provider: str | None = None,
+    attachments: list[dict[str, Any]] | None = None,
+) -> tuple[AiChatMessage, AiChatMessage, list[AiToolTraceItem], list[AiEntityCard]]:
+    if not _AI_TURN_SEM.acquire(blocking=False):
+        raise RuntimeError(
+            "Сейчас обрабатывается другой запрос к Финатику. Подождите минуту и повторите."
+        )
+    try:
+        return _run_chat_turn_locked(
+            db,
+            user,
+            thread,
+            user_text,
+            model=model,
+            provider=provider,
+            attachments=attachments,
+        )
+    finally:
+        _AI_TURN_SEM.release()
+
+
+def _run_chat_turn_locked(
     db: Session,
     user: User,
     thread: AiChatThread,

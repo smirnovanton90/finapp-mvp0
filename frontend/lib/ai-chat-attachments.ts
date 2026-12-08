@@ -109,7 +109,7 @@ async function fileToDataUrl(blob: Blob): Promise<string> {
 }
 
 function splitDataUrl(dataUrl: string): { mime: string; base64: string } {
-  const match = /^data:([^;]+);base64,(.+)$/s.exec(dataUrl.trim());
+  const match = /^data:([^;]+);base64,([\s\S]+)$/.exec(dataUrl.trim());
   if (!match) throw new Error("Некорректный data URL изображения");
   return { mime: match[1], base64: match[2] };
 }

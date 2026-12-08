@@ -7,7 +7,7 @@ import {
   useMemo,
   type ReactNode,
 } from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import {
@@ -75,8 +75,7 @@ export const AiChatMarkdown = memo(function AiChatMarkdown({
     return ensureAiChatAmountSpacing(linked);
   }, [content, entityCatalog]);
 
-  const components = useMemo(
-    () => ({
+  const components = useMemo((): Components => ({
           h1: ({ children }) => (
             <h1 className="mb-3 mt-1 text-base font-semibold first:mt-0">{withChips(children)}</h1>
           ),
@@ -255,9 +254,7 @@ export const AiChatMarkdown = memo(function AiChatMarkdown({
               {withChips(children)}
             </td>
           ),
-    }),
-    [entityCatalog]
-  );
+  }), [entityCatalog]);
 
   return (
     <div

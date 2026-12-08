@@ -284,17 +284,47 @@ def get_accounts(db: Session, user: User, *, include_closed: bool = False) -> li
     return result
 
 
+def _asset_link_sums_by_item(
+    db: Session, user_id: int, item_ids: list[int], link_type: str
+) -> dict[int, int]:
+    """Суммы amount_primary_minor по related_item_id одним запросом."""
+    if not item_ids:
+        return {}
+    rows = (
+        db.query(
+            Transaction.related_item_id,
+            func.coalesce(func.sum(Transaction.amount_primary_minor), 0),
+        )
+        .filter(
+            Transaction.user_id == user_id,
+            Transaction.related_item_id.in_(item_ids),
+            Transaction.asset_link_type == link_type,
+            Transaction.transaction_type == "ACTUAL",
+            Transaction.deleted_at.is_(None),
+            Transaction.is_split_parent.is_(False),
+        )
+        .group_by(Transaction.related_item_id)
+        .all()
+    )
+    return {int(rid): int(total or 0) for rid, total in rows if rid is not None}
+
+
 def _enrich_instrument_valuation(
-    db: Session, user: User, item: Item, brief: dict[str, Any]
+    db: Session,
+    user: User,
+    item: Item,
+    brief: dict[str, Any],
+    *,
+    acquisition_rub: int | None = None,
+    invested_extra_rub: int | None = None,
 ) -> None:
     """Добавить рыночную и приобретённую стоимость — как на карточке актива в UI.
 
-    Без этого get_assets/get_item отдавали только баланс/лоты, и ассистент писал
-    «нет данных» по облигациям, хотя в приложении цены уже есть.
     Суммы в копейках RUB (кроме face_value_cents — в валюте номинала).
+    acquisition/invested можно передать снаружи (батч в get_assets), иначе —
+    лёгкий SUM по ASSET_PURCHASE / ASSET_INVESTMENT (без тяжёлой lot-basis).
     """
     from main import (
-        _compute_acquisition_cost_basis,
         _compute_market_value_rub,
         _get_fx_rate_for_date,
         _get_latest_item_market_value_rub,
@@ -343,27 +373,22 @@ def _enrich_instrument_valuation(
     if market_currency_cents is not None:
         brief["latest_market_value_currency_cents"] = market_currency_cents
 
-    try:
-        acq = int(_compute_acquisition_cost_basis(db, user.id, item.id, item))
-    except Exception:  # noqa: BLE001
-        acq = 0
-    inv_sum = (
-        db.query(func.coalesce(func.sum(Transaction.amount_primary_minor), 0))
-        .filter(
-            Transaction.user_id == user.id,
-            Transaction.related_item_id == item.id,
-            Transaction.asset_link_type == "ASSET_INVESTMENT",
-            Transaction.transaction_type == "ACTUAL",
-            Transaction.deleted_at.is_(None),
-            Transaction.is_split_parent.is_(False),
+    if acquisition_rub is None or invested_extra_rub is None:
+        sums = _asset_link_sums_by_item(db, user.id, [item.id], "ASSET_PURCHASE")
+        invs = _asset_link_sums_by_item(db, user.id, [item.id], "ASSET_INVESTMENT")
+        acq = acquisition_rub if acquisition_rub is not None else sums.get(item.id, 0)
+        inv_extra = (
+            invested_extra_rub
+            if invested_extra_rub is not None
+            else invs.get(item.id, 0)
         )
-        .scalar()
-        or 0
-    )
-    brief["acquisition_rub"] = acq
-    brief["invested_rub"] = acq + int(inv_sum)
-    # Явная подсказка модели: 0 ≠ «поле отсутствует», а «покупок в базе нет».
-    brief["acquisition_known"] = acq > 0
+    else:
+        acq = acquisition_rub
+        inv_extra = invested_extra_rub
+
+    brief["acquisition_rub"] = int(acq)
+    brief["invested_rub"] = int(acq) + int(inv_extra)
+    brief["acquisition_known"] = int(acq) > 0
     brief["market_value_known"] = market_rub is not None and market_rub > 0
 
 
@@ -379,16 +404,35 @@ def get_assets(db: Session, user: User, *, include_closed: bool = False) -> list
     items = list(db.execute(stmt).scalars())
     broker_map = _broker_provider_by_item(db, user.id)
     as_of = date.today()
+    instruments = [
+        item
+        for item in items
+        if is_moex_item(item)
+        or is_crypto_item(item)
+        or is_moex_type(item.type_code)
+        or is_crypto_type(item.type_code)
+    ]
+    instrument_ids = [item.id for item in instruments]
+    purchase_sums = _asset_link_sums_by_item(
+        db, user.id, instrument_ids, "ASSET_PURCHASE"
+    )
+    invest_sums = _asset_link_sums_by_item(
+        db, user.id, instrument_ids, "ASSET_INVESTMENT"
+    )
     result = []
-    for item in items:
-        if is_moex_item(item) or is_crypto_item(item) or is_moex_type(item.type_code) or is_crypto_type(
-            item.type_code
-        ):
-            brief = _item_brief(
-                item, db=db, as_of_date=as_of, broker_provider_by_item=broker_map
-            )
-            _enrich_instrument_valuation(db, user, item, brief)
-            result.append(brief)
+    for item in instruments:
+        brief = _item_brief(
+            item, db=db, as_of_date=as_of, broker_provider_by_item=broker_map
+        )
+        _enrich_instrument_valuation(
+            db,
+            user,
+            item,
+            brief,
+            acquisition_rub=purchase_sums.get(item.id, 0),
+            invested_extra_rub=invest_sums.get(item.id, 0),
+        )
+        result.append(brief)
     return result
 
 

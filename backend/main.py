@@ -261,6 +261,10 @@ _CORS_ORIGINS = [
     "https://127.0.0.1:3000",
     "http://157.22.230.201",
     "https://157.22.230.201",
+    "https://finatik.ru",
+    "https://www.finatik.ru",
+    "http://finatik.ru",
+    "http://www.finatik.ru",
 ]
 
 app.add_middleware(

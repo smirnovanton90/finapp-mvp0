@@ -141,7 +141,8 @@ export default function AssistantPage() {
   const [draft, setDraft] = useState("");
   const [pendingFiles, setPendingFiles] = useState<PendingAiChatFile[]>([]);
   const [loading, setLoading] = useState(false);
-  const [sending, setSending] = useState(false);
+  /** id треда, в котором сейчас ждём ответ (null = нигде). */
+  const [sendingThreadId, setSendingThreadId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -158,6 +159,18 @@ export default function AssistantPage() {
   const programmaticScrollRef = useRef(false);
   const programmaticScrollTimerRef = useRef<number | null>(null);
   const sharedHandledRef = useRef(false);
+  const activeThreadIdRef = useRef<number | null>(null);
+  activeThreadIdRef.current = activeThreadId;
+
+  const anySending = sendingThreadId !== null;
+  /**
+   * «Финатик думает» только в чате-источнике запроса.
+   * -1 — новый чат до ensureThread (activeThreadId ещё null).
+   */
+  const showThinking =
+    sendingThreadId !== null &&
+    (sendingThreadId === activeThreadId ||
+      (sendingThreadId === -1 && activeThreadId === null));
 
   const scrollChatToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
     const el = messagesScrollRef.current;
@@ -324,7 +337,7 @@ export default function AssistantPage() {
     const behavior: ScrollBehavior = scrollInstantRef.current ? "auto" : "smooth";
     scrollInstantRef.current = false;
     scrollChatToBottom(behavior);
-  }, [messages, toolTrace, sending, pendingFiles, scrollChatToBottom]);
+  }, [messages, toolTrace, showThinking, pendingFiles, scrollChatToBottom]);
 
   // Пока ответ растёт (индикатор / markdown / карточки) — держим низ ленты.
   useEffect(() => {
@@ -334,11 +347,11 @@ export default function AssistantPage() {
 
     const ro = new ResizeObserver(() => {
       if (!stickToBottomRef.current) return;
-      scrollChatToBottom(sending ? "smooth" : "auto");
+      scrollChatToBottom(showThinking ? "smooth" : "auto");
     });
     ro.observe(content);
     return () => ro.disconnect();
-  }, [sending, scrollChatToBottom]);
+  }, [showThinking, scrollChatToBottom]);
 
   const addPendingFiles = useCallback((files: File[]) => {
     if (!files.length) return;
@@ -465,7 +478,7 @@ export default function AssistantPage() {
   const sendText = async (rawText: string, filesOverride?: PendingAiChatFile[]) => {
     const text = rawText.trim();
     const filesToSend = filesOverride ?? pendingFiles;
-    if ((!text && filesToSend.length === 0) || sending) return;
+    if ((!text && filesToSend.length === 0) || anySending) return;
     const providerNow = providerForModel(model);
     const providerReady =
       providerNow === "yandex"
@@ -479,7 +492,8 @@ export default function AssistantPage() {
       );
       return;
     }
-    setSending(true);
+    // Пока нет id треда (новый чат) — помечаем «ожидание»; после ensureThread уточним id.
+    setSendingThreadId(activeThreadId ?? -1);
     setError(null);
     setToolTrace([]);
     closeMobileDrawer();
@@ -503,7 +517,7 @@ export default function AssistantPage() {
         }
       }
     } catch (err) {
-      setSending(false);
+      setSendingThreadId(null);
       setError(err instanceof Error ? err.message : "Не удалось прочитать файл");
       return;
     }
@@ -541,9 +555,12 @@ export default function AssistantPage() {
     };
     setMessages((prev) => [...prev, optimistic]);
     requestAnimationFrame(() => scrollChatToBottom("auto"));
+    let requestThreadId: number | null = activeThreadId;
     try {
       const threadId = await ensureThread();
-      if (activeThreadId && modelForSend) {
+      requestThreadId = threadId;
+      setSendingThreadId(threadId);
+      if (modelForSend) {
         await patchAiThread(threadId, {
           model: modelForSend,
           provider: providerForSend,
@@ -571,30 +588,34 @@ export default function AssistantPage() {
         ...res.assistant_message,
         ui_cards: cards,
       };
-      setMessages((prev) => {
-        const withoutOptimistic = prev.filter((m) => m.id !== optimistic.id);
-        return [
-          ...withoutOptimistic,
-          res.user_message,
-          assistantWithCards,
-        ].filter((m) => m.role === "user" || (m.role === "assistant" && !m.tool_calls_json));
-      });
-      // Технические шаги tools только на время ожидания — после ответа не оставляем.
-      setToolTrace([]);
-      setDraft("");
+      // Не перетираем ленту другого чата, если пользователь уже переключился.
+      if (activeThreadIdRef.current === requestThreadId) {
+        setMessages((prev) => {
+          const withoutOptimistic = prev.filter((m) => m.id !== optimistic.id);
+          return [
+            ...withoutOptimistic,
+            res.user_message,
+            assistantWithCards,
+          ].filter((m) => m.role === "user" || (m.role === "assistant" && !m.tool_calls_json));
+        });
+        setToolTrace([]);
+        setDraft("");
+      }
       revokePendingAiChatFiles(filesToSend);
       setThreads((prev) => {
         const rest = prev.filter((t) => t.id !== res.thread.id);
         return [res.thread, ...rest];
       });
     } catch (err) {
-      setMessages((prev) => prev.filter((m) => m.id !== optimistic.id));
-      setDraft(text);
-      setPendingFiles(filesToSend);
-      setToolTrace([]);
-      setError(err instanceof Error ? err.message : "Ошибка отправки");
+      if (activeThreadIdRef.current === requestThreadId) {
+        setMessages((prev) => prev.filter((m) => m.id !== optimistic.id));
+        setDraft(text);
+        setPendingFiles(filesToSend);
+        setToolTrace([]);
+        setError(err instanceof Error ? err.message : "Ошибка отправки");
+      }
     } finally {
-      setSending(false);
+      setSendingThreadId((prev) => (prev === requestThreadId || prev === -1 ? null : prev));
     }
   };
 
@@ -808,12 +829,12 @@ export default function AssistantPage() {
           }}
           className={cn(
             "h-full min-h-0 overflow-y-auto px-1 md:px-[15px]",
-            messages.length === 0 && !sending
+            messages.length === 0 && !showThinking
               ? "flex flex-col items-center justify-center"
               : undefined
           )}
           style={
-            messages.length > 0 || sending || error
+            messages.length > 0 || showThinking || error
               ? {
                   WebkitMaskImage: `linear-gradient(to bottom, #000 0%, #000 calc(100% - ${CHAT_BOTTOM_FADE_PX}px), transparent 100%)`,
                   maskImage: `linear-gradient(to bottom, #000 0%, #000 calc(100% - ${CHAT_BOTTOM_FADE_PX}px), transparent 100%)`,
@@ -824,12 +845,12 @@ export default function AssistantPage() {
           <div
             ref={messagesContentRef}
             className={cn(
-              messages.length === 0 && !sending
+              messages.length === 0 && !showThinking
                 ? "flex w-full flex-1 flex-col items-center justify-center"
                 : "space-y-[20px]"
             )}
           >
-            {messages.length === 0 && !sending ? (
+            {messages.length === 0 && !showThinking ? (
               <div className="flex w-full max-w-[640px] flex-col items-center gap-[16px] px-1 py-4">
                 <div className="flex flex-col items-center gap-[10px] text-center">
                   <Bot className="size-[40px]" strokeWidth={1.5} style={{ color: ACCENT }} />
@@ -848,7 +869,7 @@ export default function AssistantPage() {
                       variant="glass"
                       style={GLASS_STYLE}
                       className="h-auto min-h-[64px] w-full flex-col items-start justify-center gap-1 rounded-[9px] px-[15px] py-[12px] text-left text-base font-normal whitespace-normal"
-                      disabled={!connection?.has_key || sending}
+                      disabled={!connection?.has_key || anySending}
                       onClick={() => void sendText(item.prompt)}
                     >
                       <span style={{ color: ACTIVE_TEXT_DARK }}>{item.title}</span>
@@ -863,7 +884,7 @@ export default function AssistantPage() {
 
             {messageNodes}
 
-            {sending ? (
+            {showThinking ? (
               toolTrace.length > 0 ? (
                 <div className="space-y-[6px]">
                   {toolTrace.map((t, i) => (
@@ -890,7 +911,7 @@ export default function AssistantPage() {
                 {error}
               </div>
             ) : null}
-            {messages.length > 0 || sending || error ? (
+            {messages.length > 0 || showThinking || error ? (
               <div
                 aria-hidden
                 className="shrink-0"
@@ -912,7 +933,7 @@ export default function AssistantPage() {
           onChange={setDraft}
           placeholder="Сообщение, файл или голос…"
           disabled={!selectedProviderReady}
-          sending={sending}
+          sending={anySending}
           canSend={Boolean(draft.trim() || pendingFiles.length > 0)}
           model={model}
           models={

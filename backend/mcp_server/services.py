@@ -10,7 +10,16 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from market_utils import is_crypto_item, is_crypto_type, is_moex_item, is_moex_type
-from models import Category, Counterparty, Goal, Item, Transaction, User, UserCategoryState
+from models import (
+    Category,
+    Counterparty,
+    Goal,
+    Item,
+    ItemMarketValue,
+    Transaction,
+    User,
+    UserCategoryState,
+)
 from schemas import (
     BalanceCheckpointCreate,
     BalanceCheckpointUpdate,
@@ -260,30 +269,6 @@ def _broker_provider_by_item(db: Session, user_id: int) -> dict[int, str]:
     return {int(item_id): provider for item_id, provider in rows if item_id is not None}
 
 
-def get_accounts(db: Session, user: User, *, include_closed: bool = False) -> list[dict[str, Any]]:
-    stmt = (
-        select(Item)
-        .where(Item.user_id == user.id, Item.archived_at.is_(None))
-        .options(selectinload(Item.counterparty))
-    )
-    if not include_closed:
-        stmt = stmt.where(Item.closed_at.is_(None))
-    stmt = stmt.order_by(Item.name.asc(), Item.id.asc())
-    items = list(db.execute(stmt).scalars())
-    broker_map = _broker_provider_by_item(db, user.id)
-    as_of = date.today()
-    result = []
-    for item in items:
-        # Investment instruments are exposed via get_assets.
-        if is_moex_type(item.type_code) or is_crypto_type(item.type_code):
-            continue
-        if item.type_code in ACCOUNT_TYPE_CODES or item.kind in ("ASSET", "LIABILITY"):
-            result.append(
-                _item_brief(item, db=db, as_of_date=as_of, broker_provider_by_item=broker_map)
-            )
-    return result
-
-
 def _asset_link_sums_by_item(
     db: Session, user_id: int, item_ids: list[int], link_type: str
 ) -> dict[int, int]:
@@ -309,7 +294,52 @@ def _asset_link_sums_by_item(
     return {int(rid): int(total or 0) for rid, total in rows if rid is not None}
 
 
-def _enrich_instrument_valuation(
+def _latest_market_values_rub_by_item(
+    db: Session, user_id: int, items: list[Item]
+) -> dict[int, int]:
+    """Последняя запись item_market_values → RUB-копейки (батч)."""
+    if not items:
+        return {}
+    item_by_id = {int(item.id): item for item in items}
+    ids = list(item_by_id.keys())
+    rows = (
+        db.execute(
+            select(ItemMarketValue)
+            .where(
+                ItemMarketValue.user_id == user_id,
+                ItemMarketValue.item_id.in_(ids),
+                ItemMarketValue.value_date <= date.today(),
+            )
+            .distinct(ItemMarketValue.item_id)
+            .order_by(ItemMarketValue.item_id, ItemMarketValue.value_date.desc())
+        )
+        .scalars()
+        .all()
+    )
+    from main import _get_fx_rate_for_date
+
+    out: dict[int, int] = {}
+    for row in rows:
+        item = item_by_id.get(int(row.item_id))
+        if item is None:
+            continue
+        if getattr(row, "value_currency_cents", None) is not None:
+            currency = (item.currency_code or "RUB").upper()
+            if currency == "RUB":
+                out[int(row.item_id)] = int(row.value_currency_cents)
+                continue
+            rate = _get_fx_rate_for_date(row.value_date, currency, db)
+            if rate is None:
+                continue
+            out[int(row.item_id)] = int(
+                round((int(row.value_currency_cents) / 100) * rate * 100)
+            )
+        else:
+            out[int(row.item_id)] = int(row.value_rub)
+    return out
+
+
+def _enrich_item_valuation(
     db: Session,
     user: User,
     item: Item,
@@ -317,11 +347,13 @@ def _enrich_instrument_valuation(
     *,
     acquisition_rub: int | None = None,
     invested_extra_rub: int | None = None,
+    prefetched_market_rub: int | None = None,
+    use_prefetched_market: bool = False,
 ) -> None:
-    """Добавить рыночную и приобретённую стоимость — как на карточке актива в UI.
+    """Добавить все виды стоимостей — как на карточке актива в UI.
 
     Суммы в копейках RUB (кроме face_value_cents — в валюте номинала).
-    acquisition/invested можно передать снаружи (батч в get_assets), иначе —
+    acquisition/invested можно передать снаружи (батч), иначе —
     лёгкий SUM по ASSET_PURCHASE / ASSET_INVESTMENT (без тяжёлой lot-basis).
     """
     from main import (
@@ -332,20 +364,23 @@ def _enrich_instrument_valuation(
         _get_market_price_usd_cents,
     )
 
-    brief["primary_value_kind"] = (
-        getattr(item, "primary_value_kind", None) or "MARKET"
-    )
-    brief["face_value_cents"] = item.face_value_cents
-    brief["position_lots"] = item.position_lots
-    brief["lot_size"] = item.lot_size
-    brief["quantity_units"] = (
-        float(item.quantity_units) if item.quantity_units is not None else None
-    )
+    is_instrument = is_moex_item(item) or is_crypto_item(item)
+    kind = (getattr(item, "primary_value_kind", None) or ("MARKET" if is_instrument else "BALANCE")).upper()
+    brief["primary_value_kind"] = kind
+    brief["type_label"] = ITEM_TYPE_LABELS.get(item.type_code, item.type_code)
+
+    if is_instrument or is_moex_type(item.type_code) or is_crypto_type(item.type_code):
+        brief["face_value_cents"] = item.face_value_cents
+        brief["position_lots"] = item.position_lots
+        brief["lot_size"] = item.lot_size
+        brief["quantity_units"] = (
+            float(item.quantity_units) if item.quantity_units is not None else None
+        )
 
     market_rub: int | None = None
     market_currency_cents: int | None = None
     try:
-        if is_moex_item(item) or is_crypto_item(item):
+        if is_instrument:
             price = _get_latest_market_price(
                 db, item.instrument_id, item.instrument_board_id
             )
@@ -364,7 +399,9 @@ def _enrich_instrument_valuation(
                         market_rub = value
                 else:
                     market_rub = value
-        elif (getattr(item, "primary_value_kind", None) or "").upper() == "MARKET":
+        elif use_prefetched_market:
+            market_rub = prefetched_market_rub
+        elif kind == "MARKET":
             market_rub = _get_latest_item_market_value_rub(db, item.id, user.id, item)
     except Exception:  # noqa: BLE001
         market_rub = None
@@ -386,10 +423,90 @@ def _enrich_instrument_valuation(
         acq = acquisition_rub
         inv_extra = invested_extra_rub
 
-    brief["acquisition_rub"] = int(acq)
-    brief["invested_rub"] = int(acq) + int(inv_extra)
-    brief["acquisition_known"] = int(acq) > 0
+    acq = int(acq or 0)
+    inv_extra = int(inv_extra or 0)
+    # Историческая стартовая стоимость (квартира/авто/техника и т.п.).
+    if not is_instrument:
+        acq += int(getattr(item, "initial_acquisition_rub", None) or 0)
+
+    brief["acquisition_rub"] = acq
+    brief["invested_rub"] = acq + inv_extra
+    brief["acquisition_known"] = acq > 0
     brief["market_value_known"] = market_rub is not None and market_rub > 0
+
+    balance_rub = brief.get("current_value_rub")
+    if kind == "MARKET":
+        primary = market_rub
+        primary_known = market_rub is not None
+    elif kind == "ACQUISITION":
+        primary = acq if acq > 0 else None
+        primary_known = acq > 0
+    elif kind == "INVESTED":
+        invested = acq + inv_extra
+        primary = invested if invested > 0 else None
+        primary_known = invested > 0
+    else:
+        primary = int(balance_rub or 0)
+        primary_known = True
+
+    brief["primary_value_rub"] = primary
+    brief["primary_value_known"] = primary_known
+
+
+# Обратная совместимость для старых вызовов.
+_enrich_instrument_valuation = _enrich_item_valuation
+
+
+def get_accounts(db: Session, user: User, *, include_closed: bool = False) -> list[dict[str, Any]]:
+    stmt = (
+        select(Item)
+        .where(Item.user_id == user.id, Item.archived_at.is_(None))
+        .options(selectinload(Item.counterparty))
+    )
+    if not include_closed:
+        stmt = stmt.where(Item.closed_at.is_(None))
+    stmt = stmt.order_by(Item.name.asc(), Item.id.asc())
+    items = list(db.execute(stmt).scalars())
+    broker_map = _broker_provider_by_item(db, user.id)
+    as_of = date.today()
+    items_out: list[Item] = []
+    for item in items:
+        # Investment instruments are exposed via get_assets.
+        if is_moex_type(item.type_code) or is_crypto_type(item.type_code):
+            continue
+        if item.type_code in ACCOUNT_TYPE_CODES or item.kind in ("ASSET", "LIABILITY"):
+            items_out.append(item)
+
+    item_ids = [item.id for item in items_out]
+    purchase_sums = _asset_link_sums_by_item(db, user.id, item_ids, "ASSET_PURCHASE")
+    invest_sums = _asset_link_sums_by_item(db, user.id, item_ids, "ASSET_INVESTMENT")
+    market_items = [
+        item
+        for item in items_out
+        if (getattr(item, "primary_value_kind", None) or "").upper() == "MARKET"
+        and not is_moex_item(item)
+        and not is_crypto_item(item)
+    ]
+    market_map = _latest_market_values_rub_by_item(db, user.id, market_items)
+    market_ids = {item.id for item in market_items}
+
+    result: list[dict[str, Any]] = []
+    for item in items_out:
+        brief = _item_brief(
+            item, db=db, as_of_date=as_of, broker_provider_by_item=broker_map
+        )
+        _enrich_item_valuation(
+            db,
+            user,
+            item,
+            brief,
+            acquisition_rub=purchase_sums.get(item.id, 0),
+            invested_extra_rub=invest_sums.get(item.id, 0),
+            prefetched_market_rub=market_map.get(item.id),
+            use_prefetched_market=item.id in market_ids,
+        )
+        result.append(brief)
+    return result
 
 
 def get_assets(db: Session, user: User, *, include_closed: bool = False) -> list[dict[str, Any]]:
@@ -424,7 +541,7 @@ def get_assets(db: Session, user: User, *, include_closed: bool = False) -> list
         brief = _item_brief(
             item, db=db, as_of_date=as_of, broker_provider_by_item=broker_map
         )
-        _enrich_instrument_valuation(
+        _enrich_item_valuation(
             db,
             user,
             item,
@@ -630,15 +747,11 @@ def get_item(db: Session, user: User, item_id: int) -> dict[str, Any]:
     brief = _item_brief(
         item, db=db, as_of_date=date.today(), broker_provider_by_item=broker_map
     )
-    brief["type_label"] = ITEM_TYPE_LABELS.get(item.type_code, item.type_code)
     brief["has_photo"] = bool(item.photo_data)
     brief["counterparty_name"] = (
         item.counterparty.name if item.counterparty is not None else None
     )
-    if is_moex_item(item) or is_crypto_item(item) or is_moex_type(item.type_code) or is_crypto_type(
-        item.type_code
-    ):
-        _enrich_instrument_valuation(db, user, item, brief)
+    _enrich_item_valuation(db, user, item, brief)
     return brief
 
 

@@ -172,17 +172,25 @@ def register_tools(mcp: FastMCP) -> None:
     @mcp.tool(
         name="get_accounts",
         description=(
-            "List money accounts and non-instrument assets/liabilities. "
+            "List money accounts and non-instrument assets/liabilities "
+            "(property, cars, loans, settlements, cash cards, etc.). "
             "Use account id in create_transactions. Field units: "
             "current_balance_minor = balance in minor units of currency_code "
             "(kopecks for RUB, cents for USD/TRY/etc); "
             "current_value_rub = same balance converted to RUB kopecks via FX; "
+            "latest_market_value_rub / acquisition_rub / invested_rub / "
+            "primary_value_rub = valuation fields in RUB kopecks; "
+            "primary_value_kind = BALANCE|MARKET|ACQUISITION|INVESTED "
+            "(what the UI treats as main value); "
+            "primary_value_known / market_value_known / acquisition_known flags; "
             "fx_rate_to_rub = RUB per 1 unit of currency_code; "
             "fx_rate_at = ISO date of that FX rate; "
             "institution_name = bank or broker when known; "
             "synonyms = alternate names for statement matching. "
-            "Also returns card_last4, account_last7, type_code, kind, and role "
-            "(cash_account|settlement|credit_liability|liability|other) for debts/loans."
+            "Also returns card_last4, account_last7, type_code, type_label, kind, and role "
+            "(cash_account|settlement|credit_liability|liability|other) for debts/loans. "
+            "For property/valuables use primary_value_rub / latest_market_value_rub, "
+            "not only current_balance_minor (often 0)."
         ),
     )
     def get_accounts(include_closed: bool = False) -> dict[str, Any]:
@@ -224,9 +232,10 @@ def register_tools(mcp: FastMCP) -> None:
         name="get_assets",
         description=(
             "List MOEX/crypto instrument positions (bonds, shares, crypto). "
-            "Includes lots/units, latest_market_value_rub (kopecks), "
-            "acquisition_rub / invested_rub (kopecks; 0 if no purchase txs), "
-            "acquisition_known / market_value_known flags, primary_value_kind, face_value_cents. "
+            "Includes lots/units and all valuations in RUB kopecks: "
+            "latest_market_value_rub, acquisition_rub, invested_rub, primary_value_rub, "
+            "primary_value_kind, acquisition_known / market_value_known / primary_value_known, "
+            "face_value_cents. "
             "Empty array means no instrument positions — not a connection error. "
             "Brokerage cash accounts (type_code=brokerage) are in get_accounts, not here. "
             "Use *_major fields (or /100) when speaking to the user."

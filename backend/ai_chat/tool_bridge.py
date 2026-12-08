@@ -116,13 +116,17 @@ def openai_tool_definitions() -> list[dict[str, Any]]:
     return [
         _tool(
             "get_accounts",
-            "List money accounts and non-instrument assets/liabilities. "
-            "Balances/amounts are kopecks; response also has *_major (÷100) for user text.",
+            "List money accounts and non-instrument assets/liabilities "
+            "(property, cars, loans, cash). Returns all valuations: "
+            "current_value_rub, latest_market_value_rub, acquisition_rub, invested_rub, "
+            "primary_value_rub + primary_value_kind/flags. "
+            "Amounts are kopecks; use *_major for user text. "
+            "For property use primary_value_rub, not only balance (often 0).",
             {"include_closed": {"type": "boolean"}},
         ),
         _tool(
             "get_assets",
-            "List MOEX/crypto positions with market/acquisition values (kopecks; use *_major).",
+            "List MOEX/crypto positions with market/acquisition/primary values (kopecks; use *_major).",
             {"include_closed": {"type": "boolean"}},
         ),
         _tool("get_categories", "List category tree.", {}),
@@ -139,8 +143,9 @@ def openai_tool_definitions() -> list[dict[str, Any]]:
         ),
         _tool(
             "get_item",
-            "Get one account/asset/liability by id. "
-            "current_balance_minor / current_value_rub are kopecks; use *_major for display.",
+            "Get one account/asset/liability by id with all valuations "
+            "(balance, market, acquisition, invested, primary_value_rub). "
+            "Amounts are kopecks; use *_major for display.",
             {"item_id": {"type": "integer"}, "include_image": {"type": "boolean"}},
             ["item_id"],
         ),

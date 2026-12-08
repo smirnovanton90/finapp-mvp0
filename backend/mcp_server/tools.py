@@ -223,10 +223,13 @@ def register_tools(mcp: FastMCP) -> None:
     @mcp.tool(
         name="get_assets",
         description=(
-            "List MOEX/crypto instrument positions (ticker, lots/units). "
-            "Empty array means the user has no instrument positions in DB — "
-            "not a connection error. Brokerage cash accounts (type_code=brokerage) "
-            "are returned by get_accounts, not here."
+            "List MOEX/crypto instrument positions (bonds, shares, crypto). "
+            "Includes lots/units, latest_market_value_rub (kopecks), "
+            "acquisition_rub / invested_rub (kopecks; 0 if no purchase txs), "
+            "acquisition_known / market_value_known flags, primary_value_kind, face_value_cents. "
+            "Empty array means no instrument positions — not a connection error. "
+            "Brokerage cash accounts (type_code=brokerage) are in get_accounts, not here. "
+            "Use *_major fields (or /100) when speaking to the user."
         ),
     )
     def get_assets(include_closed: bool = False) -> dict[str, Any]:

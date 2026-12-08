@@ -98,6 +98,10 @@ _MONEY_MINOR_KEYS = frozenset(
         "face_value_cents",
         "stated_balance_cents",
         "computed_balance_cents",
+        "acquisition_rub",
+        "invested_rub",
+        "latest_market_value_rub",
+        "latest_market_value_currency_cents",
     }
 )
 

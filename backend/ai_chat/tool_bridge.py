@@ -122,8 +122,7 @@ def openai_tool_definitions() -> list[dict[str, Any]]:
         ),
         _tool(
             "get_assets",
-            "List MOEX/crypto instrument positions. "
-            "Values are kopecks; use *_major fields for user-facing rubles.",
+            "List MOEX/crypto positions with market/acquisition values (kopecks; use *_major).",
             {"include_closed": {"type": "boolean"}},
         ),
         _tool("get_categories", "List category tree.", {}),

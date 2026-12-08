@@ -284,6 +284,89 @@ def get_accounts(db: Session, user: User, *, include_closed: bool = False) -> li
     return result
 
 
+def _enrich_instrument_valuation(
+    db: Session, user: User, item: Item, brief: dict[str, Any]
+) -> None:
+    """Добавить рыночную и приобретённую стоимость — как на карточке актива в UI.
+
+    Без этого get_assets/get_item отдавали только баланс/лоты, и ассистент писал
+    «нет данных» по облигациям, хотя в приложении цены уже есть.
+    Суммы в копейках RUB (кроме face_value_cents — в валюте номинала).
+    """
+    from main import (
+        _compute_acquisition_cost_basis,
+        _compute_market_value_rub,
+        _get_fx_rate_for_date,
+        _get_latest_item_market_value_rub,
+        _get_latest_market_price,
+        _get_market_price_usd_cents,
+    )
+
+    brief["primary_value_kind"] = (
+        getattr(item, "primary_value_kind", None) or "MARKET"
+    )
+    brief["face_value_cents"] = item.face_value_cents
+    brief["position_lots"] = item.position_lots
+    brief["lot_size"] = item.lot_size
+    brief["quantity_units"] = (
+        float(item.quantity_units) if item.quantity_units is not None else None
+    )
+
+    market_rub: int | None = None
+    market_currency_cents: int | None = None
+    try:
+        if is_moex_item(item) or is_crypto_item(item):
+            price = _get_latest_market_price(
+                db, item.instrument_id, item.instrument_board_id
+            )
+            value = _compute_market_value_rub(item, price, db)
+            if value is not None:
+                if is_crypto_item(item) and (item.currency_code or "RUB").upper() != "RUB":
+                    usd_cents = _get_market_price_usd_cents(db, price) if price else None
+                    if usd_cents is not None:
+                        market_currency_cents = value
+                        rate = _get_fx_rate_for_date(
+                            date.today(), (item.currency_code or "USD").upper(), db
+                        )
+                        if rate is not None:
+                            market_rub = int(round((value / 100) * rate * 100))
+                    else:
+                        market_rub = value
+                else:
+                    market_rub = value
+        elif (getattr(item, "primary_value_kind", None) or "").upper() == "MARKET":
+            market_rub = _get_latest_item_market_value_rub(db, item.id, user.id, item)
+    except Exception:  # noqa: BLE001
+        market_rub = None
+
+    brief["latest_market_value_rub"] = market_rub
+    if market_currency_cents is not None:
+        brief["latest_market_value_currency_cents"] = market_currency_cents
+
+    try:
+        acq = int(_compute_acquisition_cost_basis(db, user.id, item.id, item))
+    except Exception:  # noqa: BLE001
+        acq = 0
+    inv_sum = (
+        db.query(func.coalesce(func.sum(Transaction.amount_primary_minor), 0))
+        .filter(
+            Transaction.user_id == user.id,
+            Transaction.related_item_id == item.id,
+            Transaction.asset_link_type == "ASSET_INVESTMENT",
+            Transaction.transaction_type == "ACTUAL",
+            Transaction.deleted_at.is_(None),
+            Transaction.is_split_parent.is_(False),
+        )
+        .scalar()
+        or 0
+    )
+    brief["acquisition_rub"] = acq
+    brief["invested_rub"] = acq + int(inv_sum)
+    # Явная подсказка модели: 0 ≠ «поле отсутствует», а «покупок в базе нет».
+    brief["acquisition_known"] = acq > 0
+    brief["market_value_known"] = market_rub is not None and market_rub > 0
+
+
 def get_assets(db: Session, user: User, *, include_closed: bool = False) -> list[dict[str, Any]]:
     stmt = (
         select(Item)
@@ -304,9 +387,7 @@ def get_assets(db: Session, user: User, *, include_closed: bool = False) -> list
             brief = _item_brief(
                 item, db=db, as_of_date=as_of, broker_provider_by_item=broker_map
             )
-            brief["position_lots"] = item.position_lots
-            brief["lot_size"] = item.lot_size
-            brief["quantity_units"] = float(item.quantity_units) if item.quantity_units is not None else None
+            _enrich_instrument_valuation(db, user, item, brief)
             result.append(brief)
     return result
 
@@ -513,11 +594,7 @@ def get_item(db: Session, user: User, item_id: int) -> dict[str, Any]:
     if is_moex_item(item) or is_crypto_item(item) or is_moex_type(item.type_code) or is_crypto_type(
         item.type_code
     ):
-        brief["position_lots"] = item.position_lots
-        brief["lot_size"] = item.lot_size
-        brief["quantity_units"] = (
-            float(item.quantity_units) if item.quantity_units is not None else None
-        )
+        _enrich_instrument_valuation(db, user, item, brief)
     return brief
 
 

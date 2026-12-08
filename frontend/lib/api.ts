@@ -1814,9 +1814,50 @@ export async function fetchBalanceCheckpointsForItems(
   return res.json();
 }
 
+function friendlyHttpError(status: number, text: string): string | null {
+  const lower = text.toLowerCase();
+  const looksHtml =
+    lower.includes("<html") ||
+    lower.includes("<!doctype") ||
+    lower.includes("<center>") ||
+    lower.includes("nginx/");
+
+  if (status === 504 || lower.includes("gateway time-out") || lower.includes("gateway timeout")) {
+    return "Сервер не успел ответить вовремя. Попробуйте ещё раз или выберите более быструю модель (не Reasoner).";
+  }
+  if (status === 502 || lower.includes("bad gateway")) {
+    return "Сервер временно недоступен. Попробуйте чуть позже.";
+  }
+  if (status === 503 || lower.includes("service unavailable")) {
+    return "Сервис временно недоступен. Попробуйте чуть позже.";
+  }
+  if (status === 408 || lower.includes("request time-out") || lower.includes("request timeout")) {
+    return "Запрос превысил время ожидания. Попробуйте ещё раз.";
+  }
+  if (looksHtml) {
+    if (status >= 500) {
+      return "Ошибка сервера. Попробуйте ещё раз чуть позже.";
+    }
+    return resStatusFallback(status);
+  }
+  return null;
+}
+
+function resStatusFallback(status: number): string {
+  if (status === 401) return "Нужно войти заново.";
+  if (status === 403) return "Недостаточно прав.";
+  if (status === 404) return "Не найдено.";
+  if (status === 413) return "Слишком большой запрос.";
+  if (status >= 500) return "Ошибка сервера. Попробуйте ещё раз чуть позже.";
+  return `Ошибка запроса (${status})`;
+}
+
 async function readError(res: Response) {
   const text = await res.text();
-  if (!text) return res.statusText || "Request failed";
+  if (!text) return resStatusFallback(res.status) || res.statusText || "Request failed";
+
+  const fromHttp = friendlyHttpError(res.status, text);
+  if (fromHttp) return fromHttp;
 
   const tryParseJson = () => {
     try {
@@ -1851,7 +1892,13 @@ async function readError(res: Response) {
   }
 
   if (typeof data === "string") return data;
-  return text;
+
+  // Не показываем сырой HTML/огромный текст в UI.
+  const trimmed = text.trim();
+  if (trimmed.startsWith("<") || trimmed.length > 400) {
+    return resStatusFallback(res.status);
+  }
+  return trimmed;
 }
 
 export async function fetchTransactions(): Promise<TransactionOut[]> {

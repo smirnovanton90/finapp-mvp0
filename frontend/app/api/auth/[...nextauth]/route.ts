@@ -64,6 +64,12 @@ async function refreshGoogleToken(token: any) {
 const handler = NextAuth({
   secret: process.env.NEXTAUTH_SECRET,
   useSecureCookies: USE_SECURE_COOKIES,
+  // Never show the stock NextAuth provider picker (Google/Yandex/Credentials).
+  // On CSRF/errors users land on our login UI instead.
+  pages: {
+    signIn: "/login",
+    error: "/login",
+  },
   providers: [
     GoogleProvider({
       clientId: process.env.GOOGLE_CLIENT_ID!,

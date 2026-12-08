@@ -92,7 +92,20 @@ export default function LoginPage() {
       </form>
 
       <AuthTextLink href="/register" muted="Нет аккаунта?" label="Зарегистрируйтесь" />
-      <YandexAuthButton onClick={() => signIn("yandex", { callbackUrl: "/dashboard" })} />
+      <YandexAuthButton
+        onClick={async () => {
+          setError(null);
+          // Prefer same-origin OAuth start; on CSRF failure NextAuth used to show
+          // the stock Google/Yandex picker — pages.signIn now sends users back here.
+          const result = await signIn("yandex", {
+            callbackUrl: "/dashboard",
+            redirect: true,
+          });
+          if (result?.error) {
+            setError("Не удалось начать вход через Яндекс. Обновите страницу и попробуйте снова.");
+          }
+        }}
+      />
     </AuthShell>
   );
 }

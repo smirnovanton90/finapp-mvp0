@@ -2,8 +2,7 @@ import type { AiToolTraceItem } from "@/lib/api";
 
 /** Friendly progress copy for AI tool steps (ChatGPT/Claude-style). */
 const TOOL_LABELS: Record<string, string[]> = {
-  get_accounts: ["Смотрю счета…", "Сверяю кошельки…", "Собираю список счетов…"],
-  get_assets: ["Смотрю активы…", "Проверяю позиции…"],
+  get_items: ["Смотрю активы и пассивы…", "Собираю баланс…", "Сверяю счета и активы…"],
   get_categories: ["Листаю категории…", "Ищу подходящую категорию…"],
   get_counterparties: ["Ищу контрагентов…", "Сверяю контрагентов…"],
   get_counterparty: ["Открываю карточку контрагента…"],
@@ -91,8 +90,8 @@ export function formatAiToolTraceLabel(item: AiToolTraceItem, index = 0): string
       ? `Операция записана (${hint})`
       : `Создаю операцию… ${hint}`;
   }
-  if (hint && item.name === "get_accounts") {
-    return `Смотрю счета… ${hint}`;
+  if (hint && item.name === "get_items") {
+    return `Смотрю активы и пассивы… ${hint}`;
   }
   return base;
 }

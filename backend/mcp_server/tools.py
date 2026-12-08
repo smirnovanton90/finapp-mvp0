@@ -170,11 +170,15 @@ def _access() -> AccessToken:
 
 def register_tools(mcp: FastMCP) -> None:
     @mcp.tool(
-        name="get_accounts",
+        name="get_items",
         description=(
-            "List money accounts and non-instrument assets/liabilities "
-            "(property, cars, loans, settlements, cash cards, etc.). "
-            "Use account id in create_transactions. Field units: "
+            "List user assets and liabilities with full valuation attributes — "
+            "cash accounts, cards, deposits, brokerage cash, property, cars, valuables, "
+            "other assets (other_asset/business_share/…), loans, settlements, MOEX/crypto. "
+            "For search by name pass query (matches name, synonyms, type_label, institution). "
+            "Answer search/overview in text or a markdown table — do NOT call get_item "
+            "for every row. Call get_item only for 1–3 specific cards to show in UI. "
+            "Use item id in create_transactions / get_item. Field units: "
             "current_balance_minor = balance in minor units of currency_code "
             "(kopecks for RUB, cents for USD/TRY/etc); "
             "current_value_rub = same balance converted to RUB kopecks via FX; "
@@ -186,14 +190,18 @@ def register_tools(mcp: FastMCP) -> None:
             "fx_rate_to_rub = RUB per 1 unit of currency_code; "
             "fx_rate_at = ISO date of that FX rate; "
             "institution_name = bank or broker when known; "
-            "synonyms = alternate names for statement matching. "
-            "Also returns card_last4, account_last7, type_code, type_label, kind, and role "
-            "(cash_account|settlement|credit_liability|liability|other) for debts/loans. "
-            "For property/valuables use primary_value_rub / latest_market_value_rub, "
-            "not only current_balance_minor (often 0)."
+            "synonyms = alternate names for statement matching; "
+            "type_code, type_label, kind (ASSET|LIABILITY); "
+            "role = cash_account|settlement|credit_liability|liability|instrument|other; "
+            "is_instrument = true for MOEX/crypto positions (also lots/units/face_value). "
+            "For property/valuables/other assets use primary_value_rub / "
+            "latest_market_value_rub, not only current_balance_minor (often 0). "
+            "Use *_major fields (or /100) when speaking to the user."
         ),
     )
-    def get_accounts(include_closed: bool = False) -> dict[str, Any]:
+    def get_items(
+        include_closed: bool = False, query: str | None = None
+    ) -> dict[str, Any]:
         access = _access()
         require_scope(access, "mcp:read")
         db = SessionLocal()
@@ -201,7 +209,11 @@ def register_tools(mcp: FastMCP) -> None:
             user = db.get(User, int(access.subject))
             if not user:
                 raise PermissionError("Unauthorized: user not found")
-            return {"accounts": services.get_accounts(db, user, include_closed=include_closed)}
+            return {
+                "items": services.get_items(
+                    db, user, include_closed=include_closed, query=query
+                )
+            }
         except Exception as exc:  # noqa: BLE001
             return _mcp_error(exc)
         finally:
@@ -223,33 +235,6 @@ def register_tools(mcp: FastMCP) -> None:
             if not user:
                 raise PermissionError("Unauthorized: user not found")
             return {"categories": services.get_categories(db, user)}
-        except Exception as exc:  # noqa: BLE001
-            return _mcp_error(exc)
-        finally:
-            db.close()
-
-    @mcp.tool(
-        name="get_assets",
-        description=(
-            "List MOEX/crypto instrument positions (bonds, shares, crypto). "
-            "Includes lots/units and all valuations in RUB kopecks: "
-            "latest_market_value_rub, acquisition_rub, invested_rub, primary_value_rub, "
-            "primary_value_kind, acquisition_known / market_value_known / primary_value_known, "
-            "face_value_cents. "
-            "Empty array means no instrument positions — not a connection error. "
-            "Brokerage cash accounts (type_code=brokerage) are in get_accounts, not here. "
-            "Use *_major fields (or /100) when speaking to the user."
-        ),
-    )
-    def get_assets(include_closed: bool = False) -> dict[str, Any]:
-        access = _access()
-        require_scope(access, "mcp:read")
-        db = SessionLocal()
-        try:
-            user = db.get(User, int(access.subject))
-            if not user:
-                raise PermissionError("Unauthorized: user not found")
-            return {"assets": services.get_assets(db, user, include_closed=include_closed)}
         except Exception as exc:  # noqa: BLE001
             return _mcp_error(exc)
         finally:
@@ -361,8 +346,9 @@ def register_tools(mcp: FastMCP) -> None:
     @mcp.tool(
         name="get_item",
         description=(
-            "Get one asset/account/liability card by item id and render the Finatic UI widget. "
-            "Works for ids from get_accounts and get_assets. "
+            "Get ONE asset/account/liability by id and render its Finatic UI card. "
+            "Use only after you already know the id (from get_items) and want to show "
+            "that specific card — typically one match, never a loop over the whole list. "
             "With include_image=true (default), embeds a photo thumbnail when available."
         ),
         meta=item_widget_meta(),
@@ -1105,7 +1091,7 @@ def register_tools(mcp: FastMCP) -> None:
             "credit_limit, synonyms, instrument fields for MOEX/crypto. "
             "For counterparty_settlements: counterparty_id required. "
             "Optional photo_base64 (PNG/JPEG/WebP base64 or data URL, max 2MB/1024px). "
-            "Do not invent type_code or counterparty_id — resolve via get_accounts / get_counterparties."
+            "Do not invent type_code or counterparty_id — resolve via get_items / get_counterparties."
         ),
     )
     def create_item(payload: dict[str, Any]) -> dict[str, Any]:
@@ -1375,7 +1361,7 @@ def register_tools(mcp: FastMCP) -> None:
             "Returns points: value_date, value_rub (RUB kopecks), value_currency_cents. "
             "Also first/last/change_rub. Empty points means no manual valuations — "
             "for MOEX/crypto use get_item_cost_history instead. "
-            "Resolve item_id via get_accounts / get_item / get_assets."
+            "Resolve item_id via get_items / get_item."
         ),
         annotations=ToolAnnotations(readOnlyHint=True),
     )
@@ -1405,7 +1391,7 @@ def register_tools(mcp: FastMCP) -> None:
             "value_rub (RUB kopecks). Example: 5 000 000 RUB → value_rub=500000000 "
             "or value_currency_cents=500000000 for RUB assets. "
             "Same value_date upserts the existing row. "
-            "Resolve item_id via get_accounts / get_item / get_assets — do not invent ids. "
+            "Resolve item_id via get_items / get_item — do not invent ids. "
             "Response includes value_rub_major for user-facing amounts."
         ),
     )
@@ -1494,7 +1480,7 @@ def register_tools(mcp: FastMCP) -> None:
             "For MOEX/crypto market series comes from exchange prices; "
             "for property — from manual market valuations. "
             "Amounts in kopecks; use *_major for user text. "
-            "Resolve item_id via get_accounts / get_item / get_assets."
+            "Resolve item_id via get_items / get_item."
         ),
         annotations=ToolAnnotations(readOnlyHint=True),
     )
@@ -1560,7 +1546,7 @@ def register_tools(mcp: FastMCP) -> None:
             "source is always set to AI by the server (do not send MANUAL/IMPORTED). "
             "Naive checkpoint_at is interpreted in timezone. "
             "Response includes computed_balance_cents and status OK|MISMATCH. "
-            "Resolve item_id via get_accounts / get_item — do not invent ids."
+            "Resolve item_id via get_items / get_item — do not invent ids."
         ),
     )
     def create_balance_checkpoint(

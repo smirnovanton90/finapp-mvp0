@@ -104,7 +104,7 @@ def create_mcp() -> FastMCP:
             "bank/broker statement operations into the user's ledger and manage them.\n"
             "To show Finatic UI cards in ChatGPT, call get_counterparty / get_item / "
             "get_category / get_goal / get_transaction (include_image=true embeds thumbnails). "
-            "Workflow: call get_user_context (or get_accounts / get_categories / "
+            "Workflow: call get_user_context (or get_items / get_categories / "
             "get_counterparties / search_transactions / get_transaction_stats), match "
             "statement rows to existing IDs, then create_transactions. After create, ask "
             "the user and call confirm_transactions with returned ids if they agree.\n"
@@ -129,9 +129,12 @@ def create_mcp() -> FastMCP:
             "direction is INCOME, EXPENSE or TRANSFER (do not encode direction in "
             "the amount sign); category.scope must match direction (INCOME/BOTH or "
             "EXPENSE/BOTH); writes are UNCONFIRMED until confirm_transactions; for TRANSFER "
-            "set counterparty_item_id and leave category_id/counterparty_id null; get_assets "
-            "is only MOEX/crypto instrument positions — brokerage cash accounts are in "
-            "get_accounts; on failures read error_code and correct the payload."
+            "set counterparty_item_id and leave category_id/counterparty_id null; "
+            "get_items returns the full balance sheet (cash, property, other assets, loans, "
+            "MOEX/crypto) — distinguish via role / is_instrument / type_code; use query to "
+            "search by name; answer lists in text/tables; call get_item only for 1–3 "
+            "specific UI cards, never loop cards over the whole catalog; "
+            "on failures read error_code and correct the payload."
         ),
         website_url=website_url,
         streamable_http_path="/",

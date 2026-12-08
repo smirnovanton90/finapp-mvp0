@@ -213,6 +213,15 @@ def _balance_with_fx(
     }
 
 
+def _is_instrument_item(item: Item) -> bool:
+    return (
+        is_moex_item(item)
+        or is_crypto_item(item)
+        or is_moex_type(item.type_code)
+        or is_crypto_type(item.type_code)
+    )
+
+
 def _item_brief(
     item: Item,
     *,
@@ -221,10 +230,13 @@ def _item_brief(
     broker_provider_by_item: dict[int, str] | None = None,
     include_balance: bool = True,
 ) -> dict[str, Any]:
+    is_instrument = _is_instrument_item(item)
     if item.type_code == SETTLEMENT_TYPE:
         role = "settlement"
     elif item.type_code in CREDIT_LIABILITY_TYPES:
         role = "credit_liability"
+    elif is_instrument:
+        role = "instrument"
     elif item.kind == "LIABILITY":
         role = "liability"
     elif item.type_code in ACCOUNT_TYPE_CODES:
@@ -237,6 +249,7 @@ def _item_brief(
         "kind": item.kind,
         "type_code": item.type_code,
         "role": role,
+        "is_instrument": is_instrument,
         "currency_code": item.currency_code,
         "card_last4": item.card_last4,
         "account_last7": item.account_last7,
@@ -458,7 +471,34 @@ def _enrich_item_valuation(
 _enrich_instrument_valuation = _enrich_item_valuation
 
 
-def get_accounts(db: Session, user: User, *, include_closed: bool = False) -> list[dict[str, Any]]:
+def _item_matches_query(brief: dict[str, Any], query: str) -> bool:
+    q = (query or "").strip().lower()
+    if not q:
+        return True
+    haystacks: list[str] = [
+        str(brief.get("name") or ""),
+        str(brief.get("type_code") or ""),
+        str(brief.get("type_label") or ""),
+        str(brief.get("institution_name") or ""),
+        str(brief.get("role") or ""),
+    ]
+    for syn in brief.get("synonyms") or []:
+        haystacks.append(str(syn or ""))
+    return any(q in h.lower() for h in haystacks if h)
+
+
+def get_items(
+    db: Session,
+    user: User,
+    *,
+    include_closed: bool = False,
+    query: str | None = None,
+) -> list[dict[str, Any]]:
+    """Все активы и пассивы пользователя с полной атрибутикой оценок.
+
+    Один список: счета, недвижимость, прочие активы, кредиты, MOEX/крипта и т.д.
+    query — опциональный фильтр по имени, синонимам, type_label / type_code / institution.
+    """
     stmt = (
         select(Item)
         .where(Item.user_id == user.id, Item.archived_at.is_(None))
@@ -472,10 +512,9 @@ def get_accounts(db: Session, user: User, *, include_closed: bool = False) -> li
     as_of = date.today()
     items_out: list[Item] = []
     for item in items:
-        # Investment instruments are exposed via get_assets.
-        if is_moex_type(item.type_code) or is_crypto_type(item.type_code):
-            continue
-        if item.type_code in ACCOUNT_TYPE_CODES or item.kind in ("ASSET", "LIABILITY"):
+        if _is_instrument_item(item):
+            items_out.append(item)
+        elif item.type_code in ACCOUNT_TYPE_CODES or item.kind in ("ASSET", "LIABILITY"):
             items_out.append(item)
 
     item_ids = [item.id for item in items_out]
@@ -485,8 +524,7 @@ def get_accounts(db: Session, user: User, *, include_closed: bool = False) -> li
         item
         for item in items_out
         if (getattr(item, "primary_value_kind", None) or "").upper() == "MARKET"
-        and not is_moex_item(item)
-        and not is_crypto_item(item)
+        and not _is_instrument_item(item)
     ]
     market_map = _latest_market_values_rub_by_item(db, user.id, market_items)
     market_ids = {item.id for item in market_items}
@@ -506,50 +544,8 @@ def get_accounts(db: Session, user: User, *, include_closed: bool = False) -> li
             prefetched_market_rub=market_map.get(item.id),
             use_prefetched_market=item.id in market_ids,
         )
-        result.append(brief)
-    return result
-
-
-def get_assets(db: Session, user: User, *, include_closed: bool = False) -> list[dict[str, Any]]:
-    stmt = (
-        select(Item)
-        .where(Item.user_id == user.id, Item.archived_at.is_(None))
-        .options(selectinload(Item.counterparty))
-    )
-    if not include_closed:
-        stmt = stmt.where(Item.closed_at.is_(None))
-    stmt = stmt.order_by(Item.name.asc(), Item.id.asc())
-    items = list(db.execute(stmt).scalars())
-    broker_map = _broker_provider_by_item(db, user.id)
-    as_of = date.today()
-    instruments = [
-        item
-        for item in items
-        if is_moex_item(item)
-        or is_crypto_item(item)
-        or is_moex_type(item.type_code)
-        or is_crypto_type(item.type_code)
-    ]
-    instrument_ids = [item.id for item in instruments]
-    purchase_sums = _asset_link_sums_by_item(
-        db, user.id, instrument_ids, "ASSET_PURCHASE"
-    )
-    invest_sums = _asset_link_sums_by_item(
-        db, user.id, instrument_ids, "ASSET_INVESTMENT"
-    )
-    result = []
-    for item in instruments:
-        brief = _item_brief(
-            item, db=db, as_of_date=as_of, broker_provider_by_item=broker_map
-        )
-        _enrich_item_valuation(
-            db,
-            user,
-            item,
-            brief,
-            acquisition_rub=purchase_sums.get(item.id, 0),
-            invested_extra_rub=invest_sums.get(item.id, 0),
-        )
+        if query and not _item_matches_query(brief, query):
+            continue
         result.append(brief)
     return result
 
@@ -1426,9 +1422,8 @@ def get_transaction_stats(
 
 
 def get_user_context(db: Session, user: User) -> dict[str, Any]:
-    """Compact context for LLM: accounts, top categories usage hints, recent examples."""
-    accounts = get_accounts(db, user)
-    assets = get_assets(db, user)
+    """Compact context for LLM: full balance sheet, categories, recent examples."""
+    items = get_items(db, user)
     categories = get_categories(db, user)
 
     # Habit examples: confirmed actuals only (planned future dates drown recent history).
@@ -1456,8 +1451,7 @@ def get_user_context(db: Session, user: User) -> dict[str, Any]:
                 user.accounting_start_date.isoformat() if user.accounting_start_date else None
             ),
         },
-        "accounts": accounts,
-        "assets": assets,
+        "items": items,
         "categories": categories,
         "recent_transaction_examples": examples,
         "rules": [
@@ -1466,9 +1460,10 @@ def get_user_context(db: Session, user: User) -> dict[str, Any]:
             "Create only ACTUAL transactions; MCP always writes status=UNCONFIRMED.",
             "category.scope must be INCOME/BOTH for income and EXPENSE/BOTH for expense.",
             "For TRANSFER set counterparty_item_id and leave category_id/counterparty_id/related_item_id null.",
-            "Resolve account/category/counterparty IDs via tools before create_transactions.",
+            "Resolve item/category/counterparty IDs via tools before create_transactions.",
             "Prefer existing categories and counterparties; do not invent IDs.",
-            "get_assets lists MOEX/crypto instrument positions only; brokerage cash accounts are in accounts.",
+            "items is the full balance sheet — cash, property, other assets, loans, "
+            "MOEX/crypto. Distinguish via role / is_instrument / type_code.",
             "create_transactions errors include error_code for machine retry (e.g. CATEGORY_SCOPE_MISMATCH).",
         ],
     }

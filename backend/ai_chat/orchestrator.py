@@ -20,6 +20,8 @@ from models import AiChatMessage, AiChatThread, AiProviderConnection, User
 logger = logging.getLogger(__name__)
 
 MAX_TOOL_ROUNDS = 16
+# Карточки UI в чате: не больше стольких за один ход (поиск ≠ каталог HTML-карточек).
+MAX_ENTITY_CARDS_PER_TURN = 3
 # Синхронный Reasoner на минуты держит worker/DB; без лимита остальные запросы «висят».
 MAX_CONCURRENT_AI_TURNS = 2
 _AI_TURN_SEM = threading.Semaphore(MAX_CONCURRENT_AI_TURNS)
@@ -52,9 +54,15 @@ SYSTEM_PROMPT = (
     "счетов, активов, категорий или контрагентов — id только внутри URL ссылки. "
     "Если совсем не получается, извинись по-человечески и предложи повторить запрос "
     "или внести операцию вручную в разделе Транзакции. "
-    "Когда пользователь спрашивает про конкретного контрагента, счёт/актив, категорию, "
-    "цель или операцию, вызови соответствующий get_counterparty / get_item / get_category / "
-    "get_goal / get_transaction: интерфейс покажет карточку сущности. "
+    "Карточки UI (HTML): get_item / get_counterparty / get_category / get_goal / "
+    "get_transaction показывают карточку в чате. Вызывай их ТОЛЬКО когда нашёл "
+    "конкретную сущность, которую нужно показать (обычно 1, максимум 2–3). "
+    "Поиск и обзор баланса: get_items (при необходимости с query) или get_user_context, "
+    "ответ текстом/таблицей. ЗАПРЕЩЕНО вызывать get_item (и другие get_* карточки) "
+    "в цикле по списку из get_items / get_user_context и ЗАПРЕЩЕНО «вываливать» "
+    "пользователю десятки карточек «на всякий случай». "
+    "Если по запросу ничего не нашлось — коротко скажи об этом и при необходимости "
+    "предложи уточнить название; НЕ показывай весь каталог активов карточками. "
     "КРИТИЧНО про деньги из tools: amount, amount_minor, current_balance_minor, "
     "current_value_rub, current_rub_cents, sum_amount_minor, "
     "latest_market_value_rub, acquisition_rub, invested_rub, primary_value_rub "
@@ -541,14 +549,15 @@ def _run_chat_turn_locked(
                 else:
                     result = dispatch_tool(db, user, name, args if isinstance(args, dict) else {})
 
-                card = build_entity_card(db, user, name, result)
-                if card:
-                    key = f"{card['kind']}:{card['payload'].get('id')}"
-                    if key not in seen_card_keys:
-                        seen_card_keys.add(key)
-                        entity_cards.append(
-                            AiEntityCard(kind=card["kind"], payload=card["payload"])
-                        )
+                if len(entity_cards) < MAX_ENTITY_CARDS_PER_TURN:
+                    card = build_entity_card(db, user, name, result)
+                    if card:
+                        key = f"{card['kind']}:{card['payload'].get('id')}"
+                        if key not in seen_card_keys:
+                            seen_card_keys.add(key)
+                            entity_cards.append(
+                                AiEntityCard(kind=card["kind"], payload=card["payload"])
+                            )
 
                 ok = True
                 summary = name
@@ -556,8 +565,8 @@ def _run_chat_turn_locked(
                     if result.get("ok") is False:
                         ok = False
                         summary = f"{name}: {result.get('error') or 'ошибка'}"
-                    elif "accounts" in result:
-                        summary = f"{name}: {len(result.get('accounts') or [])} счетов"
+                    elif "items" in result and isinstance(result.get("items"), list):
+                        summary = f"{name}: {len(result.get('items') or [])} позиций"
                     elif "created" in result:
                         created_n = int(result.get("created") or 0)
                         summary = f"{name}: created={created_n}"

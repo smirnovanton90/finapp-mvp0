@@ -115,19 +115,21 @@ def openai_tool_definitions() -> list[dict[str, Any]]:
     }
     return [
         _tool(
-            "get_accounts",
-            "List money accounts and non-instrument assets/liabilities "
-            "(property, cars, loans, cash). Returns all valuations: "
-            "current_value_rub, latest_market_value_rub, acquisition_rub, invested_rub, "
-            "primary_value_rub + primary_value_kind/flags. "
+            "get_items",
+            "List assets and liabilities with full valuations "
+            "(cash, cards, deposits, brokerage cash, property, cars, valuables, other_asset/"
+            "business_share, loans, settlements, MOEX/crypto). "
+            "Pass query to search by name/synonym/type. "
+            "For search/overview answer in text or a markdown table — do NOT call get_item "
+            "for every row. get_item is only for 1–3 specific UI cards. "
+            "Fields: primary_value_rub + kind/flags, current_value_rub, market/acquisition/"
+            "invested, type_code/type_label, role, is_instrument. "
             "Amounts are kopecks; use *_major for user text. "
-            "For property use primary_value_rub, not only balance (often 0).",
-            {"include_closed": {"type": "boolean"}},
-        ),
-        _tool(
-            "get_assets",
-            "List MOEX/crypto positions with market/acquisition/primary values (kopecks; use *_major).",
-            {"include_closed": {"type": "boolean"}},
+            "For property/other assets use primary_value_rub, not only balance (often 0).",
+            {
+                "include_closed": {"type": "boolean"},
+                "query": {"type": "string", "description": "Optional name/type search"},
+            },
         ),
         _tool("get_categories", "List category tree.", {}),
         _tool(
@@ -143,8 +145,9 @@ def openai_tool_definitions() -> list[dict[str, Any]]:
         ),
         _tool(
             "get_item",
-            "Get one account/asset/liability by id with all valuations "
-            "(balance, market, acquisition, invested, primary_value_rub). "
+            "Get ONE account/asset/liability by id (shows a UI card). "
+            "Only for the specific match to display — never loop over get_items. "
+            "Valuations: balance, market, acquisition, invested, primary_value_rub. "
             "Amounts are kopecks; use *_major for display.",
             {"item_id": {"type": "integer"}, "include_image": {"type": "boolean"}},
             ["item_id"],
@@ -187,7 +190,7 @@ def openai_tool_definitions() -> list[dict[str, Any]]:
         ),
         _tool(
             "get_user_context",
-            "Compact context: accounts, assets, categories, rules. Call before imports.",
+            "Compact context: items (full balance sheet), categories, rules. Call before imports.",
             {},
         ),
         _tool(
@@ -202,7 +205,7 @@ def openai_tool_definitions() -> list[dict[str, Any]]:
         _tool(
             "create_transactions",
             "Create UNCONFIRMED transactions (AI import). Max 200. "
-            "Resolve primary_item_id and category_id via get_accounts / get_categories first. "
+            "Resolve primary_item_id and category_id via get_items / get_categories first. "
             "amount is ALWAYS minor units: 100 RUB = 10000. "
             "Required per item: primary_item_id, direction, amount, transaction_date. "
             "transaction_type defaults to ACTUAL (not EXPENSE).",
@@ -214,7 +217,7 @@ def openai_tool_definitions() -> list[dict[str, Any]]:
                         "properties": {
                             "primary_item_id": {
                                 "type": "integer",
-                                "description": "Account/wallet item id from get_accounts",
+                                "description": "Account/asset/liability item id from get_items",
                             },
                             "direction": {
                                 "type": "string",
@@ -596,11 +599,15 @@ def dispatch_tool(
 
 
 def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any]]:
-    def get_accounts(db: Session, user: User, a: dict[str, Any]) -> Any:
-        return {"accounts": services.get_accounts(db, user, include_closed=bool(a.get("include_closed")))}
-
-    def get_assets(db: Session, user: User, a: dict[str, Any]) -> Any:
-        return {"assets": services.get_assets(db, user, include_closed=bool(a.get("include_closed")))}
+    def get_items(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return {
+            "items": services.get_items(
+                db,
+                user,
+                include_closed=bool(a.get("include_closed")),
+                query=a.get("query"),
+            )
+        }
 
     def get_categories(db: Session, user: User, a: dict[str, Any]) -> Any:
         return {"categories": services.get_categories(db, user)}
@@ -889,8 +896,7 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
         )
 
     return {
-        "get_accounts": get_accounts,
-        "get_assets": get_assets,
+        "get_items": get_items,
         "get_categories": get_categories,
         "get_counterparties": get_counterparties,
         "get_counterparty": get_counterparty,

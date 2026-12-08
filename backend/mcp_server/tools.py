@@ -1395,6 +1395,96 @@ def register_tools(mcp: FastMCP) -> None:
             db.close()
 
     @mcp.tool(
+        name="create_item_market_value",
+        description=(
+            "Add a manual market valuation for an asset (property/car/electronics/etc). "
+            "Use when the user gives a market/appraisal price for an item. "
+            "Not for MOEX/crypto exchange quotes — those come from the market feed. "
+            "Required payload: value_date (YYYY-MM-DD), and either "
+            "value_currency_cents (preferred: minor units of the item currency) or "
+            "value_rub (RUB kopecks). Example: 5 000 000 RUB → value_rub=500000000 "
+            "or value_currency_cents=500000000 for RUB assets. "
+            "Same value_date upserts the existing row. "
+            "Resolve item_id via get_accounts / get_item / get_assets — do not invent ids. "
+            "Response includes value_rub_major for user-facing amounts."
+        ),
+    )
+    def create_item_market_value(
+        item_id: int, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.create_item_market_value_mcp(
+                    db, user, item_id, payload
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="update_item_market_value",
+        description=(
+            "Update an existing manual market valuation. "
+            "Resolve market_value_id via list_item_market_values first. "
+            "Payload: value_date (YYYY-MM-DD) and value_currency_cents or value_rub "
+            "(same rules as create_item_market_value)."
+        ),
+    )
+    def update_item_market_value(
+        item_id: int,
+        market_value_id: int,
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.update_item_market_value_mcp(
+                    db, user, item_id, market_value_id, payload
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="delete_item_market_value",
+        description=(
+            "Delete a manual market valuation. "
+            "Resolve market_value_id via list_item_market_values first."
+        ),
+    )
+    def delete_item_market_value(
+        item_id: int, market_value_id: int
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.delete_item_market_value_mcp(
+                    db, user, item_id, market_value_id
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
         name="get_item_cost_history",
         description=(
             "Time series of valuations for one asset/account: balance, acquisition, "

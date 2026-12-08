@@ -34,6 +34,7 @@ from schemas import (
     GoalCreate,
     ItemCloseRequest,
     ItemCreate,
+    ItemMarketValueCreate,
     ItemSynonymsAdd,
     TransactionCreate,
     TransactionDebtsCreate,
@@ -2901,6 +2902,32 @@ def _downsample_points(points: list[dict[str, Any]], max_points: int) -> list[di
     return [points[i] for i in sorted(idxs)]
 
 
+def _market_value_brief(
+    out: Any,
+    *,
+    item_id: int,
+    item_name: str | None = None,
+    currency_code: str | None = None,
+) -> dict[str, Any]:
+    if hasattr(out, "model_dump"):
+        body = out.model_dump(mode="json")
+    else:
+        body = dict(out)
+    value_rub = int(body.get("value_rub") or 0)
+    body["item_id"] = item_id
+    body["value_rub"] = value_rub
+    body["value_rub_major"] = value_rub / 100.0
+    vc = body.get("value_currency_cents")
+    if vc is not None:
+        body["value_currency_cents"] = int(vc)
+        body["value_currency_major"] = int(vc) / 100.0
+    if item_name is not None:
+        body["item_name"] = item_name
+    if currency_code:
+        body["currency_code"] = currency_code
+    return body
+
+
 def list_item_market_values_mcp(
     db: Session, user: User, item_id: int
 ) -> dict[str, Any]:
@@ -2919,16 +2946,14 @@ def list_item_market_values_mcp(
         .order_by(ItemMarketValue.value_date.asc())
         .all()
     )
+    currency = (item.currency_code or "RUB").upper()
     points: list[dict[str, Any]] = []
     for row in rows:
         out = _item_market_value_to_out(row, item, db)
         points.append(
-            {
-                "id": out.id,
-                "value_date": out.value_date.isoformat(),
-                "value_rub": int(out.value_rub),
-                "value_currency_cents": out.value_currency_cents,
-            }
+            _market_value_brief(
+                out, item_id=item_id, item_name=item.name, currency_code=currency
+            )
         )
     first = points[0] if points else None
     last = points[-1] if points else None
@@ -2939,18 +2964,73 @@ def list_item_market_values_mcp(
         "ok": True,
         "item_id": item_id,
         "item_name": item.name,
-        "currency_code": (item.currency_code or "RUB").upper(),
+        "currency_code": currency,
         "primary_value_kind": getattr(item, "primary_value_kind", None) or "BALANCE",
         "count": len(points),
         "points": points,
         "first_value_rub": first["value_rub"] if first else None,
+        "first_value_rub_major": (first["value_rub"] / 100.0) if first else None,
         "last_value_rub": last["value_rub"] if last else None,
+        "last_value_rub_major": (last["value_rub"] / 100.0) if last else None,
         "change_rub": delta,
+        "change_rub_major": (delta / 100.0) if delta is not None else None,
         "note": (
             "Ручные рыночные оценки. Для MOEX/crypto точек может не быть — "
             "тогда используй get_item_cost_history."
         ),
     }
+
+
+def create_item_market_value_mcp(
+    db: Session, user: User, item_id: int, payload: dict[str, Any]
+) -> dict[str, Any]:
+    """Добавить (или upsert по value_date) ручную рыночную оценку актива."""
+    from main import create_item_market_value
+
+    item = db.get(Item, item_id)
+    if not item or item.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Item not found")
+    data = ItemMarketValueCreate.model_validate(payload or {})
+    out = create_item_market_value(item_id, data, db, user)
+    currency = (item.currency_code or "RUB").upper()
+    return {
+        "ok": True,
+        **_market_value_brief(
+            out, item_id=item_id, item_name=item.name, currency_code=currency
+        ),
+    }
+
+
+def update_item_market_value_mcp(
+    db: Session,
+    user: User,
+    item_id: int,
+    market_value_id: int,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    from main import update_item_market_value
+
+    item = db.get(Item, item_id)
+    if not item or item.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Item not found")
+    data = ItemMarketValueCreate.model_validate(payload or {})
+    out = update_item_market_value(item_id, market_value_id, data, db, user)
+    currency = (item.currency_code or "RUB").upper()
+    return {
+        "ok": True,
+        **_market_value_brief(
+            out, item_id=item_id, item_name=item.name, currency_code=currency
+        ),
+    }
+
+
+def delete_item_market_value_mcp(
+    db: Session, user: User, item_id: int, market_value_id: int
+) -> dict[str, Any]:
+    from main import delete_item_market_value
+
+    delete_item_market_value(item_id, market_value_id, db, user)
+    return {"ok": True, "item_id": item_id, "market_value_id": market_value_id}
 
 
 def get_item_cost_history_mcp(

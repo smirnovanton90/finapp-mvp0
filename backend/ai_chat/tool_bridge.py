@@ -440,6 +440,35 @@ def openai_tool_definitions() -> list[dict[str, Any]]:
             ["item_id"],
         ),
         _tool(
+            "create_item_market_value",
+            "Add manual market valuation: value_date YYYY-MM-DD + "
+            "value_currency_cents (preferred) or value_rub (kopecks). Same date upserts.",
+            {
+                "item_id": {"type": "integer"},
+                "payload": {"type": "object", "additionalProperties": True},
+            },
+            ["item_id", "payload"],
+        ),
+        _tool(
+            "update_item_market_value",
+            "Update manual market valuation by id (list_item_market_values first).",
+            {
+                "item_id": {"type": "integer"},
+                "market_value_id": {"type": "integer"},
+                "payload": {"type": "object", "additionalProperties": True},
+            },
+            ["item_id", "market_value_id", "payload"],
+        ),
+        _tool(
+            "delete_item_market_value",
+            "Delete manual market valuation by id (list_item_market_values first).",
+            {
+                "item_id": {"type": "integer"},
+                "market_value_id": {"type": "integer"},
+            },
+            ["item_id", "market_value_id"],
+        ),
+        _tool(
             "get_item_cost_history",
             "Valuation dynamics for one item: balance/acquisition/invested/market over time. "
             "Use for «динамика стоимости». Optional date_from/date_to YYYY-MM-DD. "
@@ -773,6 +802,25 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
     def list_item_market_values(db: Session, user: User, a: dict[str, Any]) -> Any:
         return services.list_item_market_values_mcp(db, user, int(a["item_id"]))
 
+    def create_item_market_value(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.create_item_market_value_mcp(
+            db, user, int(a["item_id"]), a.get("payload") or a
+        )
+
+    def update_item_market_value(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.update_item_market_value_mcp(
+            db,
+            user,
+            int(a["item_id"]),
+            int(a["market_value_id"]),
+            a.get("payload") or {},
+        )
+
+    def delete_item_market_value(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.delete_item_market_value_mcp(
+            db, user, int(a["item_id"]), int(a["market_value_id"])
+        )
+
     def get_item_cost_history(db: Session, user: User, a: dict[str, Any]) -> Any:
         return services.get_item_cost_history_mcp(
             db,
@@ -881,6 +929,9 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
         "close_item": close_item,
         "add_item_synonyms": add_item_synonyms,
         "list_item_market_values": list_item_market_values,
+        "create_item_market_value": create_item_market_value,
+        "update_item_market_value": update_item_market_value,
+        "delete_item_market_value": delete_item_market_value,
         "get_item_cost_history": get_item_cost_history,
         "list_balance_checkpoints": list_balance_checkpoints,
         "create_balance_checkpoint": create_balance_checkpoint,

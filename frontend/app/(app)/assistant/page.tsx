@@ -310,17 +310,15 @@ export default function AssistantPage() {
           loadEntityCatalog().catch(() => undefined),
         ]);
         if (cancelled) return;
-        if (list.length > 0) {
-          setActiveThreadId(list[0].id);
-          setModel(
-            list[0].model ||
-              connections.conn.default_model ||
-              connections.yandex?.default_model ||
-              "deepseek-chat"
-          );
-          await loadMessages(list[0].id);
-        }
-        setMobileDrawerOpen(false);
+        // По умолчанию — новый пустой диалог; список чатов на мобилке открыт сразу.
+        setActiveThreadId(null);
+        setMessages([]);
+        setModel(
+          connections.conn.default_model ||
+            connections.yandex?.default_model ||
+            "deepseek-chat"
+        );
+        setMobileDrawerOpen(!isDesktop);
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : "Ошибка загрузки");
       } finally {
@@ -330,7 +328,7 @@ export default function AssistantPage() {
     return () => {
       cancelled = true;
     };
-  }, [status, loadConnection, loadThreads, loadMessages, loadEntityCatalog]);
+  }, [status, isDesktop, loadConnection, loadThreads, loadEntityCatalog]);
 
   useLayoutEffect(() => {
     if (!stickToBottomRef.current) return;
@@ -442,19 +440,13 @@ export default function AssistantPage() {
     }
   };
 
-  const onNewThread = async () => {
-    try {
-      const provider = providerForModel(model);
-      const t = await createAiThread({ model, provider });
-      setThreads((prev) => [t, ...prev]);
-      setActiveThreadId(t.id);
-      setMessages([]);
-      setToolTrace([]);
-      setError(null);
-      closeMobileDrawer();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось создать чат");
-    }
+  /** Новый диалог без записи в API — тред создаётся при первой отправке (ensureThread). */
+  const onNewThread = () => {
+    setActiveThreadId(null);
+    setMessages([]);
+    setToolTrace([]);
+    setError(null);
+    closeMobileDrawer();
   };
 
   const onDeleteThread = async (id: number) => {
@@ -647,11 +639,11 @@ export default function AssistantPage() {
     >
       <Button
         type="button"
-        variant="authPrimary"
-        style={AUTH_PRIMARY_BUTTON_STYLE}
+        variant={activeThreadId == null ? "authPrimary" : "glass"}
+        style={activeThreadId == null ? AUTH_PRIMARY_BUTTON_STYLE : GLASS_INACTIVE_STYLE}
         className="h-[50px] w-full justify-start rounded-[9px] px-[15px] text-base font-normal"
         onClick={onNewThread}
-        disabled={!connection?.has_key}
+        disabled={!hasAnyAiKey}
       >
         <Plus className="size-[30px]" strokeWidth={1.5} />
         <span className="ml-[10px]">Новый чат</span>
@@ -790,7 +782,14 @@ export default function AssistantPage() {
   const chatPane = (
     <section className="flex h-full min-h-0 flex-1 flex-col rounded-[9px]">
       {!isDesktop ? (
-        <div className="flex items-center gap-[8px] px-1 pb-[10px]">
+        <div
+          data-screen-header
+          className="relative z-[2] flex shrink-0 items-center gap-[8px] px-1 pb-[10px]"
+          style={{
+            paddingTop: "calc(0.5rem + env(safe-area-inset-top, 0px))",
+            backgroundColor: "#000000",
+          }}
+        >
           <IconButton
             type="button"
             appearance="default"
@@ -809,8 +808,8 @@ export default function AssistantPage() {
             type="button"
             appearance="default"
             aria-label="Новый чат"
-            onClick={() => void onNewThread()}
-            disabled={!connection?.has_key}
+            onClick={onNewThread}
+            disabled={!selectedProviderReady}
           >
             <Plus className="size-4" strokeWidth={1.5} style={{ color: SIDEBAR_TEXT_INACTIVE }} />
           </IconButton>
@@ -927,6 +926,14 @@ export default function AssistantPage() {
       <form
         onSubmit={onSend}
         className="relative z-[1] shrink-0 px-1 pt-[10px] md:px-[15px] md:pb-0"
+        style={
+          !isDesktop
+            ? {
+                // Нижняя навигация full-bleed: запас под высоту панели + home indicator.
+                paddingBottom: "calc(5.75rem + env(safe-area-inset-bottom, 0px))",
+              }
+            : undefined
+        }
       >
         <AiChatComposerInput
           value={draft}
@@ -1024,7 +1031,7 @@ export default function AssistantPage() {
         "flex min-h-0 w-full flex-1 flex-col gap-[10px]",
         // Desktop: тот же вертикальный inset 10px, что у главного сайдбара (p-[10px] на h-screen).
         "h-full md:my-[10px] md:h-[calc(100dvh-20px)] md:max-h-[calc(100dvh-20px)] md:flex-none",
-        "pt-2 md:pt-[20px] pb-2 md:pb-0 px-0 md:px-4"
+        "pt-0 md:pt-[20px] pb-0 md:pb-0 px-0 md:px-4"
       )}
     >
       <MobileLeftEdgeSwipe
@@ -1032,6 +1039,7 @@ export default function AssistantPage() {
         open={mobileDrawerOpen}
         onOpen={openMobileDrawer}
         onClose={closeMobileDrawer}
+        edgeWidthPx={44}
       />
       {isDesktop ? (
         <div className="flex flex-wrap items-center gap-[10px]">

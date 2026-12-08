@@ -167,8 +167,11 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
           !isDesktop
             ? ({
                 "--app-bg": mobileCanvasBg,
-                // На странице актива и дашборде отступ safe-area задаёт сама шапка.
-                paddingTop: isAssetDetailPage || isDashboardPage ? 0 : "env(safe-area-inset-top, 0px)",
+                // На странице актива, дашборде и AI отступ safe-area задаёт сама шапка.
+                paddingTop:
+                  isAssetDetailPage || isDashboardPage || isAssistantPage
+                    ? 0
+                    : "env(safe-area-inset-top, 0px)",
                 paddingLeft: "env(safe-area-inset-left, 0px)",
                 paddingRight: "env(safe-area-inset-right, 0px)",
                 backgroundColor: mobileCanvasBg,
@@ -229,10 +232,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
                     marginLeft: contentMarginLeft,
                     WebkitOverflowScrolling: "touch",
                     overflowAnchor: "none",
-                    // Чат сам скроллится; снизу оставляем место под floating bar (5.75rem).
-                    ...(isAssistantPage
-                      ? { paddingBottom: "calc(5.75rem + env(safe-area-inset-bottom, 0px))" }
-                      : {}),
+                    // AI: отступ под нижнюю панель задаёт композер на странице чата.
                   }
                 : { marginLeft: contentMarginLeft }
             }

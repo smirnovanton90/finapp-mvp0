@@ -194,6 +194,8 @@ def register_tools(mcp: FastMCP) -> None:
             if not user:
                 raise PermissionError("Unauthorized: user not found")
             return {"accounts": services.get_accounts(db, user, include_closed=include_closed)}
+        except Exception as exc:  # noqa: BLE001
+            return _mcp_error(exc)
         finally:
             db.close()
 
@@ -213,6 +215,8 @@ def register_tools(mcp: FastMCP) -> None:
             if not user:
                 raise PermissionError("Unauthorized: user not found")
             return {"categories": services.get_categories(db, user)}
+        except Exception as exc:  # noqa: BLE001
+            return _mcp_error(exc)
         finally:
             db.close()
 
@@ -234,6 +238,8 @@ def register_tools(mcp: FastMCP) -> None:
             if not user:
                 raise PermissionError("Unauthorized: user not found")
             return {"assets": services.get_assets(db, user, include_closed=include_closed)}
+        except Exception as exc:  # noqa: BLE001
+            return _mcp_error(exc)
         finally:
             db.close()
 
@@ -258,6 +264,8 @@ def register_tools(mcp: FastMCP) -> None:
                     db, user, query=query, limit=limit
                 )
             }
+        except Exception as exc:  # noqa: BLE001
+            return _mcp_error(exc)
         finally:
             db.close()
 

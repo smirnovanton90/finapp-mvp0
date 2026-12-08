@@ -159,7 +159,7 @@ def _balance_with_fx(
     from main import _convert_amount_between_currencies, _get_fx_rate_for_date
     from models import FxRate
 
-    balance_minor = int(item.current_balance_minor)
+    balance_minor = int(item.current_balance_minor or 0)
     currency = (item.currency_code or "RUB").upper()
     if currency == "RUB":
         return {
@@ -173,6 +173,8 @@ def _balance_with_fx(
     value_rub = _convert_amount_between_currencies(
         balance_minor, currency, "RUB", as_of_date, db
     )
+    if value_rub is None:
+        value_rub = 0
     rate_at: date | None = None
     if rate is not None and rate > 0:
         rate_at = db.execute(

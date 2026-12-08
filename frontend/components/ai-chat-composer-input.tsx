@@ -226,7 +226,6 @@ export function AiChatComposerInput({
       if (el.style.height !== `${MIN_TEXTAREA_HEIGHT_PX}px`) {
         el.style.height = `${MIN_TEXTAREA_HEIGHT_PX}px`;
       }
-      el.style.overflowY = "hidden";
       return;
     }
     // Многострочный: сжимаем до минимума строки, мерим, ставим итог (без height: 0).
@@ -238,7 +237,6 @@ export function AiChatComposerInput({
       MAX_TEXTAREA_HEIGHT_PX
     );
     el.style.height = `${next !== prev ? next : prev}px`;
-    el.style.overflowY = contentHeight > MAX_TEXTAREA_HEIGHT_PX ? "auto" : "hidden";
   }, []);
 
   React.useLayoutEffect(() => {
@@ -489,7 +487,7 @@ export function AiChatComposerInput({
           />
 
           {pendingFiles.length > 0 ? (
-            <div className="flex flex-wrap gap-[6px]">
+            <div className="flex max-h-[max(40px,10dvh)] flex-wrap gap-[6px] overflow-y-auto md:max-h-none">
               {pendingFiles.map((p) => (
                 <span
                   key={p.id}
@@ -548,7 +546,7 @@ export function AiChatComposerInput({
               minHeight: MIN_TEXTAREA_HEIGHT_PX,
             }}
             className={cn(
-              "auth-input scrollbar-dropdown w-full border-0 bg-transparent p-0 text-base leading-6",
+              "auth-input scrollbar-dropdown max-h-[18dvh] w-full overflow-y-auto border-0 bg-transparent p-0 text-base leading-6 md:max-h-none",
               "focus-visible:border-0 focus-visible:outline-none focus-visible:ring-0",
               "transition-colors duration-200",
               isDark ? "" : "text-foreground"

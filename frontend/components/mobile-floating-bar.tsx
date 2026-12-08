@@ -84,7 +84,7 @@ function NavButton({
  * плавающая «таблетка» над home indicator
  * (bottom = gap + safe-area-inset-bottom), фон приложения тянется до края экрана.
  */
-export function MobileFloatingBar() {
+export function MobileFloatingBar({ inFlow = false }: { inFlow?: boolean }) {
   const pathname = usePathname();
   const { isDesktop } = useSidebar();
   const mobileWizard = useMobileWizardOpen();
@@ -130,7 +130,7 @@ export function MobileFloatingBar() {
     <>
       {/* Затемнение к низу: зона home indicator остаётся цветом canvas (#000), как в ПОРАКУПИТЬ */}
       <div
-        className="pointer-events-none fixed inset-x-0 bottom-0 z-20"
+        className={cn("pointer-events-none inset-x-0 bottom-0 z-20", inFlow ? "absolute" : "fixed")}
         style={{
           height: "calc(5.75rem + env(safe-area-inset-bottom, 0px))",
           background:
@@ -140,10 +140,10 @@ export function MobileFloatingBar() {
       />
       <nav
         className={cn(
-          "fixed z-30 flex min-h-16 flex-col justify-center px-3",
-          "bottom-[calc(0.875rem+env(safe-area-inset-bottom,0px))]",
-          "left-[calc(0.75rem+env(safe-area-inset-left,0px))]",
-          "right-[calc(0.75rem+env(safe-area-inset-right,0px))]",
+          "z-30 flex min-h-16 flex-col justify-center px-3",
+          inFlow
+            ? "relative mx-3 mb-[calc(0.875rem+env(safe-area-inset-bottom,0px))] shrink-0"
+            : "fixed bottom-[calc(0.875rem+env(safe-area-inset-bottom,0px))] left-[calc(0.75rem+env(safe-area-inset-left,0px))] right-[calc(0.75rem+env(safe-area-inset-right,0px))]",
           "rounded-2xl border border-sidebar-border/70 bg-sidebar/90 shadow-[0_10px_30px_rgba(0,0,0,0.28)] backdrop-blur-xl supports-[backdrop-filter]:bg-sidebar/75"
         )}
         aria-label="Основная навигация"

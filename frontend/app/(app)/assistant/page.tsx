@@ -780,7 +780,7 @@ export default function AssistantPage() {
   );
 
   const chatPane = (
-    <section className="flex h-full min-h-0 flex-1 flex-col rounded-[9px]">
+    <section className="flex min-h-0 flex-1 flex-col rounded-[9px] md:h-full">
       {!isDesktop ? (
         <div
           data-screen-header
@@ -826,12 +826,7 @@ export default function AssistantPage() {
             const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
             stickToBottomRef.current = gap < CHAT_BOTTOM_SPACER_PX;
           }}
-          className={cn(
-            "h-full min-h-0 overflow-y-auto px-1 md:px-[15px]",
-            messages.length === 0 && !showThinking
-              ? "flex flex-col items-center justify-center"
-              : undefined
-          )}
+          className="h-full min-h-0 overflow-y-auto px-1 md:px-[15px]"
           style={
             messages.length > 0 || showThinking || error
               ? {
@@ -845,7 +840,7 @@ export default function AssistantPage() {
             ref={messagesContentRef}
             className={cn(
               messages.length === 0 && !showThinking
-                ? "flex w-full flex-1 flex-col items-center justify-center"
+                ? "flex min-h-full w-full flex-col items-center justify-center"
                 : "space-y-[20px]"
             )}
           >
@@ -925,15 +920,7 @@ export default function AssistantPage() {
 
       <form
         onSubmit={onSend}
-        className="relative z-[1] shrink-0 px-1 pt-[10px] md:px-[15px] md:pb-0"
-        style={
-          !isDesktop
-            ? {
-                // Плавающая панель: gap 0.875rem + min-h-16 + запас + safe-area (как ПОРАКУПИТЬ).
-                paddingBottom: "calc(6.25rem + env(safe-area-inset-bottom, 0px))",
-              }
-            : undefined
-        }
+        className="relative z-[1] shrink-0 px-1 pt-[10px] pb-[10px] md:px-[15px] md:pb-0"
       >
         <AiChatComposerInput
           value={draft}
@@ -1030,7 +1017,7 @@ export default function AssistantPage() {
         CONTENT_WIDTH_CLASS,
         "flex min-h-0 w-full flex-1 flex-col gap-[10px]",
         // Desktop: тот же вертикальный inset 10px, что у главного сайдбара (p-[10px] на h-screen).
-        "h-full md:my-[10px] md:h-[calc(100dvh-20px)] md:max-h-[calc(100dvh-20px)] md:flex-none",
+        "md:my-[10px] md:h-[calc(100dvh-20px)] md:max-h-[calc(100dvh-20px)] md:flex-none",
         "pt-0 md:pt-[20px] pb-0 md:pb-0 px-0 md:px-4"
       )}
     >
@@ -1073,8 +1060,8 @@ export default function AssistantPage() {
 
       <div
         className={cn(
-          "grid min-h-0 flex-1 gap-[10px]",
-          isDesktop ? "md:grid-cols-[280px_1fr] md:items-stretch" : "grid-cols-1"
+          "min-h-0 flex-1",
+          isDesktop ? "grid gap-[10px] md:grid-cols-[280px_1fr] md:items-stretch" : "flex flex-col"
         )}
       >
         {isDesktop ? threadList : null}

@@ -1368,6 +1368,72 @@ def register_tools(mcp: FastMCP) -> None:
             db.close()
 
     @mcp.tool(
+        name="list_item_market_values",
+        description=(
+            "History of manual market valuations for one asset (item_market_values). "
+            "Best for property/car/electronics dynamics. "
+            "Returns points: value_date, value_rub (RUB kopecks), value_currency_cents. "
+            "Also first/last/change_rub. Empty points means no manual valuations — "
+            "for MOEX/crypto use get_item_cost_history instead. "
+            "Resolve item_id via get_accounts / get_item / get_assets."
+        ),
+        annotations=ToolAnnotations(readOnlyHint=True),
+    )
+    def list_item_market_values(item_id: int) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:read")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.list_item_market_values_mcp(db, user, item_id)
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="get_item_cost_history",
+        description=(
+            "Time series of valuations for one asset/account: balance, acquisition, "
+            "invested, market (daily; may be downsampled to ~90 points). "
+            "Use for dynamics / charts / «как менялась стоимость». "
+            "Optional date_from / date_to as YYYY-MM-DD. "
+            "For MOEX/crypto market series comes from exchange prices; "
+            "for property — from manual market valuations. "
+            "Amounts in kopecks; use *_major for user text. "
+            "Resolve item_id via get_accounts / get_item / get_assets."
+        ),
+        annotations=ToolAnnotations(readOnlyHint=True),
+    )
+    def get_item_cost_history(
+        item_id: int,
+        date_from: str | None = None,
+        date_to: str | None = None,
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:read")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.get_item_cost_history_mcp(
+                    db,
+                    user,
+                    item_id,
+                    date_from=date_from,
+                    date_to=date_to,
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
         name="list_balance_checkpoints",
         description=(
             "List balance checkpoints (контрольные точки) for one account/asset/liability. "

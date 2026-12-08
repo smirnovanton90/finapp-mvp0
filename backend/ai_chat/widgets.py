@@ -103,6 +103,17 @@ _MONEY_MINOR_KEYS = frozenset(
         "latest_market_value_rub",
         "latest_market_value_currency_cents",
         "primary_value_rub",
+        "value_rub",
+        "value_currency_cents",
+        "balance_rub",
+        "market_rub",
+        "market_price_rub",
+        "first_value_rub",
+        "last_value_rub",
+        "change_rub",
+        "first_market_rub",
+        "last_market_rub",
+        "market_change_rub",
     }
 )
 

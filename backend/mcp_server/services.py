@@ -2885,3 +2885,169 @@ def delete_balance_checkpoint_mcp(
 
     delete_balance_checkpoint(item_id, checkpoint_id, db, user)
     return {"ok": True, "item_id": item_id, "checkpoint_id": checkpoint_id}
+
+
+COST_HISTORY_MAX_POINTS = 90
+
+
+def _downsample_points(points: list[dict[str, Any]], max_points: int) -> list[dict[str, Any]]:
+    """Равномерно проредить ряд, сохранив первый и последний."""
+    if max_points < 2 or len(points) <= max_points:
+        return points
+    last_idx = len(points) - 1
+    idxs = {0, last_idx}
+    for i in range(1, max_points - 1):
+        idxs.add(round(i * last_idx / (max_points - 1)))
+    return [points[i] for i in sorted(idxs)]
+
+
+def list_item_market_values_mcp(
+    db: Session, user: User, item_id: int
+) -> dict[str, Any]:
+    """Разреженная история ручных оценок (item_market_values)."""
+    from main import _item_market_value_to_out
+
+    item = db.get(Item, item_id)
+    if not item or item.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Item not found")
+    rows = (
+        db.query(ItemMarketValue)
+        .filter(
+            ItemMarketValue.item_id == item_id,
+            ItemMarketValue.user_id == user.id,
+        )
+        .order_by(ItemMarketValue.value_date.asc())
+        .all()
+    )
+    points: list[dict[str, Any]] = []
+    for row in rows:
+        out = _item_market_value_to_out(row, item, db)
+        points.append(
+            {
+                "id": out.id,
+                "value_date": out.value_date.isoformat(),
+                "value_rub": int(out.value_rub),
+                "value_currency_cents": out.value_currency_cents,
+            }
+        )
+    first = points[0] if points else None
+    last = points[-1] if points else None
+    delta = None
+    if first is not None and last is not None:
+        delta = int(last["value_rub"]) - int(first["value_rub"])
+    return {
+        "ok": True,
+        "item_id": item_id,
+        "item_name": item.name,
+        "currency_code": (item.currency_code or "RUB").upper(),
+        "primary_value_kind": getattr(item, "primary_value_kind", None) or "BALANCE",
+        "count": len(points),
+        "points": points,
+        "first_value_rub": first["value_rub"] if first else None,
+        "last_value_rub": last["value_rub"] if last else None,
+        "change_rub": delta,
+        "note": (
+            "Ручные рыночные оценки. Для MOEX/crypto точек может не быть — "
+            "тогда используй get_item_cost_history."
+        ),
+    }
+
+
+def get_item_cost_history_mcp(
+    db: Session,
+    user: User,
+    item_id: int,
+    *,
+    date_from: str | None = None,
+    date_to: str | None = None,
+) -> dict[str, Any]:
+    """Динамика стоимостей (баланс / приобретение / вложено / рынок) по дням."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from main import _build_item_cost_history
+    from timezones import effective_timezone
+
+    item = db.get(Item, item_id)
+    if not item or item.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Item not found")
+
+    zone_name = effective_timezone(user)
+    today = datetime.now(ZoneInfo(zone_name)).date()
+    start = item.open_date
+    if date_from:
+        try:
+            start = date.fromisoformat(date_from)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400, detail="date_from must be YYYY-MM-DD"
+            ) from exc
+    start = max(start, item.open_date)
+    end = today
+    if date_to:
+        try:
+            end = date.fromisoformat(date_to)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400, detail="date_to must be YYYY-MM-DD"
+            ) from exc
+    if start > end:
+        return {
+            "ok": True,
+            "item_id": item_id,
+            "item_name": item.name,
+            "currency_code": (item.currency_code or "RUB").upper(),
+            "date_from": start.isoformat(),
+            "date_to": end.isoformat(),
+            "count": 0,
+            "sampled": False,
+            "points": [],
+        }
+
+    raw = _build_item_cost_history(db, user.id, item, start, end, zone_name)
+    points = [
+        {
+            "date": p.date,
+            "balance_rub": int(p.balance_rub),
+            "acquisition_rub": int(p.acquisition_rub),
+            "invested_rub": int(p.invested_rub),
+            "market_rub": int(p.market_rub) if p.market_rub is not None else None,
+            "market_quantity_units": p.market_quantity_units,
+            "market_price_rub": (
+                int(p.market_price_rub) if p.market_price_rub is not None else None
+            ),
+        }
+        for p in raw
+    ]
+    sampled = len(points) > COST_HISTORY_MAX_POINTS
+    points = _downsample_points(points, COST_HISTORY_MAX_POINTS)
+
+    market_series = [p for p in points if p.get("market_rub") is not None]
+    first_m = market_series[0]["market_rub"] if market_series else None
+    last_m = market_series[-1]["market_rub"] if market_series else None
+    change_m = (
+        int(last_m) - int(first_m)
+        if first_m is not None and last_m is not None
+        else None
+    )
+
+    return {
+        "ok": True,
+        "item_id": item_id,
+        "item_name": item.name,
+        "currency_code": (item.currency_code or "RUB").upper(),
+        "primary_value_kind": getattr(item, "primary_value_kind", None) or "BALANCE",
+        "date_from": start.isoformat(),
+        "date_to": end.isoformat(),
+        "count": len(points),
+        "sampled": sampled,
+        "max_points": COST_HISTORY_MAX_POINTS,
+        "points": points,
+        "first_market_rub": first_m,
+        "last_market_rub": last_m,
+        "market_change_rub": change_m,
+        "note": (
+            "Суммы в копейках/минорных единицах. Для графика динамики рынка "
+            "используй date + market_rub (*_major). Если sampled=true — ряд прорежен."
+        ),
+    }

@@ -41,6 +41,8 @@ const TOOL_LABELS: Record<string, string[]> = {
   archive_item: ["Архивирую счёт…"],
   close_item: ["Закрываю счёт…"],
   add_item_synonyms: ["Добавляю синонимы счёта…"],
+  list_item_market_values: ["Смотрю историю оценки…", "Собираю рыночные оценки…"],
+  get_item_cost_history: ["Строю динамику стоимости…", "Считаю историю оценки…"],
   list_balance_checkpoints: ["Смотрю контрольные точки…", "Сверяю точки баланса…"],
   create_balance_checkpoint: ["Создаю контрольную точку…", "Фиксирую баланс…"],
   update_balance_checkpoint: ["Обновляю контрольную точку…"],

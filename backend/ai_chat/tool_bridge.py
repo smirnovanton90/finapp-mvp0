@@ -433,6 +433,25 @@ def openai_tool_definitions() -> list[dict[str, Any]]:
             ["item_id", "add"],
         ),
         _tool(
+            "list_item_market_values",
+            "Manual market valuation history for one asset (property/car/etc). "
+            "Points: value_date, value_rub kopecks. For MOEX/crypto prefer get_item_cost_history.",
+            {"item_id": {"type": "integer"}},
+            ["item_id"],
+        ),
+        _tool(
+            "get_item_cost_history",
+            "Valuation dynamics for one item: balance/acquisition/invested/market over time. "
+            "Use for «динамика стоимости». Optional date_from/date_to YYYY-MM-DD. "
+            "Amounts kopecks; use *_major. May downsample long ranges.",
+            {
+                "item_id": {"type": "integer"},
+                "date_from": {"type": "string"},
+                "date_to": {"type": "string"},
+            },
+            ["item_id"],
+        ),
+        _tool(
             "list_balance_checkpoints",
             "List balance checkpoints (контрольные точки) for a BALANCE-type item.",
             {"item_id": {"type": "integer"}},
@@ -751,6 +770,18 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
     def add_item_synonyms(db: Session, user: User, a: dict[str, Any]) -> Any:
         return services.add_item_synonyms_mcp(db, user, int(a["item_id"]), a.get("add") or [])
 
+    def list_item_market_values(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.list_item_market_values_mcp(db, user, int(a["item_id"]))
+
+    def get_item_cost_history(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.get_item_cost_history_mcp(
+            db,
+            user,
+            int(a["item_id"]),
+            date_from=a.get("date_from"),
+            date_to=a.get("date_to"),
+        )
+
     def list_balance_checkpoints(db: Session, user: User, a: dict[str, Any]) -> Any:
         return services.list_item_balance_checkpoints_mcp(db, user, int(a["item_id"]))
 
@@ -849,6 +880,8 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
         "archive_item": archive_item,
         "close_item": close_item,
         "add_item_synonyms": add_item_synonyms,
+        "list_item_market_values": list_item_market_values,
+        "get_item_cost_history": get_item_cost_history,
         "list_balance_checkpoints": list_balance_checkpoints,
         "create_balance_checkpoint": create_balance_checkpoint,
         "update_balance_checkpoint": update_balance_checkpoint,

@@ -197,6 +197,7 @@ import {
   unsplitTransaction,
   BankOut,
   BalanceCheckpointWithItemOut,
+  checkpointSourceLabel,
   CounterpartyOut,
   CounterpartyIndustryOut,
   FxRateOut,
@@ -2620,58 +2621,86 @@ function TransactionsView({
     if (chainFilterParam === "deleted") return "deleted";
     return "total";
   })();
+  // Deep-link / AI-chat: /transactions?preset=ids&ids=1,2,3
+  const idsFromQuery = (() => {
+    const out: number[] = [];
+    for (const raw of searchParams.getAll("ids")) {
+      for (const part of raw.split(",")) {
+        const n = Number(part.trim());
+        if (Number.isFinite(n) && n > 0) out.push(n);
+      }
+    }
+    return Array.from(new Set(out)).slice(0, 100);
+  })();
+  const isIdsPreset = idsFromQuery.length > 0;
 
-  const initialShowActive = isChainPreset
-    ? chainFilterPreset === "deleted"
-      ? false
-      : true
-    : true;
-  const initialShowDeleted = isChainPreset
-    ? chainFilterPreset === "total"
-      ? true
-      : chainFilterPreset === "deleted"
-        ? true
-        : false
-    : false;
-  const initialShowActual = isChainPreset
+  const initialShowActive = isIdsPreset
+    ? true
+    : isChainPreset
+      ? chainFilterPreset === "deleted"
+        ? false
+        : true
+      : true;
+  const initialShowDeleted = isIdsPreset
     ? false
-    : isOverduePreset || isTodayPlannedPreset
+    : isChainPreset
+      ? chainFilterPreset === "total"
+        ? true
+        : chainFilterPreset === "deleted"
+          ? true
+          : false
+      : false;
+  const initialShowActual = isIdsPreset
+    ? true
+    : isChainPreset
       ? false
-      : cashflowPresetActive
-        ? cashflowBucket === "actual"
-        : defaultShowActual;
-  const initialShowPlannedRealized = isChainPreset
-    ? chainFilterPreset === "realized" || chainFilterPreset === "total"
-    : isOverduePreset || isTodayPlannedPreset
-      ? false
-      : cashflowPresetActive
-        ? cashflowBucket === "actual"
-        : defaultShowPlannedRealized;
-  const initialShowPlannedUnrealized = isChainPreset
-    ? chainFilterPreset === "overdue" || chainFilterPreset === "upcoming" || chainFilterPreset === "total"
-    : isOverduePreset || isTodayPlannedPreset
-      ? true
-      : cashflowPresetActive
-        ? cashflowBucket !== "actual"
-        : defaultShowPlannedUnrealized;
-  const initialFormTransactionType = isChainPreset
-    ? "PLANNED"
-    : isOverduePreset || isTodayPlannedPreset
+      : isOverduePreset || isTodayPlannedPreset
+        ? false
+        : cashflowPresetActive
+          ? cashflowBucket === "actual"
+          : defaultShowActual;
+  const initialShowPlannedRealized = isIdsPreset
+    ? true
+    : isChainPreset
+      ? chainFilterPreset === "realized" || chainFilterPreset === "total"
+      : isOverduePreset || isTodayPlannedPreset
+        ? false
+        : cashflowPresetActive
+          ? cashflowBucket === "actual"
+          : defaultShowPlannedRealized;
+  const initialShowPlannedUnrealized = isIdsPreset
+    ? true
+    : isChainPreset
+      ? chainFilterPreset === "overdue" || chainFilterPreset === "upcoming" || chainFilterPreset === "total"
+      : isOverduePreset || isTodayPlannedPreset
+        ? true
+        : cashflowPresetActive
+          ? cashflowBucket !== "actual"
+          : defaultShowPlannedUnrealized;
+  const initialFormTransactionType = isIdsPreset
+    ? "ACTUAL"
+    : isChainPreset
       ? "PLANNED"
-      : cashflowPresetActive && cashflowBucket !== "actual"
+      : isOverduePreset || isTodayPlannedPreset
         ? "PLANNED"
-        : defaultShowActual
-          ? "ACTUAL"
-          : "PLANNED";
+        : cashflowPresetActive && cashflowBucket !== "actual"
+          ? "PLANNED"
+          : defaultShowActual
+            ? "ACTUAL"
+            : "PLANNED";
   const todayPlannedDateKey = new Date().toISOString().slice(0, 10);
-  const initialDateFrom = isTodayPlannedPreset
-    ? todayPlannedDateKey
-    : cashflowApiDates?.dateFrom ?? "";
-  const initialDateTo = isOverduePreset
-    ? getYesterdayDateKey()
+  const initialDateFrom = isIdsPreset
+    ? ""
     : isTodayPlannedPreset
       ? todayPlannedDateKey
-      : cashflowApiDates?.dateTo ?? "";
+      : cashflowApiDates?.dateFrom ?? "";
+  const initialDateTo = isIdsPreset
+    ? ""
+    : isOverduePreset
+      ? getYesterdayDateKey()
+      : isTodayPlannedPreset
+        ? todayPlannedDateKey
+        : cashflowApiDates?.dateTo ?? "";
   const initialSelectedDirections = ((): Set<TransactionOut["direction"]> => {
     if (cashflowPresetActive && cashflowDirection) {
       return new Set([cashflowDirection]);
@@ -2744,6 +2773,10 @@ function TransactionsView({
   const [dateFrom, setDateFrom] = useState(initialDateFrom);
   const [dateTo, setDateTo] = useState(initialDateTo);
 
+  // Deep-link: фильтр по конкретным id транзакций (AI-чат и внешние ссылки)
+  const [transactionIdsFilter] = useState<number[]>(() =>
+    isIdsPreset ? idsFromQuery : []
+  );
   // preset=chain: дополнительный фильтр по chain_id + подтип (total/realized/overdue/upcoming/deleted)
   const [chainIdFilter, setChainIdFilter] = useState<number | null>(() =>
     isChainPreset ? chainIdParam : null
@@ -4655,6 +4688,7 @@ function TransactionsView({
         status: statusFilter,
         direction: directionFilter,
         transaction_type: transactionTypeFilter,
+        ids: transactionIdsFilter.length > 0 ? transactionIdsFilter : undefined,
         item_ids: itemFilterIds,
         card_item_ids: cardItemFilterIds,
         currency_item_ids: currencyItemIds,
@@ -4682,6 +4716,7 @@ function TransactionsView({
     dateFrom,
     dateTo,
     deletedOnly,
+    transactionIdsFilter,
     directionFilter,
     includeDeleted,
     itemFilterIds,
@@ -4700,6 +4735,7 @@ function TransactionsView({
     if (currencyItemIds.length > 0) return true;
     if (categoryFilterIds.length > 0) return true;
     if (chainIdFilter != null) return true;
+    if (transactionIdsFilter.length > 0) return true;
     if (selectedCounterpartyIds.size > 0 || counterpartyMissing) return true;
     if (selectedRelatedItemIds.size > 0 || selectedTransferDestinationItemIds.size > 0)
       return true;
@@ -4716,7 +4752,14 @@ function TransactionsView({
     )
       return true;
     if (!showActive || showDeleted) return true;
-    if (isOverduePreset || isTodayPlannedPreset || isChainPreset || cashflowPresetActive) return true;
+    if (
+      isOverduePreset ||
+      isTodayPlannedPreset ||
+      isChainPreset ||
+      isIdsPreset ||
+      cashflowPresetActive
+    )
+      return true;
     if (chainMissing) return true;
     return false;
   }, [
@@ -4728,6 +4771,7 @@ function TransactionsView({
     currencyItemIds.length,
     categoryFilterIds.length,
     chainIdFilter,
+    transactionIdsFilter.length,
     selectedCounterpartyIds.size,
     counterpartyMissing,
     selectedRelatedItemIds.size,
@@ -4749,6 +4793,7 @@ function TransactionsView({
     isOverduePreset,
     isTodayPlannedPreset,
     isChainPreset,
+    isIdsPreset,
     cashflowPresetActive,
     chainMissing,
   ]);
@@ -8529,7 +8574,7 @@ function TransactionsView({
                                         color: PLACEHOLDER_COLOR_DARK,
                                       }}
                                     >
-                                      {cp.source === "IMPORTED" ? "Импортированная" : "Ручная"}
+                                      {checkpointSourceLabel(cp.source)}
                                     </span>
                                   </div>
                                 );
@@ -8817,7 +8862,7 @@ function TransactionsView({
                                     color: PLACEHOLDER_COLOR_DARK,
                                   }}
                                 >
-                                  {cp.source === "IMPORTED" ? "Импортированная" : "Ручная"}
+                                  {checkpointSourceLabel(cp.source)}
                                 </span>
                               </div>
                             );

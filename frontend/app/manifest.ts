@@ -1,7 +1,7 @@
 import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
-  return {
+  const manifest = {
     name: "Финатик — финансы",
     short_name: "Финатик",
     description: "Учёт активов, транзакций и планирование финансов",
@@ -9,20 +9,60 @@ export default function manifest(): MetadataRoute.Manifest {
     display: "standalone",
     background_color: "#000000",
     theme_color: "#000000",
-    orientation: "portrait-primary",
+    orientation: "portrait-primary" as const,
     icons: [
       {
         src: "/icon",
         sizes: "512x512",
         type: "image/png",
-        purpose: "any",
+        purpose: "any" as const,
       },
       {
         src: "/apple-icon",
         sizes: "180x180",
         type: "image/png",
-        purpose: "any",
+        purpose: "any" as const,
       },
     ],
+    // Web Share Target: «Поделиться» с телефона → AI-чат (Android Chrome PWA).
+    share_target: {
+      action: "/share-target",
+      method: "POST",
+      enctype: "multipart/form-data",
+      params: {
+        title: "title",
+        text: "text",
+        url: "url",
+        files: [
+          {
+            name: "files",
+            accept: [
+              "application/pdf",
+              "image/*",
+              "image/jpeg",
+              "image/png",
+              "image/gif",
+              "image/webp",
+              "text/*",
+              "application/json",
+              "text/csv",
+              ".pdf",
+              ".jpg",
+              ".jpeg",
+              ".png",
+              ".gif",
+              ".webp",
+              ".csv",
+              ".txt",
+              ".json",
+              ".md",
+              ".tsv",
+              ".log",
+            ],
+          },
+        ],
+      },
+    },
   };
+  return manifest as MetadataRoute.Manifest;
 }

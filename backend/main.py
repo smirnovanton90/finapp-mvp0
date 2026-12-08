@@ -95,6 +95,7 @@ from market import router as market_router, resolve_coingecko_instrument, resolv
 from onboarding import router as onboarding_router
 from telegram_router import router as telegram_router
 from integrations import router as integrations_router
+from ai_chat.router import router as ai_chat_router
 from mcp_server.router import router as mcp_tokens_router
 from mcp_server.oauth_ui import router as mcp_oauth_ui_router
 from mcp_server.server import get_mcp_app, get_mcp_oauth_starlette_routes
@@ -217,6 +218,7 @@ app.include_router(market_router)
 app.include_router(onboarding_router)
 app.include_router(telegram_router)
 app.include_router(integrations_router)
+app.include_router(ai_chat_router)
 app.include_router(mcp_tokens_router)
 app.include_router(mcp_oauth_ui_router)
 
@@ -3463,7 +3465,7 @@ def _checkpoint_to_out(
     computed = _compute_balance_cents_at(db, row.user_id, item, row.checkpoint_at)
     status: str = "OK" if computed == row.stated_balance_cents else "MISMATCH"
     source = (row.source or "MANUAL").upper()
-    if source not in ("MANUAL", "IMPORTED"):
+    if source not in ("MANUAL", "IMPORTED", "AI"):
         source = "MANUAL"
     return BalanceCheckpointOut(
         id=row.id,
@@ -3890,7 +3892,7 @@ def create_balance_checkpoint(
     if primary != "BALANCE":
         raise HTTPException(status_code=400, detail="Balance checkpoints only for balance-type items")
     source = (payload.source or "MANUAL").upper()
-    if source not in ("MANUAL", "IMPORTED"):
+    if source not in ("MANUAL", "IMPORTED", "AI"):
         source = "MANUAL"
     tz_name, moment = _checkpoint_zone_and_instant(payload.checkpoint_at, payload.timezone, user)
     row = ItemBalanceCheckpoint(
@@ -3932,7 +3934,10 @@ def update_balance_checkpoint(
     if payload.stated_balance_cents is not None:
         row.stated_balance_cents = payload.stated_balance_cents
     if payload.source is not None:
-        row.source = payload.source.upper()
+        src = payload.source.upper()
+        if src not in ("MANUAL", "IMPORTED", "AI"):
+            src = "MANUAL"
+        row.source = src
     db.commit()
     db.refresh(row)
     return _checkpoint_to_out(row, item, db)

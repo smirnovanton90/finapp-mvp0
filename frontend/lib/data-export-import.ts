@@ -1680,7 +1680,9 @@ export async function runImport(
       const checkpointAt = str(row.checkpoint_at).trim();
       const statedCents = num(row.stated_balance_cents);
       if (oldItemId == null || !itemIdMap.has(oldItemId) || !checkpointAt || statedCents == null) continue;
-      const source = str(row.source).toUpperCase() === "IMPORTED" ? "IMPORTED" : "MANUAL";
+      const srcRaw = str(row.source).toUpperCase();
+      const source =
+        srcRaw === "IMPORTED" ? "IMPORTED" : srcRaw === "AI" ? "AI" : "MANUAL";
       try {
         const timezone = str(row.timezone).trim();
         await createBalanceCheckpoint(itemIdMap.get(oldItemId)!, {

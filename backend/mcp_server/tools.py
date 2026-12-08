@@ -1356,6 +1356,122 @@ def register_tools(mcp: FastMCP) -> None:
             db.close()
 
     @mcp.tool(
+        name="list_balance_checkpoints",
+        description=(
+            "List balance checkpoints (контрольные точки) for one account/asset/liability. "
+            "Only for items with primary_value_kind=BALANCE (cash accounts, deposits, loans, etc.). "
+            "Returns stated vs computed balance and status OK|MISMATCH. "
+            "Use before update_balance_checkpoint / delete_balance_checkpoint "
+            "to resolve checkpoint_id."
+        ),
+        annotations=ToolAnnotations(readOnlyHint=True),
+    )
+    def list_balance_checkpoints(item_id: int) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:read")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.list_item_balance_checkpoints_mcp(db, user, item_id)
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="create_balance_checkpoint",
+        description=(
+            "Create a balance checkpoint (контрольная точка) on an account/asset/liability. "
+            "Only for BALANCE-type items (not MOEX/crypto market positions). "
+            "Required payload: checkpoint_at (ISO datetime), stated_balance_cents "
+            "(minor units of the item currency — kopecks/cents; 100 RUB = 10000). "
+            "Optional: timezone (IANA, e.g. Europe/Moscow; defaults to user timezone). "
+            "source is always set to AI by the server (do not send MANUAL/IMPORTED). "
+            "Naive checkpoint_at is interpreted in timezone. "
+            "Response includes computed_balance_cents and status OK|MISMATCH. "
+            "Resolve item_id via get_accounts / get_item — do not invent ids."
+        ),
+    )
+    def create_balance_checkpoint(
+        item_id: int, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.create_balance_checkpoint_mcp(
+                    db, user, item_id, payload
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="update_balance_checkpoint",
+        description=(
+            "Update an existing balance checkpoint on an account/asset/liability. "
+            "Resolve checkpoint_id via list_balance_checkpoints first. "
+            "Payload fields (all optional): checkpoint_at, timezone, "
+            "stated_balance_cents (minor units). Prefer not to change source; "
+            "AI-created checkpoints keep source=AI."
+        ),
+    )
+    def update_balance_checkpoint(
+        item_id: int,
+        checkpoint_id: int,
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.update_balance_checkpoint_mcp(
+                    db, user, item_id, checkpoint_id, payload
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="delete_balance_checkpoint",
+        description=(
+            "Delete a balance checkpoint on an account/asset/liability. "
+            "Resolve checkpoint_id via list_balance_checkpoints first."
+        ),
+    )
+    def delete_balance_checkpoint(
+        item_id: int, checkpoint_id: int
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.delete_balance_checkpoint_mcp(
+                    db, user, item_id, checkpoint_id
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
         name="add_counterparty_synonyms",
         description=(
             "Append synonyms to a counterparty for the current user (max 50). "

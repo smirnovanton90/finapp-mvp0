@@ -441,6 +441,7 @@ def list_transactions_page(
     status: list[TransactionStatus] | None = Query(default=None),
     direction: list[TransactionDirection] | None = Query(default=None),
     transaction_type: list[TransactionType] | None = Query(default=None),
+    ids: list[int] | None = Query(default=None),
     item_ids: list[int] | None = Query(default=None),
     card_item_ids: list[int] | None = Query(default=None),
     currency_item_ids: list[int] | None = Query(default=None),
@@ -463,6 +464,8 @@ def list_transactions_page(
     elif not include_deleted:
         stmt = stmt.where(Transaction.deleted_at.is_(None))
 
+    if ids:
+        stmt = stmt.where(Transaction.id.in_(ids))
     if date_from:
         stmt = stmt.where(
             Transaction.transaction_date >= datetime.combine(date_from, time.min)
@@ -588,6 +591,7 @@ def list_transactions_counts(
     status: list[TransactionStatus] | None = Query(default=None),
     direction: list[TransactionDirection] | None = Query(default=None),
     transaction_type: list[TransactionType] | None = Query(default=None),
+    ids: list[int] | None = Query(default=None),
     item_ids: list[int] | None = Query(default=None),
     card_item_ids: list[int] | None = Query(default=None),
     currency_item_ids: list[int] | None = Query(default=None),
@@ -612,6 +616,8 @@ def list_transactions_counts(
         stmt = stmt.where(Transaction.deleted_at.isnot(None))
     elif not include_deleted:
         stmt = stmt.where(Transaction.deleted_at.is_(None))
+    if ids:
+        stmt = stmt.where(Transaction.id.in_(ids))
     if date_from:
         stmt = stmt.where(
             Transaction.transaction_date >= datetime.combine(date_from, time.min)

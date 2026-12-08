@@ -86,6 +86,95 @@ class User(Base):
     mcp_personal_access_tokens: Mapped[list["McpPersonalAccessToken"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
+    ai_provider_connections: Mapped[list["AiProviderConnection"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    ai_chat_threads: Mapped[list["AiChatThread"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+
+
+class AiProviderConnection(Base):
+    """BYOK LLM provider credentials (DeepSeek, Yandex AI Studio, …)."""
+
+    __tablename__ = "ai_provider_connections"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    provider: Mapped[str] = mapped_column(String(40), nullable=False)
+    api_key_ciphertext: Mapped[str | None] = mapped_column(Text, nullable=True)
+    default_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    base_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Провайдер-специфичные поля, напр. {"folder_id": "..."} для Yandex AI Studio.
+    settings_json: Mapped[dict | list | None] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    user: Mapped["User"] = relationship(back_populates="ai_provider_connections")
+
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "provider", name="ux_ai_provider_connections_user_provider"
+        ),
+    )
+
+
+class AiChatThread(Base):
+    __tablename__ = "ai_chat_threads"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(200), nullable=False, server_default="Новый чат")
+    provider: Mapped[str] = mapped_column(String(40), nullable=False, server_default="deepseek")
+    model: Mapped[str] = mapped_column(String(120), nullable=False, server_default="deepseek-chat")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    user: Mapped["User"] = relationship(back_populates="ai_chat_threads")
+    messages: Mapped[list["AiChatMessage"]] = relationship(
+        back_populates="thread",
+        cascade="all, delete-orphan",
+        order_by="AiChatMessage.id",
+    )
+
+
+class AiChatMessage(Base):
+    __tablename__ = "ai_chat_messages"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    thread_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("ai_chat_threads.id", ondelete="CASCADE"), nullable=False
+    )
+    role: Mapped[str] = mapped_column(String(20), nullable=False)
+    content: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tool_call_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    tool_calls_json: Mapped[list | dict | None] = mapped_column(JSONB, nullable=True)
+    ui_cards_json: Mapped[list | dict | None] = mapped_column(JSONB, nullable=True)
+    attachments_json: Mapped[list | dict | None] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    thread: Mapped["AiChatThread"] = relationship(back_populates="messages")
 
 
 class McpPersonalAccessToken(Base):
@@ -387,6 +476,8 @@ class Counterparty(Base):
     synonyms: Mapped[list] = mapped_column(
         JSONB, default=list, nullable=False, server_default="[]"
     )
+    source: Mapped[str] = mapped_column(String(20), nullable=False, server_default="MANUAL")
+    """MANUAL | AI — кто создал запись (UI vs ассистент/MCP)."""
 
     created_at: Mapped[DateTime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -473,6 +564,8 @@ class Category(Base):
     synonyms: Mapped[list] = mapped_column(
         JSONB, default=list, nullable=False, server_default="[]"
     )
+    source: Mapped[str] = mapped_column(String(20), nullable=False, server_default="MANUAL")
+    """MANUAL | AI — кто создал запись (UI vs ассистент/MCP)."""
 
     parent: Mapped[Optional["Category"]] = relationship(
         "Category", remote_side="Category.id", back_populates="children"
@@ -741,6 +834,8 @@ class Item(Base):
 
     closed_at: Mapped[DateTime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     archived_at: Mapped[DateTime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    source: Mapped[str] = mapped_column(String(20), nullable=False, server_default="MANUAL")
+    """MANUAL | AI — кто создал запись (UI vs ассистент/MCP)."""
 
     photo_mime: Mapped[str | None] = mapped_column(String(50), nullable=True)
     photo_data: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
@@ -842,7 +937,7 @@ class ItemBalanceCheckpoint(Base):
     stated_balance_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
     """Указанное пользователем сальдо в валюте актива (копейки/центы)."""
     source: Mapped[str] = mapped_column(String(20), nullable=False, server_default="MANUAL")
-    """MANUAL или IMPORTED."""
+    """MANUAL | IMPORTED | AI."""
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -1191,6 +1286,8 @@ class Goal(Base):
     category: Mapped[Optional["Category"]] = relationship()
 
     amount_rub: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    source: Mapped[str] = mapped_column(String(20), nullable=False, server_default="MANUAL")
+    """MANUAL | AI — кто создал запись (UI vs ассистент/MCP)."""
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

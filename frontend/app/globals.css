@@ -224,6 +224,22 @@
     min-height: 100dvh;
     overscroll-behavior: none;
   }
+  /*
+    Radix Select/Dialog (react-remove-scroll) прячет scrollbar и компенсирует gap
+    через margin/padding-right. При scrollbar-gutter: stable это даёт двойной сдвиг
+    layout влево-вправо при открытии выпадающих меню (например «модель по умолчанию»).
+  */
+  body[data-scroll-locked] {
+    margin-right: 0 !important;
+    padding-right: 0 !important;
+    --removed-body-scroll-bar-size: 0px !important;
+  }
+  body[data-scroll-locked] .right-scroll-bar-position {
+    right: 0 !important;
+  }
+  body[data-scroll-locked] .width-before-scroll-bar {
+    margin-right: 0 !important;
+  }
 
   /* Standalone PWA (iPhone «На экран Домой»): фиксируем viewport и цвет chrome */
   @media all and (display-mode: standalone) {
@@ -467,6 +483,26 @@ html.dark::-webkit-scrollbar-thumb:hover {
     .wizard-step-enter,
     .wizard-step-back {
       animation: none;
+    }
+  }
+  /* AI-чат: запасная анимация волны при голосовом вводе */
+  @keyframes ai-voice-bar {
+    0%,
+    100% {
+      transform: scaleY(0.35);
+    }
+    50% {
+      transform: scaleY(1);
+    }
+  }
+  .ai-voice-bar-fallback {
+    transform-origin: center;
+    animation: ai-voice-bar 1s ease-in-out infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ai-voice-bar-fallback {
+      animation: none;
+      transform: scaleY(0.55);
     }
   }
 }

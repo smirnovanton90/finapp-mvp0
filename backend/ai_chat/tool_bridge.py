@@ -1,0 +1,859 @@
+"""OpenAI-compatible tool schemas + dispatch into mcp_server.services."""
+
+from __future__ import annotations
+
+import json
+from typing import Any, Callable
+
+from fastapi import HTTPException
+from sqlalchemy.orm import Session
+
+from mcp_server import services
+from models import User
+
+MAX_TOOL_RESULT_CHARS = 24_000
+
+
+def _normalize_tx_payload(raw: Any) -> dict[str, Any]:
+    """Accept common LLM field aliases before TransactionCreate validation."""
+    if not isinstance(raw, dict):
+        return {}
+    tx = dict(raw)
+
+    if "primary_item_id" not in tx:
+        for alias in ("item_id", "account_id", "primary_account_id"):
+            if tx.get(alias) is not None:
+                tx["primary_item_id"] = tx.pop(alias)
+                break
+
+    # Prefer explicit minor-unit fields; LLMs often send amount=100 meaning 100 RUB.
+    minor = tx.pop("amount_minor", None)
+    if minor is None:
+        minor = tx.pop("amount_primary_minor", None)
+    amount_rub = tx.pop("amount_rub", None)
+    amount = tx.pop("amount", None)
+    if minor is not None:
+        tx["amount"] = int(minor)
+    elif amount_rub is not None:
+        # amount_rub in Finatic API is already minor units (kopecks).
+        tx["amount"] = int(amount_rub)
+    elif amount is not None:
+        amount_f = float(amount)
+        # LLMs often send major units (100 = 100 RUB). Values < 1000 → ×100 to kopecks.
+        # Larger integers are treated as already-minor (e.g. 10000).
+        if abs(amount_f) < 1000:
+            tx["amount"] = int(round(amount_f * 100))
+        else:
+            tx["amount"] = int(round(amount_f))
+
+    if "transaction_date" not in tx:
+        for alias in ("date", "occurred_at", "datetime"):
+            if tx.get(alias) is not None:
+                tx["transaction_date"] = tx.pop(alias)
+                break
+
+    if "direction" not in tx and tx.get("type") in ("INCOME", "EXPENSE", "TRANSFER"):
+        tx["direction"] = tx.pop("type")
+    elif "type" in tx:
+        tx.pop("type", None)
+
+    if not tx.get("transaction_type") or str(tx.get("transaction_type")).upper() not in (
+        "ACTUAL",
+        "PLANNED",
+    ):
+        # Models sometimes put EXPENSE into transaction_type
+        if str(tx.get("transaction_type") or "").upper() in ("INCOME", "EXPENSE", "TRANSFER"):
+            if "direction" not in tx:
+                tx["direction"] = str(tx["transaction_type"]).upper()
+        tx["transaction_type"] = "ACTUAL"
+
+    for junk in (
+        "currency_code",
+        "currency",
+        "account_id",
+        "item_id",
+        "status",
+        "occurred_at",
+        "date",
+    ):
+        tx.pop(junk, None)
+    return tx
+
+
+def _tool(name: str, description: str, properties: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:
+    schema: dict[str, Any] = {
+        "type": "object",
+        "properties": properties,
+        "additionalProperties": False,
+    }
+    if required:
+        schema["required"] = required
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": description,
+            "parameters": schema,
+        },
+    }
+
+
+def openai_tool_definitions() -> list[dict[str, Any]]:
+    """Subset schemas covering full MCP capability surface for DeepSeek/OpenAI tools."""
+    filt = {
+        "comment_query": {"type": "string"},
+        "date_from": {"type": "string", "description": "YYYY-MM-DD"},
+        "date_to": {"type": "string", "description": "YYYY-MM-DD"},
+        "item_ids": {"type": "array", "items": {"type": "integer"}},
+        "category_ids": {"type": "array", "items": {"type": "integer"}},
+        "counterparty_ids": {"type": "array", "items": {"type": "integer"}},
+        "direction": {"type": "array", "items": {"type": "string"}},
+        "status": {"type": "array", "items": {"type": "string"}},
+        "transaction_type": {"type": "array", "items": {"type": "string"}},
+        "sources": {"type": "array", "items": {"type": "string"}},
+        "exclude_sources": {"type": "array", "items": {"type": "string"}},
+    }
+    return [
+        _tool(
+            "get_accounts",
+            "List money accounts and non-instrument assets/liabilities. "
+            "Balances/amounts are kopecks; response also has *_major (÷100) for user text.",
+            {"include_closed": {"type": "boolean"}},
+        ),
+        _tool(
+            "get_assets",
+            "List MOEX/crypto instrument positions. "
+            "Values are kopecks; use *_major fields for user-facing rubles.",
+            {"include_closed": {"type": "boolean"}},
+        ),
+        _tool("get_categories", "List category tree.", {}),
+        _tool(
+            "get_counterparties",
+            "Search counterparties by name/INN.",
+            {"query": {"type": "string"}, "limit": {"type": "integer"}},
+        ),
+        _tool(
+            "get_counterparty",
+            "Get one counterparty by id.",
+            {"counterparty_id": {"type": "integer"}, "include_image": {"type": "boolean"}},
+            ["counterparty_id"],
+        ),
+        _tool(
+            "get_item",
+            "Get one account/asset/liability by id. "
+            "current_balance_minor / current_value_rub are kopecks; use *_major for display.",
+            {"item_id": {"type": "integer"}, "include_image": {"type": "boolean"}},
+            ["item_id"],
+        ),
+        _tool(
+            "get_category",
+            "Get one category by id.",
+            {"category_id": {"type": "integer"}, "include_image": {"type": "boolean"}},
+            ["category_id"],
+        ),
+        _tool("get_goals", "List goals.", {"include_deleted": {"type": "boolean"}}),
+        _tool(
+            "get_goal",
+            "Get one goal by id.",
+            {"goal_id": {"type": "integer"}, "include_image": {"type": "boolean"}},
+            ["goal_id"],
+        ),
+        _tool(
+            "get_transaction",
+            "Get one transaction by id.",
+            {"transaction_id": {"type": "integer"}, "include_image": {"type": "boolean"}},
+            ["transaction_id"],
+        ),
+        _tool(
+            "search_transactions",
+            "Search transactions (max limit 100). total_matching is full count. "
+            "amount/amount_minor are kopecks; use *_major in user answers.",
+            {
+                **filt,
+                "limit": {"type": "integer"},
+                "offset": {"type": "integer"},
+                "include_deleted": {"type": "boolean"},
+            },
+        ),
+        _tool(
+            "get_transaction_stats",
+            "Aggregate transaction stats without downloading rows. "
+            "sum_amount_minor is kopecks; use *_major for user text.",
+            dict(filt),
+        ),
+        _tool(
+            "get_user_context",
+            "Compact context: accounts, assets, categories, rules. Call before imports.",
+            {},
+        ),
+        _tool(
+            "get_entity_image",
+            "Return whether an entity has an image and a short metadata summary (no binary).",
+            {
+                "entity_type": {"type": "string", "enum": ["counterparty", "category", "item"]},
+                "entity_id": {"type": "integer"},
+            },
+            ["entity_type", "entity_id"],
+        ),
+        _tool(
+            "create_transactions",
+            "Create UNCONFIRMED transactions (AI import). Max 200. "
+            "Resolve primary_item_id and category_id via get_accounts / get_categories first. "
+            "amount is ALWAYS minor units: 100 RUB = 10000. "
+            "Required per item: primary_item_id, direction, amount, transaction_date. "
+            "transaction_type defaults to ACTUAL (not EXPENSE).",
+            {
+                "transactions": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "primary_item_id": {
+                                "type": "integer",
+                                "description": "Account/wallet item id from get_accounts",
+                            },
+                            "direction": {
+                                "type": "string",
+                                "enum": ["INCOME", "EXPENSE", "TRANSFER"],
+                            },
+                            "amount": {
+                                "type": "integer",
+                                "description": "Minor units / kopecks. 100 RUB → 10000",
+                            },
+                            "transaction_date": {
+                                "type": "string",
+                                "description": "ISO date or datetime",
+                            },
+                            "transaction_type": {
+                                "type": "string",
+                                "enum": ["ACTUAL", "PLANNED"],
+                                "description": "Default ACTUAL",
+                            },
+                            "category_id": {"type": "integer"},
+                            "comment": {"type": "string"},
+                            "counterparty_id": {"type": "integer"},
+                            "counterparty_item_id": {"type": "integer"},
+                        },
+                        "required": [
+                            "primary_item_id",
+                            "direction",
+                            "amount",
+                            "transaction_date",
+                        ],
+                        "additionalProperties": True,
+                    },
+                }
+            },
+            ["transactions"],
+        ),
+        _tool(
+            "split_transaction",
+            "Split ACTUAL tx into category parts.",
+            {
+                "tx_id": {"type": "integer"},
+                "parts": {"type": "array", "items": {"type": "object", "additionalProperties": True}},
+            },
+            ["tx_id", "parts"],
+        ),
+        _tool(
+            "create_debt_transaction",
+            "Debt TRANSFER like Debts wizard.",
+            {"payload": {"type": "object", "additionalProperties": True}},
+            ["payload"],
+        ),
+        _tool(
+            "create_they_paid_for_me",
+            "Someone paid for me expense flow.",
+            {"payload": {"type": "object", "additionalProperties": True}},
+            ["payload"],
+        ),
+        _tool(
+            "create_loan_repayment",
+            "Loan/credit repayment (interest + principal).",
+            {"payload": {"type": "object", "additionalProperties": True}},
+            ["payload"],
+        ),
+        _tool(
+            "confirm_transactions",
+            "Confirm transactions by ids or filters. filters need apply=true to write.",
+            {
+                "ids": {"type": "array", "items": {"type": "integer"}},
+                "status": {"type": "string"},
+                "filters": {"type": "object", "additionalProperties": True},
+                "apply": {"type": "boolean"},
+            },
+        ),
+        _tool(
+            "update_transaction",
+            "Partial update one transaction.",
+            {
+                "tx_id": {"type": "integer"},
+                "patch": {"type": "object", "additionalProperties": True},
+            },
+            ["tx_id", "patch"],
+        ),
+        _tool(
+            "update_transactions",
+            "Bulk-safe update by ids/filters.",
+            {
+                "ids": {"type": "array", "items": {"type": "integer"}},
+                "filters": {"type": "object", "additionalProperties": True},
+                "patch": {"type": "object", "additionalProperties": True},
+                "apply": {"type": "boolean"},
+            },
+        ),
+        _tool(
+            "delete_transaction",
+            "Soft-delete one transaction.",
+            {"tx_id": {"type": "integer"}},
+            ["tx_id"],
+        ),
+        _tool(
+            "delete_transactions",
+            "Soft-delete many by ids/filters. filters need apply=true.",
+            {
+                "ids": {"type": "array", "items": {"type": "integer"}},
+                "filters": {"type": "object", "additionalProperties": True},
+                "apply": {"type": "boolean"},
+            },
+        ),
+        _tool(
+            "create_counterparty",
+            "Create user-owned counterparty.",
+            {"payload": {"type": "object", "additionalProperties": True}},
+            ["payload"],
+        ),
+        _tool(
+            "update_counterparty",
+            "Update user-owned counterparty.",
+            {
+                "counterparty_id": {"type": "integer"},
+                "payload": {"type": "object", "additionalProperties": True},
+            },
+            ["counterparty_id", "payload"],
+        ),
+        _tool(
+            "delete_counterparty",
+            "Soft-delete user-owned counterparty.",
+            {"counterparty_id": {"type": "integer"}},
+            ["counterparty_id"],
+        ),
+        _tool(
+            "add_counterparty_synonyms",
+            "Append counterparty synonyms for current user.",
+            {
+                "counterparty_id": {"type": "integer"},
+                "add": {"type": "array", "items": {"type": "string"}},
+            },
+            ["counterparty_id", "add"],
+        ),
+        _tool(
+            "create_category",
+            "Create user-owned category.",
+            {"payload": {"type": "object", "additionalProperties": True}},
+            ["payload"],
+        ),
+        _tool(
+            "update_category",
+            "Update category visibility/scope/icon/synonyms/photo.",
+            {
+                "category_id": {"type": "integer"},
+                "payload": {"type": "object", "additionalProperties": True},
+            },
+            ["category_id", "payload"],
+        ),
+        _tool(
+            "delete_category",
+            "Archive user-owned category.",
+            {"category_id": {"type": "integer"}, "cascade": {"type": "boolean"}},
+            ["category_id"],
+        ),
+        _tool(
+            "create_goal",
+            "Create goal.",
+            {"payload": {"type": "object", "additionalProperties": True}},
+            ["payload"],
+        ),
+        _tool(
+            "update_goal",
+            "Update goal.",
+            {
+                "goal_id": {"type": "integer"},
+                "payload": {"type": "object", "additionalProperties": True},
+            },
+            ["goal_id", "payload"],
+        ),
+        _tool(
+            "delete_goal",
+            "Soft-delete goal.",
+            {"goal_id": {"type": "integer"}},
+            ["goal_id"],
+        ),
+        _tool(
+            "create_item",
+            "Create account/asset/liability.",
+            {"payload": {"type": "object", "additionalProperties": True}},
+            ["payload"],
+        ),
+        _tool(
+            "update_item",
+            "Update account/asset/liability.",
+            {
+                "item_id": {"type": "integer"},
+                "payload": {"type": "object", "additionalProperties": True},
+            },
+            ["item_id", "payload"],
+        ),
+        _tool(
+            "archive_item",
+            "Archive item.",
+            {"item_id": {"type": "integer"}},
+            ["item_id"],
+        ),
+        _tool(
+            "close_item",
+            "Close item with closing_date; transfer or write_off if balance != 0.",
+            {
+                "item_id": {"type": "integer"},
+                "payload": {"type": "object", "additionalProperties": True},
+            },
+            ["item_id", "payload"],
+        ),
+        _tool(
+            "add_item_synonyms",
+            "Append item synonyms.",
+            {
+                "item_id": {"type": "integer"},
+                "add": {"type": "array", "items": {"type": "string"}},
+            },
+            ["item_id", "add"],
+        ),
+        _tool(
+            "list_balance_checkpoints",
+            "List balance checkpoints (контрольные точки) for a BALANCE-type item.",
+            {"item_id": {"type": "integer"}},
+            ["item_id"],
+        ),
+        _tool(
+            "create_balance_checkpoint",
+            "Create balance checkpoint: checkpoint_at + stated_balance_cents (minor units).",
+            {
+                "item_id": {"type": "integer"},
+                "payload": {"type": "object", "additionalProperties": True},
+            },
+            ["item_id", "payload"],
+        ),
+        _tool(
+            "update_balance_checkpoint",
+            "Update balance checkpoint by id (list_balance_checkpoints first).",
+            {
+                "item_id": {"type": "integer"},
+                "checkpoint_id": {"type": "integer"},
+                "payload": {"type": "object", "additionalProperties": True},
+            },
+            ["item_id", "checkpoint_id", "payload"],
+        ),
+        _tool(
+            "delete_balance_checkpoint",
+            "Delete balance checkpoint by id (list_balance_checkpoints first).",
+            {
+                "item_id": {"type": "integer"},
+                "checkpoint_id": {"type": "integer"},
+            },
+            ["item_id", "checkpoint_id"],
+        ),
+        _tool(
+            "set_counterparty_logo",
+            "Set LEGAL counterparty logo via image_base64 or image_url.",
+            {
+                "counterparty_id": {"type": "integer"},
+                "image_base64": {"type": "string"},
+                "image_url": {"type": "string"},
+            },
+            ["counterparty_id"],
+        ),
+        _tool(
+            "set_counterparty_photo",
+            "Set PERSON counterparty photo via image_base64 or image_url.",
+            {
+                "counterparty_id": {"type": "integer"},
+                "image_base64": {"type": "string"},
+                "image_url": {"type": "string"},
+            },
+            ["counterparty_id"],
+        ),
+        _tool(
+            "set_category_photo",
+            "Set category photo via image_base64 or image_url.",
+            {
+                "category_id": {"type": "integer"},
+                "image_base64": {"type": "string"},
+                "image_url": {"type": "string"},
+            },
+            ["category_id"],
+        ),
+        _tool(
+            "set_item_photo",
+            "Set item photo via image_base64 or image_url.",
+            {
+                "item_id": {"type": "integer"},
+                "image_base64": {"type": "string"},
+                "image_url": {"type": "string"},
+            },
+            ["item_id"],
+        ),
+    ]
+
+
+def _truncate(result: Any) -> Any:
+    raw = json.dumps(result, ensure_ascii=False, default=str)
+    if len(raw) <= MAX_TOOL_RESULT_CHARS:
+        return result
+    return {
+        "ok": True,
+        "truncated": True,
+        "preview": raw[: MAX_TOOL_RESULT_CHARS - 80] + "…",
+        "note": "Result truncated for model context; narrow filters or ask for a specific id.",
+    }
+
+
+def _err(exc: Exception) -> dict[str, Any]:
+    if isinstance(exc, HTTPException):
+        return {"ok": False, **services._normalize_mcp_error(exc.detail)}
+    if isinstance(exc, PermissionError):
+        return {"ok": False, "error": str(exc), "error_code": "PERMISSION"}
+    return {"ok": False, **services._normalize_mcp_error(str(exc))}
+
+
+def dispatch_tool(
+    db: Session,
+    user: User,
+    name: str,
+    arguments: dict[str, Any] | None,
+) -> dict[str, Any]:
+    args = arguments or {}
+    try:
+        result = _DISPATCH[name](db, user, args)
+        if isinstance(result, dict) and result.get("ok") is False:
+            return result
+        return _truncate(result if isinstance(result, dict) else {"result": result})
+    except KeyError:
+        return {"ok": False, "error": f"Unknown tool: {name}", "error_code": "UNKNOWN_TOOL"}
+    except Exception as exc:  # noqa: BLE001
+        return _err(exc)
+
+
+def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any]]:
+    def get_accounts(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return {"accounts": services.get_accounts(db, user, include_closed=bool(a.get("include_closed")))}
+
+    def get_assets(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return {"assets": services.get_assets(db, user, include_closed=bool(a.get("include_closed")))}
+
+    def get_categories(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return {"categories": services.get_categories(db, user)}
+
+    def get_counterparties(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return {
+            "counterparties": services.get_counterparties(
+                db, user, query=a.get("query"), limit=int(a.get("limit") or 50)
+            )
+        }
+
+    def get_counterparty(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.get_counterparty(db, user, int(a["counterparty_id"]))
+
+    def get_item(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.get_item(db, user, int(a["item_id"]))
+
+    def get_category(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.get_category(db, user, int(a["category_id"]))
+
+    def get_goals(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return {"goals": services.get_goals(db, user, include_deleted=bool(a.get("include_deleted")))}
+
+    def get_goal(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.get_goal(db, user, int(a["goal_id"]))
+
+    def get_transaction(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.get_transaction(db, user, int(a["transaction_id"]))
+
+    def _parse_date(v: Any):
+        if not v:
+            return None
+        from datetime import date
+
+        if isinstance(v, date):
+            return v
+        return date.fromisoformat(str(v)[:10])
+
+    def search_transactions(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.search_transactions(
+            db,
+            user,
+            comment_query=a.get("comment_query"),
+            date_from=_parse_date(a.get("date_from")),
+            date_to=_parse_date(a.get("date_to")),
+            item_ids=a.get("item_ids"),
+            category_ids=a.get("category_ids"),
+            counterparty_ids=a.get("counterparty_ids"),
+            direction=a.get("direction"),
+            status=a.get("status"),
+            transaction_type=a.get("transaction_type"),
+            sources=a.get("sources"),
+            exclude_sources=a.get("exclude_sources"),
+            limit=int(a.get("limit") or 30),
+        )
+
+    def get_transaction_stats(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.get_transaction_stats(
+            db,
+            user,
+            comment_query=a.get("comment_query"),
+            date_from=_parse_date(a.get("date_from")),
+            date_to=_parse_date(a.get("date_to")),
+            item_ids=a.get("item_ids"),
+            category_ids=a.get("category_ids"),
+            counterparty_ids=a.get("counterparty_ids"),
+            direction=a.get("direction"),
+            status=a.get("status"),
+            transaction_type=a.get("transaction_type"),
+            sources=a.get("sources"),
+            exclude_sources=a.get("exclude_sources"),
+        )
+
+    def get_user_context(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.get_user_context(db, user)
+
+    def get_entity_image(db: Session, user: User, a: dict[str, Any]) -> Any:
+        raw, _fmt, mime = services.get_entity_image_bytes(
+            db, user, entity_type=str(a["entity_type"]), entity_id=int(a["entity_id"])
+        )
+        return {"ok": True, "has_image": True, "mime": mime, "size_bytes": len(raw)}
+
+    def create_transactions(db: Session, user: User, a: dict[str, Any]) -> Any:
+        txs = [_normalize_tx_payload(x) for x in (a.get("transactions") or [])]
+        return services.create_transactions_batch(db, user, txs)
+
+    def split_transaction(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.split_transaction_mcp(db, user, int(a["tx_id"]), a.get("parts") or [])
+
+    def create_debt_transaction(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.create_debt_transaction_mcp(db, user, a.get("payload") or a)
+
+    def create_they_paid_for_me(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.create_they_paid_for_me_mcp(db, user, a.get("payload") or a)
+
+    def create_loan_repayment(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.create_loan_repayment_mcp(db, user, a.get("payload") or a)
+
+    def confirm_transactions(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.confirm_transactions_batch(
+            db,
+            user,
+            ids=a.get("ids"),
+            status=a.get("status") or "CONFIRMED",
+            filters=a.get("filters"),
+            apply=bool(a.get("apply", True if a.get("ids") else False)),
+        )
+
+    def update_transaction(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.update_transaction_partial(db, user, int(a["tx_id"]), a.get("patch") or {})
+
+    def update_transactions(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.update_transactions_batch(
+            db,
+            user,
+            ids=a.get("ids"),
+            filters=a.get("filters"),
+            patch=a.get("patch") or {},
+            apply=bool(a.get("apply", True if a.get("ids") else False)),
+        )
+
+    def delete_transaction(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.delete_transactions_batch(db, user, ids=[int(a["tx_id"])], apply=True)
+
+    def delete_transactions(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.delete_transactions_batch(
+            db,
+            user,
+            ids=a.get("ids"),
+            filters=a.get("filters"),
+            apply=bool(a.get("apply", True if a.get("ids") else False)),
+        )
+
+    def create_counterparty(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.create_counterparty_mcp(db, user, a.get("payload") or a)
+
+    def update_counterparty(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.update_counterparty_mcp(
+            db, user, int(a["counterparty_id"]), a.get("payload") or {}
+        )
+
+    def delete_counterparty(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.delete_counterparty_mcp(db, user, int(a["counterparty_id"]))
+
+    def add_counterparty_synonyms(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.add_counterparty_synonyms_mcp(
+            db, user, int(a["counterparty_id"]), a.get("add") or []
+        )
+
+    def create_category(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.create_category_mcp(db, user, a.get("payload") or a)
+
+    def update_category(db: Session, user: User, a: dict[str, Any]) -> Any:
+        payload = a.get("payload") or {}
+        return services.update_category_mcp(
+            db,
+            user,
+            int(a["category_id"]),
+            scope=payload.get("scope", a.get("scope")),
+            enabled=payload.get("enabled", a.get("enabled")),
+            cascade_visibility=bool(
+                payload.get("cascade_visibility", a.get("cascade_visibility", True))
+            ),
+            icon_name=payload.get("icon_name", a.get("icon_name")),
+            synonyms=payload.get("synonyms", a.get("synonyms")),
+            add_synonyms=payload.get("add_synonyms", a.get("add_synonyms")),
+            photo_base64=payload.get("photo_base64", a.get("photo_base64")),
+        )
+
+    def delete_category(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.delete_category_mcp(
+            db, user, int(a["category_id"]), cascade=bool(a.get("cascade", True))
+        )
+
+    def create_goal(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.create_goal_mcp(db, user, a.get("payload") or a)
+
+    def update_goal(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.update_goal_mcp(db, user, int(a["goal_id"]), a.get("payload") or {})
+
+    def delete_goal(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.delete_goal_mcp(db, user, int(a["goal_id"]))
+
+    def create_item(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.create_item_mcp(db, user, a.get("payload") or a)
+
+    def update_item(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.update_item_mcp(db, user, int(a["item_id"]), a.get("payload") or {})
+
+    def archive_item(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.archive_item_mcp(db, user, int(a["item_id"]))
+
+    def close_item(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.close_item_mcp(db, user, int(a["item_id"]), a.get("payload") or {})
+
+    def add_item_synonyms(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.add_item_synonyms_mcp(db, user, int(a["item_id"]), a.get("add") or [])
+
+    def list_balance_checkpoints(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.list_item_balance_checkpoints_mcp(db, user, int(a["item_id"]))
+
+    def create_balance_checkpoint(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.create_balance_checkpoint_mcp(
+            db, user, int(a["item_id"]), a.get("payload") or a
+        )
+
+    def update_balance_checkpoint(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.update_balance_checkpoint_mcp(
+            db,
+            user,
+            int(a["item_id"]),
+            int(a["checkpoint_id"]),
+            a.get("payload") or {},
+        )
+
+    def delete_balance_checkpoint(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.delete_balance_checkpoint_mcp(
+            db, user, int(a["item_id"]), int(a["checkpoint_id"])
+        )
+
+    def set_counterparty_logo(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.set_counterparty_logo_mcp(
+            db,
+            user,
+            int(a["counterparty_id"]),
+            image_base64=a.get("image_base64"),
+            image_url=a.get("image_url"),
+        )
+
+    def set_counterparty_photo(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.set_counterparty_photo_mcp(
+            db,
+            user,
+            int(a["counterparty_id"]),
+            image_base64=a.get("image_base64"),
+            image_url=a.get("image_url"),
+        )
+
+    def set_category_photo(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.set_category_photo_mcp(
+            db,
+            user,
+            int(a["category_id"]),
+            image_base64=a.get("image_base64"),
+            image_url=a.get("image_url"),
+        )
+
+    def set_item_photo(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.set_item_photo_mcp(
+            db,
+            user,
+            int(a["item_id"]),
+            image_base64=a.get("image_base64"),
+            image_url=a.get("image_url"),
+        )
+
+    return {
+        "get_accounts": get_accounts,
+        "get_assets": get_assets,
+        "get_categories": get_categories,
+        "get_counterparties": get_counterparties,
+        "get_counterparty": get_counterparty,
+        "get_item": get_item,
+        "get_category": get_category,
+        "get_goals": get_goals,
+        "get_goal": get_goal,
+        "get_transaction": get_transaction,
+        "search_transactions": search_transactions,
+        "get_transaction_stats": get_transaction_stats,
+        "get_user_context": get_user_context,
+        "get_entity_image": get_entity_image,
+        "create_transactions": create_transactions,
+        "split_transaction": split_transaction,
+        "create_debt_transaction": create_debt_transaction,
+        "create_they_paid_for_me": create_they_paid_for_me,
+        "create_loan_repayment": create_loan_repayment,
+        "confirm_transactions": confirm_transactions,
+        "update_transaction": update_transaction,
+        "update_transactions": update_transactions,
+        "delete_transaction": delete_transaction,
+        "delete_transactions": delete_transactions,
+        "create_counterparty": create_counterparty,
+        "update_counterparty": update_counterparty,
+        "delete_counterparty": delete_counterparty,
+        "add_counterparty_synonyms": add_counterparty_synonyms,
+        "create_category": create_category,
+        "update_category": update_category,
+        "delete_category": delete_category,
+        "create_goal": create_goal,
+        "update_goal": update_goal,
+        "delete_goal": delete_goal,
+        "create_item": create_item,
+        "update_item": update_item,
+        "archive_item": archive_item,
+        "close_item": close_item,
+        "add_item_synonyms": add_item_synonyms,
+        "list_balance_checkpoints": list_balance_checkpoints,
+        "create_balance_checkpoint": create_balance_checkpoint,
+        "update_balance_checkpoint": update_balance_checkpoint,
+        "delete_balance_checkpoint": delete_balance_checkpoint,
+        "set_counterparty_logo": set_counterparty_logo,
+        "set_counterparty_photo": set_counterparty_photo,
+        "set_category_photo": set_category_photo,
+        "set_item_photo": set_item_photo,
+    }
+
+
+_DISPATCH = _DISPATCH_build()

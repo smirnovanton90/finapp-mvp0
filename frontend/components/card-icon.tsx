@@ -90,9 +90,10 @@ export function CardIcon({
     setErrored(false);
   }, [src]);
 
+  // span: можно внутри <p> (AI chat markdown), без hydration error
   if (showImage) {
     return (
-      <div
+      <span
         className={className}
         style={boxStyle}
       >
@@ -109,19 +110,19 @@ export function CardIcon({
           onLoad={onLoad}
           onError={handleError}
         />
-      </div>
+      </span>
     );
   }
 
   if (FallbackIcon) {
     return (
-      <div className={`flex items-center justify-center ${className}`} style={boxStyle}>
+      <span className={`flex items-center justify-center ${className}`} style={boxStyle}>
         <FallbackIcon
           className="w-[60%] h-[60%]"
           style={fallbackIconColor ? { color: fallbackIconColor } : undefined}
           strokeWidth={1.5}
         />
-      </div>
+      </span>
     );
   }
 

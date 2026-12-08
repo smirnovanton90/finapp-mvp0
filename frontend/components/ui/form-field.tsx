@@ -266,7 +266,9 @@ export function SelectField({
               >
                 <SelectValue placeholder={placeholder} />
               </SelectTrigger>
-              <SelectContent 
+              <SelectContent
+                position="popper"
+                align="start"
                 className="bg-[#25243F] border-0"
                 style={{
                   backgroundColor: "#25243F",

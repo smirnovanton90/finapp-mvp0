@@ -18,6 +18,7 @@ import {
   User,
   Filter,
   Clock,
+  Bot,
 } from "lucide-react";
 import { signOut } from "next-auth/react";
 import { LogOut } from "lucide-react";
@@ -67,6 +68,11 @@ const nav = [
     href: "/counterparties",
     label: "\u041a\u043e\u043d\u0442\u0440\u0430\u0433\u0435\u043d\u0442\u044b",
     icon: Users,
+  },
+  {
+    href: "/assistant",
+    label: "AI-\u0447\u0430\u0442",
+    icon: Bot,
   },
   {
     href: "/reports",
@@ -272,7 +278,7 @@ export function Sidebar() {
       <>
         <div
           className={cn(
-            "fixed inset-0 z-20 bg-black/50 transition-opacity md:hidden",
+            "fixed inset-0 z-40 bg-black/50 transition-opacity md:hidden",
             mobileOpen ? "opacity-100" : "opacity-0 pointer-events-none"
           )}
           aria-hidden
@@ -280,11 +286,15 @@ export function Sidebar() {
         />
         <aside
           className={cn(
-            "fixed left-0 top-0 z-20 h-screen w-[min(300px,100vw)] max-w-[85vw] p-[10px]",
+            "fixed left-0 top-0 z-50 h-screen w-[min(300px,100vw)] max-w-[85vw] p-[10px]",
             "transition-transform duration-300 ease-out md:hidden",
             "flex flex-col rounded-r-[9px] bg-sidebar shadow-xl",
             mobileOpen ? "translate-x-0" : "-translate-x-full"
           )}
+          style={{
+            paddingTop: "calc(0.5rem + env(safe-area-inset-top, 0px))",
+            paddingBottom: "calc(0.5rem + env(safe-area-inset-bottom, 0px))",
+          }}
         >
           <div className="flex h-[55px] items-center justify-end pr-[10px]">
             <IconButton

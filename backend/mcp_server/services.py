@@ -12,6 +12,8 @@ from sqlalchemy.orm import Session, selectinload
 from market_utils import is_crypto_item, is_crypto_type, is_moex_item, is_moex_type
 from models import Category, Counterparty, Goal, Item, Transaction, User, UserCategoryState
 from schemas import (
+    BalanceCheckpointCreate,
+    BalanceCheckpointUpdate,
     CategoryCreate,
     CategoryIconUpdate,
     CategoryScopeUpdate,
@@ -41,6 +43,9 @@ from transactions import (
 )
 
 AI_MCP_IMPORT_SOURCE = "AI_MCP_IMPORT"
+# Единый маркер для сущностей (активы, контрагенты, категории, цели, КТ), созданных через AI/MCP.
+AI_ENTITY_SOURCE = "AI"
+AI_CHECKPOINT_SOURCE = AI_ENTITY_SOURCE
 SETTLEMENT_TYPE = "counterparty_settlements"
 CREDIT_LIABILITY_TYPES = {
     "consumer_loan",
@@ -232,6 +237,7 @@ def _item_brief(
         "instrument_board_id": item.instrument_board_id,
         "closed_at": item.closed_at.isoformat() if item.closed_at else None,
         "archived_at": item.archived_at.isoformat() if item.archived_at else None,
+        "source": getattr(item, "source", None) or "MANUAL",
     }
     if include_balance:
         if db is None:
@@ -1243,9 +1249,11 @@ _ERROR_CODE_HINTS: list[tuple[str, str]] = [
     ("Transfer items must be different", "TRANSFER_SAME_ACCOUNT"),
     ("amount_counterparty is required", "CROSS_CURRENCY_AMOUNT_REQUIRED"),
     ("Invalid counterparty", "COUNTERPARTY_NOT_FOUND"),
-    ("primary_item", "ACCOUNT_NOT_FOUND"),
+    ("Invalid primary_item", "ACCOUNT_NOT_FOUND"),
+    ("primary_item not found", "ACCOUNT_NOT_FOUND"),
     ("Item not found", "ACCOUNT_NOT_FOUND"),
-    ("amount", "INVALID_AMOUNT"),
+    ("amount must", "INVALID_AMOUNT"),
+    ("INVALID_AMOUNT", "INVALID_AMOUNT"),
 ]
 
 
@@ -1262,11 +1270,14 @@ def _normalize_mcp_error(detail: Any, fallback: str | None = None) -> dict[str, 
     if isinstance(detail, str):
         text = detail
     elif isinstance(detail, list):
-        # Pydantic v2 style errors
+        # Pydantic v2 style errors — include field path so models can fix payloads
         parts = []
         for item in detail:
             if isinstance(item, dict):
-                parts.append(str(item.get("msg") or item))
+                loc = item.get("loc") or ()
+                path = ".".join(str(x) for x in loc if x != "body")
+                msg = str(item.get("msg") or item)
+                parts.append(f"{path}: {msg}" if path else msg)
             else:
                 parts.append(str(item))
         text = "; ".join(parts)
@@ -1296,6 +1307,62 @@ def _parse_parts(raw_parts: Any) -> list[TransactionSplitPartCreate] | None:
     return [TransactionSplitPartCreate.model_validate(p) for p in raw_parts]
 
 
+def _coerce_ai_transaction_payload(raw: dict[str, Any]) -> dict[str, Any]:
+    """Normalize common LLM / MCP client field aliases before TransactionCreate."""
+    payload = dict(raw or {})
+    if "primary_item_id" not in payload:
+        for alias in ("item_id", "account_id", "primary_account_id"):
+            if payload.get(alias) is not None:
+                payload["primary_item_id"] = payload.pop(alias)
+                break
+    minor = payload.pop("amount_minor", None)
+    if minor is None:
+        minor = payload.get("amount_primary_minor")
+    amount = payload.get("amount")
+    amount_rub = payload.get("amount_rub")
+    if minor is not None:
+        payload["amount"] = int(minor)
+        payload.pop("amount_rub", None)
+        payload.pop("amount_primary_minor", None)
+    elif amount is not None:
+        try:
+            amount_f = float(amount)
+            if abs(amount_f) < 1000:
+                payload["amount"] = int(round(amount_f * 100))
+            else:
+                payload["amount"] = int(round(amount_f))
+        except (TypeError, ValueError):
+            pass
+    elif amount_rub is not None:
+        payload["amount"] = int(amount_rub)
+
+    if "transaction_date" not in payload:
+        for alias in ("date", "occurred_at", "datetime"):
+            if payload.get(alias) is not None:
+                payload["transaction_date"] = payload.pop(alias)
+                break
+
+    raw_type = str(payload.get("transaction_type") or "").strip().upper()
+    if raw_type in ("INCOME", "EXPENSE", "TRANSFER"):
+        payload.setdefault("direction", raw_type)
+        payload["transaction_type"] = "ACTUAL"
+    elif raw_type not in ("ACTUAL", "PLANNED", ""):
+        payload["transaction_type"] = "ACTUAL"
+    elif not raw_type:
+        payload["transaction_type"] = "ACTUAL"
+
+    if "direction" not in payload and str(payload.get("type") or "").upper() in (
+        "INCOME",
+        "EXPENSE",
+        "TRANSFER",
+    ):
+        payload["direction"] = str(payload.pop("type")).upper()
+
+    for junk in ("currency_code", "currency", "account_id", "item_id", "type", "date"):
+        payload.pop(junk, None)
+    return payload
+
+
 def create_transactions_batch(
     db: Session,
     user: User,
@@ -1305,7 +1372,7 @@ def create_transactions_batch(
     results: list[dict[str, Any]] = []
     for index, raw in enumerate(payloads):
         try:
-            payload = dict(raw or {})
+            payload = _coerce_ai_transaction_payload(dict(raw or {}))
             parts_raw = payload.pop("parts", None)
             tx_type = str(payload.get("transaction_type") or "ACTUAL").strip().upper()
             if tx_type not in ("ACTUAL", "PLANNED"):
@@ -1896,6 +1963,7 @@ def _counterparty_brief(out: Any) -> dict[str, Any]:
         "user_synonyms": body.get("user_synonyms") or [],
         "logo_url": body.get("logo_url"),
         "photo_url": body.get("photo_url"),
+        "source": body.get("source") or "MANUAL",
     }
 
 
@@ -2183,6 +2251,7 @@ def _category_brief(out: Any) -> dict[str, Any]:
         "icon_name": body.get("icon_name"),
         "enabled": body.get("enabled", True),
         "photo_url": body.get("photo_url"),
+        "source": body.get("source") or "MANUAL",
     }
 
 
@@ -2198,7 +2267,24 @@ def _goal_brief(goal: Any) -> dict[str, Any]:
         else None,
         "custom_end_date": goal.custom_end_date.isoformat() if goal.custom_end_date else None,
         "deleted_at": goal.deleted_at.isoformat() if getattr(goal, "deleted_at", None) else None,
+        "source": getattr(goal, "source", None) or "MANUAL",
     }
+
+
+def _mark_row_ai_source(db: Session, row: Any) -> Any:
+    """Пометить ORM-строку как созданную ИИ и закоммитить."""
+    if row is None:
+        return None
+    row.source = AI_ENTITY_SOURCE
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def _mark_ai_source_by_id(db: Session, model: type, entity_id: int) -> Any:
+    row = db.get(model, int(entity_id))
+    return _mark_row_ai_source(db, row)
 
 
 def get_goals(db: Session, user: User, *, include_deleted: bool = False) -> list[dict[str, Any]]:
@@ -2209,12 +2295,15 @@ def get_goals(db: Session, user: User, *, include_deleted: bool = False) -> list
 
 
 def create_counterparty_mcp(db: Session, user: User, payload: dict[str, Any]) -> dict[str, Any]:
-    from counterparties import create_counterparty
+    from counterparties import create_counterparty, counterparty_to_out
 
     body = dict(payload or {})
     logo_b64, photo_b64 = _pop_image_fields(body)
     data = CounterpartyCreate.model_validate(body)
     out = create_counterparty(data, db, user)
+    row = _mark_ai_source_by_id(db, Counterparty, int(out.id))
+    if row is not None:
+        out = counterparty_to_out(row, user_synonyms=[])
     result = {"ok": True, **_counterparty_brief(out)}
     cp_id = result["id"]
     if logo_b64:
@@ -2256,12 +2345,15 @@ def delete_counterparty_mcp(db: Session, user: User, counterparty_id: int) -> di
 
 
 def create_category_mcp(db: Session, user: User, payload: dict[str, Any]) -> dict[str, Any]:
-    from categories import create_category
+    from categories import build_category_out, create_category
 
     body = dict(payload or {})
     _logo, photo_b64 = _pop_image_fields(body)
     data = CategoryCreate.model_validate(body)
     out = create_category(data, db, user)
+    row = _mark_ai_source_by_id(db, Category, int(out.id))
+    if row is not None:
+        out = build_category_out(row, None)
     result = {"ok": True, **_category_brief(out)}
     if photo_b64:
         result = set_category_photo_mcp(db, user, result["id"], photo_b64)
@@ -2348,6 +2440,7 @@ def create_goal_mcp(db: Session, user: User, payload: dict[str, Any]) -> dict[st
 
     data = GoalCreate.model_validate(payload)
     goal = create_goal(data, db, user)
+    goal = _mark_row_ai_source(db, goal)
     return {"ok": True, **_goal_brief(goal)}
 
 
@@ -2376,6 +2469,7 @@ def create_item_mcp(db: Session, user: User, payload: dict[str, Any]) -> dict[st
     _logo, photo_b64 = _pop_image_fields(body)
     data = ItemCreate.model_validate(body)
     item = create_item(data, db, user)
+    item = _mark_row_ai_source(db, item)
     if photo_b64:
         return set_item_photo_mcp(db, user, item.id, photo_b64)
     brief = _item_brief(item, db=db, as_of_date=date.today(), include_balance=True)
@@ -2461,3 +2555,99 @@ def add_counterparty_synonyms_mcp(
         **_counterparty_brief(out),
         "is_default": out.owner_user_id is None,
     }
+
+
+def _checkpoint_brief(
+    out: Any,
+    *,
+    item_id: int,
+    item_name: str | None = None,
+    currency_code: str | None = None,
+) -> dict[str, Any]:
+    if hasattr(out, "model_dump"):
+        body = out.model_dump(mode="json")
+    else:
+        body = dict(out)
+    body["item_id"] = item_id
+    if item_name is not None:
+        body["item_name"] = item_name
+    if currency_code:
+        body["currency_code"] = currency_code
+    return body
+
+
+def list_item_balance_checkpoints_mcp(
+    db: Session, user: User, item_id: int
+) -> dict[str, Any]:
+    from main import list_item_balance_checkpoints
+
+    item = db.get(Item, item_id)
+    if not item or item.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Item not found")
+    rows = list_item_balance_checkpoints(item_id, db, user)
+    currency = (item.currency_code or "RUB").upper()
+    return {
+        "ok": True,
+        "item_id": item_id,
+        "item_name": item.name,
+        "currency_code": currency,
+        "count": len(rows),
+        "checkpoints": [
+            _checkpoint_brief(r, item_id=item_id, item_name=item.name, currency_code=currency)
+            for r in rows
+        ],
+    }
+
+
+def create_balance_checkpoint_mcp(
+    db: Session, user: User, item_id: int, payload: dict[str, Any]
+) -> dict[str, Any]:
+    from main import create_balance_checkpoint
+
+    item = db.get(Item, item_id)
+    if not item or item.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Item not found")
+    body = dict(payload or {})
+    # Любая КТ из AI/MCP помечается источником AI (не MANUAL/IMPORTED).
+    body["source"] = AI_CHECKPOINT_SOURCE
+    data = BalanceCheckpointCreate.model_validate(body)
+    out = create_balance_checkpoint(item_id, data, db, user)
+    currency = (item.currency_code or "RUB").upper()
+    return {
+        "ok": True,
+        **_checkpoint_brief(
+            out, item_id=item_id, item_name=item.name, currency_code=currency
+        ),
+    }
+
+
+def update_balance_checkpoint_mcp(
+    db: Session,
+    user: User,
+    item_id: int,
+    checkpoint_id: int,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    from main import update_balance_checkpoint
+
+    item = db.get(Item, item_id)
+    if not item or item.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Item not found")
+    data = BalanceCheckpointUpdate.model_validate(payload or {})
+    out = update_balance_checkpoint(item_id, checkpoint_id, data, db, user)
+    currency = (item.currency_code or "RUB").upper()
+    return {
+        "ok": True,
+        **_checkpoint_brief(
+            out, item_id=item_id, item_name=item.name, currency_code=currency
+        ),
+    }
+
+
+def delete_balance_checkpoint_mcp(
+    db: Session, user: User, item_id: int, checkpoint_id: int
+) -> dict[str, Any]:
+    from main import delete_balance_checkpoint
+
+    delete_balance_checkpoint(item_id, checkpoint_id, db, user)
+    return {"ok": True, "item_id": item_id, "checkpoint_id": checkpoint_id}

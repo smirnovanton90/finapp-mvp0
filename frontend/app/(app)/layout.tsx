@@ -13,6 +13,7 @@ import { useTheme } from "@/components/theme-provider";
 import { APP_BG_GRADIENT, AUTH_BG_GRADIENT_LIGHT } from "@/lib/gradients";
 import { PwaInstallPrompt } from "@/components/pwa-install-prompt";
 import { MobileFloatingBar } from "@/components/mobile-floating-bar";
+import { MobileLeftEdgeSwipe } from "@/components/mobile-left-edge-swipe";
 import {
   MobilePullToRefreshProvider,
   MobilePullToRefreshScroll,
@@ -28,7 +29,14 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
   const { data: session, status } = useSession();
   const router = useRouter();
   const pathname = usePathname();
-  const { isCollapsed, isFilterPanelCollapsed, isDesktop, mobileOpen, mobileFiltersOpen } = useSidebar();
+  const {
+    isCollapsed,
+    isFilterPanelCollapsed,
+    isDesktop,
+    mobileOpen,
+    setMobileOpen,
+    mobileFiltersOpen,
+  } = useSidebar();
   const mobileWizardOpen = useMobileWizardOpen()?.mobileWizardOpen ?? false;
   const sessionKey = (session?.user as { id?: string })?.id ?? "anon";
   const { theme } = useTheme();
@@ -43,7 +51,8 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
   const isGoalsPage = pathname === "/goals" || pathname?.startsWith("/goals/");
   const isCategoriesPage = pathname === "/categories" || pathname?.startsWith("/categories/");
   const isCounterpartiesPage = pathname === "/counterparties" || pathname?.startsWith("/counterparties/");
-  const isSpecialPage = isTransactionsPage || isAssetsPageWithFilters || isFinancialPlanningPage || isGoalsPage || isCategoriesPage || isCounterpartiesPage;
+  const isAssistantPage = pathname === "/assistant" || pathname?.startsWith("/assistant/");
+  const isSpecialPage = isTransactionsPage || isAssetsPageWithFilters || isFinancialPlanningPage || isGoalsPage || isCategoriesPage || isCounterpartiesPage || isAssistantPage;
   const filtersOpen = isSpecialPage && !isFilterPanelCollapsed;
   const showFiltersStrip = isSpecialPage && !isCollapsed;
   const asidePadding = 20;
@@ -187,9 +196,21 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
         <AppHeader />
         <MobileFiltersDrawer />
         {!mobileWizardOpen && <MobileFloatingBar />}
+        {/* На AI-чате свайп слева открывает список чатов (там свой обработчик). */}
+        <MobileLeftEdgeSwipe
+          enabled={
+            !isDesktop &&
+            !isAssistantPage &&
+            !mobileWizardOpen &&
+            !mobileFiltersOpen
+          }
+          open={mobileOpen}
+          onOpen={() => setMobileOpen(true)}
+          onClose={() => setMobileOpen(false)}
+        />
         <PwaInstallPrompt />
         <MobilePullToRefreshProvider
-          enabled={!isDesktop && !mobileWizardOpen && !mobileOpen && !mobileFiltersOpen}
+          enabled={!isDesktop && !mobileWizardOpen && !mobileOpen && !mobileFiltersOpen && !isAssistantPage}
         >
         <div className={cn("relative z-10 flex", !isDesktop && "min-h-0 flex-1 overflow-hidden")}>
           <Sidebar />
@@ -199,7 +220,8 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
               // Вертикальное центрирование только на десктопе — на мобиле оно обрезает верхние заголовки.
               // Колонка, а не ряд: иначе блок контента сжимается по ширине и прилипает к левому краю.
               isDesktop && !isSpecialPage && "min-h-screen flex flex-col justify-center",
-              !isDesktop && "min-h-0 overflow-y-auto overscroll-y-none px-4"
+              !isDesktop && isAssistantPage && "flex min-h-0 flex-col overflow-hidden px-3",
+              !isDesktop && !isAssistantPage && "min-h-0 overflow-y-auto overscroll-y-none px-4"
             )}
             style={
               !isDesktop
@@ -207,22 +229,26 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
                     marginLeft: contentMarginLeft,
                     WebkitOverflowScrolling: "touch",
                     overflowAnchor: "none",
+                    // Чат сам скроллится; снизу оставляем место под floating bar (5.75rem).
+                    ...(isAssistantPage
+                      ? { paddingBottom: "calc(5.75rem + env(safe-area-inset-bottom, 0px))" }
+                      : {}),
                   }
                 : { marginLeft: contentMarginLeft }
             }
-            {...(!isDesktop && { "data-app-scroll-container": true })}
+            {...(!isDesktop && !isAssistantPage && { "data-app-scroll-container": true })}
           >
             {/* Высота панели: 0.75rem от низа + 4rem сама панель. Запас сверху, чтобы последний блок целиком выезжал над ней. */}
             <div
-              className="w-full min-w-0"
+              className={cn("w-full min-w-0", !isDesktop && isAssistantPage && "flex min-h-0 flex-1 flex-col")}
               style={
-                !isDesktop
+                !isDesktop && !isAssistantPage
                   ? { paddingBottom: "calc(9rem + env(safe-area-inset-bottom, 0px))" }
                   : undefined
               }
             >
             {isSpecialPage || isAssetDetailPage ? (
-              <div className="w-full min-w-0">
+              <div className={cn("w-full min-w-0", !isDesktop && isAssistantPage && "flex min-h-0 flex-1 flex-col")}>
                 {children}
               </div>
             ) : (

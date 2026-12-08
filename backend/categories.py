@@ -144,6 +144,9 @@ def build_category_out(category: Category, state: UserCategoryState | None) -> C
         icon_name = category.icon_name
     enabled = state.enabled if state else True
     synonyms = _safe_category_synonyms(getattr(category, "synonyms", None))
+    src = (getattr(category, "source", None) or "MANUAL").upper()
+    if src not in ("MANUAL", "AI", "IMPORTED"):
+        src = "MANUAL"
     return CategoryOut(
         id=category.id,
         name=category.name,
@@ -157,6 +160,7 @@ def build_category_out(category: Category, state: UserCategoryState | None) -> C
         photo_updated_at=category.photo_updated_at,
         children=[],
         synonyms=synonyms,
+        source=src,  # type: ignore[arg-type]
     )
 
 

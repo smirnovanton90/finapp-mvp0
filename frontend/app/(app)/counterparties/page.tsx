@@ -22,6 +22,7 @@ import {
   LegalFormOut,
   createCounterparty,
   deleteCounterparty,
+  fetchCounterparties,
   fetchCounterpartiesPage,
   fetchCounterpartyIndustries,
   fetchLegalForms,
@@ -235,6 +236,43 @@ export default function CounterpartiesPage() {
       setIsDialogOpen(true);
     }
   }, [searchParams]);
+
+  // Deep-link из AI-чата: /counterparties?id=123 → карточка/редактирование
+  const deepLinkIdHandledRef = useRef<number | null>(null);
+  useEffect(() => {
+    const raw = searchParams.get("id");
+    if (!raw) return;
+    const id = Number(raw);
+    if (!Number.isFinite(id) || id <= 0) return;
+    if (deepLinkIdHandledRef.current === id) return;
+
+    const fromLoaded = counterparties.find((c) => c.id === id);
+    if (fromLoaded) {
+      deepLinkIdHandledRef.current = id;
+      setEditing(fromLoaded);
+      setIsDialogOpen(true);
+      return;
+    }
+    if (loading) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const all = await fetchCounterparties({ include_deleted: true });
+        if (cancelled) return;
+        const found = all.find((c) => c.id === id);
+        if (!found) return;
+        deepLinkIdHandledRef.current = id;
+        setEditing(found);
+        setIsDialogOpen(true);
+      } catch {
+        // ignore — пользователь останется на списке
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [searchParams, counterparties, loading]);
 
   const PAGE_SIZE = 50;
 

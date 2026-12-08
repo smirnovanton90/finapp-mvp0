@@ -120,6 +120,9 @@ def counterparty_to_out(
     personal = _safe_synonyms(user_synonyms)
     # For user-owned counterparties personal synonyms live on the row itself.
     if cp.owner_user_id is not None:
+        src = (getattr(cp, "source", None) or "MANUAL").upper()
+        if src not in ("MANUAL", "AI", "IMPORTED"):
+            src = "MANUAL"
         return CounterpartyOut(
             id=cp.id,
             entity_type=cp.entity_type,
@@ -139,7 +142,11 @@ def counterparty_to_out(
             owner_user_id=cp.owner_user_id,
             created_at=cp.created_at,
             deleted_at=cp.deleted_at,
+            source=src,  # type: ignore[arg-type]
         )
+    src = (getattr(cp, "source", None) or "MANUAL").upper()
+    if src not in ("MANUAL", "AI", "IMPORTED"):
+        src = "MANUAL"
     return CounterpartyOut(
         id=cp.id,
         entity_type=cp.entity_type,
@@ -159,6 +166,7 @@ def counterparty_to_out(
         owner_user_id=cp.owner_user_id,
         created_at=cp.created_at,
         deleted_at=cp.deleted_at,
+        source=src,  # type: ignore[arg-type]
     )
 
 

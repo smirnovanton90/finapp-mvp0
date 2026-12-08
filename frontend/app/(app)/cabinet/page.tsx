@@ -4,9 +4,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Camera, Upload, CheckCircle2, CircleCheck } from "lucide-react";
+import { Bot, Camera, ChevronDown, Upload, CheckCircle2, CircleCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { TextField, DateField } from "@/components/ui/form-field";
+import { TextField, DateField, SelectField } from "@/components/ui/form-field";
 import { TimezoneSelector } from "@/components/timezone-selector";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Switch } from "@/components/ui/switch";
@@ -23,8 +23,16 @@ import {
   UserMeOut,
   fetchIntegrations,
   createOrGetTbankIntegration,
+  fetchAiDeepseekConnection,
+  putAiDeepseekConnection,
+  deleteAiDeepseekConnection,
+  fetchAiYandexConnection,
+  putAiYandexConnection,
+  deleteAiYandexConnection,
+  type AiConnectionOut,
   type UserIntegrationOut,
 } from "@/lib/api";
+import { DEEPSEEK_MODELS, YANDEX_MODELS } from "@/lib/ai-chat-providers";
 import { useTheme } from "@/components/theme-provider";
 import { useAccountingStart } from "@/components/accounting-start-context";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -33,6 +41,7 @@ import { ImportAccountsOperationsModal } from "@/components/import-accounts-oper
 import { buildExportCsv } from "@/lib/data-export-import";
 import {
   MODAL_BG,
+  ACCENT,
   ACTIVE_TEXT_DARK,
   ACTIVE_TEXT_LIGHT,
   PLACEHOLDER_COLOR_DARK,
@@ -129,6 +138,30 @@ export default function CabinetPage() {
   const [tbankSetupOpen, setTbankSetupOpen] = useState(false);
   const [tbankIntegrationId, setTbankIntegrationId] = useState<number | null>(null);
 
+  const [aiConnection, setAiConnection] = useState<AiConnectionOut | null>(null);
+  const [aiKeyInput, setAiKeyInput] = useState("");
+  const [aiModel, setAiModel] = useState("deepseek-chat");
+  const [aiSaving, setAiSaving] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+
+  const [yandexConnection, setYandexConnection] = useState<AiConnectionOut | null>(null);
+  const [yandexKeyInput, setYandexKeyInput] = useState("");
+  const [yandexFolderId, setYandexFolderId] = useState("");
+  const [yandexModel, setYandexModel] = useState("yandexgpt/latest");
+  const [yandexSaving, setYandexSaving] = useState(false);
+  const [yandexError, setYandexError] = useState<string | null>(null);
+  /** Независимое раскрытие плашек провайдеров AI. */
+  const [expandedAiProviders, setExpandedAiProviders] = useState({
+    deepseek: false,
+    yandex: false,
+  });
+  const aiHashExpandDoneRef = useRef(false);
+  const [aiProvidersLoaded, setAiProvidersLoaded] = useState(false);
+
+  const toggleAiProvider = (id: "deepseek" | "yandex") => {
+    setExpandedAiProviders((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
   useEffect(() => {
     loadProfile();
     loadTelegramStatus();
@@ -139,6 +172,59 @@ export default function CabinetPage() {
       .then(setIntegrations)
       .catch(() => setIntegrations([]));
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([
+      fetchAiDeepseekConnection()
+        .then((conn) => {
+          if (cancelled) return;
+          setAiConnection(conn);
+          if (conn.default_model) setAiModel(conn.default_model);
+        })
+        .catch(() => {
+          if (!cancelled) setAiConnection(null);
+        }),
+      fetchAiYandexConnection()
+        .then((conn) => {
+          if (cancelled) return;
+          setYandexConnection(conn);
+          if (conn.default_model) setYandexModel(conn.default_model);
+          if (conn.folder_id) setYandexFolderId(conn.folder_id);
+        })
+        .catch(() => {
+          if (!cancelled) setYandexConnection(null);
+        }),
+    ]).finally(() => {
+      if (!cancelled) setAiProvidersLoaded(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (window.location.hash !== "#ai-settings") return;
+    const el = document.getElementById("ai-settings");
+    if (el) {
+      requestAnimationFrame(() => {
+        el.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    }
+  }, [loading]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (window.location.hash !== "#ai-settings") return;
+    if (!aiProvidersLoaded || aiHashExpandDoneRef.current) return;
+    aiHashExpandDoneRef.current = true;
+    if (!aiConnection?.has_key) {
+      setExpandedAiProviders((prev) => ({ ...prev, deepseek: true }));
+    } else if (!yandexConnection?.has_key) {
+      setExpandedAiProviders((prev) => ({ ...prev, yandex: true }));
+    }
+  }, [aiProvidersLoaded, aiConnection?.has_key, yandexConnection?.has_key]);
 
   const loadTelegramStatus = async () => {
     try {
@@ -165,6 +251,78 @@ export default function CabinetPage() {
       setError(e instanceof Error ? e.message : "Ошибка");
     } finally {
       setTelegramLoading(false);
+    }
+  };
+
+  const handleSaveAiKey = async () => {
+    if (!aiKeyInput.trim()) return;
+    setAiSaving(true);
+    setAiError(null);
+    setSuccess(null);
+    try {
+      const conn = await putAiDeepseekConnection({
+        api_key: aiKeyInput.trim(),
+        default_model: aiModel,
+      });
+      setAiConnection(conn);
+      setAiKeyInput("");
+      setSuccess("API-ключ DeepSeek сохранён.");
+    } catch (e) {
+      setAiError(e instanceof Error ? e.message : "Не удалось сохранить ключ");
+    } finally {
+      setAiSaving(false);
+    }
+  };
+
+  const handleDeleteAiKey = async () => {
+    setAiSaving(true);
+    setAiError(null);
+    setSuccess(null);
+    try {
+      const conn = await deleteAiDeepseekConnection();
+      setAiConnection(conn);
+      setSuccess("API-ключ DeepSeek удалён.");
+    } catch (e) {
+      setAiError(e instanceof Error ? e.message : "Не удалось удалить ключ");
+    } finally {
+      setAiSaving(false);
+    }
+  };
+
+  const handleSaveYandexKey = async () => {
+    if (!yandexKeyInput.trim() || !yandexFolderId.trim()) return;
+    setYandexSaving(true);
+    setYandexError(null);
+    setSuccess(null);
+    try {
+      const conn = await putAiYandexConnection({
+        api_key: yandexKeyInput.trim(),
+        folder_id: yandexFolderId.trim(),
+        default_model: yandexModel,
+      });
+      setYandexConnection(conn);
+      setYandexKeyInput("");
+      if (conn.folder_id) setYandexFolderId(conn.folder_id);
+      setSuccess("Ключ Яндекс AI Studio сохранён.");
+    } catch (e) {
+      setYandexError(e instanceof Error ? e.message : "Не удалось сохранить ключ");
+    } finally {
+      setYandexSaving(false);
+    }
+  };
+
+  const handleDeleteYandexKey = async () => {
+    setYandexSaving(true);
+    setYandexError(null);
+    setSuccess(null);
+    try {
+      const conn = await deleteAiYandexConnection();
+      setYandexConnection(conn);
+      setSuccess("Ключ Яндекс AI Studio удалён.");
+    } catch (e) {
+      setYandexError(e instanceof Error ? e.message : "Не удалось удалить ключ");
+    } finally {
+      setYandexSaving(false);
     }
   };
 
@@ -621,6 +779,314 @@ export default function CabinetPage() {
                   setTheme(checked ? "dark" : "light");
                 }}
               />
+            </div>
+          </div>
+        </CabinetCard>
+
+        {/* AI providers */}
+        <CabinetCard>
+          <div id="ai-settings" className="scroll-mt-6 space-y-4">
+            <div className="flex items-center gap-2">
+              <Bot className="size-6 shrink-0" strokeWidth={1.5} style={{ color: ACTIVE_TEXT_DARK }} />
+              <h3 className="text-2xl font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+                AI-чат
+              </h3>
+            </div>
+            <p className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+              Нажмите на провайдера, чтобы добавить или изменить ключ. Подключённые
+              плашки подсвечены.
+            </p>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-start">
+              {/* DeepSeek */}
+              <div className="flex min-w-0 w-full flex-col gap-2">
+                <button
+                  type="button"
+                  className={cn(
+                    "flex w-full items-center gap-3 rounded-lg px-4 py-4 text-left transition-[background-color,border-color] duration-200",
+                    !aiConnection?.has_key && "border-2 border-solid"
+                  )}
+                  style={
+                    aiConnection?.has_key
+                      ? {
+                          background:
+                            "linear-gradient(135deg, #483BA6 0%, #6C5DD7 55%, #9487F3 100%)",
+                        }
+                      : {
+                          borderColor: ACCENT,
+                          backgroundColor: "rgba(108, 93, 215, 0.08)",
+                        }
+                  }
+                  aria-expanded={expandedAiProviders.deepseek}
+                  onClick={() => toggleAiProvider("deepseek")}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/images/ai-providers/deepseek-icon.svg"
+                    alt=""
+                    className="size-10 shrink-0 sm:size-12"
+                    style={{ filter: "brightness(0) invert(1)" }}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p
+                      className="text-2xl font-semibold leading-tight tracking-tight sm:text-3xl"
+                      style={{
+                        color: aiConnection?.has_key ? "#FFFFFF" : ACTIVE_TEXT_DARK,
+                      }}
+                    >
+                      DeepSeek
+                    </p>
+                    {aiConnection?.has_key ? (
+                      <div
+                        className="mt-1 flex items-center gap-1.5 text-sm font-normal"
+                        style={{ color: "rgba(255,255,255,0.9)" }}
+                      >
+                        <CircleCheck className="size-4 shrink-0" strokeWidth={2} aria-hidden />
+                        <span>Подключено</span>
+                      </div>
+                    ) : (
+                      <p
+                        className="mt-1 text-sm font-normal"
+                        style={{ color: PLACEHOLDER_COLOR_DARK }}
+                      >
+                        Нажмите, чтобы добавить ключ
+                      </p>
+                    )}
+                  </div>
+                  <ChevronDown
+                    className={cn(
+                      "size-5 shrink-0 transition-transform duration-200",
+                      expandedAiProviders.deepseek && "rotate-180"
+                    )}
+                    strokeWidth={1.5}
+                    style={{
+                      color: aiConnection?.has_key
+                        ? "rgba(255,255,255,0.85)"
+                        : PLACEHOLDER_COLOR_DARK,
+                    }}
+                  />
+                </button>
+                {expandedAiProviders.deepseek ? (
+                  <div
+                    className="w-full min-w-0 space-y-4 rounded-lg px-4 py-4"
+                    style={{
+                      backgroundColor: "#1B1A2E",
+                      border: "1px solid rgba(108, 93, 215, 0.28)",
+                    }}
+                  >
+                    <p
+                      className="text-sm font-normal"
+                      style={{ color: PLACEHOLDER_COLOR_DARK }}
+                    >
+                      Ключ проверяется запросом к DeepSeek и хранится в зашифрованном
+                      виде.
+                      {aiConnection?.has_key
+                        ? " Можно заменить ключ новым."
+                        : ""}
+                    </p>
+                    <TextField
+                      label="API-ключ"
+                      type="password"
+                      autoComplete="off"
+                      value={aiKeyInput}
+                      onChange={(e) => setAiKeyInput(e.target.value)}
+                      placeholder={
+                        aiConnection?.has_key
+                          ? "•••••••• (введите новый, чтобы заменить)"
+                          : "sk-…"
+                      }
+                    />
+                    <SelectField
+                      label="Модель по умолчанию"
+                      value={aiModel}
+                      onValueChange={setAiModel}
+                      options={DEEPSEEK_MODELS.map((m) => ({
+                        value: m.value,
+                        label: m.label,
+                      }))}
+                      placeholder="Модель"
+                    />
+                    {aiError ? (
+                      <p className="text-sm font-normal" style={{ color: "#FB4C4F" }}>
+                        {aiError}
+                      </p>
+                    ) : null}
+                    <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+                      <Button
+                        type="button"
+                        variant="authPrimary"
+                        className="w-full rounded-lg border-0 text-sm sm:w-auto"
+                        style={CABINET_AUTH_PRIMARY_STYLE}
+                        disabled={aiSaving || !aiKeyInput.trim()}
+                        onClick={() => void handleSaveAiKey()}
+                      >
+                        {aiSaving ? "Сохранение…" : "Сохранить ключ"}
+                      </Button>
+                      {aiConnection?.has_key ? (
+                        <Button
+                          type="button"
+                          variant="glass"
+                          className="w-full rounded-lg text-sm sm:w-auto"
+                          disabled={aiSaving}
+                          onClick={() => void handleDeleteAiKey()}
+                        >
+                          Удалить ключ
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+
+              {/* Yandex */}
+              <div className="flex min-w-0 w-full flex-col gap-2">
+                <button
+                  type="button"
+                  className={cn(
+                    "flex w-full items-center gap-3 rounded-lg px-4 py-4 text-left transition-[background-color,border-color] duration-200",
+                    !yandexConnection?.has_key && "border-2 border-solid"
+                  )}
+                  style={
+                    yandexConnection?.has_key
+                      ? {
+                          background:
+                            "linear-gradient(135deg, #483BA6 0%, #6C5DD7 55%, #9487F3 100%)",
+                        }
+                      : {
+                          borderColor: ACCENT,
+                          backgroundColor: "rgba(108, 93, 215, 0.08)",
+                        }
+                  }
+                  aria-expanded={expandedAiProviders.yandex}
+                  onClick={() => toggleAiProvider("yandex")}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/images/ai-providers/yandex-icon.svg"
+                    alt=""
+                    className="size-10 shrink-0 sm:size-12"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p
+                      className="text-2xl font-semibold leading-tight tracking-tight sm:text-3xl"
+                      style={{
+                        color: yandexConnection?.has_key ? "#FFFFFF" : ACTIVE_TEXT_DARK,
+                      }}
+                    >
+                      Яндекс
+                    </p>
+                    {yandexConnection?.has_key ? (
+                      <div
+                        className="mt-1 flex items-center gap-1.5 text-sm font-normal"
+                        style={{ color: "rgba(255,255,255,0.9)" }}
+                      >
+                        <CircleCheck className="size-4 shrink-0" strokeWidth={2} aria-hidden />
+                        <span>Подключено</span>
+                      </div>
+                    ) : (
+                      <p
+                        className="mt-1 text-sm font-normal"
+                        style={{ color: PLACEHOLDER_COLOR_DARK }}
+                      >
+                        Нажмите, чтобы добавить ключ
+                      </p>
+                    )}
+                  </div>
+                  <ChevronDown
+                    className={cn(
+                      "size-5 shrink-0 transition-transform duration-200",
+                      expandedAiProviders.yandex && "rotate-180"
+                    )}
+                    strokeWidth={1.5}
+                    style={{
+                      color: yandexConnection?.has_key
+                        ? "rgba(255,255,255,0.85)"
+                        : PLACEHOLDER_COLOR_DARK,
+                    }}
+                  />
+                </button>
+                {expandedAiProviders.yandex ? (
+                  <div
+                    className="w-full min-w-0 space-y-4 rounded-lg px-4 py-4"
+                    style={{
+                      backgroundColor: "#1B1A2E",
+                      border: "1px solid rgba(108, 93, 215, 0.28)",
+                    }}
+                  >
+                    <p
+                      className="text-sm font-normal"
+                      style={{ color: PLACEHOLDER_COLOR_DARK }}
+                    >
+                      API-ключ из AI Studio и Folder ID каталога (из URL{" "}
+                      <span className="whitespace-nowrap">
+                        aistudio.yandex.ru/platform/folders/…
+                      </span>
+                      ). Ключ проверяется и хранится зашифрованным.
+                    </p>
+                    <TextField
+                      label="Folder ID"
+                      autoComplete="off"
+                      value={yandexFolderId}
+                      onChange={(e) => setYandexFolderId(e.target.value)}
+                      placeholder="b1g…"
+                    />
+                    <TextField
+                      label="API-ключ"
+                      type="password"
+                      autoComplete="off"
+                      value={yandexKeyInput}
+                      onChange={(e) => setYandexKeyInput(e.target.value)}
+                      placeholder={
+                        yandexConnection?.has_key
+                          ? "•••••••• (введите новый, чтобы заменить)"
+                          : "AQVN…"
+                      }
+                    />
+                    <SelectField
+                      label="Модель по умолчанию"
+                      value={yandexModel}
+                      onValueChange={setYandexModel}
+                      options={YANDEX_MODELS.map((m) => ({
+                        value: m.value,
+                        label: m.label,
+                      }))}
+                      placeholder="Модель"
+                    />
+                    {yandexError ? (
+                      <p className="text-sm font-normal" style={{ color: "#FB4C4F" }}>
+                        {yandexError}
+                      </p>
+                    ) : null}
+                    <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+                      <Button
+                        type="button"
+                        variant="authPrimary"
+                        className="w-full rounded-lg border-0 text-sm sm:w-auto"
+                        style={CABINET_AUTH_PRIMARY_STYLE}
+                        disabled={
+                          yandexSaving ||
+                          !yandexKeyInput.trim() ||
+                          !yandexFolderId.trim()
+                        }
+                        onClick={() => void handleSaveYandexKey()}
+                      >
+                        {yandexSaving ? "Сохранение…" : "Сохранить ключ"}
+                      </Button>
+                      {yandexConnection?.has_key ? (
+                        <Button
+                          type="button"
+                          variant="glass"
+                          className="w-full rounded-lg text-sm sm:w-auto"
+                          disabled={yandexSaving}
+                          onClick={() => void handleDeleteYandexKey()}
+                        >
+                          Удалить ключ
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
             </div>
           </div>
         </CabinetCard>

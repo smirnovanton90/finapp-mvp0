@@ -4,6 +4,8 @@ export type ItemKind = "ASSET" | "LIABILITY";
 export type PrimaryValueKind = "BALANCE" | "ACQUISITION" | "INVESTED" | "MARKET";
 export type CardKind = "DEBIT" | "CREDIT";
 export type ItemHistoryStatus = "NEW" | "HISTORICAL";
+/** Происхождение сущности: UI, ассистент/MCP или импорт. */
+export type EntitySource = "MANUAL" | "AI" | "IMPORTED";
 export type AssetLinkType =
   | "ASSET_PURCHASE"
   | "ASSET_INVESTMENT"
@@ -79,6 +81,8 @@ export type ItemOut = {
   created_at: string;
   closed_at: string | null;
   archived_at: string | null;
+  /** MANUAL | AI | IMPORTED — происхождение записи. */
+  source?: EntitySource;
   plan_settings?: ItemPlanSettings | null;
   photo_url: string | null;
   photo_updated_at: string | null;
@@ -160,7 +164,14 @@ export type ItemCostHistoryOut = {
 };
 
 export type CheckpointStatus = "OK" | "MISMATCH";
-export type CheckpointSource = "MANUAL" | "IMPORTED";
+export type CheckpointSource = "MANUAL" | "IMPORTED" | "AI";
+
+export function checkpointSourceLabel(source: CheckpointSource | string | null | undefined): string {
+  const s = (source || "MANUAL").toUpperCase();
+  if (s === "IMPORTED") return "Импортированная";
+  if (s === "AI") return "ИИ";
+  return "Ручная";
+}
 
 export type BalanceCheckpointOut = {
   id: number;
@@ -273,6 +284,8 @@ export type CounterpartyOut = {
   owner_user_id: number | null;
   created_at: string;
   deleted_at: string | null;
+  /** MANUAL | AI | IMPORTED — происхождение записи. */
+  source?: EntitySource;
 };
 
 export type CounterpartyPageOut = {
@@ -401,6 +414,8 @@ export type CategoryNode = {
   photo_updated_at?: string | null;
   children?: CategoryNode[];
   synonyms?: string[];
+  /** MANUAL | AI | IMPORTED — происхождение записи. */
+  source?: EntitySource;
 };
 
 export type CategoryCreate = {
@@ -418,7 +433,9 @@ export type TransactionSource =
   | "AUTO_ITEM_OPENING"
   | "AUTO_ITEM_CLOSING"
   | "AUTO_ITEM_COMMISSION"
-  | "MANUAL";
+  | "MANUAL"
+  | "TBANK_IMPORT"
+  | "AI_MCP_IMPORT";
 export type TransactionChainFrequency = "DAILY" | "WEEKLY" | "MONTHLY" | "REGULAR";
 export type TransactionChainMonthlyRule = "FIRST_DAY" | "LAST_DAY";
 
@@ -510,6 +527,8 @@ export type FetchTransactionsPageParams = {
   status?: TransactionStatus[];
   direction?: TransactionDirection[];
   transaction_type?: TransactionType[];
+  /** Exact transaction ids (deep-link / AI chat filter). */
+  ids?: number[];
   item_ids?: number[];
   card_item_ids?: number[];
   currency_item_ids?: number[];
@@ -592,6 +611,8 @@ export type GoalOut = {
   amount: number;
   created_at: string;
   deleted_at: string | null;
+  /** MANUAL | AI | IMPORTED — происхождение записи. */
+  source?: EntitySource;
 };
 
 export type GoalCreate = {
@@ -691,7 +712,7 @@ export type TransactionTheyPaidForMeCreate = {
 
 export const API_BASE = process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8000";
 
-async function authFetch(input: RequestInfo, init?: RequestInit) {
+export async function authFetch(input: RequestInfo, init?: RequestInit) {
   // broadcast: false — не уведомлять другие вкладки при каждом запросе, чтобы не вызывать
   // каскад refetch сессии во всех вкладках и не блокировать загрузку данных (мультисессия).
   const session = await getSession({ broadcast: false });
@@ -1909,6 +1930,7 @@ export async function fetchTransactionsPage(
   options.transaction_type?.forEach((value) =>
     params.append("transaction_type", value)
   );
+  options.ids?.forEach((value) => params.append("ids", String(value)));
   options.item_ids?.forEach((value) => params.append("item_ids", String(value)));
   options.card_item_ids?.forEach((value) =>
     params.append("card_item_ids", String(value))
@@ -1948,6 +1970,7 @@ export async function fetchTransactionCounts(
   params.status?.forEach((v) => searchParams.append("status", v));
   params.direction?.forEach((v) => searchParams.append("direction", v));
   params.transaction_type?.forEach((v) => searchParams.append("transaction_type", v));
+  params.ids?.forEach((v) => searchParams.append("ids", String(v)));
   params.item_ids?.forEach((v) => searchParams.append("item_ids", String(v)));
   params.card_item_ids?.forEach((v) => searchParams.append("card_item_ids", String(v)));
   params.currency_item_ids?.forEach((v) => searchParams.append("currency_item_ids", String(v)));
@@ -2223,4 +2246,197 @@ export async function updateGoalDeletedAt(
   });
   if (!res.ok) throw new Error(await readError(res));
   return mapGoalFromApi(await res.json());
+}
+
+/* ─── AI chat (DeepSeek / Yandex AI Studio BYOK) ─── */
+
+export type AiConnectionOut = {
+  provider: string;
+  has_key: boolean;
+  default_model?: string | null;
+  base_url?: string | null;
+  folder_id?: string | null;
+  updated_at?: string | null;
+};
+
+export type AiThreadOut = {
+  id: number;
+  title: string;
+  provider: string;
+  model: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AiAttachmentOut = {
+  filename: string;
+  mime?: string | null;
+  kind?: "text" | "image";
+  char_count: number;
+};
+
+export type AiAttachmentIn = {
+  filename: string;
+  mime?: string | null;
+  kind: "text" | "image";
+  text?: string;
+  data_base64?: string | null;
+  char_count?: number;
+};
+
+export type AiMessageOut = {
+  id: number;
+  role: string;
+  content?: string | null;
+  tool_call_id?: string | null;
+  name?: string | null;
+  tool_calls_json?: unknown;
+  ui_cards?: AiEntityCard[];
+  attachments?: AiAttachmentOut[];
+  created_at: string;
+};
+
+export type AiToolTraceItem = {
+  name: string;
+  ok: boolean;
+  summary?: string | null;
+};
+
+export type AiEntityCard = {
+  kind: string;
+  payload: Record<string, unknown>;
+};
+
+export type AiMessageSendResponse = {
+  user_message: AiMessageOut;
+  assistant_message: AiMessageOut;
+  tool_trace: AiToolTraceItem[];
+  entity_cards?: AiEntityCard[];
+  thread: AiThreadOut;
+};
+
+export async function fetchAiDeepseekConnection(): Promise<AiConnectionOut> {
+  const res = await authFetch(`${API_BASE}/users/me/ai/connections/deepseek`);
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
+
+export async function putAiDeepseekConnection(payload: {
+  api_key: string;
+  default_model?: string;
+  base_url?: string | null;
+}): Promise<AiConnectionOut> {
+  const res = await authFetch(`${API_BASE}/users/me/ai/connections/deepseek`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
+
+export async function deleteAiDeepseekConnection(): Promise<AiConnectionOut> {
+  const res = await authFetch(`${API_BASE}/users/me/ai/connections/deepseek`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
+
+export async function fetchAiYandexConnection(): Promise<AiConnectionOut> {
+  const res = await authFetch(`${API_BASE}/users/me/ai/connections/yandex`);
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
+
+export async function putAiYandexConnection(payload: {
+  api_key: string;
+  folder_id: string;
+  default_model?: string;
+  base_url?: string | null;
+}): Promise<AiConnectionOut> {
+  const res = await authFetch(`${API_BASE}/users/me/ai/connections/yandex`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
+
+export async function deleteAiYandexConnection(): Promise<AiConnectionOut> {
+  const res = await authFetch(`${API_BASE}/users/me/ai/connections/yandex`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
+
+export async function fetchAiThreads(): Promise<AiThreadOut[]> {
+  const res = await authFetch(`${API_BASE}/users/me/ai/threads`);
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
+
+export async function createAiThread(payload?: {
+  title?: string;
+  model?: string;
+  provider?: string;
+}): Promise<AiThreadOut> {
+  const res = await authFetch(`${API_BASE}/users/me/ai/threads`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload ?? {}),
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
+
+export async function deleteAiThread(threadId: number): Promise<void> {
+  const res = await authFetch(`${API_BASE}/users/me/ai/threads/${threadId}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw new Error(await readError(res));
+}
+
+export async function patchAiThread(
+  threadId: number,
+  payload: { title?: string; model?: string; provider?: string }
+): Promise<AiThreadOut> {
+  const res = await authFetch(`${API_BASE}/users/me/ai/threads/${threadId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
+
+export async function fetchAiMessages(threadId: number): Promise<AiMessageOut[]> {
+  const res = await authFetch(
+    `${API_BASE}/users/me/ai/threads/${threadId}/messages`
+  );
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
+
+export async function sendAiMessage(
+  threadId: number,
+  payload: {
+    content: string;
+    model?: string;
+    provider?: string;
+    attachments?: AiAttachmentIn[];
+  }
+): Promise<AiMessageSendResponse> {
+  const res = await authFetch(
+    `${API_BASE}/users/me/ai/threads/${threadId}/messages`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
 }

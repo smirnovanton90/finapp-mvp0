@@ -66,6 +66,7 @@ import {
   BalanceCheckpointOut,
   BalanceCheckpointCreate,
   BalanceCheckpointUpdate,
+  checkpointSourceLabel,
   CounterpartyOut,
   PrimaryValueKind,
   TransactionOut,
@@ -3962,7 +3963,7 @@ export default function AssetDetailPage() {
                                   color: PLACEHOLDER_COLOR_DARK,
                                 }}
                               >
-                                {cp.source === "IMPORTED" ? "Импортированная" : "Ручная"}
+                                {checkpointSourceLabel(cp.source)}
                               </span>
                             </td>
                             <td className="px-6 py-2 text-sm text-right">
@@ -4527,7 +4528,7 @@ export default function AssetDetailPage() {
                             className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium"
                             style={{ backgroundColor: "rgba(148, 163, 184, 0.2)", color: PLACEHOLDER_COLOR_DARK }}
                           >
-                            {cp.source === "IMPORTED" ? "Импортированная" : "Ручная"}
+                            {checkpointSourceLabel(cp.source)}
                           </span>
                         </div>
                       </div>

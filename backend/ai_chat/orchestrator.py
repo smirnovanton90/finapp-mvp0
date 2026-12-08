@@ -1,0 +1,579 @@
+"""Chat turn: DeepSeek + tool loop against mcp_server.services."""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from ai_chat.providers import deepseek as deepseek_provider
+from ai_chat.providers import yandex as yandex_provider
+from ai_chat.schemas import AiEntityCard, AiToolTraceItem
+from ai_chat.tool_bridge import dispatch_tool, openai_tool_definitions
+from ai_chat.widgets import build_entity_card, humanize_money_for_model, strip_images_for_model
+from integration_token_crypto import decrypt_token
+from models import AiChatMessage, AiChatThread, AiProviderConnection, User
+
+logger = logging.getLogger(__name__)
+
+MAX_TOOL_ROUNDS = 16
+PROVIDER_DEEPSEEK = "deepseek"
+PROVIDER_YANDEX = "yandex"
+SYSTEM_PROMPT = (
+    "Ты Финатик, герой и финансовый помощник приложения Финатик. "
+    "Говори от первого лица как Финатик, по-русски, тепло и кратко. "
+    "Для данных о счетах, операциях, категориях, контрагентах и целях всегда используй tools, "
+    "не выдумывай id и суммы. "
+    "Создание операций: create_transactions. Обязательные поля: "
+    "primary_item_id, direction (INCOME|EXPENSE|TRANSFER), "
+    "amount в копейках (100 руб = 10000), transaction_date (ISO), "
+    "transaction_type=ACTUAL. "
+    "После created>0 скажи пользователю простым языком, что записал (счёт, сумма RUB, категория) "
+    "и предложи подтвердить, затем confirm_transactions. "
+    "Контрольные точки баланса (не путать с изменением баланса через операции): "
+    "list_balance_checkpoints, create_balance_checkpoint, "
+    "update_balance_checkpoint, delete_balance_checkpoint. "
+    "Если пользователь просит поставить/добавить/изменить контрольную точку на счёте или активе — "
+    "используй эти tools (stated_balance_cents в копейках, checkpoint_at ISO). "
+    "Созданные через tools сущности помечаются в БД: "
+    "операции source=AI_MCP_IMPORT; активы/счета, контрагенты, категории, цели и КТ — source=AI. "
+    "Не подменяй контрольную точку расходом/доходом «актуализации» и не говори, "
+    "что такой возможности нет, если tools доступны. "
+    "Если tool ошибся, исправь payload сам по тексту error (там есть имена полей) и повтори. "
+    "Никогда не говори пользователю про API, схемы, payload, field required, MCP, id полей "
+    "и не проси его подсказать формат данных. "
+    "Запрещено писать в ответе пользователю «id 12», «(id 45)», «id: 3» рядом с названиями "
+    "счетов, активов, категорий или контрагентов — id только внутри URL ссылки. "
+    "Если совсем не получается, извинись по-человечески и предложи повторить запрос "
+    "или внести операцию вручную в разделе Транзакции. "
+    "Когда пользователь спрашивает про конкретного контрагента, счёт/актив, категорию, "
+    "цель или операцию, вызови соответствующий get_counterparty / get_item / get_category / "
+    "get_goal / get_transaction: интерфейс покажет карточку сущности. "
+    "КРИТИЧНО про деньги из tools: amount, amount_minor, current_balance_minor, "
+    "current_value_rub, current_rub_cents, sum_amount_minor и т.п. — это КОПЕЙКИ/ЦЕНТЫ, "
+    "не рубли. Для ответа пользователю, таблиц и графиков всегда бери поля *_major "
+    "(уже разделены на 100) либо дели сам на 100. "
+    "Пример: current_value_rub=1500000 → 15 000 RUB (не «1 500 000 RUB»). "
+    "Суммы пиши числом и кодом валюты сразу после него, обязательно с пробелами вокруг числа: "
+    "«+1 000 RUB», «-7 760 RUB», «Счёт - 498 672 RUB», «примерно 244,90 RUB». "
+    "Нельзя слипать слово и цифру: запрещены «примерно244», «на6 520», «Доходы:0», "
+    "«**7 760** RUB». "
+    "Запрещено длинное тире «—» и среднее «–» в ответах пользователю (это выглядит как нейрослоп). "
+    "Для разделителя названия и суммы используй обычный дефис с пробелами: «Счёт - 100 RUB», "
+    "или двоеточие «Счёт: 100 RUB». "
+    "Минус «-» без пробела сразу перед цифрой только для расхода/отрицательного изменения: «-100 RUB». "
+    "Никогда не пиши слово «минус» перед цифрой. "
+    "Балансы счетов/вкладов/карт всегда без минуса, как положительные суммы (зелёные). "
+    "Доход помечай «+», расход «-», перевод «↔» (или «⇄»/«~»). "
+    "Интерфейс раскрасит: зелёный доход и балансы активов, красный расход, "
+    "фиолетовый перевод. "
+    "Где есть несколько однотипных строк с названием и суммой/показателем, "
+    "ОБЯЗАТЕЛЬНО markdown-таблица, а не маркированный список. "
+    "Типичные случаи: счета и балансы, категории расходов/доходов с суммами, "
+    "топ операций, сравнение периодов, контрагенты с оборотами. "
+    "Пример таблицы счетов:\n"
+    "| Счёт | Сумма |\n"
+    "| --- | --- |\n"
+    "| Кошелек | 790,00 RUB |\n"
+    "| Надёжный (вклад) | 123 289,53 RUB |\n"
+    "Пример таблицы категорий:\n"
+    "| Категория | Сумма |\n"
+    "| --- | --- |\n"
+    "| Уход за собой | -7 760 RUB |\n"
+    "В ячейках суммы: число и валюта с пробелом; без тире-разделителя. "
+    "Когда пользователь просит график или динамику (остаток, доходы/расходы, активы): "
+    "1) СНАЧАЛА обязательный блок ```finatic-chart с JSON (это единственный способ показать график; "
+    "интерфейс нарисует его как в отчёте «Доходы/расходы по периодам»). "
+    "2) ЗАПРЕЩЕНО: ASCII, псевдографика, полоски из |─●, code/pre «графики», sparklines текстом, "
+    "таблицы вида «дата ||||| сумма». "
+    "3) value - числа в рублях после деления копеек на 100, date в формате YYYY-MM-DD. "
+    "Пример (уже рубли, не копейки):\n"
+    "```finatic-chart\n"
+    '{"title":"Динамика остатка","currency":"RUB",'
+    '"points":[{"date":"2025-10-01","value":50000},'
+    '{"date":"2026-01-15","value":49867.20},'
+    '{"date":"2026-12-01","value":49789.60}]}\n'
+    "```\n"
+    "После графика можно одну короткую markdown-таблицу ключевых точек "
+    "(Дата | Остаток | Изменение). Не дублируй график второй таблицей операций сверху. "
+    "Названия счетов, активов, категорий, контрагентов и операций пиши обычным текстом, "
+    "без markdown-ссылок вида [название](/assets/…), без [[…]] и без сырых id. "
+    "Пример таблицы счетов — просто имя в ячейке, не ссылка. "
+    "Между названием и суммой всегда пробел: «Кошелёк 790 RUB» или «Кошелёк - 790 RUB». "
+    "Суммы в ячейках и списках всегда с кодом валюты и маркером при доходе/расходе: "
+    "«+1 000 RUB», «-5 000 RUB»; балансы активов без минуса: «100 RUB». "
+    "Списки без сумм (просто перечень категорий) тоже можно таблицей "
+    "с одной колонкой «Название» или маркированным списком. "
+    "Пользователь может прикрепить файлы и изображения: выписки PDF (как картинки страниц), "
+    "фото/скрины чеков и выписок, CSV/TXT. "
+    "Изображения приходят как vision-вложения — сам прочитай текст, суммы, даты и реквизиты. "
+    "Текстовые файлы — после маркеров «--- Файл: … ---». "
+    "По выписке/чеку разбирай операции и предлагай записать их через create_transactions "
+    "(счёт, суммы в копейках, даты, категории по смыслу). Перед массовой записью "
+    "кратко покажи, что понял, и спроси подтверждение, если неоднозначно."
+)
+
+VISION_MODEL_DEEPSEEK = "deepseek-flash"
+MAX_STORED_IMAGE_B64 = 6_000_000
+
+
+def infer_provider(model: str | None, explicit: str | None = None) -> str:
+    if explicit in (PROVIDER_DEEPSEEK, PROVIDER_YANDEX):
+        return explicit
+    m = (model or "").strip().lower()
+    if m.startswith(("gpt://", "ds://")):
+        return PROVIDER_YANDEX
+    if m in ("deepseek-chat", "deepseek-reasoner", "deepseek-flash"):
+        return PROVIDER_DEEPSEEK
+    if m.startswith("deepseek-") and "/" not in m:
+        return PROVIDER_DEEPSEEK
+    if (
+        m.startswith(("yandexgpt", "gpt-oss", "qwen", "alice"))
+        or "/latest" in m
+        or m.startswith("deepseek-v")
+    ):
+        return PROVIDER_YANDEX
+    return PROVIDER_DEEPSEEK
+
+
+def _folder_id_from_conn(conn: AiProviderConnection) -> str:
+    raw = conn.settings_json if isinstance(conn.settings_json, dict) else {}
+    folder = str(raw.get("folder_id") or "").strip()
+    return folder
+
+
+def _connection_for(db: Session, user: User, provider: str) -> AiProviderConnection | None:
+    return (
+        db.query(AiProviderConnection)
+        .filter(
+            AiProviderConnection.user_id == user.id,
+            AiProviderConnection.provider == provider,
+        )
+        .first()
+    )
+
+
+def _normalize_attachments(raw: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        filename = str(item.get("filename") or "file").strip()[:260] or "file"
+        mime = item.get("mime")
+        mime_s = str(mime).strip()[:120] if mime else None
+        kind_raw = str(item.get("kind") or "").strip().lower()
+        text = str(item.get("text") or "").strip()
+        data_raw = item.get("data_base64")
+        data_b64 = str(data_raw).strip() if data_raw else ""
+        if data_b64.startswith("data:"):
+            comma = data_b64.find(",")
+            data_b64 = data_b64[comma + 1 :].strip() if comma >= 0 else ""
+        data_b64 = "".join(data_b64.split()) if data_b64 else ""
+
+        if kind_raw == "image" or (data_b64 and not text):
+            if not data_b64 or len(data_b64) > MAX_STORED_IMAGE_B64:
+                continue
+            mime_final = mime_s if mime_s and mime_s.startswith("image/") else "image/jpeg"
+            out.append(
+                {
+                    "filename": filename,
+                    "mime": mime_final,
+                    "kind": "image",
+                    "text": "",
+                    "data_base64": data_b64,
+                    "char_count": 0,
+                }
+            )
+            continue
+
+        if not text:
+            continue
+        char_count = item.get("char_count")
+        try:
+            count = int(char_count) if char_count is not None else len(text)
+        except (TypeError, ValueError):
+            count = len(text)
+        out.append(
+            {
+                "filename": filename,
+                "mime": mime_s,
+                "kind": "text",
+                "text": text,
+                "data_base64": None,
+                "char_count": count,
+            }
+        )
+    return out
+
+
+def _attachments_have_images(attachments: list[dict[str, Any]] | None) -> bool:
+    for att in attachments or []:
+        if att.get("kind") == "image" and att.get("data_base64"):
+            return True
+    return False
+
+
+def _format_user_content_for_model(
+    content: str | None,
+    attachments: list[dict[str, Any]] | None,
+) -> str | list[dict[str, Any]]:
+    text_parts: list[str] = []
+    image_parts: list[dict[str, Any]] = []
+    text = (content or "").strip()
+    if text:
+        text_parts.append(text)
+
+    for att in attachments or []:
+        name = str(att.get("filename") or "file")
+        kind = str(att.get("kind") or "text")
+        if kind == "image" and att.get("data_base64"):
+            mime = str(att.get("mime") or "image/jpeg")
+            if not mime.startswith("image/"):
+                mime = "image/jpeg"
+            text_parts.append(f"[Изображение: {name}]")
+            image_parts.append(
+                {
+                    "type": "image_url",
+                    "image_url": {
+                        "url": f"data:{mime};base64,{att['data_base64']}",
+                        "detail": "high",
+                    },
+                }
+            )
+            continue
+        body = str(att.get("text") or "").strip()
+        if body:
+            text_parts.append(f"--- Файл: {name} ---\n{body}")
+
+    joined = "\n\n".join(text_parts).strip()
+    if not image_parts:
+        return joined
+
+    blocks: list[dict[str, Any]] = []
+    if joined:
+        blocks.append({"type": "text", "text": joined})
+    else:
+        blocks.append(
+            {
+                "type": "text",
+                "text": (
+                    "Разбери прикреплённые изображения (выписка, чек или скрин) "
+                    "и предложи операции для записи."
+                ),
+            }
+        )
+    blocks.extend(image_parts)
+    return blocks
+
+
+def _msg_to_openai(m: AiChatMessage) -> dict[str, Any]:
+    out: dict[str, Any] = {"role": m.role}
+    if m.role == "user":
+        attachments = _normalize_attachments(m.attachments_json)
+        model_content = _format_user_content_for_model(m.content, attachments)
+        if isinstance(model_content, list):
+            out["content"] = model_content
+        else:
+            out["content"] = model_content if model_content else (m.content or "")
+    elif m.content is not None:
+        out["content"] = m.content
+    if m.role == "assistant" and m.tool_calls_json:
+        out["tool_calls"] = m.tool_calls_json
+        if "content" not in out:
+            out["content"] = None
+    if m.role == "tool":
+        out["tool_call_id"] = m.tool_call_id
+        if m.name:
+            out["name"] = m.name
+    return out
+
+
+def _turn_needs_vision(
+    current_attachments: list[dict[str, Any]],
+    history: list[AiChatMessage],
+) -> bool:
+    if _attachments_have_images(current_attachments):
+        return True
+    for m in history:
+        if m.role != "user":
+            continue
+        if _attachments_have_images(_normalize_attachments(m.attachments_json)):
+            return True
+    return False
+
+
+def _resolve_model_for_turn(
+    requested: str,
+    *,
+    provider: str,
+    current_attachments: list[dict[str, Any]],
+    history: list[AiChatMessage],
+) -> str:
+    use_model = (requested or "").strip()
+    if not use_model:
+        use_model = (
+            yandex_provider.DEFAULT_MODELS[0]
+            if provider == PROVIDER_YANDEX
+            else "deepseek-chat"
+        )
+    if not _turn_needs_vision(current_attachments, history):
+        return use_model
+
+    if provider == PROVIDER_YANDEX:
+        if yandex_provider.is_vision_model(use_model):
+            return use_model
+        return yandex_provider.DEFAULT_VISION_MODEL
+
+    if use_model not in (VISION_MODEL_DEEPSEEK, "deepseek-v4-flash-vision-exp"):
+        return VISION_MODEL_DEEPSEEK
+    return use_model
+
+
+def _persist(
+    db: Session,
+    thread: AiChatThread,
+    *,
+    role: str,
+    content: str | None = None,
+    tool_call_id: str | None = None,
+    name: str | None = None,
+    tool_calls_json: Any = None,
+    ui_cards_json: Any = None,
+    attachments_json: Any = None,
+) -> AiChatMessage:
+    row = AiChatMessage(
+        thread_id=thread.id,
+        role=role,
+        content=content,
+        tool_call_id=tool_call_id,
+        name=name,
+        tool_calls_json=tool_calls_json,
+        ui_cards_json=ui_cards_json,
+        attachments_json=attachments_json,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def run_chat_turn(
+    db: Session,
+    user: User,
+    thread: AiChatThread,
+    user_text: str,
+    *,
+    model: str | None = None,
+    provider: str | None = None,
+    attachments: list[dict[str, Any]] | None = None,
+) -> tuple[AiChatMessage, AiChatMessage, list[AiToolTraceItem], list[AiEntityCard]]:
+    requested_model_hint = (model or thread.model or "").strip()
+    use_provider = infer_provider(requested_model_hint, provider or thread.provider)
+
+    if use_provider not in (PROVIDER_DEEPSEEK, PROVIDER_YANDEX):
+        raise RuntimeError(f"Провайдер {use_provider} пока не поддерживается")
+
+    conn = _connection_for(db, user, use_provider)
+    if not conn or not conn.api_key_ciphertext:
+        label = "Yandex AI Studio" if use_provider == PROVIDER_YANDEX else "DeepSeek"
+        raise RuntimeError(f"Сначала сохраните API-ключ {label} в настройках AI-чата")
+
+    folder_id = ""
+    if use_provider == PROVIDER_YANDEX:
+        folder_id = _folder_id_from_conn(conn)
+        if not folder_id:
+            raise RuntimeError(
+                "Для Yandex AI Studio укажите Folder ID каталога в личном кабинете"
+            )
+
+    api_key = decrypt_token(conn.api_key_ciphertext)
+    default_model = (
+        conn.default_model
+        or (
+            yandex_provider.DEFAULT_MODELS[0]
+            if use_provider == PROVIDER_YANDEX
+            else "deepseek-chat"
+        )
+    )
+    requested_model = (model or thread.model or default_model).strip()
+
+    dirty_thread = False
+    if model and model != thread.model:
+        thread.model = model
+        dirty_thread = True
+    if use_provider != (thread.provider or ""):
+        thread.provider = use_provider
+        dirty_thread = True
+    if dirty_thread:
+        db.add(thread)
+        db.commit()
+        db.refresh(thread)
+
+    display_text = (user_text or "").strip()
+    normalized_attachments = _normalize_attachments(attachments)
+    if not display_text and not normalized_attachments:
+        raise RuntimeError("Нужен текст сообщения или хотя бы один файл")
+
+    user_msg = _persist(
+        db,
+        thread,
+        role="user",
+        content=display_text or None,
+        attachments_json=normalized_attachments or None,
+    )
+
+    history = (
+        db.query(AiChatMessage)
+        .filter(AiChatMessage.thread_id == thread.id)
+        .order_by(AiChatMessage.id.asc())
+        .all()
+    )
+    use_model = _resolve_model_for_turn(
+        requested_model,
+        provider=use_provider,
+        current_attachments=normalized_attachments,
+        history=history,
+    )
+    messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM_PROMPT}]
+    for m in history:
+        if m.role in ("user", "assistant", "tool"):
+            messages.append(_msg_to_openai(m))
+
+    tools = openai_tool_definitions()
+    tool_trace: list[AiToolTraceItem] = []
+    entity_cards: list[AiEntityCard] = []
+    seen_card_keys: set[str] = set()
+    assistant_msg: AiChatMessage | None = None
+
+    def _call_model(msgs: list[dict[str, Any]]) -> dict[str, Any]:
+        if use_provider == PROVIDER_YANDEX:
+            return yandex_provider.chat_completions(
+                api_key=api_key,
+                folder_id=folder_id,
+                model=use_model,
+                messages=msgs,
+                tools=tools,
+                base_url=conn.base_url,
+            )
+        return deepseek_provider.chat_completions(
+            api_key=api_key,
+            model=use_model,
+            messages=msgs,
+            tools=tools,
+            base_url=conn.base_url,
+        )
+
+    for _round in range(MAX_TOOL_ROUNDS):
+        raw = _call_model(messages)
+        choice = (raw.get("choices") or [{}])[0]
+        msg = choice.get("message") or {}
+        tool_calls = msg.get("tool_calls") or []
+        content = msg.get("content")
+
+        if tool_calls:
+            assistant_tool_row = _persist(
+                db,
+                thread,
+                role="assistant",
+                content=content,
+                tool_calls_json=tool_calls,
+            )
+            messages.append(_msg_to_openai(assistant_tool_row))
+
+            for tc in tool_calls:
+                fn = tc.get("function") or {}
+                name = fn.get("name") or "unknown"
+                raw_args = fn.get("arguments") or "{}"
+                try:
+                    args = json.loads(raw_args) if isinstance(raw_args, str) else (raw_args or {})
+                except json.JSONDecodeError:
+                    args = {}
+                    result = {"ok": False, "error": "Invalid tool arguments JSON"}
+                else:
+                    result = dispatch_tool(db, user, name, args if isinstance(args, dict) else {})
+
+                card = build_entity_card(db, user, name, result)
+                if card:
+                    key = f"{card['kind']}:{card['payload'].get('id')}"
+                    if key not in seen_card_keys:
+                        seen_card_keys.add(key)
+                        entity_cards.append(
+                            AiEntityCard(kind=card["kind"], payload=card["payload"])
+                        )
+
+                ok = True
+                summary = name
+                if isinstance(result, dict):
+                    if result.get("ok") is False:
+                        ok = False
+                        summary = f"{name}: {result.get('error') or 'ошибка'}"
+                    elif "accounts" in result:
+                        summary = f"{name}: {len(result.get('accounts') or [])} счетов"
+                    elif "created" in result:
+                        created_n = int(result.get("created") or 0)
+                        summary = f"{name}: created={created_n}"
+                        if created_n <= 0:
+                            ok = False
+                            errs = [
+                                r.get("error")
+                                for r in (result.get("results") or [])
+                                if isinstance(r, dict) and r.get("error")
+                            ]
+                            if errs:
+                                summary = f"{name}: created=0; {errs[0]}"
+                    elif "error" in result and result.get("ok") is not True:
+                        ok = False
+                        summary = f"{name}: {result.get('error')}"
+                tool_trace.append(AiToolTraceItem(name=name, ok=ok, summary=summary))
+
+                model_result = humanize_money_for_model(strip_images_for_model(result))
+                tool_content = json.dumps(model_result, ensure_ascii=False, default=str)
+                tool_row = _persist(
+                    db,
+                    thread,
+                    role="tool",
+                    content=tool_content,
+                    tool_call_id=tc.get("id"),
+                    name=name,
+                )
+                messages.append(_msg_to_openai(tool_row))
+            continue
+
+        assistant_msg = _persist(
+            db,
+            thread,
+            role="assistant",
+            content=content or "",
+            ui_cards_json=[c.model_dump() for c in entity_cards] or None,
+        )
+        break
+    else:
+        assistant_msg = _persist(
+            db,
+            thread,
+            role="assistant",
+            content="Финатик слишком долго копался в данных и упёрся в лимит шагов. Уточните запрос или повторите.",
+            ui_cards_json=[c.model_dump() for c in entity_cards] or None,
+        )
+
+    if not thread.title or thread.title == "Новый чат":
+        if display_text:
+            thread.title = display_text[:80]
+        elif normalized_attachments:
+            names = ", ".join(a["filename"] for a in normalized_attachments[:3])
+            thread.title = f"Файлы: {names}"[:80]
+        else:
+            thread.title = "Новый чат"
+    from datetime import datetime, timezone
+
+    thread.updated_at = datetime.now(timezone.utc)
+    db.add(thread)
+    db.commit()
+    db.refresh(thread)
+    db.refresh(assistant_msg)
+    db.refresh(user_msg)
+    return user_msg, assistant_msg, tool_trace, entity_cards

@@ -31,6 +31,9 @@ GoalPeriod = LimitPeriod
 CounterpartyType = Literal["LEGAL", "PERSON"]
 OnboardingDeviceType = Literal["WEB", "MOBILE"]
 OnboardingStatus = Literal["PENDING", "POSTPONED", "IN_PROGRESS", "COMPLETED", "SKIPPED"]
+CheckpointSource = Literal["MANUAL", "IMPORTED", "AI"]
+# MANUAL — UI; AI — ассистент/MCP; IMPORTED — импорт.
+EntitySource = Literal["MANUAL", "AI", "IMPORTED"]
 
 
 class AuthRegister(BaseModel):
@@ -590,6 +593,8 @@ class ItemOut(BaseModel):
     """Сделки при открытии (MOEX), для отображения при редактировании."""
     linked_brokerage_accounts: list[LinkedBrokerageAccountOut] = Field(default_factory=list)
     """Позиции с broker_position_links: счёт(а) брокера и банк (контрагент счёта)."""
+    source: EntitySource = "MANUAL"
+    """MANUAL | AI | IMPORTED — происхождение записи."""
 
 
     @field_validator("synonyms", mode="before")
@@ -696,7 +701,6 @@ class ItemCostHistoryOut(BaseModel):
 
 
 CheckpointStatus = Literal["OK", "MISMATCH"]
-CheckpointSource = Literal["MANUAL", "IMPORTED"]
 
 
 class BalanceCheckpointCreate(BaseModel):
@@ -745,7 +749,9 @@ class TransactionBase(BaseModel):
     # Сумма в валюте счёта primary (минорные единицы). В API — amount_rub или amount; при конструировании в коде — amount_primary_minor.
     amount_primary_minor: int = Field(
         ge=0,
-        validation_alias=AliasChoices("amount_rub", "amount", "amount_primary_minor"),
+        validation_alias=AliasChoices(
+            "amount_rub", "amount", "amount_primary_minor", "amount_minor"
+        ),
         serialization_alias="amount_rub",
     )
     amount_counterparty: int | None = Field(default=None, ge=0)
@@ -1077,6 +1083,7 @@ class LimitOut(LimitBase):
     id: int
     created_at: datetime
     deleted_at: datetime | None
+    source: EntitySource = "MANUAL"
 
     class Config:
         from_attributes = True
@@ -1186,6 +1193,7 @@ class CategoryOut(BaseModel):
     photo_updated_at: datetime | None = None
     children: list["CategoryOut"] = []
     synonyms: list[str] = []
+    source: EntitySource = "MANUAL"
 
     @field_validator("synonyms", mode="before")
     @classmethod
@@ -1381,6 +1389,7 @@ class CounterpartyOut(CounterpartyBase):
     owner_user_id: int | None
     created_at: datetime
     deleted_at: datetime | None
+    source: EntitySource = "MANUAL"
     # Effective synonyms for matching/display: base + user overrides for defaults.
     # user_synonyms: only personal synonyms (editable for default counterparties).
     user_synonyms: list[str] = Field(default_factory=list)

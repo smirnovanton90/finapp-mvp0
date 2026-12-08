@@ -241,13 +241,17 @@
     margin-right: 0 !important;
   }
 
-  /* Standalone PWA (iPhone «На экран Домой»): фиксируем viewport и цвет chrome */
+  /*
+    Standalone PWA (как ПОРАКУПИТЬ):
+    canvas (#000) заполняет весь экран включая safe-area;
+    плавающие панели сами стоят на env(safe-area-inset-*).
+  */
   @media all and (display-mode: standalone) {
     html,
     body {
       height: 100%;
+      min-height: 100%;
       min-height: 100dvh;
-      min-height: -webkit-fill-available;
       overflow: hidden;
       overscroll-behavior: none;
       background-color: #000000;
@@ -256,8 +260,8 @@
   html.standalone-pwa,
   html.standalone-pwa body {
     height: 100%;
+    min-height: 100%;
     min-height: 100dvh;
-    min-height: -webkit-fill-available;
     overflow: hidden;
     overscroll-behavior: none;
     background-color: #000000;

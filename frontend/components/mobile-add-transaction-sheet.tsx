@@ -5,8 +5,12 @@ import { ArrowLeftRight, GraduationCap, Coins, Receipt } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ACTIVE_TEXT_DARK } from "@/lib/colors";
 
-/** Высота плавающего бара (pt-3 + h-12 контент) без safe-area — панель ставится вплотную над баром. */
-const BAR_HEIGHT_PX = 60;
+/**
+ * Высота плавающей нижней панели без safe-area (min-h-16 ≈ 64px + внутренние отступы).
+ * Отступ снизу экрана: 0.875rem + safe-area (как в ПОРАКУПИТЬ / MobileFloatingBar).
+ */
+const BAR_HEIGHT_PX = 64;
+const BAR_FLOAT_GAP = "0.875rem";
 const SHEET_MAX_HEIGHT_PX = 280;
 const SWIPE_CLOSE_THRESHOLD_PX = 50;
 
@@ -79,7 +83,7 @@ export function MobileAddTransactionSheet({
       <div
         className="fixed left-0 right-0 z-40 flex flex-col pointer-events-none"
         style={{
-          bottom: `calc(${BAR_HEIGHT_PX}px + env(safe-area-inset-bottom))`,
+          bottom: `calc(${BAR_HEIGHT_PX}px + ${BAR_FLOAT_GAP} + env(safe-area-inset-bottom, 0px))`,
         }}
         aria-modal
         aria-label="Добавить транзакцию"

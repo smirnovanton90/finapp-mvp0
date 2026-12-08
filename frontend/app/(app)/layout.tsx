@@ -242,8 +242,9 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
             <div
               className={cn("w-full min-w-0", !isDesktop && isAssistantPage && "flex min-h-0 flex-1 flex-col")}
               style={
+                // Контент над плавающей панелью: высота бара + gap + safe-area (как .home-app в ПОРАКУПИТЬ).
                 !isDesktop && !isAssistantPage
-                  ? { paddingBottom: "calc(9rem + env(safe-area-inset-bottom, 0px))" }
+                  ? { paddingBottom: "calc(8.25rem + env(safe-area-inset-bottom, 0px))" }
                   : undefined
               }
             >

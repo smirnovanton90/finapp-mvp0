@@ -4387,8 +4387,8 @@ export default function AssetDetailPage() {
           <div
             className={cn(
               "fixed z-40 flex min-h-12 items-center gap-2 px-3 py-2 transition-all duration-200 ease-out",
-              "left-[calc(0.75rem+env(safe-area-inset-left))] right-[calc(0.75rem+env(safe-area-inset-right))]",
-              "top-[calc(0.75rem+env(safe-area-inset-top))]",
+              "left-[calc(0.75rem+env(safe-area-inset-left,0px))] right-[calc(0.75rem+env(safe-area-inset-right,0px))]",
+              "top-[calc(0.875rem+env(safe-area-inset-top,0px))]",
               "rounded-2xl border border-sidebar-border/70 bg-sidebar/70 shadow-[0_10px_30px_rgba(0,0,0,0.28)] backdrop-blur-xl supports-[backdrop-filter]:bg-sidebar/55",
               mobileStickyHeaderVisible
                 ? "opacity-100 translate-y-0 pointer-events-auto"

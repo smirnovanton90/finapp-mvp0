@@ -929,8 +929,8 @@ export default function AssistantPage() {
         style={
           !isDesktop
             ? {
-                // Нижняя навигация full-bleed: запас под высоту панели + home indicator.
-                paddingBottom: "calc(5.75rem + env(safe-area-inset-bottom, 0px))",
+                // Плавающая панель: gap 0.875rem + min-h-16 + запас + safe-area (как ПОРАКУПИТЬ).
+                paddingBottom: "calc(6.25rem + env(safe-area-inset-bottom, 0px))",
               }
             : undefined
         }

@@ -79,6 +79,11 @@ function NavButton({
   );
 }
 
+/**
+ * Нижняя навигация как в ПОРАКУПИТЬ:
+ * плавающая «таблетка» над home indicator
+ * (bottom = gap + safe-area-inset-bottom), фон приложения тянется до края экрана.
+ */
 export function MobileFloatingBar() {
   const pathname = usePathname();
   const { isDesktop } = useSidebar();
@@ -123,34 +128,27 @@ export function MobileFloatingBar() {
 
   return (
     <>
-      {/* Лёгкое затемнение к низу экрана: контент под панелью остаётся читаемым при скролле */}
+      {/* Затемнение к низу: зона home indicator остаётся цветом canvas (#000), как в ПОРАКУПИТЬ */}
       <div
         className="pointer-events-none fixed inset-x-0 bottom-0 z-20"
         style={{
           height: "calc(5.75rem + env(safe-area-inset-bottom, 0px))",
           background:
-            "linear-gradient(to top, rgba(25, 23, 50, 0.55) 0%, rgba(25, 23, 50, 0.22) 45%, transparent 100%)",
+            "linear-gradient(to top, rgba(0, 0, 0, 0.55) 0%, rgba(25, 23, 50, 0.22) 45%, transparent 100%)",
         }}
         aria-hidden
       />
-      {/*
-        Док до физического низа экрана: safe-area — внутренний padding стеклянной панели,
-        а не отступ снизу. Иначе в PWA под баром остаётся чёрная полоса home indicator.
-      */}
       <nav
         className={cn(
-          "fixed inset-x-0 bottom-0 z-30 flex flex-col justify-end",
-          "border-t border-sidebar-border/70 bg-sidebar/95 shadow-[0_-8px_28px_rgba(0,0,0,0.28)] backdrop-blur-xl supports-[backdrop-filter]:bg-sidebar/90"
+          "fixed z-30 flex min-h-16 flex-col justify-center px-3",
+          "bottom-[calc(0.875rem+env(safe-area-inset-bottom,0px))]",
+          "left-[calc(0.75rem+env(safe-area-inset-left,0px))]",
+          "right-[calc(0.75rem+env(safe-area-inset-right,0px))]",
+          "rounded-2xl border border-sidebar-border/70 bg-sidebar/90 shadow-[0_10px_30px_rgba(0,0,0,0.28)] backdrop-blur-xl supports-[backdrop-filter]:bg-sidebar/75"
         )}
-        style={{
-          paddingTop: "0.5rem",
-          paddingBottom: "calc(0.5rem + env(safe-area-inset-bottom, 0px))",
-          paddingLeft: "calc(0.75rem + env(safe-area-inset-left, 0px))",
-          paddingRight: "calc(0.75rem + env(safe-area-inset-right, 0px))",
-        }}
         aria-label="Основная навигация"
       >
-        <div className="relative grid min-h-16 grid-cols-5 items-stretch rounded-xl">
+        <div className="relative grid grid-cols-5 items-stretch rounded-xl">
           <NavButton
             href={DASHBOARD_HREF}
             icon={LayoutDashboard}

@@ -2,13 +2,17 @@ import type { Metadata, Viewport } from "next";
 import { Providers } from "./providers";
 import "./globals.css";
 
-/** Цвет chrome PWA и safe-area: чёрный на всех экранах. */
+/**
+ * Canvas PWA (= фон приложения). Совпадает с mobileCanvasBg:
+ * при black-translucent + viewport-fit=cover зона home indicator
+ * и status bar заливается этим цветом, как --canvas в ПОРАКУПИТЬ.
+ */
 const PWA_CHROME_COLOR = "#000000";
 
 export const metadata: Metadata = {
   title: "Финатик",
   description: "Учёт активов, транзакций и планирование финансов",
-  // black-translucent + viewport-fit=cover: контент под статус-баром, отступы через env(safe-area-inset-*).
+  // Как ПОРАКУПИТЬ: black-translucent + viewport-fit=cover, отступы через env(safe-area-inset-*).
   appleWebApp: {
     capable: true,
     title: "Финатик",

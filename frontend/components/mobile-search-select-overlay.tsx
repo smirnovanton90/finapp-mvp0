@@ -34,6 +34,8 @@ export interface MobileSearchSelectOverlayProps<T> {
   renderOption?: (option: T) => React.ReactNode;
   /** Своя логика фильтрации (по умолчанию — по вхождению getOptionLabel в запрос). */
   filterOptions?: (options: T[], query: string) => T[];
+  /** Сортировка по убыванию (число связанных транзакций и т.п.). */
+  getOptionCount?: (option: T) => number;
   /** Заблокировано ли поле. */
   disabled?: boolean;
   /** Сообщение при пустом списке вариантов. */
@@ -73,6 +75,7 @@ export function MobileSearchSelectOverlay<T>({
   searchPlaceholder = "Поиск",
   renderOption,
   filterOptions: filterOptionsProp,
+  getOptionCount,
   disabled = false,
   emptyMessage = "Нет вариантов",
   noResultsMessage = "Ничего не найдено",
@@ -96,10 +99,17 @@ export function MobileSearchSelectOverlay<T>({
     [filterOptionsProp, getOptionLabel]
   );
 
-  const filteredOptions = useMemo(
-    () => filterOptions(options, query),
-    [options, query, filterOptions]
-  );
+  const filteredOptions = useMemo(() => {
+    const list = [...filterOptions(options, query)];
+    if (!getOptionCount) return list;
+    return list.sort((a, b) => {
+      const diff = (getOptionCount(b) ?? 0) - (getOptionCount(a) ?? 0);
+      if (diff !== 0) return diff;
+      return getOptionLabel(a).localeCompare(getOptionLabel(b), "ru", {
+        sensitivity: "base",
+      });
+    });
+  }, [options, query, filterOptions, getOptionCount, getOptionLabel]);
 
   const displayLabel = value != null ? getOptionLabel(value) : "";
 

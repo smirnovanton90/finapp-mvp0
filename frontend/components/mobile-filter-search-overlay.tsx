@@ -17,6 +17,8 @@ export type MobileFilterSearchOverlayProps<T> = {
   getOptionKey: (option: T) => string | number;
   selectedKeys: ReadonlySet<string | number>;
   onToggleKey: (key: string | number) => void;
+  /** Сортировка по убыванию (число связанных транзакций и т.п.). */
+  getOptionCount?: (option: T) => number;
   searchPlaceholder?: string;
   emptyMessage?: string;
   noResultsMessage?: string;
@@ -35,6 +37,7 @@ export function MobileFilterSearchOverlay<T>({
   getOptionKey,
   selectedKeys,
   onToggleKey,
+  getOptionCount,
   searchPlaceholder = "Поиск",
   emptyMessage = "Нет вариантов",
   noResultsMessage = "Ничего не найдено",
@@ -61,9 +64,18 @@ export function MobileFilterSearchOverlay<T>({
 
   const filteredOptions = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return options;
-    return options.filter((option) => getOptionLabel(option).toLowerCase().includes(q));
-  }, [options, query, getOptionLabel]);
+    const list = !q
+      ? [...options]
+      : options.filter((option) => getOptionLabel(option).toLowerCase().includes(q));
+    if (!getOptionCount) return list;
+    return list.sort((a, b) => {
+      const diff = (getOptionCount(b) ?? 0) - (getOptionCount(a) ?? 0);
+      if (diff !== 0) return diff;
+      return getOptionLabel(a).localeCompare(getOptionLabel(b), "ru", {
+        sensitivity: "base",
+      });
+    });
+  }, [options, query, getOptionLabel, getOptionCount]);
 
   if (!open || typeof document === "undefined") return null;
 

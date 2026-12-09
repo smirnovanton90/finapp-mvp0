@@ -21,7 +21,7 @@ from schemas import (
     TransactionStatus,
     TransactionType,
 )
-from sqlalchemy import select, and_, or_, func
+from sqlalchemy import String, select, and_, or_, func, cast
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -131,6 +131,81 @@ def _expand_category_ids_with_descendants(
         result |= added
         current = added
     return list(result)
+
+
+def _apply_search_query(stmt, *, user_id: int, search_query: str | None):
+    """Full-text-ish filter across comment, counterparties, items, categories, amounts."""
+    if not search_query:
+        return stmt
+    trimmed = search_query.strip()
+    if not trimmed:
+        return stmt
+
+    pattern = f"%{trimmed}%"
+    clauses = [Transaction.comment.ilike(pattern)]
+
+    clauses.append(
+        select(Counterparty.id)
+        .where(
+            Counterparty.id == Transaction.counterparty_id,
+            or_(
+                Counterparty.owner_user_id.is_(None),
+                Counterparty.owner_user_id == user_id,
+            ),
+            or_(
+                Counterparty.name.ilike(pattern),
+                Counterparty.full_name.ilike(pattern),
+                Counterparty.first_name.ilike(pattern),
+                Counterparty.last_name.ilike(pattern),
+                Counterparty.middle_name.ilike(pattern),
+            ),
+        )
+        .exists()
+    )
+
+    for item_col in (
+        Transaction.primary_item_id,
+        Transaction.counterparty_item_id,
+        Transaction.primary_card_item_id,
+        Transaction.counterparty_card_item_id,
+        Transaction.related_item_id,
+    ):
+        clauses.append(
+            select(Item.id)
+            .where(
+                Item.id == item_col,
+                Item.user_id == user_id,
+                Item.name.ilike(pattern),
+            )
+            .exists()
+        )
+
+    clauses.append(
+        select(Category.id)
+        .where(
+            Category.id == Transaction.category_id,
+            or_(Category.owner_user_id.is_(None), Category.owner_user_id == user_id),
+            Category.name.ilike(pattern),
+        )
+        .exists()
+    )
+
+    digit_only = "".join(ch for ch in trimmed if ch.isdigit())
+    if digit_only:
+        amount_pattern = f"%{digit_only}%"
+        clauses.append(
+            cast(func.abs(Transaction.amount_primary_minor), String).ilike(amount_pattern)
+        )
+        clauses.append(
+            and_(
+                Transaction.amount_counterparty.isnot(None),
+                cast(func.abs(Transaction.amount_counterparty), String).ilike(
+                    amount_pattern
+                ),
+            )
+        )
+
+    return stmt.where(or_(*clauses))
 
 
 def _parse_cursor(value: str) -> tuple[datetime, datetime | None, int]:
@@ -450,6 +525,7 @@ def list_transactions_page(
     counterparty_missing: bool = False,
     chain_missing: bool = False,
     comment_query: str | None = None,
+    search_query: str | None = None,
     related_item_ids: list[int] | None = Query(default=None),
     transfer_destination_item_ids: list[int] | None = Query(default=None),
     min_amount: int | None = Query(default=None, ge=0),
@@ -518,6 +594,7 @@ def list_transactions_page(
         trimmed = comment_query.strip()
         if trimmed:
             stmt = stmt.where(Transaction.comment.ilike(f"%{trimmed}%"))
+    stmt = _apply_search_query(stmt, user_id=user.id, search_query=search_query)
     if related_item_ids:
         stmt = stmt.where(Transaction.related_item_id.in_(related_item_ids))
     if transfer_destination_item_ids:
@@ -600,6 +677,7 @@ def list_transactions_counts(
     counterparty_missing: bool = False,
     chain_missing: bool = False,
     comment_query: str | None = None,
+    search_query: str | None = None,
     related_item_ids: list[int] | None = Query(default=None),
     transfer_destination_item_ids: list[int] | None = Query(default=None),
     min_amount: int | None = Query(default=None, ge=0),
@@ -670,6 +748,7 @@ def list_transactions_counts(
         trimmed = comment_query.strip()
         if trimmed:
             stmt = stmt.where(Transaction.comment.ilike(f"%{trimmed}%"))
+    stmt = _apply_search_query(stmt, user_id=user.id, search_query=search_query)
     if related_item_ids:
         stmt = stmt.where(Transaction.related_item_id.in_(related_item_ids))
     if transfer_destination_item_ids:

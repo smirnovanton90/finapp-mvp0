@@ -328,10 +328,16 @@ export function MobileAddTransactionWizard({
 
   const itemsById = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
   const categoryLookup = useMemo(() => buildCategoryLookup(categoryNodes), [categoryNodes]);
-  const selectableCounterparties = useMemo(
-    () => counterparties.filter((c) => !c.deleted_at),
-    [counterparties]
-  );
+  const selectableCounterparties = useMemo(() => {
+    return counterparties
+      .filter((c) => !c.deleted_at)
+      .sort((a, b) => {
+        const diff =
+          (counterpartyTxCounts.get(b.id) ?? 0) - (counterpartyTxCounts.get(a.id) ?? 0);
+        if (diff !== 0) return diff;
+        return (a.name ?? "").localeCompare(b.name ?? "", "ru", { sensitivity: "base" });
+      });
+  }, [counterparties, counterpartyTxCounts]);
 
   const getEffectiveItemMeta = useCallback(
     (itemId: number | null | undefined) => {
@@ -1511,6 +1517,7 @@ export function MobileAddTransactionWizard({
                     options={primarySelectItems}
                     getOptionLabel={(item) => item.name}
                     getOptionKey={(item) => item.id}
+                    getOptionCount={(item) => itemTxCounts.get(item.id) ?? 0}
                     onSelect={(item) => {
                       setPrimaryItemId(item.id);
                       if (!isMoexItem(item) && !isCryptoItem(item)) advanceFromStep(4);
@@ -1562,6 +1569,7 @@ export function MobileAddTransactionWizard({
                   options={primarySelectItems}
                   getOptionLabel={(item) => item.name}
                   getOptionKey={(item) => item.id}
+                  getOptionCount={(item) => itemTxCounts.get(item.id) ?? 0}
                   onSelect={(item) => {
                     setPrimaryItemId(item.id);
                     if (!isMoexItem(item) && !isCryptoItem(item)) advanceFromStep(4);
@@ -1689,6 +1697,7 @@ export function MobileAddTransactionWizard({
                     options={counterpartySelectItems.filter((it) => it.id !== primaryItemId)}
                     getOptionLabel={(item) => item.name}
                     getOptionKey={(item) => item.id}
+                    getOptionCount={(item) => itemTxCounts.get(item.id) ?? 0}
                     onSelect={(item) => {
                       setCounterpartyItemId(item.id);
                       if (!isMoexItem(item) && !isCryptoItem(item)) advanceFromStep(STEP_ASSET_TO);
@@ -1981,6 +1990,7 @@ export function MobileAddTransactionWizard({
               options={selectableCounterparties}
               getOptionLabel={buildCounterpartyName}
               getOptionKey={(c) => c.id}
+              getOptionCount={(c) => counterpartyTxCounts.get(c.id) ?? 0}
               onSelect={(c) => {
                 setCounterpartyId(c.id);
                 advanceFromStep(7);

@@ -102,6 +102,7 @@ export function PopularFilterChips<T>({
         getOptionKey={getOptionKey}
         selectedKeys={selectedKeys}
         onToggleKey={onToggleKey}
+        getOptionCount={getOptionCount}
         searchPlaceholder={searchPlaceholder}
         emptyMessage={emptyMessage}
         noResultsMessage={noResultsMessage}

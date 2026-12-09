@@ -537,6 +537,8 @@ export type FetchTransactionsPageParams = {
   counterparty_missing?: boolean;
   chain_missing?: boolean;
   comment_query?: string;
+  /** Full search across comment, counterparties, items, categories, amounts. */
+  search_query?: string;
   related_item_ids?: number[];
   transfer_destination_item_ids?: number[];
   min_amount?: number;
@@ -1970,6 +1972,7 @@ export async function fetchTransactionsPage(
   if (options.date_from) params.set("date_from", options.date_from);
   if (options.date_to) params.set("date_to", options.date_to);
   if (options.comment_query) params.set("comment_query", options.comment_query);
+  if (options.search_query) params.set("search_query", options.search_query);
   if (options.min_amount != null) params.set("min_amount", String(options.min_amount));
   if (options.max_amount != null) params.set("max_amount", String(options.max_amount));
   options.status?.forEach((value) => params.append("status", value));
@@ -2026,6 +2029,7 @@ export async function fetchTransactionCounts(
   if (params.counterparty_missing) searchParams.set("counterparty_missing", "true");
   if (params.chain_missing) searchParams.set("chain_missing", "true");
   if (params.comment_query) searchParams.set("comment_query", params.comment_query);
+  if (params.search_query) searchParams.set("search_query", params.search_query);
   params.related_item_ids?.forEach((v) => searchParams.append("related_item_ids", String(v)));
   params.transfer_destination_item_ids?.forEach((v) =>
     searchParams.append("transfer_destination_item_ids", String(v))

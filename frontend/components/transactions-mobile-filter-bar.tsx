@@ -44,6 +44,15 @@ function formatDateChipLabel(dateFrom: string, dateTo: string): string {
   return `до ${fmt(dateTo)}`;
 }
 
+function countFromMap(
+  counts: Map<number | string, number> | Record<number, number> | undefined,
+  key: number | string
+) {
+  if (!counts) return 0;
+  if (counts instanceof Map) return counts.get(key) ?? 0;
+  return counts[key as number] ?? 0;
+}
+
 export function TransactionsMobileFilterBar({
   filtersActive,
   selectedDirections,
@@ -63,6 +72,8 @@ export function TransactionsMobileFilterBar({
   selectedCategoryFilterKeys,
   onToggleCategoryPath,
   normalizeCategoryValue,
+  itemTxCounts,
+  categoryTxCounts,
 }: {
   filtersActive: boolean;
   selectedDirections: Set<Direction>;
@@ -82,6 +93,8 @@ export function TransactionsMobileFilterBar({
   selectedCategoryFilterKeys: Set<string>;
   onToggleCategoryPath: (path: { l1: string; l2: string; l3: string }) => void;
   normalizeCategoryValue: (value: string) => string;
+  itemTxCounts?: Map<number, number> | Record<number, number>;
+  categoryTxCounts?: Map<string, number>;
 }) {
   const [datesOpen, setDatesOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -89,6 +102,19 @@ export function TransactionsMobileFilterBar({
   const datesActive = Boolean(dateFrom || dateTo);
 
   const categoryLookup = useMemo(() => buildCategoryLookup(categoryNodes), [categoryNodes]);
+
+  const accountOptions = useMemo(() => {
+    return items
+      .filter((item) => {
+        const count = countFromMap(itemTxCounts, item.id);
+        return count > 0 || selectedItemIds.has(item.id);
+      })
+      .sort((a, b) => {
+        const diff = countFromMap(itemTxCounts, b.id) - countFromMap(itemTxCounts, a.id);
+        if (diff !== 0) return diff;
+        return a.name.localeCompare(b.name, "ru", { sensitivity: "base" });
+      });
+  }, [items, itemTxCounts, selectedItemIds]);
 
   const categoryOptions = useMemo(() => {
     const list: CategoryFilterOption[] = [];
@@ -101,11 +127,23 @@ export function TransactionsMobileFilterBar({
         normalizeCategoryValue(l2),
         normalizeCategoryValue(l3)
       );
+      const count = categoryTxCounts?.get(key) ?? 0;
+      if (count <= 0 && !selectedCategoryFilterKeys.has(key)) return;
       const label = [l1, l2, l3].filter(Boolean).join(" / ") || l1 || "—";
       list.push({ key, id, l1, l2, l3, label });
     });
-    return list;
-  }, [categoryLookup, normalizeCategoryValue]);
+    return list.sort((a, b) => {
+      const diff =
+        (categoryTxCounts?.get(b.key) ?? 0) - (categoryTxCounts?.get(a.key) ?? 0);
+      if (diff !== 0) return diff;
+      return a.label.localeCompare(b.label, "ru", { sensitivity: "base" });
+    });
+  }, [
+    categoryLookup,
+    normalizeCategoryValue,
+    categoryTxCounts,
+    selectedCategoryFilterKeys,
+  ]);
 
   const selectedItemKeys = useMemo(
     () => new Set<string | number>(Array.from(selectedItemIds)),
@@ -179,11 +217,12 @@ export function TransactionsMobileFilterBar({
       <MobileFilterSearchOverlay
         open={accountOpen}
         onOpenChange={setAccountOpen}
-        options={items}
+        options={accountOptions}
         getOptionLabel={(item) => item.name}
         getOptionKey={(item) => item.id}
         selectedKeys={selectedItemKeys}
         onToggleKey={(key) => onToggleItemId(Number(key))}
+        getOptionCount={(item) => countFromMap(itemTxCounts, item.id)}
         searchPlaceholder="Счёт"
         emptyMessage="Нет активов или обязательств"
         renderOption={(item) => (
@@ -214,6 +253,7 @@ export function TransactionsMobileFilterBar({
           if (!option) return;
           onToggleCategoryPath({ l1: option.l1, l2: option.l2, l3: option.l3 });
         }}
+        getOptionCount={(opt) => categoryTxCounts?.get(opt.key) ?? 0}
         searchPlaceholder="Категория"
         emptyMessage="Нет категорий"
         renderOption={(opt) => (

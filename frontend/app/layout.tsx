@@ -13,11 +13,16 @@ export const metadata: Metadata = {
   title: "Финатик",
   description: "Учёт активов, транзакций и планирование финансов",
   applicationName: "Финатик",
-  // app/icon.png и app/apple-icon.png подхватываются Next автоматически;
-  // дублируем в metadata для явного favicon/PWA.
+  // iOS: PNG с .png и прозрачным фоном (без залитого квадрата), чтобы
+  // системный tint / цвет иконок не конфликтовал с чёрным canvas.
   icons: {
-    icon: [{ url: "/icon", type: "image/png" }],
-    apple: [{ url: "/apple-icon", type: "image/png" }],
+    icon: [
+      { url: "/icons/icon-192.png?v=20261209b", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon-512.png?v=20261209b", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [
+      { url: "/apple-touch-icon.png?v=20261209b", sizes: "180x180", type: "image/png" },
+    ],
   },
   // Как ПОРАКУПИТЬ: black-translucent + viewport-fit=cover, отступы через env(safe-area-inset-*).
   appleWebApp: {
@@ -33,6 +38,8 @@ export const viewport: Viewport = {
   maximumScale: 1,
   userScalable: false,
   viewportFit: "cover",
+  // Клавиатура сжимает layout, а не наезжает поверх fixed-меню / инпута.
+  interactiveWidget: "resizes-content",
   // Один цвет для light/dark: иначе iOS standalone рисует светлую полосу при системной светлой теме.
   themeColor: PWA_CHROME_COLOR,
 };

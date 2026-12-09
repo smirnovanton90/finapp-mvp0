@@ -1,5 +1,5 @@
 // PWA service worker: installability + Web Share Target → AI chat.
-const CACHE_NAME = "finatik-v2";
+const CACHE_NAME = "finatik-v4";
 const SHARE_DB = "finatik-share-target";
 const SHARE_STORE = "pending";
 const SHARE_KEY = "latest";

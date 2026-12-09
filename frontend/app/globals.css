@@ -240,9 +240,9 @@
   }
 
   /*
-    Standalone PWA (как ПОРАКУПИТЬ):
+    Standalone PWA:
     canvas (#000) заполняет весь экран включая safe-area;
-    плавающие панели сами стоят на env(safe-area-inset-*).
+    нижнее меню прижато к краю экрана (без bottom safe-area gap).
   */
   @media all and (display-mode: standalone) {
     html,

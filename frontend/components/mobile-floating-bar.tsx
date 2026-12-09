@@ -6,6 +6,7 @@ import { useRef } from "react";
 import Image from "next/image";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { useMobileWizardOpen } from "@/components/mobile-wizard-open-context";
+import { useMobileKeyboardOpen } from "@/hooks/use-mobile-keyboard-open";
 import { cn } from "@/lib/utils";
 import { ACCENT, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
@@ -38,7 +39,7 @@ function NavButton({
         aria-label={label}
         aria-current={active ? "page" : undefined}
         className={cn(
-          "relative flex h-full min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 py-1.5 transition-colors",
+          "relative flex h-full min-w-0 flex-1 items-center justify-center rounded-xl px-0.5 py-2 transition-colors",
           "hover:bg-white/8"
         )}
         style={{ color }}
@@ -54,19 +55,15 @@ function NavButton({
             }}
           />
         ) : null}
-        {/* Фиксированный слот иконки — подписи на одной линии независимо от PNG */}
-        <span className="relative z-[1] flex h-7 w-7 shrink-0 items-center justify-center">
+        <span className="relative z-[1] flex size-10 shrink-0 items-center justify-center">
           <Image
             src={icon}
-            width={28}
-            height={28}
+            width={40}
+            height={40}
             alt=""
             unoptimized
-            className="size-7 object-contain object-center"
+            className="size-10 object-contain object-center"
           />
-        </span>
-        <span className="relative z-[1] flex h-3.5 w-full shrink-0 items-center justify-center text-center text-[10px] font-medium leading-none">
-          {label}
         </span>
       </Link>
     </MobileTapScale>
@@ -74,17 +71,17 @@ function NavButton({
 }
 
 /**
- * Нижняя навигация как в ПОРАКУПИТЬ:
- * плавающая «таблетка» над home indicator
- * (bottom = gap + safe-area-inset-bottom), фон приложения тянется до края экрана.
+ * Нижняя навигация: прижата к низу экрана (без safe-area gap).
+ * При открытой клавиатуре скрывается — иначе iOS поднимает fixed-бар над инпутом.
  */
 export function MobileFloatingBar() {
   const pathname = usePathname();
   const { isDesktop } = useSidebar();
   const mobileWizard = useMobileWizardOpen();
+  const keyboardOpen = useMobileKeyboardOpen();
   const addButtonRef = useRef<HTMLAnchorElement | HTMLButtonElement>(null);
 
-  if (isDesktop) return null;
+  if (isDesktop || keyboardOpen) return null;
 
   const isAssets =
     pathname === ASSETS_HREF || (pathname?.startsWith(ASSETS_HREF + "/") ?? false);
@@ -115,7 +112,7 @@ export function MobileFloatingBar() {
   };
 
   const addButtonClass = cn(
-    "flex h-12 w-12 shrink-0 items-center justify-center rounded-full mx-1",
+    "flex h-14 w-14 shrink-0 items-center justify-center rounded-full mx-1",
     "border border-white/20 bg-[#7F5CFF]/70 text-white/90 shadow-[0_6px_18px_rgba(127,92,255,0.4),inset_0_1px_0_rgba(255,255,255,0.2)] backdrop-blur-xl",
     "transition-[transform,background-color,box-shadow] duration-150 ease-out hover:bg-[#7F5CFF]/85 hover:shadow-[0_8px_22px_rgba(127,92,255,0.52),inset_0_1px_0_rgba(255,255,255,0.28)] active:scale-90 motion-reduce:transition-none"
   );
@@ -127,7 +124,7 @@ export function MobileFloatingBar() {
         <div
           className="pointer-events-none fixed inset-x-0 bottom-0 z-20"
           style={{
-            height: "calc(8.5rem + env(safe-area-inset-bottom, 0px))",
+            height: "7.5rem",
             background:
               "linear-gradient(to top, #000000 0%, #000000 42%, rgba(0, 0, 0, 0.88) 58%, rgba(0, 0, 0, 0.45) 78%, transparent 100%)",
           }}
@@ -136,8 +133,7 @@ export function MobileFloatingBar() {
       ) : null}
       <nav
         className={cn(
-          "fixed z-30 flex min-h-16 flex-col justify-center px-3",
-          "bottom-[calc(0.875rem+env(safe-area-inset-bottom,0px))]",
+          "fixed bottom-0 z-30 flex min-h-16 flex-col justify-center px-3 pb-1",
           "left-[calc(0.75rem+env(safe-area-inset-left,0px))]",
           "right-[calc(0.75rem+env(safe-area-inset-right,0px))]",
           "rounded-[12px] border-0 shadow-none outline-none"
@@ -168,7 +164,7 @@ export function MobileFloatingBar() {
                   className={addButtonClass}
                   onClick={handleAddClick}
                 >
-                  <Image src="/images/navigation/add.png" width={26} height={26} alt="" unoptimized />
+                  <Image src="/images/navigation/add.png" width={30} height={30} alt="" unoptimized className="size-[30px]" />
                 </button>
               ) : (
                 <Link
@@ -177,7 +173,7 @@ export function MobileFloatingBar() {
                   aria-label={addLabel}
                   className={addButtonClass}
                 >
-                  <Image src="/images/navigation/add.png" width={26} height={26} alt="" unoptimized />
+                  <Image src="/images/navigation/add.png" width={30} height={30} alt="" unoptimized className="size-[30px]" />
                 </Link>
               )}
             </MobileTapScale>

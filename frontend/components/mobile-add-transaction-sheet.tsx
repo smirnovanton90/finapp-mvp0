@@ -6,11 +6,9 @@ import { cn } from "@/lib/utils";
 import { ACTIVE_TEXT_DARK } from "@/lib/colors";
 
 /**
- * Высота плавающей нижней панели без safe-area (min-h-16 ≈ 64px + внутренние отступы).
- * Отступ снизу экрана: 0.875rem + safe-area (как в ПОРАКУПИТЬ / MobileFloatingBar).
+ * Высота нижней панели (min-h-16 ≈ 64px). Меню прижато к низу экрана.
  */
 const BAR_HEIGHT_PX = 64;
-const BAR_FLOAT_GAP = "0.875rem";
 const SHEET_MAX_HEIGHT_PX = 280;
 const SWIPE_CLOSE_THRESHOLD_PX = 50;
 
@@ -83,7 +81,7 @@ export function MobileAddTransactionSheet({
       <div
         className="fixed left-0 right-0 z-40 flex flex-col pointer-events-none"
         style={{
-          bottom: `calc(${BAR_HEIGHT_PX}px + ${BAR_FLOAT_GAP} + env(safe-area-inset-bottom, 0px))`,
+          bottom: `${BAR_HEIGHT_PX}px`,
         }}
         aria-modal
         aria-label="Добавить транзакцию"

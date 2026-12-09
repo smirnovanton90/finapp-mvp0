@@ -35,6 +35,7 @@ import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { useSidebar } from "@/components/ui/sidebar-context";
+import { useMobileKeyboardOpen } from "@/hooks/use-mobile-keyboard-open";
 import {
   AiConnectionOut,
   AiMessageOut,
@@ -477,6 +478,7 @@ function UserChatMessage({ message }: { message: AiMessageOut }) {
 function AssistantPageInner() {
   const { status } = useSession();
   const { isDesktop } = useSidebar();
+  const keyboardOpen = useMobileKeyboardOpen();
   const router = useRouter();
   const searchParams = useSearchParams();
   const [connection, setConnection] = useState<AiConnectionOut | null>(null);
@@ -1242,8 +1244,9 @@ function AssistantPageInner() {
         style={
           !isDesktop
             ? {
-                // Плавающая панель: gap + высота бара + запас + safe-area.
-                paddingBottom: "calc(6.25rem + env(safe-area-inset-bottom, 0px))",
+                // Без клавиатуры — место под нижнее меню у края экрана.
+                // С клавиатурой меню скрыто — компактный отступ, чтобы инпут не перекрывался.
+                paddingBottom: keyboardOpen ? "0.75rem" : "5.5rem",
               }
             : undefined
         }

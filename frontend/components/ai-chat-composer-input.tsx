@@ -487,7 +487,7 @@ export function AiChatComposerInput({
           />
 
           {pendingFiles.length > 0 ? (
-            <div className="flex max-h-[max(40px,10dvh)] flex-wrap gap-[6px] overflow-y-auto md:max-h-none">
+            <div className="flex max-h-24 flex-wrap gap-[6px] overflow-y-auto md:max-h-none">
               {pendingFiles.map((p) => (
                 <span
                   key={p.id}

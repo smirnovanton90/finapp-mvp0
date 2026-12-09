@@ -52,7 +52,6 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
   const isCategoriesPage = pathname === "/categories" || pathname?.startsWith("/categories/");
   const isCounterpartiesPage = pathname === "/counterparties" || pathname?.startsWith("/counterparties/");
   const isAssistantPage = pathname === "/assistant" || pathname?.startsWith("/assistant/");
-  const isMobileAssistant = !isDesktop && isAssistantPage;
   const isSpecialPage = isTransactionsPage || isAssetsPageWithFilters || isFinancialPlanningPage || isGoalsPage || isCategoriesPage || isCounterpartiesPage || isAssistantPage;
   const filtersOpen = isSpecialPage && !isFilterPanelCollapsed;
   const showFiltersStrip = isSpecialPage && !isCollapsed;
@@ -161,8 +160,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
       ) : (
       <div
         className={cn(
-          "relative overflow-hidden",
-          isMobileAssistant ? "min-h-0" : "min-h-screen",
+          "relative min-h-screen overflow-hidden",
           !isDesktop && "flex h-[100dvh] max-h-[100dvh] flex-col overscroll-none"
         )}
         style={
@@ -200,7 +198,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
 
         <AppHeader />
         <MobileFiltersDrawer />
-        {!mobileWizardOpen && !isMobileAssistant && <MobileFloatingBar />}
+        {!mobileWizardOpen && <MobileFloatingBar />}
         {/* На AI-чате свайп слева открывает список чатов (там свой обработчик). */}
         <MobileLeftEdgeSwipe
           enabled={
@@ -264,8 +262,6 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
           </MobilePullToRefreshScroll>
         </div>
         </MobilePullToRefreshProvider>
-        {/* Чат и навигация делят высоту экрана: панель не перекрывает ввод. */}
-        {!mobileWizardOpen && isMobileAssistant && <MobileFloatingBar inFlow />}
       </div>
       )}
     </AccountingStartGate>

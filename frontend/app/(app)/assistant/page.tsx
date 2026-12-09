@@ -2,6 +2,7 @@
 
 import {
   FormEvent,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -124,7 +125,7 @@ const GLASS_STYLE = {
   "--glass-bg-hover": "rgba(108, 93, 215, 0.32)",
 } as CSSProperties;
 
-export default function AssistantPage() {
+function AssistantPageInner() {
   const { status } = useSession();
   const { isDesktop } = useSidebar();
   const router = useRouter();
@@ -140,7 +141,7 @@ export default function AssistantPage() {
   const [model, setModel] = useState("deepseek-chat");
   const [draft, setDraft] = useState("");
   const [pendingFiles, setPendingFiles] = useState<PendingAiChatFile[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   /** id треда, в котором сейчас ждём ответ (null = нигде). */
   const [sendingThreadId, setSendingThreadId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -175,15 +176,18 @@ export default function AssistantPage() {
   const scrollChatToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
     const el = messagesScrollRef.current;
     if (!el) return;
+    const maxTop = () => Math.max(0, el.scrollHeight - el.clientHeight);
+    const target = maxTop();
+    // Уже у низа — не трогаем, иначе ResizeObserver + scroll дают цикл и вешают вкладку.
+    if (Math.abs(el.scrollTop - target) < 2) return;
     programmaticScrollRef.current = true;
     if (programmaticScrollTimerRef.current != null) {
       window.clearTimeout(programmaticScrollTimerRef.current);
     }
-    const maxTop = () => Math.max(0, el.scrollHeight - el.clientHeight);
     if (behavior === "auto") {
-      el.scrollTop = maxTop();
+      el.scrollTop = target;
     } else {
-      el.scrollTo({ top: maxTop(), behavior: "smooth" });
+      el.scrollTo({ top: target, behavior: "smooth" });
     }
     // После layout/smooth — жёстко добить до низа (иначе остаётся хвост под градиентом).
     const settleMs = behavior === "smooth" ? 480 : 32;
@@ -263,7 +267,7 @@ export default function AssistantPage() {
     setConnection(conn);
     setYandexConnection(yandex);
     setModel((prev) => {
-      if (conn.has_key && conn.default_model) return conn.default_model;
+      if (conn?.has_key && conn.default_model) return conn.default_model;
       if (yandex?.has_key && yandex.default_model) return yandex.default_model;
       return prev;
     });
@@ -272,13 +276,15 @@ export default function AssistantPage() {
 
   const loadThreads = useCallback(async () => {
     const list = await fetchAiThreads();
-    setThreads(list);
-    return list;
+    const safe = Array.isArray(list) ? list : [];
+    setThreads(safe);
+    return safe;
   }, []);
 
   const loadMessages = useCallback(async (threadId: number) => {
     const list = await fetchAiMessages(threadId);
-    const visible = list.filter(
+    const rows = Array.isArray(list) ? list : [];
+    const visible = rows.filter(
       (m) =>
         m.role === "user" ||
         (m.role === "assistant" && !m.tool_calls_json)
@@ -292,19 +298,25 @@ export default function AssistantPage() {
       fetchCounterparties({ include_deleted: true }),
       fetchCategories(),
     ]);
-    setItems(itemsData);
-    setCounterparties(counterpartiesData);
-    setCategoryLookup(buildCategoryLookup(categoriesData));
+    setItems(Array.isArray(itemsData) ? itemsData : []);
+    setCounterparties(Array.isArray(counterpartiesData) ? counterpartiesData : []);
+    setCategoryLookup(
+      buildCategoryLookup(Array.isArray(categoriesData) ? categoriesData : [])
+    );
   }, []);
 
   useEffect(() => {
-    if (status !== "authenticated") return;
+    if (status === "loading") return;
+    if (status !== "authenticated") {
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
     (async () => {
       setLoading(true);
       setError(null);
       try {
-        const [connections, list] = await Promise.all([
+        const [connections] = await Promise.all([
           loadConnection(),
           loadThreads(),
           loadEntityCatalog().catch(() => undefined),
@@ -314,8 +326,8 @@ export default function AssistantPage() {
         setActiveThreadId(null);
         setMessages([]);
         setModel(
-          connections.conn.default_model ||
-            connections.yandex?.default_model ||
+          connections?.conn?.default_model ||
+            connections?.yandex?.default_model ||
             "deepseek-chat"
         );
         setMobileDrawerOpen(!isDesktop);
@@ -339,16 +351,25 @@ export default function AssistantPage() {
 
   // Пока ответ растёт (индикатор / markdown / карточки) — держим низ ленты.
   useEffect(() => {
-    const scroller = messagesScrollRef.current;
     const content = messagesContentRef.current;
-    if (!scroller || !content) return;
+    if (!content) return;
 
+    let raf = 0;
     const ro = new ResizeObserver(() => {
       if (!stickToBottomRef.current) return;
-      scrollChatToBottom(showThinking ? "smooth" : "auto");
+      if (programmaticScrollRef.current) return;
+      // Схлопываем частые RO-события в один кадр — иначе scroll↔layout цикл вешает WebKit/PWA.
+      if (raf) return;
+      raf = window.requestAnimationFrame(() => {
+        raf = 0;
+        scrollChatToBottom(showThinking ? "smooth" : "auto");
+      });
     });
     ro.observe(content);
-    return () => ro.disconnect();
+    return () => {
+      if (raf) window.cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
   }, [showThinking, scrollChatToBottom]);
 
   const addPendingFiles = useCallback((files: File[]) => {
@@ -863,7 +884,7 @@ export default function AssistantPage() {
                       variant="glass"
                       style={GLASS_STYLE}
                       className="h-auto min-h-[64px] w-full flex-col items-start justify-center gap-1 rounded-[9px] px-[15px] py-[12px] text-left text-base font-normal whitespace-normal"
-                      disabled={!connection?.has_key || anySending}
+                      disabled={!selectedProviderReady || anySending}
                       onClick={() => void sendText(item.prompt)}
                     >
                       <span style={{ color: ACTIVE_TEXT_DARK }}>{item.title}</span>
@@ -920,7 +941,15 @@ export default function AssistantPage() {
 
       <form
         onSubmit={onSend}
-        className="relative z-[1] shrink-0 px-1 pt-[10px] pb-[10px] md:px-[15px] md:pb-0"
+        className="relative z-[1] shrink-0 px-1 pt-[10px] md:px-[15px] md:pb-0"
+        style={
+          !isDesktop
+            ? {
+                // Плавающая панель: gap + высота бара + запас + safe-area.
+                paddingBottom: "calc(6.25rem + env(safe-area-inset-bottom, 0px))",
+              }
+            : undefined
+        }
       >
         <AiChatComposerInput
           value={draft}
@@ -1017,7 +1046,7 @@ export default function AssistantPage() {
         CONTENT_WIDTH_CLASS,
         "flex min-h-0 w-full flex-1 flex-col gap-[10px]",
         // Desktop: тот же вертикальный inset 10px, что у главного сайдбара (p-[10px] на h-screen).
-        "md:my-[10px] md:h-[calc(100dvh-20px)] md:max-h-[calc(100dvh-20px)] md:flex-none",
+        "h-full md:my-[10px] md:h-[calc(100dvh-20px)] md:max-h-[calc(100dvh-20px)] md:flex-none",
         "pt-0 md:pt-[20px] pb-0 md:pb-0 px-0 md:px-4"
       )}
     >
@@ -1070,5 +1099,22 @@ export default function AssistantPage() {
 
       {mobileThreadsDrawer}
     </div>
+  );
+}
+
+export default function AssistantPage() {
+  return (
+    <Suspense
+      fallback={
+        <div
+          className={cn(CONTENT_WIDTH_CLASS, "pt-[30px] px-0 md:px-4")}
+          style={{ color: PLACEHOLDER_COLOR_DARK }}
+        >
+          <p className="text-base font-normal">Загрузка…</p>
+        </div>
+      }
+    >
+      <AssistantPageInner />
+    </Suspense>
   );
 }

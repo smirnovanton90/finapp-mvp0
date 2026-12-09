@@ -7,9 +7,11 @@ import Image from "next/image";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { useMobileWizardOpen } from "@/components/mobile-wizard-open-context";
 import { useMobileKeyboardOpen } from "@/hooks/use-mobile-keyboard-open";
+import { useStableSafeAreaBottom } from "@/hooks/use-stable-safe-area-bottom";
 import { cn } from "@/lib/utils";
 import { ACCENT, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
+import { triggerHaptic } from "@/lib/haptic";
 
 const ASSETS_HREF = "/assets";
 const TRANSACTIONS_HREF = "/transactions";
@@ -43,6 +45,7 @@ function NavButton({
           "hover:bg-white/8"
         )}
         style={{ color }}
+        onPointerDown={() => triggerHaptic()}
       >
         {active ? (
           <span
@@ -70,12 +73,9 @@ function NavButton({
   );
 }
 
-/** Как .bottom-nav в ПОРАКУПИТЬ — относительно fixed inset:0 оболочки. */
-const BOTTOM_INSET = "calc(0.875rem + env(safe-area-inset-bottom, 0px))";
-
 /**
  * Нижняя навигация как в ПОРАКУПИТЬ (gap + safe-area).
- * absolute внутри fixed-оболочки — не зависит от visualViewport / keyboard sticky fixed.
+ * absolute внутри fixed-оболочки; safe-area — стабильный кэш (не живой env после клавиатуры).
  * При клавиатуре скрывается.
  */
 export function MobileFloatingBar() {
@@ -83,7 +83,9 @@ export function MobileFloatingBar() {
   const { isDesktop } = useSidebar();
   const mobileWizard = useMobileWizardOpen();
   const keyboardOpen = useMobileKeyboardOpen();
+  const safeBottom = useStableSafeAreaBottom();
   const addButtonRef = useRef<HTMLAnchorElement | HTMLButtonElement>(null);
+  const bottomInset = `calc(0.875rem + ${safeBottom}px)`;
 
   if (isDesktop || keyboardOpen) return null;
 
@@ -128,7 +130,7 @@ export function MobileFloatingBar() {
         <div
           className="pointer-events-none absolute inset-x-0 bottom-0 z-20"
           style={{
-            height: "calc(8.5rem + env(safe-area-inset-bottom, 0px))",
+            height: `calc(8.5rem + ${safeBottom}px)`,
             background:
               "linear-gradient(to top, #000000 0%, #000000 42%, rgba(0, 0, 0, 0.88) 58%, rgba(0, 0, 0, 0.45) 78%, transparent 100%)",
           }}
@@ -142,7 +144,7 @@ export function MobileFloatingBar() {
           "right-[calc(0.75rem+env(safe-area-inset-right,0px))]",
           "rounded-[12px] border-0 shadow-none outline-none"
         )}
-        style={{ backgroundColor: "transparent", bottom: BOTTOM_INSET }}
+        style={{ backgroundColor: "transparent", bottom: bottomInset }}
         aria-label="Основная навигация"
       >
         <div className="relative grid grid-cols-5 items-stretch rounded-xl">
@@ -166,6 +168,7 @@ export function MobileFloatingBar() {
                   type="button"
                   aria-label={addLabel}
                   className={addButtonClass}
+                  onPointerDown={() => triggerHaptic()}
                   onClick={handleAddClick}
                 >
                   <Image src="/images/navigation/add.png" width={30} height={30} alt="" unoptimized className="size-[30px]" />
@@ -176,6 +179,7 @@ export function MobileFloatingBar() {
                   href={addHref}
                   aria-label={addLabel}
                   className={addButtonClass}
+                  onPointerDown={() => triggerHaptic()}
                 >
                   <Image src="/images/navigation/add.png" width={30} height={30} alt="" unoptimized className="size-[30px]" />
                 </Link>

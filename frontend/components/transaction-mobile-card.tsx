@@ -28,6 +28,7 @@ import { CardIcon } from "@/components/card-icon";
 import { CurrencyChip, type CurrencyChipTone } from "@/components/currency-chip";
 import { Skeleton } from "@/components/ui/skeleton";
 import { transferIconPath } from "@/lib/image-paths";
+import { triggerHaptic } from "@/lib/haptic";
 import { cn } from "@/lib/utils";
 
 const MUTED = "rgba(255,255,255,0.55)";
@@ -563,9 +564,7 @@ export function TransactionMobileCard({
   const openMenu = (point: { x: number; y: number; id: number }, releasePending: boolean) => {
     longPressOpenedRef.current = true;
     suppressClickRef.current = true;
-    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
-      navigator.vibrate(10);
-    }
+    triggerHaptic();
     setMenuAnchor({ x: point.x, y: point.y, pointerId: point.id, releasePending });
   };
 

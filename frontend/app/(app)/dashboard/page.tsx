@@ -68,7 +68,7 @@ import {
   AI_ASSISTANT_CLOSED_PATH,
   AI_ASSISTANT_ICON_PATH,
 } from "@/lib/image-paths";
-import { ACCENT, ACCENT_FILL_LIGHT, GREEN, GREEN_FILL, MODAL_BG, ORANGE, ORANGE_FILL, RED, RED_FILL, TX_HEADER_EXPENSE_BG, TX_HEADER_INCOME_BG } from "@/lib/colors";
+import { ACCENT, ACCENT_FILL_LIGHT_SOLID, GREEN, GREEN_FILL, MODAL_BG, ORANGE, ORANGE_FILL, RED, RED_FILL, TX_HEADER_EXPENSE_BG, TX_HEADER_INCOME_BG } from "@/lib/colors";
 import { cn } from "@/lib/utils";
 import {
   CASHFLOW_BUCKET_ORDER,
@@ -2617,7 +2617,7 @@ export default function DashboardPage() {
           </button>
         </div>
         {expanded ? (
-          <div className="px-6 py-[18px]" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
+          <div className="px-6 py-[18px]" style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
             {renderMobileCategoryRows(direction)}
           </div>
         ) : null}
@@ -2730,7 +2730,7 @@ export default function DashboardPage() {
               />
             </div>
             <MobileCardPress className="overflow-hidden rounded-[10px]">
-              <div className="px-6 py-[18px]" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
+              <div className="px-6 py-[18px]" style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
                 {aiBriefLoading ? (
                   <div className="ai-advisor-magic" aria-hidden>
                     <span className="ai-advisor-magic-line w-[88%]" />
@@ -2791,7 +2791,7 @@ export default function DashboardPage() {
               </div>
               <div
                 className="flex gap-4 px-6 py-[18px]"
-                style={{ backgroundColor: ACCENT_FILL_LIGHT }}
+                style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
               >
                 <div className="min-w-0 flex-1">
                   <span className="block text-sm leading-4 text-white/55">Активы</span>
@@ -2874,7 +2874,7 @@ export default function DashboardPage() {
             {loading ? (
               <div
                 className="overflow-hidden rounded-[10px] px-6 py-[18px]"
-                style={{ backgroundColor: ACCENT_FILL_LIGHT }}
+                style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
               >
                 <div className="flex flex-col gap-3">
                   <span className="flex items-center gap-3">
@@ -2887,7 +2887,7 @@ export default function DashboardPage() {
             ) : activeGoals.length === 0 ? (
               <div
                 className="overflow-hidden rounded-[10px] px-6 py-[18px]"
-                style={{ backgroundColor: ACCENT_FILL_LIGHT }}
+                style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
               >
                 <p className="text-sm leading-4 text-white/55">Целей пока нет</p>
               </div>
@@ -2907,7 +2907,7 @@ export default function DashboardPage() {
                   <Link
                     href="/goals"
                     className="flex flex-col gap-3 px-6 py-[18px]"
-                    style={{ backgroundColor: ACCENT_FILL_LIGHT }}
+                    style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
                   >
                     <span className="flex items-center gap-3">
                       <span className="min-w-0 flex-1 truncate text-sm leading-4 text-white/85">

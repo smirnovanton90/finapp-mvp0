@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
@@ -9,14 +10,12 @@ import {
   ArrowLeftRight,
   LineChart,
   BarChart3,
-  ArrowLeft,
   ArrowRight,
   LayoutDashboard,
   Folder,
   Gauge,
   Users,
   User,
-  Filter,
   Clock,
   Bot,
 } from "lucide-react";
@@ -38,46 +37,46 @@ const FILTER_PANEL_WIDTH = 400;
 const ASIDE_PADDING_H = 20;
 
 const nav = [
-  { href: "/dashboard", label: "\u0414\u044d\u0448\u0431\u043e\u0440\u0434", icon: LayoutDashboard },
+  { href: "/dashboard", label: "\u0414\u044d\u0448\u0431\u043e\u0440\u0434", icon: LayoutDashboard, iconSrc: "/images/navigation/dashboard.png" },
   {
     href: "/assets",
     label: "\u0410\u043a\u0442\u0438\u0432\u044b \u0438 \u043e\u0431\u044f\u0437\u0430\u0442\u0435\u043b\u044c\u0441\u0442\u0432\u0430",
-    icon: Wallet,
+    icon: Wallet, iconSrc: "/images/navigation/assets.png",
   },
   {
     href: "/transactions",
     label: "\u0422\u0440\u0430\u043d\u0437\u0430\u043a\u0446\u0438\u0438",
-    icon: ArrowLeftRight,
+    icon: ArrowLeftRight, iconSrc: "/images/navigation/transactions.png",
   },
   {
     href: "/financial-planning",
     label: "\u041f\u043b\u0430\u043d\u0438\u0440\u043e\u0432\u0430\u043d\u0438\u0435",
-    icon: LineChart,
+    icon: LineChart, iconSrc: "/images/assistant-prompts/scheduled.png",
   },
   {
     href: "/goals",
     label: "Цели",
-    icon: Gauge,
+    icon: Gauge, iconSrc: "/images/dashboard-widgets/goals.png",
   },
   {
     href: "/categories",
     label: "\u041a\u0430\u0442\u0435\u0433\u043e\u0440\u0438\u0438",
-    icon: Folder,
+    icon: Folder, iconSrc: "/images/navigation/categories.png",
   },
   {
     href: "/counterparties",
     label: "\u041a\u043e\u043d\u0442\u0440\u0430\u0433\u0435\u043d\u0442\u044b",
-    icon: Users,
+    icon: Users, iconSrc: "/images/navigation/contacts.png",
   },
   {
     href: "/assistant",
     label: "AI-\u0447\u0430\u0442",
-    icon: Bot,
+    icon: Bot, iconSrc: "/images/navigation/assistant.png",
   },
   {
     href: "/reports",
     label: "\u041e\u0442\u0447\u0435\u0442\u044b",
-    icon: BarChart3,
+    icon: BarChart3, iconSrc: "/images/assistant-prompts/monthly-report.png",
     children: [
       {
         href: "/reports/assets-dynamics",
@@ -109,9 +108,11 @@ function useMinuteNow() {
 
 function TimezoneStatusButton({
   collapsed = false,
+  desktop = false,
   onOpen,
 }: {
   collapsed?: boolean;
+  desktop?: boolean;
   onOpen: () => void;
 }) {
   const { timezone } = useDisplayTimezone();
@@ -149,7 +150,11 @@ function TimezoneStatusButton({
       ) : (
         <span className="flex w-full items-center gap-[10px] min-w-0">
           <IconFrame>
-            <Clock className="size-[30px]" strokeWidth={1.5} style={{ color: ACTIVE_TEXT_DARK }} />
+            {desktop ? (
+              <Image src="/images/transaction-status/unconfirmed.png" width={30} height={30} alt="" unoptimized />
+            ) : (
+              <Clock className="size-[30px]" strokeWidth={1.5} style={{ color: ACTIVE_TEXT_DARK }} />
+            )}
           </IconFrame>
           <span className="flex min-w-0 flex-col items-start leading-tight">
             <span className="text-base font-normal tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
@@ -308,7 +313,6 @@ export function Sidebar() {
           <nav className="scrollbar-dropdown mt-[10px] flex flex-1 flex-col gap-[10px] overflow-y-auto pb-[10px] min-h-0">
             {nav.map((item) => {
               const active = pathname === item.href || pathname.startsWith(item.href + "/");
-              const Icon = item.icon;
               const itemColor = active ? ACTIVE_TEXT_DARK : SIDEBAR_TEXT_INACTIVE;
               const variant = active ? "authPrimary" : "glass";
               const buttonStyle = (active
@@ -332,7 +336,15 @@ export function Sidebar() {
                 >
                   <Link href={item.href} onClick={() => setMobileOpen(false)}>
                     <IconFrame>
-                      <Icon className="size-[30px]" strokeWidth={1.5} style={{ color: itemColor }} />
+                      <picture className="flex">
+                        {item.href === "/assistant" && (
+                          <source
+                            media="(prefers-reduced-motion: no-preference)"
+                            srcSet="/images/navigation/assistant-blink.webp"
+                          />
+                        )}
+                        <Image src={item.iconSrc} width={30} height={30} alt="" unoptimized />
+                      </picture>
                     </IconFrame>
                     <span className="ml-[10px] flex-1 truncate" style={{ color: itemColor }}>
                       {item.label}
@@ -450,11 +462,7 @@ export function Sidebar() {
               aria-label={isCollapsed ? "Развернуть меню" : "Свернуть меню"}
               appearance={isCollapsed ? "inactive" : "default"}
             >
-              {isCollapsed ? (
-                <ArrowRight className="size-4" strokeWidth={1.5} style={{ color: SIDEBAR_TEXT_INACTIVE }} />
-              ) : (
-                <ArrowLeft className="size-4" strokeWidth={1.5} style={{ color: SIDEBAR_TEXT_INACTIVE }} />
-              )}
+              <Image src="/images/navigation/expand.png" width={16} height={16} alt="" unoptimized className={isCollapsed ? "-rotate-90" : "rotate-90"} />
             </IconButton>
           </Tooltip>
           {showFilterStrip && (
@@ -469,11 +477,7 @@ export function Sidebar() {
                 aria-label={isFilterPanelCollapsed ? "Развернуть фильтры" : "Свернуть фильтры"}
                 appearance={isFilterPanelCollapsed ? "inactive" : "default"}
               >
-                <Filter
-                  className="size-4"
-                  strokeWidth={1.5}
-                  style={{ color: isFilterPanelCollapsed ? SIDEBAR_TEXT_INACTIVE : ACTIVE_TEXT_DARK }}
-                />
+                <Image src="/images/navigation/filter.png" width={16} height={16} alt="" unoptimized />
               </IconButton>
             </Tooltip>
           )}
@@ -483,7 +487,6 @@ export function Sidebar() {
         <nav className="scrollbar-dropdown mt-[10px] flex flex-1 flex-col gap-[10px] overflow-y-auto pb-[10px] min-h-0">
           {nav.map((item) => {
             const active = pathname === item.href || pathname.startsWith(item.href + "/");
-            const Icon = item.icon;
 
             const variant = active ? "authPrimary" : "glass";
             const buttonStyle = (active
@@ -514,13 +517,14 @@ export function Sidebar() {
                 className={commonClass}
                 style={buttonStyle}
               >
-                <Link href={item.href}>
+                <Link href={item.href} aria-label={item.label} aria-current={active ? "page" : undefined}>
                   <IconFrame>
-                    <Icon
-                      className="size-[30px]"
-                      strokeWidth={1.5}
-                      style={{ color: itemColor }}
-                    />
+                    <picture className="flex">
+                      {item.href === "/assistant" && (
+                        <source media="(prefers-reduced-motion: no-preference)" srcSet="/images/navigation/assistant-blink.webp" />
+                      )}
+                      <Image src={item.iconSrc} width={30} height={30} alt="" unoptimized />
+                    </picture>
                   </IconFrame>
                   {!isCollapsed && (
                     <span
@@ -549,6 +553,7 @@ export function Sidebar() {
           <div className="flex flex-col gap-[10px]">
             <TimezoneStatusButton
               collapsed={isCollapsed}
+              desktop
               onOpen={() => router.push("/cabinet")}
             />
             {/* Личный кабинет */}
@@ -582,11 +587,7 @@ export function Sidebar() {
                     </IconFrame>
                   ) : (
                     <IconFrame>
-                      <User
-                        className="size-[30px]"
-                        strokeWidth={1.5}
-                        style={{ color: ACTIVE_TEXT_DARK }}
-                      />
+                      <Image src="/images/counterparties/person.png" width={30} height={30} alt="" unoptimized />
                     </IconFrame>
                   )}
                 </Button>
@@ -621,11 +622,7 @@ export function Sidebar() {
                     </IconFrame>
                   ) : (
                     <IconFrame>
-                      <User
-                        className="size-[30px]"
-                        strokeWidth={1.5}
-                        style={{ color: ACTIVE_TEXT_DARK }}
-                      />
+                      <Image src="/images/counterparties/person.png" width={30} height={30} alt="" unoptimized />
                     </IconFrame>
                   )}
                   <span
@@ -653,11 +650,7 @@ export function Sidebar() {
                   onClick={() => signOut()}
                 >
                   <IconFrame>
-                    <LogOut
-                      className="size-[30px]"
-                      strokeWidth={1.5}
-                      style={{ color: ACTIVE_TEXT_DARK }}
-                    />
+                    <Image src="/images/navigation/logout.png" width={30} height={30} alt="" unoptimized />
                   </IconFrame>
                 </Button>
               </Tooltip>
@@ -675,11 +668,7 @@ export function Sidebar() {
               >
                 <div className="flex w-full items-center gap-[10px] min-w-0">
                   <IconFrame>
-                    <LogOut
-                      className="size-[30px]"
-                      strokeWidth={1.5}
-                      style={{ color: ACTIVE_TEXT_DARK }}
-                    />
+                    <Image src="/images/navigation/logout.png" width={30} height={30} alt="" unoptimized />
                   </IconFrame>
                   <span
                     className="flex-1 truncate text-base font-normal"

@@ -1244,11 +1244,11 @@ function AssistantPageInner() {
         style={
           !isDesktop
             ? {
-                // Без клавиатуры — место под меню (половина safe-zone).
-                // С клавиатурой меню скрыто — только небольшой зазор над клавиатурой.
+                // Без клавиатуры — место под меню (как ПОРАКУПИТЬ: gap + safe-area).
+                // С клавиатурой шелл сжат visualViewport, меню скрыто — компактный отступ.
                 paddingBottom: keyboardOpen
-                  ? "0.5rem"
-                  : "calc(5.75rem + env(safe-area-inset-bottom, 0px) / 2)",
+                  ? "0.75rem"
+                  : "calc(6.25rem + env(safe-area-inset-bottom, 0px))",
               }
             : undefined
         }

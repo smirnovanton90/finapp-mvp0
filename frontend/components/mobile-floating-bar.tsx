@@ -70,13 +70,12 @@ function NavButton({
   );
 }
 
-/** Половина прежнего отступа: было 0.875rem + safe-area → сейчас половина. */
-const BOTTOM_INSET =
-  "calc(0.4375rem + env(safe-area-inset-bottom, 0px) / 2)";
+/** Как .bottom-nav в ПОРАКУПИТЬ. */
+const BOTTOM_INSET = "calc(0.875rem + env(safe-area-inset-bottom, 0px))";
 
 /**
- * Нижняя навигация у края экрана (половина safe-zone).
- * При фокусе/клавиатуре полностью скрывается — иначе iOS поднимает fixed-бар на инпут.
+ * Нижняя навигация как в ПОРАКУПИТЬ (gap + safe-area).
+ * При фокусе/клавиатуре скрывается — иначе fixed-бар наезжает на инпут.
  */
 export function MobileFloatingBar() {
   const pathname = usePathname();
@@ -128,7 +127,7 @@ export function MobileFloatingBar() {
         <div
           className="pointer-events-none fixed inset-x-0 bottom-0 z-20"
           style={{
-            height: `calc(7.25rem + env(safe-area-inset-bottom, 0px) / 2)`,
+            height: "calc(8.5rem + env(safe-area-inset-bottom, 0px))",
             background:
               "linear-gradient(to top, #000000 0%, #000000 42%, rgba(0, 0, 0, 0.88) 58%, rgba(0, 0, 0, 0.45) 78%, transparent 100%)",
           }}

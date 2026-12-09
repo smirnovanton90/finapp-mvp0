@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { AccountingStartGate } from "@/components/accounting-start-gate";
 import { signOut, useSession } from "next-auth/react";
 import { useRouter, usePathname } from "next/navigation";
-import { useEffect, type CSSProperties } from "react";
+import { useEffect, useRef, type CSSProperties } from "react";
 import { useTheme } from "@/components/theme-provider";
 import { APP_BG_GRADIENT, AUTH_BG_GRADIENT_LIGHT } from "@/lib/gradients";
 import { PwaInstallPrompt } from "@/components/pwa-install-prompt";
@@ -21,6 +21,7 @@ import {
 } from "@/components/mobile-pull-to-refresh";
 import { MobileWizardOpenProvider, useMobileWizardOpen } from "@/components/mobile-wizard-open-context";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
+import { useVisualViewportFrame } from "@/hooks/use-visual-viewport-frame";
 
 // Таймаут неактивности: только когда вкладка в фокусе (visible).
 // При переключении на другое приложение/вкладку таймер не идёт — разлогин не происходит.
@@ -42,6 +43,8 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
   const sessionKey = (session?.user as { id?: string })?.id ?? "anon";
   const { theme } = useTheme();
   const isDark = theme === "dark";
+  const shellRef = useRef<HTMLDivElement>(null);
+  useVisualViewportFrame(shellRef, !isDesktop);
   const isTransactionsPage = pathname === "/transactions" || pathname?.startsWith("/transactions/");
   const isAssetsPage = pathname === "/assets" || pathname?.startsWith("/assets/");
   const isAssetDetailPage =
@@ -171,12 +174,14 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
         loadingContent
       ) : (
       <div
+        ref={shellRef}
         className={cn(
           "relative overflow-hidden",
           // Десктоп: скролл внутри контента (не у html) — иначе справа классическая дорожка.
+          // Мобилка: как .mobile-nav-root в ПОРАКУПИТЬ — высота через visualViewport (хук).
           isDesktop
             ? "flex h-dvh max-h-dvh flex-col"
-            : "flex h-[100dvh] max-h-[100dvh] min-h-screen flex-col overscroll-none"
+            : "flex h-[100dvh] max-h-[100dvh] flex-col overscroll-none"
         )}
         style={
           !isDesktop
@@ -283,11 +288,11 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
             <div
               className={cn("w-full min-w-0", !isDesktop && isAssistantPage && "flex min-h-0 flex-1 flex-col")}
               style={
-                // Контент над нижним меню (половина safe-zone).
+                // Как .home-app в ПОРАКУПИТЬ: бар + gap + полный safe-area.
                 !isDesktop && !isAssistantPage
                   ? {
                       paddingBottom:
-                        "calc(7.25rem + env(safe-area-inset-bottom, 0px) / 2)",
+                        "calc(8.25rem + env(safe-area-inset-bottom, 0px))",
                     }
                   : undefined
               }

@@ -2508,13 +2508,13 @@ export default function DashboardPage() {
                     categoryId={categoryId}
                     categoryLookup={categoryLookup}
                     apiBase={API_BASE}
-                    size={20}
-                    className="size-5"
+                    size={28}
+                    className="size-7"
                     fallbackIconColor={ACCENT}
                   />
                 ) : (
                   <span style={{ color: ACCENT }}>
-                    <FallbackIcon className="size-5" strokeWidth={1.75} />
+                    <FallbackIcon className="size-7" strokeWidth={1.75} />
                   </span>
                 )}
               </span>
@@ -2873,17 +2873,24 @@ export default function DashboardPage() {
             </div>
             {loading ? (
               <div
-                className="flex flex-col gap-3 rounded-[10px] px-6 py-[18px]"
-                style={{ backgroundColor: MODAL_BG }}
+                className="overflow-hidden rounded-[10px] px-6 py-[18px]"
+                style={{ backgroundColor: ACCENT_FILL_LIGHT }}
               >
-                <span className="flex items-center gap-3">
-                  <MobileNumberSkeleton className="h-[18px] w-32" />
-                  <MobileNumberSkeleton className="ml-auto h-[18px] w-28" />
-                </span>
-                <MobileNumberSkeleton className="h-6 w-full" />
+                <div className="flex flex-col gap-3">
+                  <span className="flex items-center gap-3">
+                    <MobileNumberSkeleton className="h-[18px] w-32" />
+                    <MobileNumberSkeleton className="ml-auto h-[18px] w-28" />
+                  </span>
+                  <MobileNumberSkeleton className="h-6 w-full" />
+                </div>
               </div>
             ) : activeGoals.length === 0 ? (
-              <p className="text-sm leading-4 text-white/55">Целей пока нет</p>
+              <div
+                className="overflow-hidden rounded-[10px] px-6 py-[18px]"
+                style={{ backgroundColor: ACCENT_FILL_LIGHT }}
+              >
+                <p className="text-sm leading-4 text-white/55">Целей пока нет</p>
+              </div>
             ) : (
               activeGoals.map((goal) => {
                 const summary = goalSummaryById.get(goal.id) ?? {
@@ -2900,7 +2907,7 @@ export default function DashboardPage() {
                   <Link
                     href="/goals"
                     className="flex flex-col gap-3 px-6 py-[18px]"
-                    style={{ backgroundColor: MODAL_BG }}
+                    style={{ backgroundColor: ACCENT_FILL_LIGHT }}
                   >
                     <span className="flex items-center gap-3">
                       <span className="min-w-0 flex-1 truncate text-sm leading-4 text-white/85">

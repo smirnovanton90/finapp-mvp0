@@ -71,3 +71,25 @@ export const ASSET_DETAIL_HEADER_GRADIENT_MOBILE =
   "radial-gradient(ellipse 90% 70% at 10% 90%, rgba(255, 200, 120, 0.5) 0%, rgba(255, 160, 80, 0.2) 45%, transparent 70%)," +
   "radial-gradient(ellipse 140% 120% at 50% 50%, rgba(126, 40, 200, 0.6) 0%, rgba(60, 20, 110, 0.9) 60%)," +
   "linear-gradient(180deg, #0d0818 0%, #221038 35%, #3d1560 100%)";
+
+/**
+ * Градиенты шапки деталей транзакции (mobile):
+ * сверху и снизу — чёрный, в середине мягкое цветное пятно по направлению.
+ */
+export const TX_DETAIL_HEADER_GRADIENT_INCOME =
+  "radial-gradient(ellipse 110% 70% at 50% 42%, rgba(52, 211, 153, 0.42) 0%, rgba(0, 154, 98, 0.18) 38%, transparent 72%)," +
+  "radial-gradient(ellipse 70% 50% at 18% 55%, rgba(16, 185, 129, 0.22) 0%, transparent 70%)," +
+  "radial-gradient(ellipse 65% 45% at 82% 48%, rgba(52, 211, 153, 0.16) 0%, transparent 68%)," +
+  "linear-gradient(180deg, #000000 0%, #04110c 28%, #0a1f18 52%, #020806 78%, #000000 100%)";
+
+export const TX_DETAIL_HEADER_GRADIENT_EXPENSE =
+  "radial-gradient(ellipse 110% 70% at 50% 42%, rgba(251, 76, 79, 0.40) 0%, rgba(180, 40, 70, 0.18) 38%, transparent 72%)," +
+  "radial-gradient(ellipse 70% 50% at 18% 55%, rgba(255, 105, 120, 0.18) 0%, transparent 70%)," +
+  "radial-gradient(ellipse 65% 45% at 82% 48%, rgba(179, 63, 119, 0.16) 0%, transparent 68%)," +
+  "linear-gradient(180deg, #000000 0%, #14060a 28%, #220c14 52%, #0a0306 78%, #000000 100%)";
+
+export const TX_DETAIL_HEADER_GRADIENT_TRANSFER =
+  "radial-gradient(ellipse 110% 70% at 50% 42%, rgba(108, 93, 215, 0.48) 0%, rgba(85, 68, 209, 0.22) 38%, transparent 72%)," +
+  "radial-gradient(ellipse 70% 50% at 18% 55%, rgba(124, 108, 241, 0.22) 0%, transparent 70%)," +
+  "radial-gradient(ellipse 65% 45% at 82% 48%, rgba(147, 112, 219, 0.16) 0%, transparent 68%)," +
+  "linear-gradient(180deg, #000000 0%, #0a0818 28%, #16122e 52%, #05040c 78%, #000000 100%)";

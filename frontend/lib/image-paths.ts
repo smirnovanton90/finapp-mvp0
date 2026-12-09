@@ -70,6 +70,38 @@ export function counterpartyDefaultIconPath(
   return `${IMAGES_BASE}/counterparties/${name}.png`;
 }
 
+/** Иконка, когда контрагент в транзакции не указан. */
+export function counterpartyNoneIconPath(): string {
+  return `${IMAGES_BASE}/counterparties/none.png`;
+}
+
+/** 3D-иконка комментария. */
+export function commentIconPath(): string {
+  return `${IMAGES_BASE}/ui/comment.png`;
+}
+
+/** 3D-иконка редактирования. */
+export function editIconPath(): string {
+  return `${IMAGES_BASE}/ui/edit.png`;
+}
+
+/** 3D-иконка удаления. */
+export function deleteIconPath(): string {
+  return `${IMAGES_BASE}/ui/delete.png`;
+}
+
+/** 3D-иконка «плюс» (как на виджетах дашборда). */
+export function addIconPath(): string {
+  return `${IMAGES_BASE}/navigation/add.png`;
+}
+
+/** 3D-иконка типа транзакции: фактическая / плановая. */
+export function transactionTypeIconPath(type: "ACTUAL" | "PLANNED"): string {
+  return type === "ACTUAL"
+    ? `${IMAGES_BASE}/transaction-type/actual.png`
+    : `${IMAGES_BASE}/transaction-type/planned.png`;
+}
+
 /**
  * Статичная иконка контрагента по ИНН (для дефолтных LEGAL).
  * counterparty-<INN>.png. Возвращает null, если нет ИНН.

@@ -27,7 +27,7 @@ import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CardIcon } from "@/components/card-icon";
 import { CurrencyChip, type CurrencyChipTone } from "@/components/currency-chip";
 import { Skeleton } from "@/components/ui/skeleton";
-import { transferIconPath } from "@/lib/image-paths";
+import { commentIconPath, counterpartyNoneIconPath, transferIconPath } from "@/lib/image-paths";
 import { triggerHaptic } from "@/lib/haptic";
 import { cn } from "@/lib/utils";
 
@@ -345,10 +345,25 @@ function CounterpartyMark({
   counterparty,
   apiBase,
 }: {
-  counterparty: CounterpartyOut;
+  counterparty: CounterpartyOut | null;
   apiBase: string;
 }) {
   const { currentSrc, onError, showFallbackIcon } = useCounterpartyImage(counterparty, apiBase);
+  if (!counterparty) {
+    return (
+      <IconWell size={24}>
+        <CardIcon
+          src={counterpartyNoneIconPath()}
+          alt=""
+          size={24}
+          shadow={false}
+          objectFit="contain"
+          fallbackIcon={User}
+          fallbackIconColor="rgba(255,255,255,0.85)"
+        />
+      </IconWell>
+    );
+  }
   const Fallback = counterparty.entity_type === "PERSON" ? User : Building2;
   return (
     <IconWell size={24}>
@@ -400,10 +415,18 @@ function StatusMark({
 function CommentChip({ text }: { text: string }) {
   return (
     <div
-      className="flex w-full min-w-0 items-center rounded-[10px] px-3 py-2 text-sm font-normal leading-4 text-white"
+      className="flex w-full min-w-0 items-center gap-2 rounded-[10px] px-3 py-2 text-sm font-normal leading-4 text-white"
       style={{ backgroundColor: MODAL_BG }}
     >
-      <span className="min-w-0 break-words">💬 {text}</span>
+      <Image
+        src={commentIconPath()}
+        alt=""
+        width={16}
+        height={16}
+        unoptimized
+        className="size-4 shrink-0 object-contain"
+      />
+      <span className="min-w-0 break-words">{text}</span>
     </div>
   );
 }
@@ -797,7 +820,7 @@ export function TransactionMobileCard({
                     {destinationName}
                   </p>
                 </div>
-              ) : counterparty && counterpartyName ? (
+              ) : counterparty ? (
                 <div className="flex min-w-0 flex-1 items-center gap-3">
                   <CounterpartyMark counterparty={counterparty} apiBase={apiBase} />
                   <p className="min-w-0 flex-1 truncate text-sm font-normal leading-4 text-white">
@@ -851,7 +874,7 @@ export function TransactionMobileCard({
                   {accountName}
                 </p>
               </div>
-              {counterparty && counterpartyName ? (
+              {counterparty ? (
                 <div className="flex items-center gap-3">
                   <CounterpartyMark counterparty={counterparty} apiBase={apiBase} />
                   <p className="min-w-0 flex-1 text-sm font-normal leading-4 text-white">

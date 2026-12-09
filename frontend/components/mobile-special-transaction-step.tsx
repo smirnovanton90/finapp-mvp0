@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, type ReactNode } from "react";
-import { Banknote, Calendar, Coins, MessageSquare, Tag, User, Wallet, X } from "lucide-react";
+import { Banknote, Calendar, Coins, Tag, User, Wallet, X } from "lucide-react";
+import { commentIconPath } from "@/lib/image-paths";
 import { AssetCard } from "@/components/asset-card";
 import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CategoryIconImage } from "@/components/category-icon-image";
@@ -559,7 +560,7 @@ export function MobileSpecialTransactionStep(props: SpecialStepProps) {
             onClick={props.onIncludeComment}
             className="flex min-h-14 flex-1 items-center gap-3 px-4 py-3 text-left active:opacity-80"
           >
-            <MessageSquare className="size-5 shrink-0" strokeWidth={1.5} style={{ color: ACTIVE_TEXT_DARK }} />
+            <img src={commentIconPath()} alt="" width={20} height={20} className="size-5 shrink-0 object-contain" />
             <span className="min-w-0 flex-1">
               <span className="block text-base" style={{ color: ACTIVE_TEXT_DARK }}>
                 {props.commentIncluded ? "Комментарий" : "Добавить комментарий"}
@@ -588,7 +589,7 @@ export function MobileSpecialTransactionStep(props: SpecialStepProps) {
   } else if (stepId === "comment") {
     body = (
       <>
-        <Question icon={<MessageSquare className="h-5 w-5 shrink-0" strokeWidth={1.5} />}>Комментарий</Question>
+        <Question icon={<img src={commentIconPath()} alt="" width={20} height={20} className="size-5 shrink-0 object-contain" />}>Комментарий</Question>
         <WizardAutoFocus>
           <div className="relative">
             <AuthInput

@@ -188,6 +188,7 @@ import {
   fetchItems,
   fetchItemTransactionCounts,
   fetchFxRatesBatch,
+  fetchTransaction,
   fetchTransactionsPage,
   fetchTransactionCounts,
   fetchTransactionChains,
@@ -238,7 +239,7 @@ import {
   CATEGORY_ICON_BY_NAME,
   CATEGORY_ICON_FALLBACK,
 } from "@/lib/category-icons";
-import { transferIconPath } from "@/lib/image-paths";
+import { commentIconPath, counterpartyNoneIconPath, transferIconPath } from "@/lib/image-paths";
 import { resolveApiImageUrl } from "@/lib/api-image-url";
 import { getCounterpartyImageUrlCandidates } from "@/lib/counterparty-utils";
 import { buildCategoryPaths } from "@/components/category-selector";
@@ -1554,7 +1555,15 @@ function TransactionMobileTableRow({
                         />
                       )
                     ) : (
-                      <User className="h-5 w-5" style={{ color: PLACEHOLDER_COLOR_DARK }} />
+                      <CardIcon
+                        src={counterpartyNoneIconPath()}
+                        alt=""
+                        size={20}
+                        shadow={false}
+                        objectFit="contain"
+                        fallbackIcon={User}
+                        fallbackIconColor={PLACEHOLDER_COLOR_DARK}
+                      />
                     )}
                   </span>
                   <span className="truncate text-sm" style={{ color: textColor }}>
@@ -1575,7 +1584,13 @@ function TransactionMobileTableRow({
                 backgroundColor: tx.isDeleted ? BACKGROUND_DT : undefined,
               }}
             >
-              <MessageSquare className="h-4 w-4 shrink-0 mt-0.5" style={{ color: PLACEHOLDER_COLOR_DARK }} />
+              <img
+                src={commentIconPath()}
+                alt=""
+                width={16}
+                height={16}
+                className="mt-0.5 size-4 shrink-0 object-contain"
+              />
               <span className="text-xs break-words min-w-0" style={{ color: PLACEHOLDER_COLOR_DARK }}>
                 {commentText}
               </span>
@@ -2398,13 +2413,12 @@ function TransactionCardRow({
           <div className="flex flex-col justify-center min-w-0 @[1400px]:w-[269px] @[1400px]:shrink-0 @[1400px]:overflow-hidden">
             {commentText && commentText !== "-" && (
               <div className="flex items-start gap-2 min-w-0">
-                <MessageSquare
-                  style={{
-                    width: 20,
-                    height: 20,
-                    color: PLACEHOLDER_COLOR_DARK,
-                    flexShrink: 0,
-                  }}
+                <img
+                  src={commentIconPath()}
+                  alt=""
+                  width={20}
+                  height={20}
+                  className="size-5 shrink-0 object-contain"
                 />
                 <div
                   className="min-w-0 break-words"
@@ -4089,6 +4103,49 @@ function TransactionsView({
     setRelatedItemId(tx.related_item_id ?? null);
     setAssetLinkType(tx.asset_link_type ?? null);
   };
+
+  // Deep-link с карточки деталей: ?edit=id | ?createFrom=id | ?addChild=id
+  useEffect(() => {
+    if (pathname !== "/transactions") return;
+    const editRaw = searchParams.get("edit");
+    const createFromRaw = searchParams.get("createFrom");
+    const addChildRaw = searchParams.get("addChild");
+    const mode = editRaw ? "edit" : createFromRaw ? "createFrom" : addChildRaw ? "addChild" : null;
+    if (!mode) return;
+    const rawId = editRaw ?? createFromRaw ?? addChildRaw;
+    const txId = Number(rawId);
+    if (!Number.isFinite(txId) || txId < 1) return;
+
+    let cancelled = false;
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete("edit");
+    params.delete("createFrom");
+    params.delete("addChild");
+    const next = params.toString() ? `/transactions?${params}` : "/transactions";
+    router.replace(next);
+
+    void (async () => {
+      const fromList = txs.find((item) => item.id === txId) ?? null;
+      let tx: TransactionOut | null = fromList;
+      if (!tx) {
+        try {
+          tx = await fetchTransaction(txId);
+        } catch {
+          return;
+        }
+      }
+      if (cancelled || !tx) return;
+      if (mode === "edit") openEditDialog(tx as TransactionCard);
+      else if (mode === "createFrom") openCreateFromDialog(tx as TransactionCard);
+      else openAddChildDialog(tx as TransactionCard);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+    // open*Dialog — замыкание текущего рендера; ключ — query.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname, searchParams, router, txs]);
 
   const openRealizeDialog = (
     tx: TransactionCard,
@@ -7833,7 +7890,11 @@ function TransactionsView({
                     <FormField
                       label="Комментарий"
                       inlineLabel={!isDesktop}
-                      icon={!isDesktop ? <MessageSquare className="h-5 w-5" /> : undefined}
+                      icon={
+                        !isDesktop ? (
+                          <img src={commentIconPath()} alt="" width={20} height={20} className="size-5 object-contain" />
+                        ) : undefined
+                      }
                     >
                       <div className="relative [&_div.relative.flex.items-center]:h-10 [&_div.relative.flex.items-center]:min-h-[40px] [&_input]:text-sm [&_input]:font-normal">
                         <AuthInput

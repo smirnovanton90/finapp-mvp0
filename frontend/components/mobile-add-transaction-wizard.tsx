@@ -29,7 +29,7 @@ import { getPrimaryValueLabel } from "@/lib/asset-item-form-constants";
 import { buildCategoryLookup, makeCategoryPathKey } from "@/lib/categories";
 import { useCategoryImage } from "@/hooks/use-category-icon";
 import { useCounterpartyImage } from "@/hooks/use-counterparty-image";
-import { transferIconPath } from "@/lib/image-paths";
+import { commentIconPath, transferIconPath } from "@/lib/image-paths";
 import type { CategoryNode } from "@/lib/categories";
 import { getItemTypeLabel } from "@/lib/item-types";
 import { getEffectiveItemKind, getItemPrimaryValueCents } from "@/lib/item-utils";
@@ -2011,7 +2011,7 @@ export function MobileAddTransactionWizard({
         {flowType === "SIMPLE" && step === 8 && (
           <div className={stepAnimClass}>
             <p className="text-[22px] font-medium leading-snug mb-6 flex items-center gap-2" style={{ color: ACTIVE_TEXT_DARK }}>
-              <MessageSquare className="h-5 w-5 shrink-0" strokeWidth={1.5} />
+              <img src={commentIconPath()} alt="" width={20} height={20} className="size-5 shrink-0 object-contain" />
               Комментарий
             </p>
           <FormField label="" inlineLabel>
@@ -2361,7 +2361,7 @@ export function MobileAddTransactionWizard({
                 />
               )}
               <ExtraAction
-                icon={<MessageSquare className="size-5" strokeWidth={1.5} style={{ color: ACTIVE_TEXT_DARK }} />}
+                icon={<img src={commentIconPath()} alt="" width={20} height={20} className="size-5 object-contain" />}
                 addLabel="Добавить комментарий"
                 title="Комментарий"
                 included={includedExtras.has("comment")}
@@ -2613,7 +2613,7 @@ export function MobileAddTransactionWizard({
                   </div>
                   {commentText && (
                     <div className="flex items-start gap-2 min-w-0" style={{ paddingLeft: 12, paddingRight: 12, paddingBottom: 10, backgroundColor: row1Bg }}>
-                      <MessageSquare className="h-4 w-4 shrink-0 mt-0.5" style={{ color: PLACEHOLDER_COLOR_DARK }} />
+                      <img src={commentIconPath()} alt="" width={16} height={16} className="mt-0.5 size-4 shrink-0 object-contain" />
                       <span className="text-xs break-words min-w-0" style={{ color: PLACEHOLDER_COLOR_DARK }}>{commentText}</span>
                     </div>
                   )}

@@ -35,6 +35,7 @@ import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { useSidebar } from "@/components/ui/sidebar-context";
+import { useKeyboardOverlap } from "@/hooks/use-keyboard-overlap";
 import { useMobileKeyboardOpen } from "@/hooks/use-mobile-keyboard-open";
 import {
   AiConnectionOut,
@@ -479,6 +480,7 @@ function AssistantPageInner() {
   const { status } = useSession();
   const { isDesktop } = useSidebar();
   const keyboardOpen = useMobileKeyboardOpen();
+  const keyboardOverlap = useKeyboardOverlap(!isDesktop);
   const router = useRouter();
   const searchParams = useSearchParams();
   const [connection, setConnection] = useState<AiConnectionOut | null>(null);
@@ -1244,10 +1246,9 @@ function AssistantPageInner() {
         style={
           !isDesktop
             ? {
-                // Без клавиатуры — место под меню (как ПОРАКУПИТЬ: gap + safe-area).
-                // С клавиатурой шелл сжат visualViewport, меню скрыто — компактный отступ.
+                // Без клавиатуры — место под меню. С клавиатурой — только overlap (оболочку не жмём).
                 paddingBottom: keyboardOpen
-                  ? "0.75rem"
+                  ? `${Math.max(12, keyboardOverlap)}px`
                   : "calc(6.25rem + env(safe-area-inset-bottom, 0px))",
               }
             : undefined

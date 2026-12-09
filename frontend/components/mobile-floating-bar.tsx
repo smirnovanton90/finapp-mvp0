@@ -2,8 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useRef } from "react";
 import Image from "next/image";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { useMobileWizardOpen } from "@/components/mobile-wizard-open-context";
@@ -71,14 +70,13 @@ function NavButton({
   );
 }
 
-/** Как .bottom-nav в ПОРАКУПИТЬ. */
+/** Как .bottom-nav в ПОРАКУПИТЬ — относительно fixed inset:0 оболочки. */
 const BOTTOM_INSET = "calc(0.875rem + env(safe-area-inset-bottom, 0px))";
 
 /**
  * Нижняя навигация как в ПОРАКУПИТЬ (gap + safe-area).
- * При фокусе/клавиатуре скрывается — иначе fixed-бар наезжает на инпут.
- * Рендер через portal в body: оболочка сжимается visualViewport при клавиатуре,
- * и transform/top у предка ломал position:fixed (бар «залипал» выше после закрытия).
+ * absolute внутри fixed-оболочки — не зависит от visualViewport / keyboard sticky fixed.
+ * При клавиатуре скрывается.
  */
 export function MobileFloatingBar() {
   const pathname = usePathname();
@@ -86,13 +84,8 @@ export function MobileFloatingBar() {
   const mobileWizard = useMobileWizardOpen();
   const keyboardOpen = useMobileKeyboardOpen();
   const addButtonRef = useRef<HTMLAnchorElement | HTMLButtonElement>(null);
-  const [mounted, setMounted] = useState(false);
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  if (!mounted || isDesktop || keyboardOpen) return null;
+  if (isDesktop || keyboardOpen) return null;
 
   const isAssets =
     pathname === ASSETS_HREF || (pathname?.startsWith(ASSETS_HREF + "/") ?? false);
@@ -128,12 +121,12 @@ export function MobileFloatingBar() {
     "transition-[transform,background-color,box-shadow] duration-150 ease-out hover:bg-[#7F5CFF]/85 hover:shadow-[0_8px_22px_rgba(127,92,255,0.52),inset_0_1px_0_rgba(255,255,255,0.28)] active:scale-90 motion-reduce:transition-none"
   );
 
-  return createPortal(
+  return (
     <>
       {/* Градиент под меню — не на ИИ: там свой fade только над полем ввода */}
       {!isAssistant ? (
         <div
-          className="pointer-events-none fixed inset-x-0 bottom-0 z-20"
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-20"
           style={{
             height: "calc(8.5rem + env(safe-area-inset-bottom, 0px))",
             background:
@@ -144,7 +137,7 @@ export function MobileFloatingBar() {
       ) : null}
       <nav
         className={cn(
-          "fixed z-30 flex min-h-16 flex-col justify-center px-3 pb-1",
+          "absolute z-30 flex min-h-16 flex-col justify-center px-3 pb-1",
           "left-[calc(0.75rem+env(safe-area-inset-left,0px))]",
           "right-[calc(0.75rem+env(safe-area-inset-right,0px))]",
           "rounded-[12px] border-0 shadow-none outline-none"
@@ -204,7 +197,6 @@ export function MobileFloatingBar() {
           />
         </div>
       </nav>
-    </>,
-    document.body
+    </>
   );
 }

@@ -242,7 +242,7 @@
   /*
     Standalone PWA (как ПОРАКУПИТЬ):
     canvas (#000) заполняет весь экран включая safe-area;
-    оболочка синхронизируется с visualViewport; нижнее меню на gap + safe-area.
+    оболочка fixed inset:0 (без JS-сжатия visualViewport); нижнее меню на gap + safe-area.
   */
   @media all and (display-mode: standalone) {
     html,

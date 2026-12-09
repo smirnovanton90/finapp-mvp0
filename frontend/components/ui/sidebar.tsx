@@ -18,10 +18,10 @@ import {
   User,
   Filter,
   Clock,
-  Bot,
 } from "lucide-react";
 import { signOut } from "next-auth/react";
 import { LogOut } from "lucide-react";
+import { BrandIcon } from "@/components/brand-icon";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -72,7 +72,7 @@ const nav = [
   {
     href: "/assistant",
     label: "AI-\u0447\u0430\u0442",
-    icon: Bot,
+    icon: BrandIcon,
   },
   {
     href: "/reports",

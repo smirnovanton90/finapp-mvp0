@@ -16,7 +16,6 @@ import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
-  Bot,
   FileText,
   Image as ImageIcon,
   MessageSquare,
@@ -28,6 +27,7 @@ import {
 
 import { AiChatComposerInput } from "@/components/ai-chat-composer-input";
 import { AiChatMarkdown } from "@/components/ai-chat-markdown";
+import { BrandIcon } from "@/components/brand-icon";
 import { MobileLeftEdgeSwipe } from "@/components/mobile-left-edge-swipe";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -115,6 +115,78 @@ const GLASS_STYLE = {
   "--glass-bg": "rgba(108, 93, 215, 0.22)",
   "--glass-bg-hover": "rgba(108, 93, 215, 0.32)",
 } as CSSProperties;
+
+function isAiChatImageAttachment(att: {
+  kind?: string | null;
+  mime?: string | null;
+  data_base64?: string | null;
+}): boolean {
+  return (
+    (att.kind === "image" || (att.mime || "").startsWith("image/")) &&
+    Boolean(att.data_base64)
+  );
+}
+
+function UserChatMessage({ message }: { message: AiMessageOut }) {
+  const atts = message.attachments ?? [];
+  const imageAtts = atts.filter(isAiChatImageAttachment);
+  const chipAtts = atts.filter((att) => !isAiChatImageAttachment(att));
+  const showBubble = Boolean(message.content) || chipAtts.length > 0;
+
+  return (
+    <div className="flex w-full flex-col items-end gap-[8px]">
+      {imageAtts.length > 0 ? (
+        <div className="flex max-w-[min(92%,20rem)] flex-wrap justify-end gap-[6px]">
+          {imageAtts.map((att, idx) => {
+            const mime =
+              att.mime && att.mime.startsWith("image/") ? att.mime : "image/jpeg";
+            return (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                key={`${message.id}-img-${att.filename}-${idx}`}
+                src={`data:${mime};base64,${att.data_base64}`}
+                alt={att.filename}
+                className="max-h-52 max-w-full rounded-[12px] object-cover shadow-sm"
+                style={{ backgroundColor: "rgba(0,0,0,0.2)" }}
+              />
+            );
+          })}
+        </div>
+      ) : null}
+      {showBubble ? (
+        <div
+          className="max-w-[min(92%,42rem)] space-y-[8px] rounded-[9px] px-[15px] py-[10px] text-base font-normal text-left"
+          style={{
+            backgroundColor: ACCENT,
+            color: "#FFFFFF",
+          }}
+        >
+          {chipAtts.length > 0 ? (
+            <div className="flex flex-wrap gap-[6px]">
+              {chipAtts.map((att, idx) => (
+                <span
+                  key={`${message.id}-file-${att.filename}-${idx}`}
+                  className="inline-flex max-w-full items-center gap-[6px] rounded-[8px] px-[8px] py-[4px] text-sm"
+                  style={{ backgroundColor: "rgba(255, 255, 255, 0.18)" }}
+                >
+                  {att.kind === "image" || (att.mime || "").startsWith("image/") ? (
+                    <ImageIcon className="size-3.5 shrink-0" strokeWidth={1.5} />
+                  ) : (
+                    <FileText className="size-3.5 shrink-0" strokeWidth={1.5} />
+                  )}
+                  <span className="truncate">{att.filename}</span>
+                </span>
+              ))}
+            </div>
+          ) : null}
+          {message.content ? (
+            <div className="whitespace-pre-wrap">{message.content}</div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 function AssistantPageInner() {
   const { status } = useSession();
@@ -518,6 +590,7 @@ function AssistantPageInner() {
       mime: a.mime,
       kind: a.kind,
       char_count: a.char_count,
+      data_base64: a.kind === "image" ? a.data_base64 : null,
     }));
     const optimistic: AiMessageOut = {
       id: -Date.now(),
@@ -700,38 +773,7 @@ function AssistantPageInner() {
     () =>
       messages.map((m) =>
         m.role === "user" ? (
-          <div key={m.id} className="flex w-full justify-end">
-            <div
-              className="max-w-[min(92%,42rem)] space-y-[8px] rounded-[9px] px-[15px] py-[10px] text-base font-normal text-left"
-              style={{
-                backgroundColor: ACCENT,
-                color: "#FFFFFF",
-              }}
-            >
-              {(m.attachments ?? []).length > 0 ? (
-                <div className="flex flex-wrap gap-[6px]">
-                  {(m.attachments ?? []).map((att) => (
-                    <span
-                      key={`${m.id}-${att.filename}`}
-                      className="inline-flex max-w-full items-center gap-[6px] rounded-[8px] px-[8px] py-[4px] text-sm"
-                      style={{ backgroundColor: "rgba(255, 255, 255, 0.18)" }}
-                    >
-                      {att.kind === "image" ||
-                      (att.mime || "").startsWith("image/") ? (
-                        <ImageIcon className="size-3.5 shrink-0" strokeWidth={1.5} />
-                      ) : (
-                        <FileText className="size-3.5 shrink-0" strokeWidth={1.5} />
-                      )}
-                      <span className="truncate">{att.filename}</span>
-                    </span>
-                  ))}
-                </div>
-              ) : null}
-              {m.content ? (
-                <div className="whitespace-pre-wrap">{m.content}</div>
-              ) : null}
-            </div>
-          </div>
+          <UserChatMessage key={m.id} message={m} />
         ) : (
           <div
             key={m.id}
@@ -813,7 +855,7 @@ function AssistantPageInner() {
             {messages.length === 0 && !showThinking ? (
               <div className="flex w-full max-w-[640px] flex-col items-center gap-[16px] px-1 py-4">
                 <div className="flex flex-col items-center gap-[10px] text-center">
-                  <Bot className="size-[40px]" strokeWidth={1.5} style={{ color: ACCENT }} />
+                  <BrandIcon alt="" className="size-[40px] rounded-[10px]" priority />
                   <h2 className="text-base font-normal" style={{ color: ACTIVE_TEXT_DARK }}>
                     Чем помочь?
                   </h2>
@@ -966,7 +1008,7 @@ function AssistantPageInner() {
             >
               <div className="mb-[10px] flex items-center justify-between gap-[8px] px-1">
                 <div className="flex min-w-0 items-center gap-[8px]" style={{ color: ACTIVE_TEXT_DARK }}>
-                  <Bot className="size-5 shrink-0" strokeWidth={1.5} style={{ color: ACCENT }} />
+                  <BrandIcon alt="" className="size-5 rounded-[5px]" />
                   <span className="truncate text-base font-normal">Чаты</span>
                 </div>
                 <IconButton
@@ -1005,7 +1047,7 @@ function AssistantPageInner() {
       {isDesktop ? (
         <div className="flex flex-wrap items-center gap-[10px]">
           <div className="flex items-center gap-[10px]" style={{ color: ACTIVE_TEXT_DARK }}>
-            <Bot className="size-[30px]" strokeWidth={1.5} style={{ color: ACCENT }} />
+            <BrandIcon alt="" className="size-[30px] rounded-[8px]" />
             <h1 className="text-base font-normal">AI-чат</h1>
           </div>
         </div>

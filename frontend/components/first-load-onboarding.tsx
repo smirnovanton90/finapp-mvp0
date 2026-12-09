@@ -5,6 +5,7 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 
 import { useAccountingStart } from "@/components/accounting-start-context";
+import { BrandIcon } from "@/components/brand-icon";
 import {
   ImportHistoryModalContent,
   type ImportSourceKey,
@@ -174,6 +175,11 @@ export function FirstLoadOnboarding() {
             className="grid grid-cols-1 md:grid-cols-2 w-full h-full min-h-0 animate-in fade-in duration-300"
           >
             <div className="flex flex-col justify-center gap-6 px-8 py-10 md:pl-12 md:pr-8 order-2 md:order-1 min-h-0">
+              <BrandIcon
+                alt=""
+                priority
+                className="size-[56px] rounded-[14px]"
+              />
               <h1
                 className="text-[48px] font-semibold max-w-md"
                 style={{ ...textStyle, lineHeight: 1.125 }}

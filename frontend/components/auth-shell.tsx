@@ -3,6 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import type { CSSProperties, ReactNode } from "react";
+import { BrandIcon } from "@/components/brand-icon";
 import { ACCENT, SIDEBAR_TEXT_INACTIVE } from "@/lib/colors";
 import { APP_BG_START, AUTH_WINDOW_GRADIENT } from "@/lib/gradients";
 
@@ -29,7 +30,16 @@ export function AuthShell({ children }: { children: ReactNode }) {
         className="flex h-[280px] flex-col justify-end gap-3 rounded-[28px] px-6 pb-7 md:h-auto md:min-h-0 md:flex-1 md:gap-5 md:px-14 md:pb-[72px]"
         style={{ background: AUTH_WINDOW_GRADIENT }}
       >
-        <h1 className="text-[40px] font-bold leading-none text-white md:text-[76px]">ФИНАТИК</h1>
+        <div className="flex flex-col items-start gap-4 md:gap-6">
+          <BrandIcon
+            priority
+            alt=""
+            className="size-[56px] rounded-[14px] md:size-[88px] md:rounded-[22px]"
+          />
+          <h1 className="text-[40px] font-bold leading-none text-white md:text-[76px]">
+            ФИНАТИК
+          </h1>
+        </div>
         <p className="text-base leading-snug md:text-xl" style={{ color: SIDEBAR_TEXT_INACTIVE }}>
           Полная картина Ваших финансов
         </p>

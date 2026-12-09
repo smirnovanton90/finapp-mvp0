@@ -1,4 +1,5 @@
 import type { MetadataRoute } from "next";
+import { APP_ICON_192_PATH, APP_ICON_512_PATH } from "@/lib/image-paths";
 
 export default function manifest(): MetadataRoute.Manifest {
   const manifest = {
@@ -12,10 +13,22 @@ export default function manifest(): MetadataRoute.Manifest {
     orientation: "portrait-primary" as const,
     icons: [
       {
-        src: "/icon",
+        src: APP_ICON_192_PATH,
+        sizes: "192x192",
+        type: "image/png",
+        purpose: "any" as const,
+      },
+      {
+        src: APP_ICON_512_PATH,
         sizes: "512x512",
         type: "image/png",
         purpose: "any" as const,
+      },
+      {
+        src: APP_ICON_512_PATH,
+        sizes: "512x512",
+        type: "image/png",
+        purpose: "maskable" as const,
       },
       {
         src: "/apple-icon",

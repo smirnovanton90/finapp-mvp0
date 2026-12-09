@@ -12,6 +12,13 @@ const PWA_CHROME_COLOR = "#000000";
 export const metadata: Metadata = {
   title: "Финатик",
   description: "Учёт активов, транзакций и планирование финансов",
+  applicationName: "Финатик",
+  // app/icon.png и app/apple-icon.png подхватываются Next автоматически;
+  // дублируем в metadata для явного favicon/PWA.
+  icons: {
+    icon: [{ url: "/icon", type: "image/png" }],
+    apple: [{ url: "/apple-icon", type: "image/png" }],
+  },
   // Как ПОРАКУПИТЬ: black-translucent + viewport-fit=cover, отступы через env(safe-area-inset-*).
   appleWebApp: {
     capable: true,

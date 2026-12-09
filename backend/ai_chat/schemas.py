@@ -124,6 +124,8 @@ class AiAttachmentOut(BaseModel):
     mime: str | None = None
     kind: Literal["text", "image"] = "text"
     char_count: int = 0
+    # Для превью в чате (только image); текст/CSV не отдаём.
+    data_base64: str | None = None
 
 
 class AiMessageOut(BaseModel):

@@ -91,7 +91,13 @@ def _attachments_out(raw) -> list[AiAttachmentOut]:
         mime_s = str(mime).strip() if mime else None
         kind_raw = str(item.get("kind") or "").strip().lower()
         text = item.get("text")
-        has_image = bool(item.get("data_base64")) or kind_raw == "image"
+        data_raw = item.get("data_base64")
+        data_b64 = str(data_raw).strip() if data_raw else ""
+        if data_b64.startswith("data:"):
+            comma = data_b64.find(",")
+            data_b64 = data_b64[comma + 1 :].strip() if comma >= 0 else ""
+        data_b64 = "".join(data_b64.split()) if data_b64 else ""
+        has_image = bool(data_b64) or kind_raw == "image"
         kind = "image" if has_image else "text"
         char_count = item.get("char_count")
         try:
@@ -100,12 +106,16 @@ def _attachments_out(raw) -> list[AiAttachmentOut]:
             )
         except (TypeError, ValueError):
             count = 0 if kind == "image" else (len(str(text)) if text is not None else 0)
+        mime_out = mime_s
+        if kind == "image" and (not mime_out or not mime_out.startswith("image/")):
+            mime_out = "image/jpeg"
         out.append(
             AiAttachmentOut(
                 filename=filename[:260],
-                mime=mime_s,
+                mime=mime_out,
                 kind=kind,  # type: ignore[arg-type]
                 char_count=count,
+                data_base64=(data_b64 if kind == "image" and data_b64 else None),
             )
         )
     return out

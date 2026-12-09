@@ -2320,6 +2320,8 @@ export type AiAttachmentOut = {
   mime?: string | null;
   kind?: "text" | "image";
   char_count: number;
+  /** Base64 без data:-префикса — для миниатюр изображений в ленте. */
+  data_base64?: string | null;
 };
 
 export type AiAttachmentIn = {

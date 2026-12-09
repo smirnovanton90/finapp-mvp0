@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { X, Smartphone } from "lucide-react";
+import { X } from "lucide-react";
+import { BrandIcon } from "@/components/brand-icon";
 import { ACCENT, MODAL_BG, ACTIVE_TEXT_DARK } from "@/lib/colors";
 
 const STORAGE_KEY = "finapp-pwa-prompt-dismissed";
@@ -97,8 +98,8 @@ export function PwaInstallPrompt() {
       >
         <X className="size-4" />
       </button>
-      <div className="shrink-0 w-10 h-10 rounded-full flex items-center justify-center" style={{ background: "rgba(127, 92, 255, 0.2)" }}>
-        <Smartphone className="size-5" style={{ color: ACCENT }} />
+      <div className="shrink-0 size-10 overflow-hidden rounded-[10px]">
+        <BrandIcon alt="" className="size-10 rounded-[10px]" />
       </div>
       <div className="flex-1 min-w-0 pr-6">
         {isIOS && !deferredPrompt ? (

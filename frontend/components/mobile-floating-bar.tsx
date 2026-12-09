@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useRef } from "react";
-import { LayoutDashboard, Wallet, ArrowLeftRight, Plus, Bot } from "lucide-react";
+import { LayoutDashboard, Wallet, ArrowLeftRight, Plus } from "lucide-react";
+import { BrandIcon } from "@/components/brand-icon";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { useMobileWizardOpen } from "@/components/mobile-wizard-open-context";
 import { cn } from "@/lib/utils";
@@ -194,7 +195,7 @@ export function MobileFloatingBar() {
           />
           <NavButton
             href={ASSISTANT_HREF}
-            icon={Bot}
+            icon={BrandIcon}
             label="AI"
             active={!!isAssistant}
             emphasize

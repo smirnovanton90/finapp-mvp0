@@ -58,14 +58,14 @@ function NavButton({
             }}
           />
         ) : null}
-        <span className="relative z-[1] flex size-10 shrink-0 items-center justify-center">
+        <span className="relative z-[1] flex size-8 shrink-0 items-center justify-center">
           <Image
             src={icon}
-            width={40}
-            height={40}
+            width={32}
+            height={32}
             alt=""
             unoptimized
-            className="size-10 object-contain object-center"
+            className="size-8 object-contain object-center"
           />
         </span>
       </Link>

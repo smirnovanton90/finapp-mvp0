@@ -23,7 +23,6 @@ import {
   ACCENT_FILL_LIGHT,
   ACCENT_FILL_MEDIUM,
   ACTIVE_TEXT_DARK,
-  ORANGE,
   PLACEHOLDER_COLOR_DARK,
   PLACEHOLDER_COLOR_LIGHT,
 } from "@/lib/colors";
@@ -124,12 +123,9 @@ function shortModelLabel(value: string, label: string): string {
 function VoiceWaveform({
   active,
   levels,
-  compact = false,
 }: {
   active: boolean;
   levels: number[] | null;
-  /** Мобильная капсула: чуть выше и толще столбики. */
-  compact?: boolean;
 }) {
   if (!active) return null;
   const bars =
@@ -139,21 +135,14 @@ function VoiceWaveform({
   const live = Boolean(levels && levels.length === VOICE_BAR_COUNT);
 
   return (
-    <div
-      className={cn(
-        "flex w-full items-center justify-between gap-px",
-        compact ? "h-[32px]" : "h-[28px]"
-      )}
-      aria-hidden
-    >
+    <div className="flex h-[28px] w-full items-center justify-between gap-px" aria-hidden>
       {bars.map((level, i) => {
         const scale = Math.max(0.12, Math.min(1, level));
         return (
           <span
             key={i}
             className={cn(
-              "shrink-0 rounded-full",
-              compact ? "h-[28px] w-[2.5px]" : "h-[20px] w-[2px]",
+              "h-[20px] w-[2px] shrink-0 rounded-full",
               !live && "ai-voice-bar-fallback"
             )}
             style={{
@@ -206,8 +195,15 @@ export function AiChatComposerInput({
   const dictationBaselineRef = React.useRef(value);
   /** Не записывать результат распознавания в поле (отправка / сброс). */
   const skipVoiceCommitRef = React.useRef(false);
+  /** Сессия распознавания активна — игнор onresult после stop. */
+  const recognitionActiveRef = React.useRef(false);
+  const valueRef = React.useRef(value);
   const meterCleanupRef = React.useRef<(() => void) | null>(null);
   const locked = disabled || sending;
+
+  React.useEffect(() => {
+    valueRef.current = value;
+  }, [value]);
 
   const hasValue = String(value ?? "").length > 0;
   const backgroundColor = isFocused || isHovered ? ACCENT_FILL_MEDIUM : ACCENT_FILL_LIGHT;
@@ -341,21 +337,31 @@ export function AiChatComposerInput({
   }, [stopVoiceMeter]);
 
   const stopListening = React.useCallback((opts?: { commit?: boolean }) => {
-    if (opts?.commit === false) {
+    const commit = opts?.commit !== false;
+    recognitionActiveRef.current = false;
+    if (!commit) {
       skipVoiceCommitRef.current = true;
+    } else {
+      // abort() отбрасывает interim — сначала фиксируем текст из поля.
+      skipVoiceCommitRef.current = false;
+      const snapshot = valueRef.current;
+      baseDraftRef.current = snapshot;
+      onChange(snapshot);
     }
     try {
-      recognitionRef.current?.abort();
+      // stop() даёт шанс финализировать фразу; abort() сразу рвёт без commit.
+      if (commit) recognitionRef.current?.stop();
+      else recognitionRef.current?.abort();
     } catch {
       try {
-        recognitionRef.current?.stop();
+        recognitionRef.current?.abort();
       } catch {
         /* ignore */
       }
     }
     stopVoiceMeter();
     setListening(false);
-  }, [stopVoiceMeter]);
+  }, [onChange, stopVoiceMeter]);
 
   const startListening = React.useCallback(() => {
     const Ctor = getSpeechRecognitionCtor();
@@ -376,8 +382,11 @@ export function AiChatComposerInput({
     dictationBaselineRef.current = value;
     baseDraftRef.current = value;
     recognitionRef.current = recognition;
+    recognitionActiveRef.current = true;
+    skipVoiceCommitRef.current = false;
 
     recognition.onresult = (event) => {
+      if (!recognitionActiveRef.current) return;
       let finalChunk = "";
       let interimChunk = "";
       for (let i = event.resultIndex; i < event.results.length; i += 1) {
@@ -401,6 +410,7 @@ export function AiChatComposerInput({
     };
 
     recognition.onerror = (event) => {
+      recognitionActiveRef.current = false;
       stopVoiceMeter();
       setListening(false);
       const code = event.error || "";
@@ -414,6 +424,7 @@ export function AiChatComposerInput({
     };
 
     recognition.onend = () => {
+      recognitionActiveRef.current = false;
       stopVoiceMeter();
       setListening(false);
       recognitionRef.current = null;
@@ -421,6 +432,7 @@ export function AiChatComposerInput({
         skipVoiceCommitRef.current = false;
         return;
       }
+      // Уже зафиксировали snapshot в stopListening; подстрахуем finals.
       onChange(baseDraftRef.current.trimEnd());
     };
 
@@ -429,6 +441,7 @@ export function AiChatComposerInput({
       setListening(true);
       void startVoiceMeter();
     } catch {
+      recognitionActiveRef.current = false;
       stopVoiceMeter();
       setListening(false);
       onVoiceError?.("Не удалось запустить голосовой ввод");
@@ -472,94 +485,14 @@ export function AiChatComposerInput({
       }}
     >
       <div
-        className={cn(
-          "relative box-border overflow-hidden transition-[box-shadow,background-color,border-radius] duration-200",
-          listening ? "max-md:rounded-full md:rounded-[12px]" : "rounded-[12px]",
-          listening && "max-md:!bg-[#222222] max-md:!shadow-none"
-        )}
+        className="relative box-border overflow-hidden rounded-[12px] transition-[box-shadow,background-color] duration-200"
         style={{
           backgroundColor,
-          boxShadow: listening ? undefined : boxShadow,
+          boxShadow,
         }}
       >
-        {/* Мобилка: капсула записи — крестик | волна | стоп | отправить */}
-        {listening ? (
-          <div
-            className="relative z-10 flex animate-in fade-in duration-200 items-center gap-2 px-2 py-2 motion-reduce:animate-none md:hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              disabled={locked}
-              aria-label="Сбросить диктовку"
-              className={cn(
-                "inline-flex size-10 shrink-0 items-center justify-center rounded-full",
-                "bg-black/45 transition-opacity disabled:pointer-events-none disabled:opacity-50"
-              )}
-              onClick={(e) => {
-                e.stopPropagation();
-                discardDictation();
-              }}
-            >
-              <Image src="/images/chat-controls/close.png" width={18} height={18} alt="" unoptimized />
-            </button>
-
-            <div className="min-w-0 flex-1 px-1">
-              <VoiceWaveform active compact levels={voiceLevels} />
-            </div>
-
-            <button
-              type="button"
-              disabled={locked}
-              aria-label="Остановить запись"
-              className={cn(
-                "inline-flex size-10 shrink-0 items-center justify-center rounded-full",
-                "bg-black/45 transition-opacity disabled:pointer-events-none disabled:opacity-50"
-              )}
-              onClick={(e) => {
-                e.stopPropagation();
-                stopListening();
-              }}
-            >
-              <Image src="/images/chat-controls/stop.png" width={16} height={16} alt="" unoptimized />
-            </button>
-
-            <div className="shrink-0 overflow-hidden">
-              <button
-                type="button"
-                disabled={locked || !canSend}
-                aria-label="Отправить"
-                className={cn(
-                  "inline-flex size-10 items-center justify-center rounded-full",
-                  "animate-in fade-in slide-in-from-right-2 duration-200",
-                  "disabled:pointer-events-none disabled:opacity-40",
-                  "motion-reduce:animate-none"
-                )}
-                style={{ backgroundColor: ORANGE, color: "#fff" }}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleSend();
-                }}
-              >
-                <Image
-                  src="/images/chat-controls/send.png"
-                  width={20}
-                  height={20}
-                  alt=""
-                  unoptimized
-                  className="shrink-0"
-                />
-              </button>
-            </div>
-          </div>
-        ) : null}
-
-        <div
-          className={cn(
-            "relative z-10 flex flex-col gap-[8px] px-[12px] pb-[10px] pt-[12px]",
-            listening && "max-md:hidden"
-          )}
-        >
+        {/* При диктовке форма та же: текст в textarea, крестик + стоп в ряду кнопок. */}
+        <div className="relative z-10 flex flex-col gap-[8px] px-[12px] pb-[10px] pt-[12px]">
           <input
             ref={fileInputRef}
             type="file"
@@ -681,81 +614,6 @@ export function AiChatComposerInput({
           />
 
           <div className="flex items-center gap-[6px]">
-            <button
-              type="button"
-              disabled={locked || listening}
-              aria-label="Прикрепить файл"
-              className={cn(
-                "inline-flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-[9px] transition-colors",
-                "disabled:pointer-events-none disabled:opacity-50",
-                "hover:bg-[rgba(108,93,215,0.18)]"
-              )}
-              onClick={(e) => {
-                e.stopPropagation();
-                fileInputRef.current?.click();
-              }}
-            >
-              <Image src="/images/chat-controls/attach.png" width={24} height={24} alt="" unoptimized />
-            </button>
-
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild disabled={locked || listening}>
-                <button
-                  type="button"
-                  disabled={locked || listening}
-                  aria-label="Выбор модели"
-                  className={cn(
-                    "inline-flex h-[36px] max-w-[220px] shrink-0 items-center gap-[4px] rounded-[9px] px-[10px] text-sm font-normal transition-colors",
-                    "disabled:pointer-events-none disabled:opacity-50",
-                    "hover:bg-[rgba(108,93,215,0.18)]"
-                  )}
-                  style={{ color: PLACEHOLDER_COLOR_DARK }}
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <span className="truncate">{modelChipLabel}</span>
-                  <ChevronDown
-                    className="size-3.5 shrink-0 opacity-70"
-                    strokeWidth={1.5}
-                  />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" side="top" className="min-w-[280px]">
-                {models.map((m) => {
-                  const active = m.value === model;
-                  return (
-                    <DropdownMenuItem
-                      key={m.value}
-                      onSelect={() => onModelChange(m.value)}
-                      className="justify-between gap-3"
-                    >
-                      <span className="truncate">{m.label}</span>
-                      {active ? (
-                        <Check className="size-4 shrink-0" strokeWidth={1.5} style={{ color: ACCENT }} />
-                      ) : (
-                        <span className="size-4 shrink-0" />
-                      )}
-                    </DropdownMenuItem>
-                  );
-                })}
-                {onAddModel ? (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      onSelect={() => onAddModel()}
-                      className="gap-2"
-                    >
-                      <Plus className="size-4 shrink-0" strokeWidth={1.5} />
-                      <span>Добавить провайдера…</span>
-                    </DropdownMenuItem>
-                  </>
-                ) : null}
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            <div className="flex min-w-0 flex-1 items-center justify-center px-[6px]">
-              {listening ? <VoiceWaveform active levels={voiceLevels} /> : null}
-            </div>
-
             {listening ? (
               <button
                 type="button"
@@ -773,7 +631,87 @@ export function AiChatComposerInput({
               >
                 <Image src="/images/chat-controls/close.png" width={20} height={20} alt="" unoptimized />
               </button>
-            ) : null}
+            ) : (
+              <button
+                type="button"
+                disabled={locked}
+                aria-label="Прикрепить файл"
+                className={cn(
+                  "inline-flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-[9px] transition-colors",
+                  "disabled:pointer-events-none disabled:opacity-50",
+                  "hover:bg-[rgba(108,93,215,0.18)]"
+                )}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  fileInputRef.current?.click();
+                }}
+              >
+                <Image src="/images/chat-controls/attach.png" width={24} height={24} alt="" unoptimized />
+              </button>
+            )}
+
+            {listening ? (
+              <div className="min-w-0 flex-1 px-[6px]">
+                <VoiceWaveform active levels={voiceLevels} />
+              </div>
+            ) : (
+              <>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild disabled={locked}>
+                    <button
+                      type="button"
+                      disabled={locked}
+                      aria-label="Выбор модели"
+                      className={cn(
+                        "inline-flex h-[36px] max-w-[220px] shrink-0 items-center gap-[4px] rounded-[9px] px-[10px] text-sm font-normal transition-colors",
+                        "disabled:pointer-events-none disabled:opacity-50",
+                        "hover:bg-[rgba(108,93,215,0.18)]"
+                      )}
+                      style={{ color: PLACEHOLDER_COLOR_DARK }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <span className="truncate">{modelChipLabel}</span>
+                      <ChevronDown
+                        className="size-3.5 shrink-0 opacity-70"
+                        strokeWidth={1.5}
+                      />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" side="top" className="min-w-[280px]">
+                    {models.map((m) => {
+                      const active = m.value === model;
+                      return (
+                        <DropdownMenuItem
+                          key={m.value}
+                          onSelect={() => onModelChange(m.value)}
+                          className="justify-between gap-3"
+                        >
+                          <span className="truncate">{m.label}</span>
+                          {active ? (
+                            <Check className="size-4 shrink-0" strokeWidth={1.5} style={{ color: ACCENT }} />
+                          ) : (
+                            <span className="size-4 shrink-0" />
+                          )}
+                        </DropdownMenuItem>
+                      );
+                    })}
+                    {onAddModel ? (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          onSelect={() => onAddModel()}
+                          className="gap-2"
+                        >
+                          <Plus className="size-4 shrink-0" strokeWidth={1.5} />
+                          <span>Добавить провайдера…</span>
+                        </DropdownMenuItem>
+                      </>
+                    ) : null}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <div className="min-w-0 flex-1" />
+              </>
+            )}
 
             {speechSupported ? (
               <button

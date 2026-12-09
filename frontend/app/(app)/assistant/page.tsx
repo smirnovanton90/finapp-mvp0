@@ -26,31 +26,23 @@ import {
   X,
 } from "lucide-react";
 
-import type { AiChatEntityCatalog } from "@/components/ai-chat-entity-icon";
 import { AiChatComposerInput } from "@/components/ai-chat-composer-input";
 import { AiChatMarkdown } from "@/components/ai-chat-markdown";
-import { AiEntityWidget } from "@/components/ai-entity-widget";
 import { MobileLeftEdgeSwipe } from "@/components/mobile-left-edge-swipe";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import {
-  API_BASE,
   AiConnectionOut,
   AiMessageOut,
   AiThreadOut,
   AiToolTraceItem,
-  CounterpartyOut,
-  ItemOut,
   createAiThread,
   deleteAiThread,
   fetchAiDeepseekConnection,
   fetchAiYandexConnection,
   fetchAiMessages,
   fetchAiThreads,
-  fetchCategories,
-  fetchCounterparties,
-  fetchItems,
   patchAiThread,
   sendAiMessage,
 } from "@/lib/api";
@@ -73,7 +65,6 @@ import {
 } from "@/lib/ai-chat-providers";
 import { consumeSharedAiChatFiles } from "@/lib/ai-chat-share-target";
 import { formatAiToolTraceLabel } from "@/lib/ai-tool-labels";
-import { buildCategoryLookup } from "@/lib/categories";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import {
   ACTIVE_TEXT_DARK,
@@ -148,10 +139,6 @@ function AssistantPageInner() {
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
 
-  const [items, setItems] = useState<ItemOut[]>([]);
-  const [counterparties, setCounterparties] = useState<CounterpartyOut[]>([]);
-  const [categoryLookup, setCategoryLookup] = useState(() => buildCategoryLookup([]));
-
   const messagesScrollRef = useRef<HTMLDivElement | null>(null);
   const messagesContentRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -202,16 +189,6 @@ function AssistantPageInner() {
   }, []);
 
   const activeThread = threads.find((t) => t.id === activeThreadId) ?? null;
-
-  const entityCatalog = useMemo<AiChatEntityCatalog>(
-    () => ({
-      itemsById: new Map(items.map((item) => [item.id, item])),
-      counterpartiesById: new Map(counterparties.map((c) => [c.id, c])),
-      categoryLookup,
-      apiBase: API_BASE,
-    }),
-    [items, counterparties, categoryLookup]
-  );
 
   useEffect(() => {
     setMounted(true);
@@ -292,19 +269,6 @@ function AssistantPageInner() {
     setMessages(visible);
   }, []);
 
-  const loadEntityCatalog = useCallback(async () => {
-    const [itemsData, counterpartiesData, categoriesData] = await Promise.all([
-      fetchItems({ includeArchived: true, includeClosed: true }),
-      fetchCounterparties({ include_deleted: true }),
-      fetchCategories(),
-    ]);
-    setItems(Array.isArray(itemsData) ? itemsData : []);
-    setCounterparties(Array.isArray(counterpartiesData) ? counterpartiesData : []);
-    setCategoryLookup(
-      buildCategoryLookup(Array.isArray(categoriesData) ? categoriesData : [])
-    );
-  }, []);
-
   useEffect(() => {
     if (status === "loading") return;
     if (status !== "authenticated") {
@@ -316,11 +280,7 @@ function AssistantPageInner() {
       setLoading(true);
       setError(null);
       try {
-        const [connections] = await Promise.all([
-          loadConnection(),
-          loadThreads(),
-          loadEntityCatalog().catch(() => undefined),
-        ]);
+        const [connections] = await Promise.all([loadConnection(), loadThreads()]);
         if (cancelled) return;
         // По умолчанию — новый пустой диалог; список чатов на мобилке открыт сразу.
         setActiveThreadId(null);
@@ -340,7 +300,7 @@ function AssistantPageInner() {
     return () => {
       cancelled = true;
     };
-  }, [status, isDesktop, loadConnection, loadThreads, loadEntityCatalog]);
+  }, [status, isDesktop, loadConnection, loadThreads]);
 
   useLayoutEffect(() => {
     if (!stickToBottomRef.current) return;
@@ -594,13 +554,6 @@ function AssistantPageInner() {
             }))
           : undefined,
       });
-      const cards = res.entity_cards?.length
-        ? res.entity_cards
-        : res.assistant_message.ui_cards ?? [];
-      const assistantWithCards: AiMessageOut = {
-        ...res.assistant_message,
-        ui_cards: cards,
-      };
       // Не перетираем ленту другого чата, если пользователь уже переключился.
       if (activeThreadIdRef.current === requestThreadId) {
         setMessages((prev) => {
@@ -608,7 +561,7 @@ function AssistantPageInner() {
           return [
             ...withoutOptimistic,
             res.user_message,
-            assistantWithCards,
+            res.assistant_message,
           ].filter((m) => m.role === "user" || (m.role === "assistant" && !m.tool_calls_json));
         });
         setToolTrace([]);
@@ -785,19 +738,11 @@ function AssistantPageInner() {
             className="w-full min-w-0 space-y-[10px] text-base font-normal"
             style={{ color: ACTIVE_TEXT_DARK }}
           >
-            {m.content ? (
-              <AiChatMarkdown content={m.content} entityCatalog={entityCatalog} />
-            ) : null}
-            {(m.ui_cards ?? []).map((card, idx) => (
-              <AiEntityWidget
-                key={`${m.id}-${card.kind}-${String(card.payload?.id ?? idx)}`}
-                card={card}
-              />
-            ))}
+            {m.content ? <AiChatMarkdown content={m.content} /> : null}
           </div>
         )
       ),
-    [messages, entityCatalog]
+    [messages]
   );
 
   const chatPane = (

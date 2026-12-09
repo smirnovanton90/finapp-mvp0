@@ -13,15 +13,14 @@ from ai_chat.providers import deepseek as deepseek_provider
 from ai_chat.providers import yandex as yandex_provider
 from ai_chat.schemas import AiEntityCard, AiToolTraceItem
 from ai_chat.tool_bridge import dispatch_tool, openai_tool_definitions
-from ai_chat.widgets import build_entity_card, humanize_money_for_model, strip_images_for_model
+from ai_chat.widgets import humanize_money_for_model, strip_images_for_model
 from integration_token_crypto import decrypt_token
 from models import AiChatMessage, AiChatThread, AiProviderConnection, User
 
 logger = logging.getLogger(__name__)
 
 MAX_TOOL_ROUNDS = 16
-# Карточки UI в чате: не больше стольких за один ход (поиск ≠ каталог HTML-карточек).
-MAX_ENTITY_CARDS_PER_TURN = 3
+# Карточки сущностей / автолинк в тексте временно отключены — вернём позже.
 # Синхронный Reasoner на минуты держит worker/DB; без лимита остальные запросы «висят».
 MAX_CONCURRENT_AI_TURNS = 2
 _AI_TURN_SEM = threading.Semaphore(MAX_CONCURRENT_AI_TURNS)
@@ -51,18 +50,15 @@ SYSTEM_PROMPT = (
     "Никогда не говори пользователю про API, схемы, payload, field required, MCP, id полей "
     "и не проси его подсказать формат данных. "
     "Запрещено писать в ответе пользователю «id 12», «(id 45)», «id: 3» рядом с названиями "
-    "счетов, активов, категорий или контрагентов — id только внутри URL ссылки. "
+    "счетов, активов, категорий или контрагентов. "
     "Если совсем не получается, извинись по-человечески и предложи повторить запрос "
     "или внести операцию вручную в разделе Транзакции. "
-    "Карточки UI (HTML): get_item / get_counterparty / get_category / get_goal / "
-    "get_transaction показывают карточку в чате. Вызывай их ТОЛЬКО когда нашёл "
-    "конкретную сущность, которую нужно показать (обычно 1, максимум 2–3). "
     "Поиск и обзор баланса: get_items (при необходимости с query) или get_user_context, "
-    "ответ текстом/таблицей. ЗАПРЕЩЕНО вызывать get_item (и другие get_* карточки) "
-    "в цикле по списку из get_items / get_user_context и ЗАПРЕЩЕНО «вываливать» "
-    "пользователю десятки карточек «на всякий случай». "
+    "ответ текстом/таблицей. Не вызывай get_item / get_counterparty / get_category / "
+    "get_goal / get_transaction ради UI-карточек в чате — карточки временно отключены; "
+    "для деталей сущности достаточно данных из списка/контекста и текстового ответа. "
     "Если по запросу ничего не нашлось — коротко скажи об этом и при необходимости "
-    "предложи уточнить название; НЕ показывай весь каталог активов карточками. "
+    "предложи уточнить название. "
     "КРИТИЧНО про деньги из tools: amount, amount_minor, current_balance_minor, "
     "current_value_rub, current_rub_cents, sum_amount_minor, "
     "latest_market_value_rub, acquisition_rub, invested_rub, primary_value_rub "
@@ -499,7 +495,6 @@ def _run_chat_turn_locked(
     tools = openai_tool_definitions()
     tool_trace: list[AiToolTraceItem] = []
     entity_cards: list[AiEntityCard] = []
-    seen_card_keys: set[str] = set()
     assistant_msg: AiChatMessage | None = None
 
     def _call_model(msgs: list[dict[str, Any]]) -> dict[str, Any]:
@@ -549,16 +544,6 @@ def _run_chat_turn_locked(
                 else:
                     result = dispatch_tool(db, user, name, args if isinstance(args, dict) else {})
 
-                if len(entity_cards) < MAX_ENTITY_CARDS_PER_TURN:
-                    card = build_entity_card(db, user, name, result)
-                    if card:
-                        key = f"{card['kind']}:{card['payload'].get('id')}"
-                        if key not in seen_card_keys:
-                            seen_card_keys.add(key)
-                            entity_cards.append(
-                                AiEntityCard(kind=card["kind"], payload=card["payload"])
-                            )
-
                 ok = True
                 summary = name
                 if isinstance(result, dict):
@@ -602,7 +587,6 @@ def _run_chat_turn_locked(
             thread,
             role="assistant",
             content=content or "",
-            ui_cards_json=[c.model_dump() for c in entity_cards] or None,
         )
         break
     else:
@@ -611,7 +595,6 @@ def _run_chat_turn_locked(
             thread,
             role="assistant",
             content="Финатик слишком долго копался в данных и упёрся в лимит шагов. Уточните запрос или повторите.",
-            ui_cards_json=[c.model_dump() for c in entity_cards] or None,
         )
 
     if not thread.title or thread.title == "Новый чат":

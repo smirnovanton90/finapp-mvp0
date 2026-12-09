@@ -17,14 +17,7 @@ import {
   prepareAiChatChartContent,
   recoverChartFromAscii,
 } from "@/components/ai-chat-chart";
-import {
-  AiChatEntityIcon,
-  type AiChatEntityCatalog,
-} from "@/components/ai-chat-entity-icon";
-import {
-  isAiChatInternalHref,
-  toAiChatAppPath,
-} from "@/components/ai-chat-link-chip";
+import { isAiChatInternalHref } from "@/components/ai-chat-link-chip";
 import {
   ACTIVE_TEXT_DARK,
   BACKGROUND_DT,
@@ -36,8 +29,6 @@ import {
   normalizeAiChatAmounts,
 } from "@/lib/ai-chat-currency";
 import { ensureAiChatAmountSpacing } from "@/lib/ai-chat-amount-spacing";
-import { enrichAiChatContentWithEntityLinks } from "@/lib/ai-chat-enrich-entities";
-import { parseAiChatEntityRef } from "@/lib/ai-chat-entity-ref";
 import { sanitizeAiChatContent } from "@/lib/ai-chat-sanitize";
 import { cn } from "@/lib/utils";
 
@@ -55,7 +46,6 @@ function codeText(children: ReactNode): string {
 type AiChatMarkdownProps = {
   content: string;
   className?: string;
-  entityCatalog?: AiChatEntityCatalog | null;
 };
 
 function withChips(children: ReactNode) {
@@ -65,15 +55,14 @@ function withChips(children: ReactNode) {
 export const AiChatMarkdown = memo(function AiChatMarkdown({
   content,
   className,
-  entityCatalog = null,
 }: AiChatMarkdownProps) {
-  const enrichedContent = useMemo(() => {
+  // Автолинк сущностей и inline-иконки временно отключены — вернём позже.
+  const preparedContent = useMemo(() => {
     const withCharts = prepareAiChatChartContent(content);
     const sanitized = sanitizeAiChatContent(withCharts);
     const normalized = normalizeAiChatAmounts(sanitized);
-    const linked = enrichAiChatContentWithEntityLinks(normalized, entityCatalog);
-    return ensureAiChatAmountSpacing(linked);
-  }, [content, entityCatalog]);
+    return ensureAiChatAmountSpacing(normalized);
+  }, [content]);
 
   const components = useMemo((): Components => ({
           h1: ({ children }) => (
@@ -85,7 +74,7 @@ export const AiChatMarkdown = memo(function AiChatMarkdown({
           h3: ({ children }) => (
             <h3 className="mb-2 mt-3 text-base font-medium first:mt-0">{withChips(children)}</h3>
           ),
-          // div, не <p>: в параграфе бывают inline-иконки/чипы и иногда block (график) —
+          // div, не <p>: в параграфе бывают inline-чипы и иногда block (график) —
           // иначе hydration error «<p> cannot contain a nested <div>».
           p: ({ children }) => (
             <div className="mb-3 last:mb-0">{withChips(children)}</div>
@@ -104,24 +93,8 @@ export const AiChatMarkdown = memo(function AiChatMarkdown({
           strong: ({ children }) => <strong className="font-semibold">{withChips(children)}</strong>,
           em: ({ children }) => <em className="italic">{withChips(children)}</em>,
           a: ({ href, children }) => {
+            // Внутренние ссылки на сущности — просто текст, без иконок и переходов.
             if (isAiChatInternalHref(href)) {
-              const appPath = toAiChatAppPath(href);
-              const ref = parseAiChatEntityRef(appPath);
-              if (
-                ref?.kind === "asset" ||
-                ref?.kind === "counterparty" ||
-                ref?.kind === "category"
-              ) {
-                return (
-                  <span
-                    className="inline-flex max-w-full items-center gap-1.5 align-middle"
-                    style={{ color: ACTIVE_TEXT_DARK }}
-                  >
-                    <AiChatEntityIcon href={appPath} catalog={entityCatalog} />
-                    <span className="min-w-0">{withChips(children)}</span>
-                  </span>
-                );
-              }
               return <span>{withChips(children)}</span>;
             }
             return (
@@ -254,7 +227,7 @@ export const AiChatMarkdown = memo(function AiChatMarkdown({
               {withChips(children)}
             </td>
           ),
-  }), [entityCatalog]);
+  }), []);
 
   return (
     <div
@@ -265,7 +238,7 @@ export const AiChatMarkdown = memo(function AiChatMarkdown({
       style={{ color: ACTIVE_TEXT_DARK }}
     >
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
-        {enrichedContent}
+        {preparedContent}
       </ReactMarkdown>
     </div>
   );

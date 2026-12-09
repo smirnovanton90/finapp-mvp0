@@ -7,9 +7,11 @@ export const IMAGES_BASE = "/images";
 /** Иконка приложения Финатик (бренд). */
 export const APP_ICON_PATH = `${IMAGES_BASE}/brand/finatik-icon.png`;
 
-/** PWA / манифест. */
+/** PWA / манифест (прозрачный фон). */
 export const APP_ICON_192_PATH = "/icons/icon-192.png";
 export const APP_ICON_512_PATH = "/icons/icon-512.png";
+/** Adaptive/maskable — с непрозрачным фоном под обрезку Android. */
+export const APP_ICON_512_MASKABLE_PATH = "/icons/icon-512-maskable.png";
 
 export function assetIconPath(
   typeCode: string,

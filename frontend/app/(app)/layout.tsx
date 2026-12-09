@@ -160,8 +160,11 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
       ) : (
       <div
         className={cn(
-          "relative min-h-screen overflow-hidden",
-          !isDesktop && "flex h-[100dvh] max-h-[100dvh] flex-col overscroll-none"
+          "relative overflow-hidden",
+          // Десктоп: скролл внутри контента (не у html) — иначе справа классическая дорожка.
+          isDesktop
+            ? "flex h-dvh max-h-dvh flex-col"
+            : "flex h-[100dvh] max-h-[100dvh] min-h-screen flex-col overscroll-none"
         )}
         style={
           !isDesktop
@@ -215,16 +218,28 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
         <MobilePullToRefreshProvider
           enabled={!isDesktop && !mobileWizardOpen && !mobileOpen && !mobileFiltersOpen && !isAssistantPage}
         >
-        <div className={cn("relative z-10 flex", !isDesktop && "min-h-0 flex-1 overflow-hidden")}>
+        <div
+          className={cn(
+            "relative z-10 flex min-h-0 flex-1",
+            !isDesktop && "overflow-hidden"
+          )}
+        >
           <Sidebar />
           <MobilePullToRefreshScroll
             className={cn(
-              "flex-1 transition-all duration-300 @container",
+              "min-h-0 flex-1 transition-all duration-300 @container",
+              // Десктоп: скролл здесь. AI — свой внутренний скролл.
+              isDesktop &&
+                (isAssistantPage
+                  ? "overflow-hidden"
+                  : "scrollbar-app overflow-y-auto overscroll-y-none"),
               // Вертикальное центрирование только на десктопе — на мобиле оно обрезает верхние заголовки.
               // Колонка, а не ряд: иначе блок контента сжимается по ширине и прилипает к левому краю.
-              isDesktop && !isSpecialPage && "min-h-screen flex flex-col justify-center",
+              isDesktop && !isSpecialPage && "flex min-h-full flex-col justify-center",
               !isDesktop && isAssistantPage && "flex min-h-0 flex-col overflow-hidden px-3",
-              !isDesktop && !isAssistantPage && "min-h-0 overflow-y-auto overscroll-y-none px-4"
+              !isDesktop &&
+                !isAssistantPage &&
+                "scrollbar-app min-h-0 overflow-y-auto overscroll-y-none px-4"
             )}
             style={
               !isDesktop
@@ -233,9 +248,17 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
                     WebkitOverflowScrolling: "touch",
                     overflowAnchor: "none",
                   }
-                : { marginLeft: contentMarginLeft }
+                : {
+                    marginLeft: contentMarginLeft,
+                    // Тот же градиент, что у fixed-фона, с attachment:fixed —
+                    // иначе Windows рисует в gutter чёрный/серый body вместо «прозрачности».
+                    background: isDark ? APP_BG_GRADIENT : AUTH_BG_GRADIENT_LIGHT,
+                    backgroundAttachment: "fixed",
+                  }
             }
-            {...(!isDesktop && !isAssistantPage && { "data-app-scroll-container": true })}
+            {...((isDesktop || (!isDesktop && !isAssistantPage)) && {
+              "data-app-scroll-container": true,
+            })}
           >
             {/* Высота панели: 0.75rem от низа + 4rem сама панель. Запас сверху, чтобы последний блок целиком выезжал над ней. */}
             <div

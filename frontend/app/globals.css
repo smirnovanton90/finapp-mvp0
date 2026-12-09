@@ -210,8 +210,6 @@
   html {
     font-family: var(--font-sans);
     line-height: 1.125;
-    /* Резервируем место под скроллбар, чтобы кнопки и контент не сдвигались при появлении карточек/списков */
-    scrollbar-gutter: stable;
   }
   body {
     @apply bg-background text-foreground;
@@ -350,66 +348,93 @@
   }
 }
 
-/* Selector dropdowns (Item, Category, Counterparty): dark-theme scrollbar */
-/* Same scrollbar style for sidebar nav and filter panel */
-.dark .selector-dropdown,
-.dark .scrollbar-dropdown {
+/*
+ * Скроллбары: только ползунок (фиолетовый как раньше), track 100% прозрачный, без стрелок.
+ * html/body не трогаем — иначе на Windows появляется отдельная серая/чёрная дорожка у края окна.
+ */
+.selector-dropdown,
+.scrollbar-dropdown,
+.scrollbar-app,
+[data-app-scroll-container] {
   scrollbar-width: thin;
-  scrollbar-color: rgba(93, 95, 215, 0.5) #25243F;
-}
-.dark .selector-dropdown::-webkit-scrollbar,
-.dark .scrollbar-dropdown::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-.dark .selector-dropdown::-webkit-scrollbar-track,
-.dark .scrollbar-dropdown::-webkit-scrollbar-track {
-  background: #25243F;
-  border-radius: 4px;
-}
-.dark .selector-dropdown::-webkit-scrollbar-thumb,
-.dark .scrollbar-dropdown::-webkit-scrollbar-thumb {
-  background: rgba(93, 95, 215, 0.5);
-  border-radius: 4px;
-}
-.dark .selector-dropdown::-webkit-scrollbar-thumb:hover,
-.dark .scrollbar-dropdown::-webkit-scrollbar-thumb:hover {
-  background: rgba(93, 95, 215, 0.65);
+  scrollbar-color: rgba(93, 95, 215, 0.5) transparent;
 }
 
-/* Скролл в области контента — такой же вид, как в сайдбаре и фильтрах */
-html {
-  scrollbar-width: thin;
-  scrollbar-color: oklch(0.708 0 0 / 0.4) oklch(0.97 0 0);
-}
-html::-webkit-scrollbar {
+.selector-dropdown::-webkit-scrollbar,
+.scrollbar-dropdown::-webkit-scrollbar,
+.scrollbar-app::-webkit-scrollbar,
+[data-app-scroll-container]::-webkit-scrollbar {
   width: 8px;
   height: 8px;
+  background: transparent !important;
+  background-color: transparent !important;
 }
-html::-webkit-scrollbar-track {
-  background: oklch(0.97 0 0);
-  border-radius: 4px;
+
+.selector-dropdown::-webkit-scrollbar-button,
+.scrollbar-dropdown::-webkit-scrollbar-button,
+.scrollbar-app::-webkit-scrollbar-button,
+[data-app-scroll-container]::-webkit-scrollbar-button,
+.selector-dropdown::-webkit-scrollbar-button:start:decrement,
+.scrollbar-dropdown::-webkit-scrollbar-button:end:increment,
+.scrollbar-app::-webkit-scrollbar-button:start:decrement,
+.scrollbar-app::-webkit-scrollbar-button:end:increment,
+[data-app-scroll-container]::-webkit-scrollbar-button:start:decrement,
+[data-app-scroll-container]::-webkit-scrollbar-button:end:increment,
+.selector-dropdown::-webkit-scrollbar-button:vertical:start:decrement,
+.selector-dropdown::-webkit-scrollbar-button:vertical:end:increment,
+.scrollbar-app::-webkit-scrollbar-button:vertical:start:decrement,
+.scrollbar-app::-webkit-scrollbar-button:vertical:end:increment,
+[data-app-scroll-container]::-webkit-scrollbar-button:vertical:start:decrement,
+[data-app-scroll-container]::-webkit-scrollbar-button:vertical:end:increment,
+.selector-dropdown::-webkit-scrollbar-button:single-button,
+.scrollbar-dropdown::-webkit-scrollbar-button:single-button,
+.scrollbar-app::-webkit-scrollbar-button:single-button,
+[data-app-scroll-container]::-webkit-scrollbar-button:single-button {
+  display: block !important;
+  width: 0 !important;
+  height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  background-image: none !important;
 }
-html::-webkit-scrollbar-thumb {
-  background: oklch(0.708 0 0 / 0.4);
-  border-radius: 4px;
+
+.selector-dropdown::-webkit-scrollbar-track,
+.scrollbar-dropdown::-webkit-scrollbar-track,
+.scrollbar-app::-webkit-scrollbar-track,
+[data-app-scroll-container]::-webkit-scrollbar-track,
+.selector-dropdown::-webkit-scrollbar-track-piece,
+.scrollbar-dropdown::-webkit-scrollbar-track-piece,
+.scrollbar-app::-webkit-scrollbar-track-piece,
+[data-app-scroll-container]::-webkit-scrollbar-track-piece,
+.selector-dropdown::-webkit-scrollbar-corner,
+.scrollbar-dropdown::-webkit-scrollbar-corner,
+.scrollbar-app::-webkit-scrollbar-corner,
+[data-app-scroll-container]::-webkit-scrollbar-corner {
+  background: transparent !important;
+  background-color: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
 }
-html::-webkit-scrollbar-thumb:hover {
-  background: oklch(0.708 0 0 / 0.55);
-}
-html.dark {
-  scrollbar-color: rgba(93, 95, 215, 0.5) #25243F;
-}
-html.dark::-webkit-scrollbar-track {
-  background: #25243F;
-  border-radius: 4px;
-}
-html.dark::-webkit-scrollbar-thumb {
+
+.selector-dropdown::-webkit-scrollbar-thumb,
+.scrollbar-dropdown::-webkit-scrollbar-thumb,
+.scrollbar-app::-webkit-scrollbar-thumb,
+[data-app-scroll-container]::-webkit-scrollbar-thumb {
   background: rgba(93, 95, 215, 0.5);
+  background-color: rgba(93, 95, 215, 0.5);
   border-radius: 4px;
+  border: none;
+  box-shadow: none;
 }
-html.dark::-webkit-scrollbar-thumb:hover {
+
+.selector-dropdown::-webkit-scrollbar-thumb:hover,
+.scrollbar-dropdown::-webkit-scrollbar-thumb:hover,
+.scrollbar-app::-webkit-scrollbar-thumb:hover,
+[data-app-scroll-container]::-webkit-scrollbar-thumb:hover {
   background: rgba(93, 95, 215, 0.65);
+  background-color: rgba(93, 95, 215, 0.65);
 }
 
 /* Только мобильная вёрстка: запрет выделения текста на элементах интерфейса */

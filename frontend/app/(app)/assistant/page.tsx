@@ -16,6 +16,7 @@ import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
+  Bot,
   FileText,
   Image as ImageIcon,
   MessageSquare,
@@ -27,7 +28,6 @@ import {
 
 import { AiChatComposerInput } from "@/components/ai-chat-composer-input";
 import { AiChatMarkdown } from "@/components/ai-chat-markdown";
-import { BrandIcon } from "@/components/brand-icon";
 import { MobileLeftEdgeSwipe } from "@/components/mobile-left-edge-swipe";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -855,7 +855,7 @@ function AssistantPageInner() {
             {messages.length === 0 && !showThinking ? (
               <div className="flex w-full max-w-[640px] flex-col items-center gap-[16px] px-1 py-4">
                 <div className="flex flex-col items-center gap-[10px] text-center">
-                  <BrandIcon alt="" className="size-[40px] rounded-[10px]" priority />
+                  <Bot className="size-[40px]" strokeWidth={1.5} style={{ color: ACCENT }} />
                   <h2 className="text-base font-normal" style={{ color: ACTIVE_TEXT_DARK }}>
                     Чем помочь?
                   </h2>
@@ -1008,7 +1008,7 @@ function AssistantPageInner() {
             >
               <div className="mb-[10px] flex items-center justify-between gap-[8px] px-1">
                 <div className="flex min-w-0 items-center gap-[8px]" style={{ color: ACTIVE_TEXT_DARK }}>
-                  <BrandIcon alt="" className="size-5 rounded-[5px]" />
+                  <Bot className="size-5 shrink-0" strokeWidth={1.5} style={{ color: ACCENT }} />
                   <span className="truncate text-base font-normal">Чаты</span>
                 </div>
                 <IconButton
@@ -1047,7 +1047,7 @@ function AssistantPageInner() {
       {isDesktop ? (
         <div className="flex flex-wrap items-center gap-[10px]">
           <div className="flex items-center gap-[10px]" style={{ color: ACTIVE_TEXT_DARK }}>
-            <BrandIcon alt="" className="size-[30px] rounded-[8px]" />
+            <Bot className="size-[30px]" strokeWidth={1.5} style={{ color: ACCENT }} />
             <h1 className="text-base font-normal">AI-чат</h1>
           </div>
         </div>

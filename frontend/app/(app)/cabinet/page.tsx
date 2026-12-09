@@ -4,8 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Camera, ChevronDown, Upload, CheckCircle2, CircleCheck } from "lucide-react";
-import { BrandIcon } from "@/components/brand-icon";
+import { Bot, Camera, ChevronDown, Upload, CheckCircle2, CircleCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { TextField, DateField, SelectField } from "@/components/ui/form-field";
 import { TimezoneSelector } from "@/components/timezone-selector";
@@ -788,7 +787,7 @@ export default function CabinetPage() {
         <CabinetCard>
           <div id="ai-settings" className="scroll-mt-6 space-y-4">
             <div className="flex items-center gap-2">
-              <BrandIcon alt="" className="size-6 rounded-[6px]" />
+              <Bot className="size-6 shrink-0" strokeWidth={1.5} style={{ color: ACTIVE_TEXT_DARK }} />
               <h3 className="text-2xl font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
                 AI-чат
               </h3>

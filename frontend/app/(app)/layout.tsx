@@ -176,12 +176,12 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
       <div
         ref={shellRef}
         className={cn(
-          "relative overflow-hidden",
+          "overflow-hidden",
           // Десктоп: скролл внутри контента (не у html) — иначе справа классическая дорожка.
-          // Мобилка: как .mobile-nav-root в ПОРАКУПИТЬ — высота через visualViewport (хук).
+          // Мобилка: как .mobile-nav-root в ПОРАКУПИТЬ — fixed inset:0 + visualViewport при клавиатуре.
           isDesktop
-            ? "flex h-dvh max-h-dvh flex-col"
-            : "flex h-[100dvh] max-h-[100dvh] flex-col overscroll-none"
+            ? "relative flex h-dvh max-h-dvh flex-col"
+            : "fixed inset-0 z-[1] flex flex-col overscroll-none"
         )}
         style={
           !isDesktop

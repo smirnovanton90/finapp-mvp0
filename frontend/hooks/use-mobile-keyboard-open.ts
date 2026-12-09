@@ -43,14 +43,30 @@ export function useMobileKeyboardOpen(): boolean {
     const measureOpen = () => {
       const focused = isEditableTarget(document.activeElement);
       const vv = window.visualViewport;
-      const current = vv?.height ?? window.innerHeight;
-      const shrink = Math.max(0, baseline - current);
+      // Сравниваем с layout viewport — стабильнее «залипшего» baseline после клавиатуры.
+      const layoutHeight = window.innerHeight;
+      const current = vv?.height ?? layoutHeight;
+      const shrinkFromLayout = Math.max(0, layoutHeight - current);
+      const shrinkFromBaseline = Math.max(0, baseline - current);
+      const shrink = Math.max(shrinkFromLayout, shrinkFromBaseline);
       // iOS иногда даёт offsetTop > 0 при клавиатуре без сильного shrink.
       const offset = vv?.offsetTop ?? 0;
-      return focused || shrink > VIEWPORT_SHRINK_PX || offset > VIEWPORT_SHRINK_PX;
+      return focused || shrink > VIEWPORT_SHRINK_PX || offset > VIEWPORT_SHRINK_PX / 2;
     };
 
-    const apply = () => setOpen(measureOpen());
+    const apply = () => {
+      const next = measureOpen();
+      setOpen(next);
+      // Когда клавиатура закрыта и viewport восстановился — обновить baseline.
+      if (!next) {
+        const vv = window.visualViewport;
+        const layoutHeight = window.innerHeight;
+        const current = vv?.height ?? layoutHeight;
+        if (layoutHeight - current < VIEWPORT_SHRINK_PX) {
+          baseline = Math.max(layoutHeight, current);
+        }
+      }
+    };
 
     const onFocusIn = () => {
       if (focusOutTimer) {
@@ -70,13 +86,16 @@ export function useMobileKeyboardOpen(): boolean {
       focusOutTimer = setTimeout(() => {
         focusOutTimer = null;
         apply();
+        // Повторные проверки — vv на iOS часто отстаёт.
+        window.setTimeout(apply, 120);
+        window.setTimeout(apply, 360);
       }, FOCUS_OUT_DELAY_MS);
     };
 
     const onViewport = () => apply();
 
     const onOrientation = () => {
-      baseline = window.visualViewport?.height ?? window.innerHeight;
+      baseline = window.innerHeight;
       apply();
     };
 

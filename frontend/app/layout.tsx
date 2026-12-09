@@ -17,11 +17,11 @@ export const metadata: Metadata = {
   // системный tint / цвет иконок не конфликтовал с чёрным canvas.
   icons: {
     icon: [
-      { url: "/icons/icon-192.png?v=20261209b", sizes: "192x192", type: "image/png" },
-      { url: "/icons/icon-512.png?v=20261209b", sizes: "512x512", type: "image/png" },
+      { url: "/icons/icon-192.png?v=20261209c", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon-512.png?v=20261209c", sizes: "512x512", type: "image/png" },
     ],
     apple: [
-      { url: "/apple-touch-icon.png?v=20261209b", sizes: "180x180", type: "image/png" },
+      { url: "/apple-touch-icon.png?v=20261209c", sizes: "180x180", type: "image/png" },
     ],
   },
   // Как ПОРАКУПИТЬ: black-translucent + viewport-fit=cover, отступы через env(safe-area-inset-*).

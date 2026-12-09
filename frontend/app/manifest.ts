@@ -13,25 +13,25 @@ export default function manifest(): MetadataRoute.Manifest {
     orientation: "portrait-primary" as const,
     icons: [
       {
-        src: `${APP_ICON_192_PATH}?v=20261209b`,
+        src: `${APP_ICON_192_PATH}?v=20261209c`,
         sizes: "192x192",
         type: "image/png",
         purpose: "any" as const,
       },
       {
-        src: `${APP_ICON_512_PATH}?v=20261209b`,
+        src: `${APP_ICON_512_PATH}?v=20261209c`,
         sizes: "512x512",
         type: "image/png",
         purpose: "any" as const,
       },
       {
-        src: "/icons/icon-512-maskable.png?v=20261209b",
+        src: "/icons/icon-512-maskable.png?v=20261209c",
         sizes: "512x512",
         type: "image/png",
         purpose: "maskable" as const,
       },
       {
-        src: "/apple-touch-icon.png?v=20261209b",
+        src: "/apple-touch-icon.png?v=20261209c",
         sizes: "180x180",
         type: "image/png",
         purpose: "any" as const,

@@ -2608,7 +2608,7 @@ export default function AssetDetailPage() {
 
   const TypeIcon = TYPE_ICON_BY_CODE[item.type_code];
   const photoUrl = getItemPhotoUrl(item, API_BASE);
-  const icon3dPath = assetIconPath(item.type_code, iconFormat);
+  const icon3dPath = assetIconPath(item.type_code, iconFormat, item.card_kind);
   const isArchived = Boolean(item.archived_at);
   const isClosed = Boolean(item.closed_at);
   const openDateLabel =

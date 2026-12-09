@@ -2489,3 +2489,28 @@ export async function sendAiMessage(
   if (!res.ok) throw new Error(await readError(res));
   return res.json();
 }
+
+export type AiDashboardBriefOut = {
+  text: string;
+  source: "ai" | "fallback";
+};
+
+/** Совет ИИ-помощника на дашборде. Суммы — в рублях. */
+export async function fetchAiDashboardBrief(payload: {
+  net_worth_rub?: number | null;
+  assets_rub?: number | null;
+  liabilities_rub?: number | null;
+  income_rub?: number | null;
+  expense_rub?: number | null;
+  period_label?: string | null;
+  previous_tips?: string[];
+  focus_hint?: string | null;
+}): Promise<AiDashboardBriefOut> {
+  const res = await authFetch(`${API_BASE}/users/me/ai/dashboard-brief`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}

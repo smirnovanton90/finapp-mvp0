@@ -1,16 +1,12 @@
 "use client";
 
 import * as React from "react";
+import Image from "next/image";
 import {
   Check,
   ChevronDown,
   FileText,
-  Mic,
-  Paperclip,
   Plus,
-  Send,
-  Square,
-  X,
 } from "lucide-react";
 
 import { useTheme } from "@/components/theme-provider";
@@ -27,6 +23,7 @@ import {
   ACCENT_FILL_LIGHT,
   ACCENT_FILL_MEDIUM,
   ACTIVE_TEXT_DARK,
+  ORANGE,
   PLACEHOLDER_COLOR_DARK,
   PLACEHOLDER_COLOR_LIGHT,
 } from "@/lib/colors";
@@ -36,6 +33,8 @@ import { cn } from "@/lib/utils";
 const MIN_TEXTAREA_HEIGHT_PX = 24;
 /** Дальше поле не растёт, появляется scroll. */
 const MAX_TEXTAREA_HEIGHT_PX = 140;
+/** Кол-во столбиков волны (live-метр и fallback). */
+const VOICE_BAR_COUNT = 36;
 
 type SpeechRecognitionLike = {
   lang: string;
@@ -121,41 +120,49 @@ function shortModelLabel(value: string, label: string): string {
   return parts[parts.length - 1] || label;
 }
 
-const VOICE_BAR_COUNT = 96;
-
 /** Волна записи: только transform/opacity (без анимации height). */
 function VoiceWaveform({
   active,
   levels,
+  compact = false,
 }: {
   active: boolean;
   levels: number[] | null;
+  /** Мобильная капсула: чуть выше и толще столбики. */
+  compact?: boolean;
 }) {
   if (!active) return null;
   const bars =
     levels && levels.length === VOICE_BAR_COUNT
       ? levels
-      : Array.from({ length: VOICE_BAR_COUNT }, () => 0.35);
+      : Array.from({ length: VOICE_BAR_COUNT }, () => 0.28);
   const live = Boolean(levels && levels.length === VOICE_BAR_COUNT);
 
   return (
-    <div className="flex h-[28px] w-full items-center justify-between" aria-hidden>
+    <div
+      className={cn(
+        "flex w-full items-center justify-between gap-px",
+        compact ? "h-[32px]" : "h-[28px]"
+      )}
+      aria-hidden
+    >
       {bars.map((level, i) => {
-        const scale = Math.max(0.18, Math.min(1, level));
+        const scale = Math.max(0.12, Math.min(1, level));
         return (
           <span
             key={i}
             className={cn(
-              "h-[20px] w-px shrink-0 rounded-full",
+              "shrink-0 rounded-full",
+              compact ? "h-[28px] w-[2.5px]" : "h-[20px] w-[2px]",
               !live && "ai-voice-bar-fallback"
             )}
             style={{
               backgroundColor: "#FFFFFF",
-              opacity: 0.55 + scale * 0.45,
+              opacity: 0.35 + scale * 0.65,
               transform: live ? `scaleY(${scale})` : undefined,
               transformOrigin: "center",
               transition: live ? "transform 70ms linear, opacity 70ms linear" : undefined,
-              animationDelay: live ? undefined : `${(i % 16) * 0.03}s`,
+              animationDelay: live ? undefined : `${(i % 12) * 0.04}s`,
             }}
           />
         );
@@ -465,13 +472,94 @@ export function AiChatComposerInput({
       }}
     >
       <div
-        className="relative box-border rounded-[12px] transition-[box-shadow,background-color] duration-200"
+        className={cn(
+          "relative box-border overflow-hidden transition-[box-shadow,background-color,border-radius] duration-200",
+          listening ? "max-md:rounded-full md:rounded-[12px]" : "rounded-[12px]",
+          listening && "max-md:!bg-[#222222] max-md:!shadow-none"
+        )}
         style={{
           backgroundColor,
-          boxShadow,
+          boxShadow: listening ? undefined : boxShadow,
         }}
       >
-        <div className="relative z-10 flex flex-col gap-[8px] px-[12px] pb-[10px] pt-[12px]">
+        {/* Мобилка: капсула записи — крестик | волна | стоп | отправить */}
+        {listening ? (
+          <div
+            className="relative z-10 flex animate-in fade-in duration-200 items-center gap-2 px-2 py-2 motion-reduce:animate-none md:hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              disabled={locked}
+              aria-label="Сбросить диктовку"
+              className={cn(
+                "inline-flex size-10 shrink-0 items-center justify-center rounded-full",
+                "bg-black/45 transition-opacity disabled:pointer-events-none disabled:opacity-50"
+              )}
+              onClick={(e) => {
+                e.stopPropagation();
+                discardDictation();
+              }}
+            >
+              <Image src="/images/chat-controls/close.png" width={18} height={18} alt="" unoptimized />
+            </button>
+
+            <div className="min-w-0 flex-1 px-1">
+              <VoiceWaveform active compact levels={voiceLevels} />
+            </div>
+
+            <button
+              type="button"
+              disabled={locked}
+              aria-label="Остановить запись"
+              className={cn(
+                "inline-flex size-10 shrink-0 items-center justify-center rounded-full",
+                "bg-black/45 transition-opacity disabled:pointer-events-none disabled:opacity-50"
+              )}
+              onClick={(e) => {
+                e.stopPropagation();
+                stopListening();
+              }}
+            >
+              <Image src="/images/chat-controls/stop.png" width={16} height={16} alt="" unoptimized />
+            </button>
+
+            <div className="shrink-0 overflow-hidden">
+              <button
+                type="button"
+                disabled={locked || !canSend}
+                aria-label="Отправить"
+                className={cn(
+                  "inline-flex size-10 items-center justify-center rounded-full",
+                  "animate-in fade-in slide-in-from-right-2 duration-200",
+                  "disabled:pointer-events-none disabled:opacity-40",
+                  "motion-reduce:animate-none"
+                )}
+                style={{ backgroundColor: ORANGE, color: "#fff" }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleSend();
+                }}
+              >
+                <Image
+                  src="/images/chat-controls/send.png"
+                  width={20}
+                  height={20}
+                  alt=""
+                  unoptimized
+                  className="shrink-0"
+                />
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        <div
+          className={cn(
+            "relative z-10 flex flex-col gap-[8px] px-[12px] pb-[10px] pt-[12px]",
+            listening && "max-md:hidden"
+          )}
+        >
           <input
             ref={fileInputRef}
             type="file"
@@ -518,7 +606,7 @@ export function AiChatComposerInput({
                       onRemoveFile?.(p.id);
                     }}
                   >
-                    <X className="size-3.5" strokeWidth={1.5} />
+                    <Image src="/images/chat-controls/close.png" width={14} height={14} alt="" unoptimized />
                   </button>
                 </span>
               ))}
@@ -607,11 +695,7 @@ export function AiChatComposerInput({
                 fileInputRef.current?.click();
               }}
             >
-              <Paperclip
-                className="size-[18px]"
-                strokeWidth={1.5}
-                style={{ color: "#FFFFFF" }}
-              />
+              <Image src="/images/chat-controls/attach.png" width={24} height={24} alt="" unoptimized />
             </button>
 
             <DropdownMenu>
@@ -687,7 +771,7 @@ export function AiChatComposerInput({
                   discardDictation();
                 }}
               >
-                <X className="size-[18px]" strokeWidth={1.5} style={{ color: "#FFFFFF" }} />
+                <Image src="/images/chat-controls/close.png" width={20} height={20} alt="" unoptimized />
               </button>
             ) : null}
 
@@ -708,41 +792,52 @@ export function AiChatComposerInput({
                 }}
               >
                 {listening ? (
-                  <Square
-                    className="size-[13px]"
-                    strokeWidth={0}
-                    fill="#FFFFFF"
-                    style={{ color: "#FFFFFF" }}
-                  />
+                  <Image src="/images/chat-controls/stop.png" width={18} height={18} alt="" unoptimized />
                 ) : (
-                  <Mic
-                    className="size-[18px]"
-                    strokeWidth={1.5}
-                    style={{ color: "#FFFFFF" }}
-                  />
+                  <Image src="/images/chat-controls/microphone.png" width={24} height={24} alt="" unoptimized />
                 )}
               </button>
             ) : null}
 
-            <button
-              type="button"
-              disabled={locked || !canSend}
-              aria-label="Отправить"
+            <div
               className={cn(
-                "inline-flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-[9px] transition-opacity",
-                "disabled:pointer-events-none disabled:opacity-40"
+                "shrink-0 overflow-hidden transition-[width] duration-200 ease-out motion-reduce:transition-none",
+                canSend || sending ? "w-[36px]" : "w-0"
               )}
-              style={{
-                backgroundColor: ACCENT,
-                color: "#fff",
-              }}
-              onClick={(e) => {
-                e.stopPropagation();
-                handleSend();
-              }}
             >
-              <Send className="size-[16px]" strokeWidth={1.75} />
-            </button>
+              <button
+                type="button"
+                disabled={locked || !canSend}
+                aria-label="Отправить"
+                aria-hidden={!(canSend || sending)}
+                tabIndex={canSend || sending ? 0 : -1}
+                className={cn(
+                  "inline-flex h-[36px] w-[36px] items-center justify-center rounded-[9px]",
+                  "transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none",
+                  canSend || sending
+                    ? "translate-x-0 opacity-100"
+                    : "pointer-events-none translate-x-full opacity-0",
+                  "disabled:pointer-events-none disabled:opacity-40"
+                )}
+                style={{
+                  backgroundColor: ACCENT,
+                  color: "#fff",
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleSend();
+                }}
+              >
+                <Image
+                  src="/images/chat-controls/send.png"
+                  width={23}
+                  height={23}
+                  alt=""
+                  unoptimized
+                  className="shrink-0"
+                />
+              </button>
+            </div>
           </div>
         </div>
       </div>

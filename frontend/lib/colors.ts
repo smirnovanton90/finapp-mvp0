@@ -12,6 +12,11 @@ export const SIDEBAR_BG = BACKGROUND_DT; // Keep for backward compatibility
 // Modal/card background color
 export const MODAL_BG = "#25243F";
 
+/** Шапка мобильной карточки: доход / расход / перевод */
+export const TX_HEADER_INCOME_BG = "#1B3A32";
+export const TX_HEADER_EXPENSE_BG = "#3A1F28";
+export const TX_HEADER_TRANSFER_BG = "#2A2550";
+
 // Фон выпадающих списков (селекторы: активы, категории, контрагенты)
 export const DROPDOWN_BG = "#25243F";
 
@@ -46,6 +51,8 @@ export const TBANK = "#FFDD2D";
 // Accent fill colors
 // Light fill: #5D5FD7 @ 22%
 export const ACCENT_FILL_LIGHT = "rgba(93, 95, 215, 0.22)";
+/** Непрозрачный эквивалент ACCENT_FILL_LIGHT на чёрном — для наложений (стэк карточек и т.п.). */
+export const ACCENT_FILL_LIGHT_SOLID = "#14152F";
 // Medium fill: #5D5FD7 @ 40%
 export const ACCENT_FILL_MEDIUM = "rgba(93, 95, 215, 0.40)";
 

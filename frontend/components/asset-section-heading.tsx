@@ -1,9 +1,14 @@
 "use client";
 
 import Image from "next/image";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import { PINK_GRADIENT } from "@/lib/gradients";
+import { IconButton } from "@/components/ui/icon-button";
+import {
+  ASSET_SECTION_GRADIENT,
+  LIABILITY_SECTION_GRADIENT,
+} from "@/lib/gradients";
 import { assetSectionIconPath } from "@/lib/image-paths";
 import { cn } from "@/lib/utils";
 
@@ -12,88 +17,131 @@ type AssetSectionHeadingProps = {
   title: string;
   amountContent: ReactNode;
   variant: "desktop" | "mobile";
+  /** ASSET — синий градиент; LIABILITY — бордовый. */
+  kind: "ASSET" | "LIABILITY";
+  collapsed: boolean;
+  onToggle: () => void;
+  /** Карточки раздела под заголовком. */
+  children?: ReactNode;
 };
-
-const ICON_DROP_SHADOW =
-  "drop-shadow-[0_10px_20px_rgba(0,0,0,0.5)] drop-shadow-[0_4px_8px_rgba(0,0,0,0.35)]";
 
 export function AssetSectionHeading({
   sectionId,
   title,
   amountContent,
   variant,
+  kind,
+  collapsed,
+  onToggle,
+  children,
 }: AssetSectionHeadingProps) {
   const [iconFailed, setIconFailed] = useState(false);
   const iconSrc = assetSectionIconPath(sectionId);
   const showIcon = !iconFailed;
-
-  if (variant === "desktop") {
-    return (
-      <div className="relative overflow-visible pt-5 pb-6 mb-4">
-        <div
-          className="relative flex flex-wrap items-center justify-between gap-x-3 gap-y-2 overflow-visible rounded-lg px-3 py-2"
-          style={{ background: PINK_GRADIENT }}
-        >
-          <div className="relative z-[1] flex min-w-0 max-w-full flex-1 flex-wrap items-center gap-3">
-            <h2 className="min-w-0 max-w-full shrink text-2xl font-medium" style={{ color: "rgba(255,255,255,0.95)" }}>
-              {title}
-            </h2>
-            {showIcon ? (
-              <div className="relative h-px w-[5.5rem] shrink-0 overflow-visible">
-                <Image
-                  src={iconSrc}
-                  alt=""
-                  width={88}
-                  height={88}
-                  unoptimized
-                  className={cn(
-                    "pointer-events-none absolute left-0 top-1/2 z-10 h-[5.5rem] w-[5.5rem] -translate-y-1/2 object-contain select-none",
-                    ICON_DROP_SHADOW
-                  )}
-                  onError={() => setIconFailed(true)}
-                />
-              </div>
-            ) : null}
-          </div>
-          <div className="relative z-[1] inline-flex flex-wrap items-center justify-end gap-1.5">
-            {amountContent}
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const headerBackground =
+    kind === "LIABILITY" ? LIABILITY_SECTION_GRADIENT : ASSET_SECTION_GRADIENT;
+  const isMobile = variant === "mobile";
+  const showBody = !collapsed && children != null;
 
   return (
-    <div className="relative overflow-visible pt-4 pb-5 mb-3">
+    <div className="relative overflow-visible">
       <div
-        className="relative flex flex-wrap items-center justify-between gap-x-3 gap-y-2 overflow-visible rounded-lg px-3 py-2"
-        style={{ background: PINK_GRADIENT }}
+        className={cn(
+          "relative z-0 overflow-visible rounded-lg",
+          isMobile
+            ? "flex cursor-pointer touch-manipulation select-none flex-col items-stretch gap-1.5 px-3 py-2 active:opacity-90"
+            : "flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2.5"
+        )}
+        style={{ background: headerBackground }}
+        role={isMobile ? "button" : undefined}
+        tabIndex={isMobile ? 0 : undefined}
+        aria-expanded={!collapsed}
+        aria-label={
+          isMobile
+            ? collapsed
+              ? `Развернуть раздел «${title}»`
+              : `Свернуть раздел «${title}»`
+            : undefined
+        }
+        onClick={isMobile ? onToggle : undefined}
+        onKeyDown={
+          isMobile
+            ? (event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  onToggle();
+                }
+              }
+            : undefined
+        }
       >
-        <div className="relative z-[1] flex min-w-0 max-w-full flex-1 flex-wrap items-center gap-2.5">
-          <h2 className="min-w-0 max-w-full shrink text-xl font-semibold" style={{ color: "rgba(255,255,255,0.95)" }}>
-            {title}
-          </h2>
-          {showIcon ? (
-            <div className="relative h-px w-[4.5rem] shrink-0 overflow-visible">
+        {isMobile ? (
+          <div className="relative z-[1] flex min-w-0 items-center gap-3">
+            {showIcon ? (
               <Image
                 src={iconSrc}
                 alt=""
-                width={72}
-                height={72}
+                width={48}
+                height={48}
                 unoptimized
-                className={cn(
-                  "pointer-events-none absolute left-0 top-1/2 z-10 h-[4.5rem] w-[4.5rem] -translate-y-1/2 object-contain select-none",
-                  ICON_DROP_SHADOW
-                )}
+                className="size-12 shrink-0 object-contain select-none"
                 onError={() => setIconFailed(true)}
               />
+            ) : null}
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <h2
+                className="min-w-0 truncate text-xl font-semibold"
+                style={{ color: "rgba(255,255,255,0.95)" }}
+              >
+                {title}
+              </h2>
+              <div className="inline-flex flex-wrap items-center gap-1.5">
+                {amountContent}
+              </div>
             </div>
-          ) : null}
-        </div>
-        <div className="relative z-[1] inline-flex flex-wrap items-center justify-end gap-1.5">
-          {amountContent}
-        </div>
+          </div>
+        ) : (
+          <>
+            <div className="relative z-[1] flex min-w-0 max-w-full flex-1 flex-wrap items-center gap-3">
+              {showIcon ? (
+                <Image
+                  src={iconSrc}
+                  alt=""
+                  width={72}
+                  height={72}
+                  unoptimized
+                  className="size-[4.5rem] shrink-0 object-contain select-none"
+                  onError={() => setIconFailed(true)}
+                />
+              ) : null}
+              <h2
+                className="min-w-0 max-w-full shrink text-2xl font-medium"
+                style={{ color: "rgba(255,255,255,0.95)" }}
+              >
+                {title}
+              </h2>
+            </div>
+            <div className="relative z-[1] inline-flex flex-wrap items-center justify-end gap-1.5">
+              {amountContent}
+              <IconButton
+                type="button"
+                aria-expanded={!collapsed}
+                aria-label={collapsed ? "Развернуть раздел" : "Свернуть раздел"}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onToggle();
+                }}
+              >
+                {collapsed ? <ChevronDown /> : <ChevronUp />}
+              </IconButton>
+            </div>
+          </>
+        )}
       </div>
+
+      {showBody ? (
+        <div className={cn(isMobile ? "pt-3" : "pt-4")}>{children}</div>
+      ) : null}
     </div>
   );
 }

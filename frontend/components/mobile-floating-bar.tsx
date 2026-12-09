@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useRef } from "react";
-import { LayoutDashboard, Wallet, ArrowLeftRight, Plus, Bot } from "lucide-react";
+import Image from "next/image";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { useMobileWizardOpen } from "@/components/mobile-wizard-open-context";
 import { cn } from "@/lib/utils";
@@ -19,59 +19,53 @@ const ADD_TRANSACTION_HREF = "/transactions?openCreate=1";
 
 function NavButton({
   href,
-  icon: Icon,
+  icon,
   label,
   active,
   className,
-  emphasize,
 }: {
   href: string;
-  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  icon: string;
   label: string;
   active: boolean;
   className?: string;
-  /** Более яркая кнопка (для AI). */
-  emphasize?: boolean;
 }) {
-  const color = active || emphasize ? ACCENT : PLACEHOLDER_COLOR_DARK;
+  const color = active ? ACCENT : PLACEHOLDER_COLOR_DARK;
   return (
-    <MobileTapScale className={cn("flex min-w-0", className)}>
+    <MobileTapScale className={cn("flex h-full min-w-0", className)}>
       <Link
         href={href}
         aria-label={label}
         aria-current={active ? "page" : undefined}
         className={cn(
-          "flex flex-1 flex-col items-center justify-center gap-0.5 rounded-lg py-2 transition-colors min-w-0",
+          "relative flex h-full min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 py-1.5 transition-colors",
           "hover:bg-white/8"
         )}
         style={{ color }}
       >
-        <span
-          className={cn(
-            "inline-flex items-center justify-center rounded-xl",
-            emphasize && "px-2.5 py-1"
-          )}
-          style={
-            emphasize
-              ? {
-                  backgroundColor: active
-                    ? "rgba(127, 92, 255, 0.38)"
-                    : "rgba(127, 92, 255, 0.22)",
-                  boxShadow: active
-                    ? "0 0 0 1px rgba(181, 174, 230, 0.45), 0 6px 16px rgba(127, 92, 255, 0.28)"
-                    : "0 0 0 1px rgba(181, 174, 230, 0.28)",
-                }
-              : undefined
-          }
-        >
-          <Icon className="size-5" strokeWidth={emphasize ? 2 : 1.6} />
+        {active ? (
+          <span
+            aria-hidden
+            className="pointer-events-none absolute inset-1 rounded-xl"
+            style={{
+              background:
+                "radial-gradient(ellipse 70% 65% at 50% 40%, rgba(127, 92, 255, 0.55) 0%, rgba(127, 92, 255, 0.18) 55%, transparent 75%)",
+              filter: "blur(6px)",
+            }}
+          />
+        ) : null}
+        {/* Фиксированный слот иконки — подписи на одной линии независимо от PNG */}
+        <span className="relative z-[1] flex h-7 w-7 shrink-0 items-center justify-center">
+          <Image
+            src={icon}
+            width={28}
+            height={28}
+            alt=""
+            unoptimized
+            className="size-7 object-contain object-center"
+          />
         </span>
-        <span
-          className={cn(
-            "text-[10px] font-medium leading-tight",
-            emphasize && "font-semibold"
-          )}
-        >
+        <span className="relative z-[1] flex h-3.5 w-full shrink-0 items-center justify-center text-center text-[10px] font-medium leading-none">
           {label}
         </span>
       </Link>
@@ -128,36 +122,39 @@ export function MobileFloatingBar() {
 
   return (
     <>
-      {/* Затемнение к низу: зона home indicator остаётся цветом canvas (#000), как в ПОРАКУПИТЬ */}
-      <div
-        className="pointer-events-none fixed inset-x-0 bottom-0 z-20"
-        style={{
-          height: "calc(5.75rem + env(safe-area-inset-bottom, 0px))",
-          background:
-            "linear-gradient(to top, rgba(0, 0, 0, 0.55) 0%, rgba(25, 23, 50, 0.22) 45%, transparent 100%)",
-        }}
-        aria-hidden
-      />
+      {/* Градиент под меню — не на ИИ: там свой fade только над полем ввода */}
+      {!isAssistant ? (
+        <div
+          className="pointer-events-none fixed inset-x-0 bottom-0 z-20"
+          style={{
+            height: "calc(8.5rem + env(safe-area-inset-bottom, 0px))",
+            background:
+              "linear-gradient(to top, #000000 0%, #000000 42%, rgba(0, 0, 0, 0.88) 58%, rgba(0, 0, 0, 0.45) 78%, transparent 100%)",
+          }}
+          aria-hidden
+        />
+      ) : null}
       <nav
         className={cn(
           "fixed z-30 flex min-h-16 flex-col justify-center px-3",
           "bottom-[calc(0.875rem+env(safe-area-inset-bottom,0px))]",
           "left-[calc(0.75rem+env(safe-area-inset-left,0px))]",
           "right-[calc(0.75rem+env(safe-area-inset-right,0px))]",
-          "rounded-2xl border border-sidebar-border/70 bg-sidebar/90 shadow-[0_10px_30px_rgba(0,0,0,0.28)] backdrop-blur-xl supports-[backdrop-filter]:bg-sidebar/75"
+          "rounded-[12px] border-0 shadow-none outline-none"
         )}
+        style={{ backgroundColor: "transparent" }}
         aria-label="Основная навигация"
       >
         <div className="relative grid grid-cols-5 items-stretch rounded-xl">
           <NavButton
             href={DASHBOARD_HREF}
-            icon={LayoutDashboard}
+            icon="/images/navigation/dashboard.png"
             label="Дэшборд"
             active={!!isDashboard}
           />
           <NavButton
             href={ASSETS_HREF}
-            icon={Wallet}
+            icon="/images/navigation/assets.png"
             label="Активы"
             active={!!isAssets}
           />
@@ -171,7 +168,7 @@ export function MobileFloatingBar() {
                   className={addButtonClass}
                   onClick={handleAddClick}
                 >
-                  <Plus className="size-6" strokeWidth={2.25} />
+                  <Image src="/images/navigation/add.png" width={26} height={26} alt="" unoptimized />
                 </button>
               ) : (
                 <Link
@@ -180,24 +177,23 @@ export function MobileFloatingBar() {
                   aria-label={addLabel}
                   className={addButtonClass}
                 >
-                  <Plus className="size-6" strokeWidth={2.25} />
+                  <Image src="/images/navigation/add.png" width={26} height={26} alt="" unoptimized />
                 </Link>
               )}
             </MobileTapScale>
           </div>
           <NavButton
             href={TRANSACTIONS_HREF}
-            icon={ArrowLeftRight}
+            icon="/images/navigation/transactions.png"
             label="Транзакции"
             active={!!isTransactions}
             className="col-start-4"
           />
           <NavButton
             href={ASSISTANT_HREF}
-            icon={Bot}
-            label="AI"
+            icon="/images/navigation/assistant.png"
+            label="ИИ"
             active={!!isAssistant}
-            emphasize
           />
         </div>
       </nav>

@@ -61,7 +61,7 @@ import { TextField, DateField, SelectField, FormField } from "@/components/ui/fo
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
 import { buildItemDailyPrimaryValueRubCents } from "@/lib/item-daily-value";
-import { ACCENT, ACCENT2, PLACEHOLDER_COLOR_DARK, ACTIVE_TEXT_DARK, SIDEBAR_TEXT_ACTIVE, SIDEBAR_TEXT_INACTIVE, DROPDOWN_BG, MODAL_BG, BACKGROUND_DT, ACCENT_FILL_MEDIUM } from "@/lib/colors";
+import { ACCENT, ACCENT2, PLACEHOLDER_COLOR_DARK, ACTIVE_TEXT_DARK, SIDEBAR_TEXT_ACTIVE, SIDEBAR_TEXT_INACTIVE, DROPDOWN_BG, BACKGROUND_DT, ACCENT_FILL_LIGHT, ACCENT_FILL_MEDIUM, GREEN, RED } from "@/lib/colors";
 import { PINK_GRADIENT } from "@/lib/gradients";
 import { cn } from "@/lib/utils";
 
@@ -671,18 +671,50 @@ export default function Page() {
   const [mounted, setMounted] = useState(false);
   /** Вид карточек на десктопе: grid — колонки карточек, list — полная ширина, блоки по горизонтали. Восстанавливается из localStorage. */
   const [cardsViewMode, setCardsViewMode] = useState<"grid" | "list">("grid");
+  /** Свернутые разделы активов/обязательств (по id секции). */
+  const [collapsedSectionIds, setCollapsedSectionIds] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     setMounted(true);
     if (typeof window === "undefined") return;
     const saved = localStorage.getItem("assets-cards-view");
     if (saved === "list" || saved === "grid") setCardsViewMode(saved);
+    const savedCollapsed = localStorage.getItem("assets-collapsed-sections");
+    if (savedCollapsed) {
+      try {
+        const ids = JSON.parse(savedCollapsed);
+        if (Array.isArray(ids)) {
+          setCollapsedSectionIds(
+            new Set(ids.filter((id): id is string => typeof id === "string"))
+          );
+        }
+      } catch {
+        /* ignore */
+      }
+    }
   }, []);
 
   useEffect(() => {
     if (!mounted || typeof window === "undefined") return;
     localStorage.setItem("assets-cards-view", cardsViewMode);
   }, [mounted, cardsViewMode]);
+
+  useEffect(() => {
+    if (!mounted || typeof window === "undefined") return;
+    localStorage.setItem(
+      "assets-collapsed-sections",
+      JSON.stringify([...collapsedSectionIds])
+    );
+  }, [mounted, collapsedSectionIds]);
+
+  const toggleSectionCollapsed = useCallback((sectionId: string) => {
+    setCollapsedSectionIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(sectionId)) next.delete(sectionId);
+      else next.add(sectionId);
+      return next;
+    });
+  }, []);
 
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<ItemOut | null>(null);
@@ -3695,7 +3727,7 @@ export default function Page() {
               <>
                 {/* На мобильной при загрузке сразу показываем поле поиска и скелетоны (без экрана «Загрузка…»). На десктопе этот блок скрыт через CSS. */}
                 <div className="relative flex flex-col gap-4 md:hidden">
-                  <div data-screen-header className="sticky top-0 z-10 -mx-4 px-4 py-4" style={{ backgroundColor: "var(--app-bg, #000)" }}>
+                  <div data-screen-header className="sticky top-0 z-30 -mx-4 px-4 py-4" style={{ backgroundColor: "var(--app-bg, #000)" }}>
                     <MobileSearchField
                       value={mobileAssetsSearch}
                       onChange={setMobileAssetsSearch}
@@ -3818,7 +3850,7 @@ export default function Page() {
                 <EmptyState />
               )
             ) : isDesktop ? (
-              /* Десктоп: кнопка «Добавить», переключатель вида, карточки/список с градиентом сумм */
+              /* Десктоп: кнопка «Добавить», переключатель вида, карточки и список */
               <div className="relative">
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                   <Button
@@ -3861,18 +3893,25 @@ export default function Page() {
                   </div>
                 </div>
                 <div className="space-y-8">
-                  {orderedSectionsWithItems.map(({ section, items, totalRubCents }) => (
-                    <div key={section.id}>
+                  {orderedSectionsWithItems.map(({ section, items, totalRubCents }) => {
+                    const sectionCollapsed = collapsedSectionIds.has(section.id);
+                    return (
                       <AssetSectionHeading
+                        key={section.id}
                         sectionId={section.id}
                         title={section.label}
                         variant="desktop"
+                        kind={section.kind}
+                        collapsed={sectionCollapsed}
+                        onToggle={() => toggleSectionCollapsed(section.id)}
                         amountContent={
                           <>
-                            <CurrencyChip code="RUB" className="text-sm" />
                             <span
                               className="text-2xl font-medium tabular-nums"
-                              style={{ color: "rgba(255,255,255,0.95)" }}
+                              style={{
+                                color: section.kind === "LIABILITY" ? RED : GREEN,
+                                textShadow: "0 1px 2px rgba(0, 0, 0, 0.55)",
+                              }}
                             >
                               {section.kind === "LIABILITY"
                                 ? totalRubCents < 0
@@ -3880,57 +3919,28 @@ export default function Page() {
                                   : `-${formatRub(totalRubCents)}`
                                 : formatRub(totalRubCents)}
                             </span>
+                            <CurrencyChip code="RUB" />
                           </>
                         }
-                      />
-                      <div
-                        className={
-                          cardsViewMode === "list"
-                            ? "flex flex-col gap-4"
-                            : "columns-1 md:columns-2 @[1400px]:columns-3 gap-4"
-                        }
                       >
-                        {items.map((item) => {
-                          const rate = rateByCode[item.currency_code];
-                          const rubEquivalent = getPrimaryValueRubCents(item);
-                          const counterparty = item.counterparty_id
-                            ? counterpartiesById.get(item.counterparty_id) ?? null
-                            : null;
-                          return cardsViewMode === "list" ? (
-                            <AssetCard
-                              key={item.id}
-                              item={item}
-                              layout="row"
-                              accountingStartDate={accountingStartDate}
-                              rate={rate}
-                              rubEquivalent={rubEquivalent}
-                              showRubEquivalent={isDesktop}
-                              primaryValueLabel={getPrimaryValueLabel(item.primary_value_kind)}
-                              counterparty={counterparty}
-                              counterpartiesById={counterpartiesById}
-                              moexMarketPrice={
-                                MOEX_TYPE_CODES.includes(item.type_code)
-                                  ? moexMarketPrices.get(item.id) ?? null
-                                  : null
-                              }
-                              onEdit={(item) => openEditModal(item)}
-                              onDelete={(item) => onArchive(item)}
-                              onArchive={(item) => onArchive(item)}
-                              onClose={(item) => onClose(item)}
-                              onBuySell={(item) => setBuySellAsset(item)}
-                              getItemDisplayBalanceCents={getItemDisplayBalanceCents}
-                              onNavigate={(it) => router.push(`/assets/${it.id}`)}
-                            />
-                          ) : (
-                            <div
-                              key={item.id}
-                              style={{
-                                breakInside: "avoid",
-                                marginBottom: "1rem",
-                              }}
-                            >
+                        <div
+                          className={
+                            cardsViewMode === "list"
+                              ? "flex flex-col gap-4"
+                              : "columns-1 md:columns-2 @[1400px]:columns-3 gap-4"
+                          }
+                        >
+                          {items.map((item) => {
+                            const rate = rateByCode[item.currency_code];
+                            const rubEquivalent = getPrimaryValueRubCents(item);
+                            const counterparty = item.counterparty_id
+                              ? counterpartiesById.get(item.counterparty_id) ?? null
+                              : null;
+                            return cardsViewMode === "list" ? (
                               <AssetCard
+                                key={item.id}
                                 item={item}
+                                layout="row"
                                 accountingStartDate={accountingStartDate}
                                 rate={rate}
                                 rubEquivalent={rubEquivalent}
@@ -3951,18 +3961,49 @@ export default function Page() {
                                 getItemDisplayBalanceCents={getItemDisplayBalanceCents}
                                 onNavigate={(it) => router.push(`/assets/${it.id}`)}
                               />
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
+                            ) : (
+                              <div
+                                key={item.id}
+                                style={{
+                                  breakInside: "avoid",
+                                  marginBottom: "1rem",
+                                }}
+                              >
+                                <AssetCard
+                                  item={item}
+                                  accountingStartDate={accountingStartDate}
+                                  rate={rate}
+                                  rubEquivalent={rubEquivalent}
+                                  showRubEquivalent={isDesktop}
+                                  primaryValueLabel={getPrimaryValueLabel(item.primary_value_kind)}
+                                  counterparty={counterparty}
+                                  counterpartiesById={counterpartiesById}
+                                  moexMarketPrice={
+                                    MOEX_TYPE_CODES.includes(item.type_code)
+                                      ? moexMarketPrices.get(item.id) ?? null
+                                      : null
+                                  }
+                                  onEdit={(item) => openEditModal(item)}
+                                  onDelete={(item) => onArchive(item)}
+                                  onArchive={(item) => onArchive(item)}
+                                  onClose={(item) => onClose(item)}
+                                  onBuySell={(item) => setBuySellAsset(item)}
+                                  getItemDisplayBalanceCents={getItemDisplayBalanceCents}
+                                  onNavigate={(it) => router.push(`/assets/${it.id}`)}
+                                />
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </AssetSectionHeading>
+                    );
+                  })}
                 </div>
               </div>
             ) : (
               /* Мобильная: поле поиска (при потягивании вниз видно) + карточки активов */
               <div className="relative flex flex-col gap-4">
-                <div data-screen-header className="sticky top-0 z-10 -mx-4 px-4 py-4" style={{ backgroundColor: "var(--app-bg, #000)" }}>
+                <div data-screen-header className="sticky top-0 z-30 -mx-4 px-4 py-4" style={{ backgroundColor: "var(--app-bg, #000)" }}>
                   <MobileSearchField
                     value={mobileAssetsSearch}
                     onChange={setMobileAssetsSearch}
@@ -3972,18 +4013,25 @@ export default function Page() {
                   />
                 </div>
                 <div className="space-y-8">
-                  {mobileOrderedSectionsWithItems.map(({ section, items, totalRubCents }) => (
-                    <div key={section.id}>
+                  {mobileOrderedSectionsWithItems.map(({ section, items, totalRubCents }) => {
+                    const sectionCollapsed = collapsedSectionIds.has(section.id);
+                    return (
                       <AssetSectionHeading
+                        key={section.id}
                         sectionId={section.id}
                         title={section.label}
                         variant="mobile"
+                        kind={section.kind}
+                        collapsed={sectionCollapsed}
+                        onToggle={() => toggleSectionCollapsed(section.id)}
                         amountContent={
                           <>
-                            <CurrencyChip code="RUB" className="text-sm" />
                             <span
-                              className="text-xl font-semibold tabular-nums"
-                              style={{ color: "rgba(255,255,255,0.95)" }}
+                              className="text-2xl font-semibold tabular-nums"
+                              style={{
+                                color: section.kind === "LIABILITY" ? RED : GREEN,
+                                textShadow: "0 1px 2px rgba(0, 0, 0, 0.55)",
+                              }}
                             >
                               {section.kind === "LIABILITY"
                                 ? totalRubCents < 0
@@ -3991,59 +4039,61 @@ export default function Page() {
                                   : `-${formatRub(totalRubCents)}`
                                 : formatRub(totalRubCents)}
                             </span>
+                            <CurrencyChip code="RUB" />
                           </>
                         }
-                      />
-                      <div className="space-y-3">
-                        {items.map((item) => {
-                          const rate = rateByCode[item.currency_code];
-                          const rubEquivalent = getPrimaryValueRubCents(item);
-                          const counterparty = item.counterparty_id
-                            ? counterpartiesById.get(item.counterparty_id) ?? null
-                            : null;
-                          return (
-                            <MobileTapScale key={item.id} className="w-full">
-                              <div
-                                className="rounded-lg overflow-hidden border-0 outline-none shadow-lg p-4"
-                                style={{ backgroundColor: MODAL_BG }}
-                              >
-                                <Table className="table-fixed w-full border-separate border-spacing-0 [&_tr]:border-b-0">
-                                  <TableBody className="[&_tr]:bg-transparent [&_tr:hover]:bg-transparent">
-                                    <AssetCard
-                                      item={item}
-                                      layout="tableRow"
-                                      accountingStartDate={accountingStartDate}
-                                      rate={rate}
-                                      rubEquivalent={rubEquivalent}
-                                      showRubEquivalent={isDesktop}
-                                      primaryValueLabel={getPrimaryValueLabel(item.primary_value_kind)}
-                                      counterparty={counterparty}
-                                      counterpartiesById={counterpartiesById}
-                                      moexMarketPrice={
-                                        MOEX_TYPE_CODES.includes(item.type_code)
-                                          ? moexMarketPrices.get(item.id) ?? null
-                                          : null
-                                      }
-                                      onEdit={(item) => openEditModal(item)}
-                                      onDelete={(item) => onArchive(item)}
-                                      onArchive={(item) => onArchive(item)}
-                                      onClose={(item) => onClose(item)}
-                                      onBuySell={(item) => setBuySellAsset(item)}
-                                      getItemDisplayBalanceCents={getItemDisplayBalanceCents}
-                                      onNavigate={(it) => router.push(`/assets/${it.id}`)}
-                                      dailyPrimaryValueRubCents={itemDailyPrimaryValueByItemId.get(item.id)}
-                                      totalIncomeCents={itemIncomeExpenseCentsByItemId.get(item.id)?.incomeCents}
-                                      totalExpenseCents={itemIncomeExpenseCentsByItemId.get(item.id)?.expenseCents}
-                                    />
-                                  </TableBody>
-                                </Table>
-                              </div>
-                            </MobileTapScale>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
+                      >
+                        <div className="space-y-3">
+                          {items.map((item) => {
+                            const rate = rateByCode[item.currency_code];
+                            const rubEquivalent = getPrimaryValueRubCents(item);
+                            const counterparty = item.counterparty_id
+                              ? counterpartiesById.get(item.counterparty_id) ?? null
+                              : null;
+                            return (
+                              <MobileTapScale key={item.id} className="w-full">
+                                <div
+                                  className="rounded-lg overflow-hidden border-0 outline-none shadow-lg p-4"
+                                  style={{ backgroundColor: ACCENT_FILL_LIGHT }}
+                                >
+                                  <Table className="table-fixed w-full border-separate border-spacing-0 [&_tr]:border-b-0">
+                                    <TableBody className="[&_tr]:bg-transparent [&_tr:hover]:bg-transparent">
+                                      <AssetCard
+                                        item={item}
+                                        layout="tableRow"
+                                        accountingStartDate={accountingStartDate}
+                                        rate={rate}
+                                        rubEquivalent={rubEquivalent}
+                                        showRubEquivalent={isDesktop}
+                                        primaryValueLabel={getPrimaryValueLabel(item.primary_value_kind)}
+                                        counterparty={counterparty}
+                                        counterpartiesById={counterpartiesById}
+                                        moexMarketPrice={
+                                          MOEX_TYPE_CODES.includes(item.type_code)
+                                            ? moexMarketPrices.get(item.id) ?? null
+                                            : null
+                                        }
+                                        onEdit={(item) => openEditModal(item)}
+                                        onDelete={(item) => onArchive(item)}
+                                        onArchive={(item) => onArchive(item)}
+                                        onClose={(item) => onClose(item)}
+                                        onBuySell={(item) => setBuySellAsset(item)}
+                                        getItemDisplayBalanceCents={getItemDisplayBalanceCents}
+                                        onNavigate={(it) => router.push(`/assets/${it.id}`)}
+                                        dailyPrimaryValueRubCents={itemDailyPrimaryValueByItemId.get(item.id)}
+                                        totalIncomeCents={itemIncomeExpenseCentsByItemId.get(item.id)?.incomeCents}
+                                        totalExpenseCents={itemIncomeExpenseCentsByItemId.get(item.id)?.expenseCents}
+                                      />
+                                    </TableBody>
+                                  </Table>
+                                </div>
+                              </MobileTapScale>
+                            );
+                          })}
+                        </div>
+                      </AssetSectionHeading>
+                    );
+                  })}
                 </div>
               </div>
             )}

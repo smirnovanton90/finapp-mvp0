@@ -7,10 +7,15 @@ const DESKTOP_BREAKPOINT_PX = 768;
 /**
  * Matches Tailwind md breakpoint (min-width: 768px).
  * true = desktop (sidebar visible in flow), false = mobile (drawer).
- * Default true to avoid flash of mobile layout on desktop before hydration.
+ * На клиенте сразу читаем matchMedia — иначе первый кадр с дефолтом desktop
+ * даёт скачок margin/padding (экран «сужается» при открытии).
+ * SSR: true, чтобы не мигал мобильный лэйаут на десктопе.
  */
 export function useMediaQuery(query: string): boolean {
-  const [matches, setMatches] = useState(true);
+  const [matches, setMatches] = useState(() => {
+    if (typeof window === "undefined") return true;
+    return window.matchMedia(query).matches;
+  });
 
   useEffect(() => {
     const mql = window.matchMedia(query);

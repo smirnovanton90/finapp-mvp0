@@ -20,6 +20,7 @@ import { useImagePreloader } from "@/hooks/use-image-preloader";
 import {
   MODAL_BG,
   BACKGROUND_DT,
+  GREEN,
   GREEN_TRANSACTION,
   RED,
   PLACEHOLDER_COLOR_DARK,
@@ -27,7 +28,6 @@ import {
   ACCENT2,
   ACCENT,
 } from "@/lib/colors";
-import { PINK_GRADIENT as PINK_GRADIENT_CONST } from "@/lib/gradients";
 import { User, Building2 } from "lucide-react";
 import { assetIconPath } from "@/lib/image-paths";
 import { TYPE_ICON_BY_CODE } from "@/lib/asset-icons";
@@ -260,6 +260,7 @@ export function AssetCard({
   const kind = getEffectiveItemKind(item, item.current_value_rub);
   const isAsset = kind === "ASSET";
   const stripeColor = isAsset ? GREEN_TRANSACTION : RED;
+  const amountColor = isDeleted ? PLACEHOLDER_COLOR_DARK : isAsset ? GREEN : RED;
   const typeLabel = getItemTypeLabel(item);
   const currencyCode = item.currency_code || "";
   const TypeIcon = TYPE_ICON_BY_CODE[item.type_code];
@@ -299,7 +300,7 @@ export function AssetCard({
 
   // Priority: 1. User uploaded photo, 2. 3D icon, 3. 2D icon
   const [iconFormat, setIconFormat] = React.useState<"png" | null>("png");
-  const icon3dPath = assetIconPath(item.type_code, iconFormat);
+  const icon3dPath = assetIconPath(item.type_code, iconFormat, item.card_kind);
   const hasPhoto = getItemPhotoUrl(item, API_BASE);
 
   // Counterparty: дефолтные — только статика; добавленные — API → person/legal → Lucide
@@ -489,7 +490,7 @@ export function AssetCard({
             {showRubEquivalent ? (
               <>
                 <span className="inline-flex items-center gap-1.5 flex-wrap">
-                  <span className="text-xl font-semibold tabular-nums" style={{ color: isDeleted ? PLACEHOLDER_COLOR_DARK : ACTIVE_TEXT_DARK }}>
+                  <span className="text-[24px] font-bold leading-7 tracking-[-0.4px] tabular-nums" style={{ color: amountColor }}>
                     {rubEquivalent != null
                       ? isAsset
                         ? hasNegativeBalance
@@ -498,10 +499,10 @@ export function AssetCard({
                         : `-${formatAmount(Math.abs(rubEquivalent))}`
                       : "-"}
                   </span>
-                  <CurrencyChip code="RUB" className="text-sm" />
+                  <CurrencyChip code="RUB" />
                 </span>
                 {currencyCode && currencyCode !== "RUB" && (
-                  <span className="inline-flex items-center gap-1.5 flex-wrap text-base" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                  <span className="inline-flex items-center gap-1.5 flex-wrap text-base" style={{ color: amountColor }}>
                     <span className="tabular-nums">
                       {isAsset
                         ? hasNegativeBalance
@@ -509,20 +510,20 @@ export function AssetCard({
                           : formatAmount(displayBalanceCents)
                         : `-${formatAmount(Math.abs(displayBalanceCents))}`}
                     </span>
-                    <CurrencyChip code={currencyCode} className="text-sm" />
+                    <CurrencyChip code={currencyCode} />
                   </span>
                 )}
               </>
             ) : (
               <span className="inline-flex items-center gap-1.5 flex-wrap">
-                <span className="text-xl font-semibold tabular-nums" style={{ color: isDeleted ? PLACEHOLDER_COLOR_DARK : ACTIVE_TEXT_DARK }}>
+                <span className="text-[24px] font-bold leading-7 tracking-[-0.4px] tabular-nums" style={{ color: amountColor }}>
                   {isAsset
                     ? hasNegativeBalance
                       ? `-${formatAmount(Math.abs(displayBalanceCents))}`
                       : formatAmount(displayBalanceCents)
                     : `-${formatAmount(Math.abs(displayBalanceCents))}`}
                 </span>
-                <CurrencyChip code={currencyCode || "RUB"} className="text-sm" />
+                <CurrencyChip code={currencyCode || "RUB"} />
               </span>
             )}
             <span
@@ -576,7 +577,7 @@ export function AssetCard({
           }}
           role={onNavigate ? "button" : undefined}
         >
-          <div className="w-14 h-14 flex items-center justify-center shrink-0">
+          <div className="flex h-14 w-14 shrink-0 items-center justify-center">
             {hasPhoto ? (
               <CardIcon
                 src={hasPhoto}
@@ -617,15 +618,15 @@ export function AssetCard({
           </div>
           <div className="flex flex-col min-w-0 flex-1">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                {typeLabel}
-              </span>
-              {currencyCode && (
+              {currencyCode ? (
                 <CurrencyChip
                   code={currencyCode}
                   style={badgeColor ? { color: badgeColor, backgroundColor: `${badgeColor}20` } : undefined}
                 />
-              )}
+              ) : null}
+              <span className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                {typeLabel}
+              </span>
             </div>
             <h3 className="text-2xl font-medium truncate" style={{ color: textColor }}>
               {item.name}
@@ -666,18 +667,12 @@ export function AssetCard({
             {showRubEquivalent ? (
               <>
                 <div className="flex items-center justify-end gap-1.5 flex-wrap">
-                  <CurrencyChip code="RUB" />
                   {hasNegativeBalance && !(currencyCode && currencyCode !== "RUB") && (
                     <AlertCircle className="h-5 w-5 shrink-0" style={{ color: RED }} aria-label="Отрицательное сальдо" />
                   )}
                   <span
                     className="text-2xl font-medium tabular-nums"
-                    style={{
-                      background: isDeleted ? undefined : PINK_GRADIENT_CONST,
-                      WebkitBackgroundClip: isDeleted ? undefined : "text",
-                      WebkitTextFillColor: isDeleted ? PLACEHOLDER_COLOR_DARK : "transparent",
-                      backgroundClip: isDeleted ? undefined : "text",
-                    }}
+                    style={{ color: amountColor }}
                   >
                     {rubEquivalent != null
                       ? isAsset
@@ -687,25 +682,16 @@ export function AssetCard({
                         : `-${formatAmount(Math.abs(rubEquivalent))}`
                       : "-"}
                   </span>
+                  <CurrencyChip code="RUB" />
                 </div>
                 {currencyCode && currencyCode !== "RUB" && (
                   <div className="flex items-center justify-end gap-1.5 flex-wrap">
-                    <CurrencyChip
-                      code={currencyCode}
-                      className={badgeColor ? "" : undefined}
-                      style={badgeColor ? { color: badgeColor, backgroundColor: `${badgeColor}20` } : undefined}
-                    />
                     {hasNegativeBalance && (
                       <AlertCircle className="h-5 w-5 shrink-0" style={{ color: RED }} aria-label="Отрицательное сальдо" />
                     )}
                     <span
                       className="text-2xl font-medium tabular-nums"
-                      style={{
-                        background: isDeleted ? undefined : PINK_GRADIENT_CONST,
-                        WebkitBackgroundClip: isDeleted ? undefined : "text",
-                        WebkitTextFillColor: isDeleted ? PLACEHOLDER_COLOR_DARK : "transparent",
-                        backgroundClip: isDeleted ? undefined : "text",
-                      }}
+                      style={{ color: amountColor }}
                     >
                       {isAsset
                         ? hasNegativeBalance
@@ -713,6 +699,10 @@ export function AssetCard({
                           : formatAmount(displayBalanceCents)
                         : `-${formatAmount(Math.abs(displayBalanceCents))}`}
                     </span>
+                    <CurrencyChip
+                      code={currencyCode}
+                      style={badgeColor ? { color: badgeColor, backgroundColor: `${badgeColor}20` } : undefined}
+                    />
                   </div>
                 )}
               </>
@@ -721,19 +711,9 @@ export function AssetCard({
                 {hasNegativeBalance && (
                   <AlertCircle className="h-5 w-5 shrink-0" style={{ color: RED }} aria-label="Отрицательное сальдо" />
                 )}
-                <CurrencyChip
-                  code={currencyCode || "RUB"}
-                  className={badgeColor ? "" : undefined}
-                  style={badgeColor ? { color: badgeColor, backgroundColor: `${badgeColor}20` } : undefined}
-                />
                 <span
                   className="text-2xl font-medium tabular-nums"
-                  style={{
-                    background: isDeleted ? undefined : PINK_GRADIENT_CONST,
-                    WebkitBackgroundClip: isDeleted ? undefined : "text",
-                    WebkitTextFillColor: isDeleted ? PLACEHOLDER_COLOR_DARK : "transparent",
-                    backgroundClip: isDeleted ? undefined : "text",
-                  }}
+                  style={{ color: amountColor }}
                 >
                   {isAsset
                     ? hasNegativeBalance
@@ -741,6 +721,10 @@ export function AssetCard({
                       : formatAmount(displayBalanceCents)
                     : `-${formatAmount(Math.abs(displayBalanceCents))}`}
                 </span>
+                <CurrencyChip
+                  code={currencyCode || "RUB"}
+                  style={badgeColor ? { color: badgeColor, backgroundColor: `${badgeColor}20` } : undefined}
+                />
               </div>
             )}
             {isMoexItem && item.instrument_id && item.position_lots != null ? (
@@ -784,7 +768,7 @@ export function AssetCard({
         {/* Header: иконка + основная информация + кнопка меню */}
         <div className="flex items-start justify-between mb-3 gap-3">
           {/* Icon — единый CardIcon, без фона и обводки, с тенью: фото → 3D → 2D */}
-          <div className="w-[100px] h-[100px] flex items-center justify-center shrink-0">
+          <div className="flex h-[100px] w-[100px] shrink-0 items-center justify-center">
             {hasPhoto ? (
               <CardIcon
                 src={hasPhoto}
@@ -826,19 +810,19 @@ export function AssetCard({
 
           {/* Info */}
           <div className="flex flex-col items-center justify-center flex-1 min-w-0">
-            <div className="flex items-center gap-2 mb-1 flex-wrap justify-center max-w-full break-words">
+            <div className="mb-1 flex max-w-full flex-wrap items-center justify-center gap-2 break-words">
+              {currencyCode ? (
+                <CurrencyChip
+                  code={currencyCode}
+                  style={badgeColor ? { color: badgeColor, backgroundColor: `${badgeColor}20` } : undefined}
+                />
+              ) : null}
               <span
                 className="text-sm font-normal"
                 style={{ color: PLACEHOLDER_COLOR_DARK }}
               >
                 {typeLabel}
               </span>
-              {currencyCode && (
-                <CurrencyChip
-                  code={currencyCode}
-                  style={badgeColor ? { color: badgeColor, backgroundColor: `${badgeColor}20` } : undefined}
-                />
-              )}
             </div>
             <h3
               className="text-2xl font-medium mb-1 text-center break-words max-w-full"
@@ -1055,20 +1039,20 @@ export function AssetCard({
                 {isMoexItem ? (
                   moexUnitPriceCents != null ? (
                     <>
-                      <CurrencyChip code={currencyCode || "RUB"} style={badgeColor ? { color: badgeColor, backgroundColor: `${badgeColor}20` } : undefined} />
                       <span className="text-lg font-normal" style={{ color: textColor }}>
                         {formatAmount(moexUnitPriceCents)}
                       </span>
+                      <CurrencyChip code={currencyCode || "RUB"} style={badgeColor ? { color: badgeColor, backgroundColor: `${badgeColor}20` } : undefined} />
                     </>
                   ) : (
                     <span className="text-lg font-normal" style={{ color: textColor }}>-</span>
                   )
                 ) : cryptoUnitPriceCents != null ? (
                   <>
-                    <CurrencyChip code={currencyCode || "USD"} style={badgeColor ? { color: badgeColor, backgroundColor: `${badgeColor}20` } : undefined} />
                     <span className="text-lg font-normal" style={{ color: textColor }}>
                       {formatAmount(cryptoUnitPriceCents)}
                     </span>
+                    <CurrencyChip code={currencyCode || "USD"} style={badgeColor ? { color: badgeColor, backgroundColor: `${badgeColor}20` } : undefined} />
                   </>
                 ) : (
                   <span className="text-lg font-normal" style={{ color: textColor }}>-</span>
@@ -1108,13 +1092,21 @@ export function AssetCard({
                 </span>
               </div>
               {/* Строка сумм: одна линия */}
-              <div className="flex h-9 w-full items-center justify-center gap-1.5 text-xl font-normal" style={{ color: textColor }}>
+              <div className="flex h-9 w-full items-center justify-center gap-1.5 text-xl font-normal" style={{ color: isMoexItem ? textColor : amountColor }}>
                 {hasNegativeBalance && <AlertCircle className="h-5 w-5 shrink-0" style={{ color: RED }} aria-label="Отрицательное сальдо" />}
                 {isMoexItem
                   ? item.position_lots != null
                     ? new Intl.NumberFormat("ru-RU").format(item.position_lots)
                     : "-"
-                  : formatAmount(displayBalanceCents)}
+                  : (
+                    <>
+                      {formatAmount(displayBalanceCents)}
+                      <CurrencyChip
+                        code={currencyCode || "RUB"}
+                        style={badgeColor ? { color: badgeColor, backgroundColor: `${badgeColor}20` } : undefined}
+                      />
+                    </>
+                  )}
               </div>
               <div className="flex h-9 w-full items-center justify-center text-xl font-normal" style={{ color: textColor }}>
                 {isMoexItem
@@ -1125,18 +1117,14 @@ export function AssetCard({
                   ? formatRate(rate)
                   : "-"}
               </div>
-              <div className="flex h-9 w-full items-center justify-center">
+              <div className="flex h-9 w-full items-center justify-center gap-1.5">
                 <span
                   className="text-2xl font-medium"
-                  style={{
-                    background: isDeleted ? undefined : PINK_GRADIENT_CONST,
-                    WebkitBackgroundClip: isDeleted ? undefined : "text",
-                    WebkitTextFillColor: isDeleted ? PLACEHOLDER_COLOR_DARK : "transparent",
-                    backgroundClip: isDeleted ? undefined : "text",
-                  }}
+                  style={{ color: amountColor }}
                 >
                   {rubEquivalent ? formatAmount(rubEquivalent) : "-"}
                 </span>
+                {rubEquivalent ? <CurrencyChip code="RUB" /> : null}
               </div>
             </>
           ) : (
@@ -1153,15 +1141,14 @@ export function AssetCard({
                 {hasNegativeBalance && <AlertCircle className="h-5 w-5 shrink-0" style={{ color: RED }} aria-label="Отрицательное сальдо" />}
                 <span
                   className="text-2xl font-medium"
-                  style={{
-                    background: isDeleted ? undefined : PINK_GRADIENT_CONST,
-                    WebkitBackgroundClip: isDeleted ? undefined : "text",
-                    WebkitTextFillColor: isDeleted ? PLACEHOLDER_COLOR_DARK : "transparent",
-                    backgroundClip: isDeleted ? undefined : "text",
-                  }}
+                  style={{ color: amountColor }}
                 >
                   {formatAmount(displayBalanceCents)}
                 </span>
+                <CurrencyChip
+                  code={currencyCode || "RUB"}
+                  style={badgeColor ? { color: badgeColor, backgroundColor: `${badgeColor}20` } : undefined}
+                />
               </div>
             </>
           )}

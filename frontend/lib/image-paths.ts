@@ -7,18 +7,42 @@ export const IMAGES_BASE = "/images";
 /** Иконка приложения Финатик (бренд). */
 export const APP_ICON_PATH = `${IMAGES_BASE}/brand/finatik-icon.png`;
 
+/** 3D-иконка AI-ассистента (пустой / новый чат). */
+export const AI_ASSISTANT_ICON_PATH = `${IMAGES_BASE}/brand/ai-assistant.png`;
+
+/** Анимированное моргание AI-ассистента (webp, редкий цикл). */
+export const AI_ASSISTANT_BLINK_PATH = `${IMAGES_BASE}/brand/ai-assistant-blink.webp`;
+
+/** Кадр с закрытыми глазами — для моргания по клику. */
+export const AI_ASSISTANT_CLOSED_PATH = `${IMAGES_BASE}/brand/ai-assistant-closed.png`;
+
 /** PWA / манифест (прозрачный фон). */
 export const APP_ICON_192_PATH = "/icons/icon-192.png";
 export const APP_ICON_512_PATH = "/icons/icon-512.png";
 /** Adaptive/maskable — с непрозрачным фоном под обрезку Android. */
 export const APP_ICON_512_MASKABLE_PATH = "/icons/icon-512-maskable.png";
 
+/** Код файла 3D-иконки: legacy `bank_card` → debit/credit по card_kind. */
+export function resolveAssetIconCode(
+  typeCode: string,
+  cardKind?: string | null
+): string {
+  if (typeCode === "bank_card") {
+    return (cardKind ?? "").toUpperCase() === "CREDIT"
+      ? "bank_card_credit"
+      : "bank_card_debit";
+  }
+  return typeCode;
+}
+
 export function assetIconPath(
   typeCode: string,
-  format?: "png" | null
+  format?: "png" | null,
+  cardKind?: string | null
 ): string | null {
-  if (!format) return null;
-  return `${IMAGES_BASE}/assets/${typeCode}.${format}`;
+  if (!format || !typeCode) return null;
+  const code = resolveAssetIconCode(typeCode, cardKind);
+  return `${IMAGES_BASE}/assets/${code}.${format}`;
 }
 
 export function categoryIconPath(
@@ -26,7 +50,7 @@ export function categoryIconPath(
   format?: "png" | null
 ): string | null {
   if (!format || !iconName) return null;
-  return `${IMAGES_BASE}/categories/${iconName}.${format}`;
+  return `${IMAGES_BASE}/categories/${encodeURIComponent(iconName)}.${format}`;
 }
 
 export function transferIconPath(format?: "png" | null): string | null {

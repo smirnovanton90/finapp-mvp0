@@ -105,7 +105,7 @@ export default function TransactionDetailPage() {
         {categoryImageSrc && !categoryShowFallbackIcon ? <CardIcon src={categoryImageSrc} alt="" size={16} shadow={false} fallbackIcon={CategoryIcon} fallbackIconColor={PLACEHOLDER_COLOR_DARK} onError={() => { categoryImageOnError(); setCategoryIconFormat(null); }} /> : <CategoryIcon className="h-4 w-4" strokeWidth={1.5} />}
         <span>{categoryName}</span>
       </div>}
-      <div className="mt-5 flex items-center gap-2"><span className="text-3xl font-semibold tabular-nums" style={{ color: amountColor }}>{amountPrefix}{formatAmount(tx.amount)}</span><CurrencyChip code={primaryItem?.currency_code ?? "RUB"} /></div>
+      <div className="mt-5 flex items-center gap-2"><span className="text-3xl font-semibold tabular-nums" style={{ color: amountColor }}>{amountPrefix}{formatAmount(tx.amount)}</span><CurrencyChip code={primaryItem?.currency_code ?? "RUB"} tone={isIncome ? "income" : "expense"} /></div>
       <div className="mt-2 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>{dateLabel(tx.transaction_date)}</div>
     </div>
   </>;

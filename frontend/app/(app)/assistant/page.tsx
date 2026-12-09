@@ -10,10 +10,12 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 import { createPortal } from "react-dom";
 import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
+import Image from "next/image";
 import Link from "next/link";
 import {
   Bot,
@@ -29,6 +31,7 @@ import {
 import { AiChatComposerInput } from "@/components/ai-chat-composer-input";
 import { AiChatMarkdown } from "@/components/ai-chat-markdown";
 import { MobileLeftEdgeSwipe } from "@/components/mobile-left-edge-swipe";
+import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { useSidebar } from "@/components/ui/sidebar-context";
@@ -69,30 +72,318 @@ import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import {
   ACTIVE_TEXT_DARK,
   ACCENT,
+  ACCENT_FILL_LIGHT_SOLID,
   PLACEHOLDER_COLOR_DARK,
   SIDEBAR_BG,
   SIDEBAR_TEXT_INACTIVE,
 } from "@/lib/colors";
+
+import { AI_ASSISTANT_ICON_PATH } from "@/lib/image-paths";
 import { cn } from "@/lib/utils";
 
-const SUGGESTION_PROMPTS = [
+/** Шапка карточек-подсказок — как у мобильного виджета доходов/расходов. */
+const SUGGESTION_CARD_HEADER_BG = "#4B4197";
+
+const SUGGESTION_PROMPTS: {
+  title: string;
+  prompt: string;
+  iconSrc: string;
+}[] = [
   {
     title: "Отчёт за месяц",
     prompt: "Сформируй отчёт по доходам и расходам за последний месяц",
+    iconSrc: "/images/assistant-prompts/monthly-report.png",
   },
   {
     title: "Сколько денег",
     prompt: "Сколько у меня сейчас денег на счетах?",
+    iconSrc: "/images/assistant-prompts/balance.png",
   },
   {
     title: "Плановые операции",
     prompt: "Какие у меня плановые операции на ближайшее время?",
+    iconSrc: "/images/assistant-prompts/scheduled.png",
   },
   {
     title: "Куда уходят деньги",
     prompt: "Покажи топ категорий расходов за последний месяц",
+    iconSrc: "/images/assistant-prompts/spending.png",
   },
-] as const;
+];
+
+/** Смещение карточек в свёрнутом стэке (мобилка). */
+const SUGGESTION_STACK_OFFSET_PX = 18;
+/** Зазор между карточками в раскрытом стэке. */
+const SUGGESTION_EXPANDED_GAP_PX = 12;
+/** Фиксированная высота карточки: шапка 64 + текст 2 строки 68. */
+const SUGGESTION_CARD_HEIGHT_PX = 132;
+/** Длина свайпа вверх/вниз до полного раскрытия/сборки. */
+const SUGGESTION_EXPAND_SWIPE_PX = 200;
+/** Клик без свайпа: макс. сдвиг. */
+const SUGGESTION_TAP_MAX_PX = 10;
+/** Порог, после которого свайп дотягивается до полного раскрытия. */
+const SUGGESTION_EXPAND_COMMIT = 0.32;
+
+function lerp(a: number, b: number, t: number) {
+  return a + (b - a) * t;
+}
+
+function SuggestionPromptCardFace({
+  item,
+  /** Фиксированная высота — только для мобильного стэка. */
+  compact = false,
+}: {
+  item: (typeof SUGGESTION_PROMPTS)[number];
+  compact?: boolean;
+}) {
+  return (
+    <>
+      <span
+        className={cn(
+          "flex shrink-0 items-center gap-3 px-4 text-xl font-semibold leading-7",
+          compact ? "h-16" : "min-h-16 py-3"
+        )}
+        style={{
+          backgroundColor: SUGGESTION_CARD_HEADER_BG,
+          color: ACTIVE_TEXT_DARK,
+        }}
+      >
+        <Image
+          src={item.iconSrc}
+          alt=""
+          width={36}
+          height={36}
+          unoptimized
+          className="size-9 shrink-0 object-contain"
+        />
+        <span className={cn("min-w-0", compact ? "truncate" : "break-words whitespace-normal")}>
+          {item.title}
+        </span>
+      </span>
+      <span
+        className={cn(
+          "px-4 py-[14px] text-base font-normal leading-5 break-words whitespace-normal",
+          compact
+            ? "flex h-[68px] shrink-0 items-start line-clamp-2"
+            : "block"
+        )}
+        style={{
+          backgroundColor: ACCENT_FILL_LIGHT_SOLID,
+          color: PLACEHOLDER_COLOR_DARK,
+        }}
+      >
+        {item.prompt}
+      </span>
+    </>
+  );
+}
+
+/** Мобилка: свайп вверх/вниз расправляет или собирает стэк; тап — раскрыть с анимацией. */
+function SuggestionPromptCards({
+  stacked,
+  disabled,
+  onSelect,
+}: {
+  stacked: boolean;
+  disabled?: boolean;
+  onSelect: (prompt: string) => void;
+}) {
+  const [progress, setProgress] = useState(0);
+  const progressRef = useRef(0);
+  const animFrameRef = useRef<number | null>(null);
+  const suppressClickRef = useRef(false);
+  const pointerRef = useRef<{
+    id: number;
+    startX: number;
+    startY: number;
+    startProgress: number;
+    active: boolean;
+    dragging: boolean;
+  } | null>(null);
+
+  progressRef.current = progress;
+  const fullyOpen = progress >= 0.995;
+  const count = SUGGESTION_PROMPTS.length;
+  const cardH = SUGGESTION_CARD_HEIGHT_PX;
+
+  const stopAnim = useCallback(() => {
+    if (animFrameRef.current != null) {
+      window.cancelAnimationFrame(animFrameRef.current);
+      animFrameRef.current = null;
+    }
+  }, []);
+
+  const animateTo = useCallback(
+    (target: number, durationMs = 320) => {
+      stopAnim();
+      const from = progressRef.current;
+      const start = performance.now();
+      const tick = (now: number) => {
+        const t = Math.min(1, (now - start) / durationMs);
+        const eased = 1 - (1 - t) ** 3;
+        const next = lerp(from, target, eased);
+        progressRef.current = next;
+        setProgress(next);
+        if (t < 1) {
+          animFrameRef.current = window.requestAnimationFrame(tick);
+        } else {
+          animFrameRef.current = null;
+          progressRef.current = target;
+          setProgress(target);
+        }
+      };
+      animFrameRef.current = window.requestAnimationFrame(tick);
+    },
+    [stopAnim]
+  );
+
+  useEffect(() => () => stopAnim(), [stopAnim]);
+
+  const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (disabled) return;
+    // После полного раскрытия жесты отдаём скроллу списка.
+    if (fullyOpen) return;
+    stopAnim();
+    pointerRef.current = {
+      id: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      startProgress: progressRef.current,
+      active: true,
+      dragging: true,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const start = pointerRef.current;
+    if (!start?.active || start.id !== event.pointerId) return;
+    const dy = event.clientY - start.startY;
+    // Вверх — раскрыть, вниз — собрать (только пока стэк не раскрыт полностью).
+    const delta = (-dy) / SUGGESTION_EXPAND_SWIPE_PX;
+    const next = Math.max(0, Math.min(1, start.startProgress + delta));
+    if (Math.abs(dy) >= SUGGESTION_TAP_MAX_PX) {
+      start.dragging = true;
+      suppressClickRef.current = true;
+    }
+    progressRef.current = next;
+    setProgress(next);
+  };
+
+  const endPointer = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const start = pointerRef.current;
+    if (!start?.active || start.id !== event.pointerId) return;
+    pointerRef.current = null;
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    } catch {
+      /* ignore */
+    }
+    const dx = event.clientX - start.startX;
+    const dy = event.clientY - start.startY;
+    const absX = Math.abs(dx);
+    const absY = Math.abs(dy);
+    const wasDragging = start.dragging && absY >= SUGGESTION_TAP_MAX_PX;
+
+    window.setTimeout(() => {
+      suppressClickRef.current = false;
+    }, 0);
+
+    if (!wasDragging && absX < SUGGESTION_TAP_MAX_PX && absY < SUGGESTION_TAP_MAX_PX) {
+      animateTo(1);
+      return;
+    }
+    if (!wasDragging) return;
+
+    const current = progressRef.current;
+    if (current >= SUGGESTION_EXPAND_COMMIT) animateTo(1);
+    else animateTo(0);
+  };
+
+  if (!stacked) {
+    return (
+      <div className="grid w-full grid-cols-1 gap-3 sm:grid-cols-2">
+        {SUGGESTION_PROMPTS.map((item) => (
+          <MobileTapScale key={item.title} className="block w-full overflow-hidden rounded-[10px]">
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => onSelect(item.prompt)}
+              className="flex w-full flex-col overflow-hidden rounded-[10px] border-0 text-left outline-none transition-opacity disabled:pointer-events-none disabled:opacity-50"
+            >
+              <SuggestionPromptCardFace item={item} />
+            </button>
+          </MobileTapScale>
+        ))}
+      </div>
+    );
+  }
+
+  const collapsedH = cardH + Math.max(0, count - 1) * SUGGESTION_STACK_OFFSET_PX;
+  const expandedH = count * cardH + Math.max(0, count - 1) * SUGGESTION_EXPANDED_GAP_PX;
+  const height = lerp(collapsedH, expandedH, progress);
+
+  return (
+    <div
+      role="group"
+      aria-label="Варианты вопросов"
+      aria-expanded={fullyOpen}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={endPointer}
+      onPointerCancel={endPointer}
+      className={cn(
+        "relative w-full select-none outline-none",
+        disabled && "pointer-events-none opacity-50"
+      )}
+      style={{
+        height,
+        // Раскрытый список скроллится родителем; свёрнутый стэк забирает жест себе.
+        touchAction: fullyOpen ? "pan-y" : "none",
+      }}
+    >
+      {SUGGESTION_PROMPTS.map((item, index) => {
+        const stackedTop = index * SUGGESTION_STACK_OFFSET_PX;
+        const expandedTop = index * (cardH + SUGGESTION_EXPANDED_GAP_PX);
+        const top = lerp(stackedTop, expandedTop, progress);
+        const scale = lerp(1 - index * 0.03, 1, progress);
+        const interactive = fullyOpen && !disabled;
+        return (
+          <div
+            key={item.title}
+            className="absolute left-0 right-0 h-[132px] overflow-hidden rounded-[10px] shadow-[0_8px_24px_rgba(0,0,0,0.35)] will-change-transform"
+            style={{
+              top,
+              zIndex: count - index,
+              transform: `scale(${scale})`,
+              transformOrigin: "top center",
+            }}
+          >
+            {interactive ? (
+              <MobileTapScale className="block h-full w-full overflow-hidden rounded-[10px]">
+                <button
+                  type="button"
+                  data-suggestion-card=""
+                  onClick={() => {
+                    if (suppressClickRef.current) return;
+                    onSelect(item.prompt);
+                  }}
+                  className="flex h-full w-full flex-col overflow-hidden rounded-[10px] border-0 text-left outline-none"
+                >
+                  <SuggestionPromptCardFace item={item} compact />
+                </button>
+              </MobileTapScale>
+            ) : (
+              <div className="pointer-events-none flex h-full w-full flex-col">
+                <SuggestionPromptCardFace item={item} compact />
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 /** Высота нижнего градиента (маска). */
 const CHAT_BOTTOM_FADE_PX = 36;
@@ -109,11 +400,6 @@ const AUTH_PRIMARY_BUTTON_STYLE = {
 const GLASS_INACTIVE_STYLE = {
   "--glass-bg": "rgba(108, 93, 215, 0)",
   "--glass-bg-hover": "rgba(108, 93, 215, 0.22)",
-} as CSSProperties;
-
-const GLASS_STYLE = {
-  "--glass-bg": "rgba(108, 93, 215, 0.22)",
-  "--glass-bg-hover": "rgba(108, 93, 215, 0.32)",
 } as CSSProperties;
 
 function isAiChatImageAttachment(att: {
@@ -215,6 +501,8 @@ function AssistantPageInner() {
   const messagesContentRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
+  /** После ответа ИИ — показать начало ответа, не уезжать в самый низ ленты. */
+  const revealAssistantOnNextLayoutRef = useRef(false);
   const scrollInstantRef = useRef(false);
   const programmaticScrollRef = useRef(false);
   const programmaticScrollTimerRef = useRef<number | null>(null);
@@ -232,6 +520,17 @@ function AssistantPageInner() {
     (sendingThreadId === activeThreadId ||
       (sendingThreadId === -1 && activeThreadId === null));
 
+  const markProgrammaticScroll = useCallback((settleMs: number) => {
+    programmaticScrollRef.current = true;
+    if (programmaticScrollTimerRef.current != null) {
+      window.clearTimeout(programmaticScrollTimerRef.current);
+    }
+    programmaticScrollTimerRef.current = window.setTimeout(() => {
+      programmaticScrollRef.current = false;
+      programmaticScrollTimerRef.current = null;
+    }, settleMs);
+  }, []);
+
   const scrollChatToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
     const el = messagesScrollRef.current;
     if (!el) return;
@@ -239,26 +538,41 @@ function AssistantPageInner() {
     const target = maxTop();
     // Уже у низа — не трогаем, иначе ResizeObserver + scroll дают цикл и вешают вкладку.
     if (Math.abs(el.scrollTop - target) < 2) return;
-    programmaticScrollRef.current = true;
-    if (programmaticScrollTimerRef.current != null) {
-      window.clearTimeout(programmaticScrollTimerRef.current);
-    }
+    markProgrammaticScroll(behavior === "smooth" ? 480 : 32);
     if (behavior === "auto") {
       el.scrollTop = target;
     } else {
       el.scrollTo({ top: target, behavior: "smooth" });
     }
     // После layout/smooth — жёстко добить до низа (иначе остаётся хвост под градиентом).
-    const settleMs = behavior === "smooth" ? 480 : 32;
     window.requestAnimationFrame(() => {
       el.scrollTop = maxTop();
     });
+    if (programmaticScrollTimerRef.current != null) {
+      window.clearTimeout(programmaticScrollTimerRef.current);
+    }
     programmaticScrollTimerRef.current = window.setTimeout(() => {
       el.scrollTop = maxTop();
       programmaticScrollRef.current = false;
       programmaticScrollTimerRef.current = null;
-    }, settleMs);
-  }, []);
+    }, behavior === "smooth" ? 480 : 32);
+  }, [markProgrammaticScroll]);
+
+  /** Прокрутить к началу последнего ответа ассистента — без уезда в самый низ. */
+  const scrollChatToLatestAssistant = useCallback(() => {
+    const el = messagesScrollRef.current;
+    const content = messagesContentRef.current;
+    if (!el || !content) return;
+    const nodes = content.querySelectorAll<HTMLElement>('[data-ai-role="assistant"]');
+    const targetNode = nodes[nodes.length - 1];
+    if (!targetNode) return;
+    const elRect = el.getBoundingClientRect();
+    const nodeRect = targetNode.getBoundingClientRect();
+    const nextTop = Math.max(0, el.scrollTop + (nodeRect.top - elRect.top) - 8);
+    if (Math.abs(el.scrollTop - nextTop) < 2) return;
+    markProgrammaticScroll(480);
+    el.scrollTo({ top: nextTop, behavior: "smooth" });
+  }, [markProgrammaticScroll]);
 
   const activeThread = threads.find((t) => t.id === activeThreadId) ?? null;
 
@@ -354,7 +668,7 @@ function AssistantPageInner() {
       try {
         const [connections] = await Promise.all([loadConnection(), loadThreads()]);
         if (cancelled) return;
-        // По умолчанию — новый пустой диалог; список чатов на мобилке открыт сразу.
+        // По умолчанию — новый пустой диалог; список чатов на мобилке не открываем.
         setActiveThreadId(null);
         setMessages([]);
         setModel(
@@ -362,7 +676,6 @@ function AssistantPageInner() {
             connections?.yandex?.default_model ||
             "deepseek-chat"
         );
-        setMobileDrawerOpen(!isDesktop);
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : "Ошибка загрузки");
       } finally {
@@ -372,14 +685,21 @@ function AssistantPageInner() {
     return () => {
       cancelled = true;
     };
-  }, [status, isDesktop, loadConnection, loadThreads]);
+  }, [status, loadConnection, loadThreads]);
 
   useLayoutEffect(() => {
+    if (revealAssistantOnNextLayoutRef.current) {
+      revealAssistantOnNextLayoutRef.current = false;
+      stickToBottomRef.current = false;
+      scrollInstantRef.current = false;
+      scrollChatToLatestAssistant();
+      return;
+    }
     if (!stickToBottomRef.current) return;
     const behavior: ScrollBehavior = scrollInstantRef.current ? "auto" : "smooth";
     scrollInstantRef.current = false;
     scrollChatToBottom(behavior);
-  }, [messages, toolTrace, showThinking, pendingFiles, scrollChatToBottom]);
+  }, [messages, toolTrace, showThinking, pendingFiles, scrollChatToBottom, scrollChatToLatestAssistant]);
 
   // Пока ответ растёт (индикатор / markdown / карточки) — держим низ ленты.
   useEffect(() => {
@@ -629,6 +949,9 @@ function AssistantPageInner() {
       });
       // Не перетираем ленту другого чата, если пользователь уже переключился.
       if (activeThreadIdRef.current === requestThreadId) {
+        // Не уезжаем в самый низ: покажем начало ответа ассистента.
+        stickToBottomRef.current = false;
+        revealAssistantOnNextLayoutRef.current = true;
         setMessages((prev) => {
           const withoutOptimistic = prev.filter((m) => m.id !== optimistic.id);
           return [
@@ -777,6 +1100,7 @@ function AssistantPageInner() {
         ) : (
           <div
             key={m.id}
+            data-ai-role="assistant"
             className="w-full min-w-0 space-y-[10px] text-base font-normal"
             style={{ color: ACTIVE_TEXT_DARK }}
           >
@@ -807,20 +1131,6 @@ function AssistantPageInner() {
           >
             <PanelLeft className="size-4" strokeWidth={1.5} style={{ color: SIDEBAR_TEXT_INACTIVE }} />
           </IconButton>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-base font-normal" style={{ color: ACTIVE_TEXT_DARK }}>
-              {activeThread?.title || "Новый чат"}
-            </p>
-          </div>
-          <IconButton
-            type="button"
-            appearance="default"
-            aria-label="Новый чат"
-            onClick={onNewThread}
-            disabled={!selectedProviderReady}
-          >
-            <Plus className="size-4" strokeWidth={1.5} style={{ color: SIDEBAR_TEXT_INACTIVE }} />
-          </IconButton>
         </div>
       ) : null}
 
@@ -834,7 +1144,8 @@ function AssistantPageInner() {
             const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
             stickToBottomRef.current = gap < CHAT_BOTTOM_SPACER_PX;
           }}
-          className="h-full min-h-0 overflow-y-auto px-1 md:px-[15px]"
+          className="scrollbar-app h-full min-h-0 overflow-y-auto overscroll-y-none px-1 md:px-[15px]"
+          data-app-scroll-container
           style={
             messages.length > 0 || showThinking || error
               ? {
@@ -855,32 +1166,31 @@ function AssistantPageInner() {
             {messages.length === 0 && !showThinking ? (
               <div className="flex w-full max-w-[640px] flex-col items-center gap-[16px] px-1 py-4">
                 <div className="flex flex-col items-center gap-[10px] text-center">
-                  <Bot className="size-[40px]" strokeWidth={1.5} style={{ color: ACCENT }} />
-                  <h2 className="text-base font-normal" style={{ color: ACTIVE_TEXT_DARK }}>
-                    Чем помочь?
-                  </h2>
-                  <p className="text-sm font-normal md:text-base" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                    Финатик на связи — выберите вариант или напишите свой вопрос
-                  </p>
-                </div>
-                <div className="grid w-full grid-cols-1 gap-[10px] sm:grid-cols-2">
-                  {SUGGESTION_PROMPTS.map((item) => (
-                    <Button
-                      key={item.title}
-                      type="button"
-                      variant="glass"
-                      style={GLASS_STYLE}
-                      className="h-auto min-h-[64px] w-full flex-col items-start justify-center gap-1 rounded-[9px] px-[15px] py-[12px] text-left text-base font-normal whitespace-normal"
-                      disabled={!selectedProviderReady || anySending}
-                      onClick={() => void sendText(item.prompt)}
+                  <Image
+                    src={AI_ASSISTANT_ICON_PATH}
+                    alt=""
+                    width={80}
+                    height={80}
+                    className="size-[80px] object-contain"
+                    priority
+                  />
+                  <div className="flex flex-col items-center gap-1 text-center">
+                    <h2
+                      className="text-2xl font-semibold leading-none md:text-4xl md:font-bold"
+                      style={{ color: ACTIVE_TEXT_DARK }}
                     >
-                      <span style={{ color: ACTIVE_TEXT_DARK }}>{item.title}</span>
-                      <span className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                        {item.prompt}
-                      </span>
-                    </Button>
-                  ))}
+                      Привет! <span aria-hidden>👋</span>
+                    </h2>
+                    <p className="text-base font-normal" style={{ color: ACTIVE_TEXT_DARK }}>
+                      Что хотите обсудить?
+                    </p>
+                  </div>
                 </div>
+                <SuggestionPromptCards
+                  stacked={!isDesktop}
+                  disabled={!selectedProviderReady || anySending}
+                  onSelect={(prompt) => void sendText(prompt)}
+                />
               </div>
             ) : null}
 
@@ -938,6 +1248,17 @@ function AssistantPageInner() {
             : undefined
         }
       >
+        {/* На мобилке: градиент только над полем ввода (глобальный fade меню на ИИ отключён) */}
+        {!isDesktop ? (
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-x-0 bottom-full h-12"
+            style={{
+              background:
+                "linear-gradient(to top, #000000 0%, rgba(0, 0, 0, 0.7) 40%, transparent 100%)",
+            }}
+          />
+        ) : null}
         <AiChatComposerInput
           value={draft}
           onChange={setDraft}

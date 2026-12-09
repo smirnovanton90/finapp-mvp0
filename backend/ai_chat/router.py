@@ -16,6 +16,8 @@ from ai_chat.schemas import (
     AiAttachmentOut,
     AiConnectionOut,
     AiConnectionPut,
+    AiDashboardBriefIn,
+    AiDashboardBriefOut,
     AiMessageCreate,
     AiMessageOut,
     AiMessageSendResponse,
@@ -26,7 +28,7 @@ from ai_chat.schemas import (
 from ai_chat.widgets import read_widget_html, widget_kinds
 from auth import get_current_user
 from db import get_db
-from integration_token_crypto import encrypt_token
+from integration_token_crypto import decrypt_token, encrypt_token
 from models import AiChatMessage, AiChatThread, AiProviderConnection, User
 
 router = APIRouter(prefix="/users/me/ai", tags=["ai-chat"])
@@ -420,3 +422,356 @@ def send_message(
         entity_cards=entity_cards,
         thread=_thread_out(thread),
     )
+
+
+def _format_rub(value: float | None) -> str:
+    if value is None:
+        return "н/д"
+    sign = "−" if value < 0 else ""
+    return f"{sign}{abs(value):,.0f}".replace(",", " ") + " ₽"
+
+
+def _minor_to_rub(value: Any) -> float:
+    try:
+        return float(int(value or 0)) / 100.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _item_rub(item: dict[str, Any]) -> float:
+    if item.get("current_value_rub") is not None:
+        return abs(_minor_to_rub(item.get("current_value_rub")))
+    return abs(_minor_to_rub(item.get("current_balance_minor")))
+
+
+def _build_advisor_user_digest(db: Session, user: User) -> tuple[str, list[str]]:
+    """Компактный срез всех данных пользователя для совета + доп. фолбэк-фразы."""
+    from datetime import date, timedelta
+
+    from mcp_server import services
+
+    lines: list[str] = []
+    extra_tips: list[str] = []
+
+    try:
+        items = services.get_items(db, user)
+    except Exception:
+        items = []
+
+    assets = [
+        i
+        for i in items
+        if str(i.get("kind") or "").upper() == "ASSET" and not i.get("closed_at")
+    ]
+    liabilities = [
+        i
+        for i in items
+        if str(i.get("kind") or "").upper() == "LIABILITY" and not i.get("closed_at")
+    ]
+    assets.sort(key=_item_rub, reverse=True)
+    liabilities.sort(key=_item_rub, reverse=True)
+
+    cash = [i for i in assets if i.get("role") == "cash_account"]
+    instruments = [i for i in assets if i.get("role") == "instrument" or i.get("is_instrument")]
+    other_assets = [
+        i for i in assets if i.get("role") not in ("cash_account",) and not i.get("is_instrument")
+    ]
+
+    total_assets = sum(_item_rub(i) for i in assets)
+    total_liabilities = sum(_item_rub(i) for i in liabilities)
+    lines.append(
+        f"Баланс из учёта: активы {_format_rub(total_assets)}, "
+        f"обязательства {_format_rub(total_liabilities)}, "
+        f"чистые {_format_rub(total_assets - total_liabilities)}."
+    )
+    lines.append(
+        f"Состав: счетов {len(cash)}, инвестиций {len(instruments)}, "
+        f"прочих активов {len(other_assets)}, обязательств {len(liabilities)}."
+    )
+
+    if assets:
+        lines.append("Крупные активы:")
+        for item in assets[:8]:
+            role = item.get("role") or item.get("type_code") or "asset"
+            inst = item.get("institution_name")
+            label = f"{item.get('name') or '—'} ({role}"
+            if inst:
+                label += f", {inst}"
+            label += ")"
+            lines.append(f"- {label}: {_format_rub(_item_rub(item))}")
+    if liabilities:
+        lines.append("Обязательства:")
+        for item in liabilities[:8]:
+            role = item.get("role") or item.get("type_code") or "liability"
+            lines.append(
+                f"- {item.get('name') or '—'} ({role}): {_format_rub(_item_rub(item))}"
+            )
+        top_liability = liabilities[0]
+        if _item_rub(top_liability) > 0:
+            extra_tips.append(
+                f"Крупнейшее обязательство — «{top_liability.get('name') or 'долг'}»; "
+                "проверьте ближайший платёж и ставку."
+            )
+
+    if cash:
+        top_cash = cash[0]
+        if _item_rub(top_cash) > 0:
+            extra_tips.append(
+                f"На «{top_cash.get('name') or 'счёте'}» заметный остаток — "
+                "часть можно направить в цель или подушку."
+            )
+    if instruments:
+        extra_tips.append(
+            "Есть инвестиционные позиции — сверьте доли и не забывайте про ребалансировку."
+        )
+    if len(assets) == 0 and len(liabilities) == 0:
+        extra_tips.append(
+            "Пока мало данных в учёте — добавьте счета и пару операций, советы станут точнее."
+        )
+
+    try:
+        goals = services.get_goals(db, user)
+    except Exception:
+        goals = []
+    if goals:
+        lines.append("Цели / лимиты:")
+        for goal in goals[:6]:
+            period = goal.get("period") or "—"
+            lines.append(
+                f"- {goal.get('name') or 'Цель'}: "
+                f"{_format_rub(_minor_to_rub(goal.get('amount_rub')))}, период {period}"
+            )
+        extra_tips.append(
+            f"У вас есть цель «{goals[0].get('name') or 'без названия'}» — "
+            "сверьте прогресс с текущими тратами."
+        )
+    else:
+        extra_tips.append(
+            "Целей пока нет — задайте лимит по категории, чтобы ИИ опирался на план."
+        )
+
+    today = date.today()
+    try:
+        recent = services.search_transactions(
+            db,
+            user,
+            limit=12,
+            date_from=today - timedelta(days=45),
+            date_to=today,
+            transaction_type=["ACTUAL"],
+            status=["CONFIRMED"],
+            exclude_sources=[
+                "AUTO_ITEM_OPENING",
+                "AUTO_ITEM_CLOSING",
+                "AUTO_ITEM_COMMISSION",
+            ],
+        )
+        recent_items = list(recent.get("items") or [])
+    except Exception:
+        recent_items = []
+
+    if recent_items:
+        lines.append("Недавние операции:")
+        expense_by_cat: dict[str, float] = {}
+        for tx in recent_items[:10]:
+            direction = str(tx.get("direction") or "").upper()
+            amount = _minor_to_rub(tx.get("amount_minor") if tx.get("amount_minor") is not None else tx.get("amount"))
+            cat = tx.get("category_name") or tx.get("category_path") or "без категории"
+            account = tx.get("primary_item_name") or "счёт"
+            when = tx.get("transaction_date") or ""
+            lines.append(
+                f"- {when} {direction} {_format_rub(amount)} · {cat} · {account}"
+            )
+            if direction == "EXPENSE" and amount > 0:
+                expense_by_cat[str(cat)] = expense_by_cat.get(str(cat), 0.0) + amount
+        if expense_by_cat:
+            top_cat, top_sum = max(expense_by_cat.items(), key=lambda kv: kv[1])
+            lines.append(
+                f"Топ расходов за последние операции: «{top_cat}» — {_format_rub(top_sum)}."
+            )
+            extra_tips.append(
+                f"Чаще всего траты идут в «{top_cat}» — посмотрите, что можно урезать без боли."
+            )
+    else:
+        extra_tips.append(
+            "Недавних операций мало — подтвердите транзакции, чтобы советы были по факту."
+        )
+
+    digest = "\n".join(lines)
+    # Держим промпт компактным.
+    if len(digest) > 3500:
+        digest = digest[:3497].rstrip() + "…"
+    return digest, extra_tips
+
+
+_FALLBACK_TIPS = (
+    "Загляните в доходы и расходы — там самое важное на сегодня.",
+    "Кратко: сверьте крупные траты с планом и отложите лишнее.",
+    "Проверьте обязательства: платежи по кредитам не должны съедать весь запас.",
+    "Если есть свободный остаток — направьте часть на цель или подушку.",
+    "Сравните этот период с прошлым: где расходы выросли без причины?",
+    "Отметьте 1–2 категории, которые можно сократить на этой неделе.",
+)
+
+
+def _fallback_dashboard_brief(
+    payload: AiDashboardBriefIn,
+    *,
+    extra_tips: list[str] | None = None,
+) -> str:
+    income = payload.income_rub
+    expense = payload.expense_rub
+    net = payload.net_worth_rub
+    previous = {t.strip() for t in payload.previous_tips if t and t.strip()}
+    candidates: list[str] = []
+    if income is not None and expense is not None and expense > income * 1.05:
+        candidates.append(
+            f"За {payload.period_label or 'период'} расходы выше доходов — "
+            "стоит посмотреть крупные категории трат."
+        )
+    if income is not None and expense is not None and income > 0 and expense < income * 0.7:
+        candidates.append(
+            "Доходы заметно выше расходов — хорошая подушка для целей и накоплений."
+        )
+    if net is not None and net < 0:
+        candidates.append(
+            "Чистые активы отрицательные — обратите внимание на обязательства."
+        )
+    if expense is not None and expense > 0:
+        candidates.append("Кратко: следите за расходами в периоде и сверяйте их с планом.")
+    if extra_tips:
+        candidates.extend(extra_tips)
+    candidates.extend(_FALLBACK_TIPS)
+    fresh = [t for t in candidates if t not in previous]
+    pool = fresh or list(_FALLBACK_TIPS)
+    # Меняем совет от ракурса / числа уже показанных.
+    idx = (len(previous) + hash(payload.focus_hint or "")) % len(pool)
+    return pool[idx]
+
+
+@router.post("/dashboard-brief", response_model=AiDashboardBriefOut)
+def dashboard_brief(
+    payload: AiDashboardBriefIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Короткий совет на дашборде с опорой на все данные пользователя."""
+    try:
+        user_digest, digest_tips = _build_advisor_user_digest(db, user)
+    except Exception:
+        user_digest, digest_tips = "", []
+
+    deepseek = _get_connection(db, user, PROVIDER_DEEPSEEK)
+    yandex = _get_connection(db, user, PROVIDER_YANDEX)
+    use_provider = (
+        PROVIDER_DEEPSEEK
+        if deepseek and deepseek.api_key_ciphertext
+        else PROVIDER_YANDEX
+        if yandex and yandex.api_key_ciphertext
+        else None
+    )
+    if not use_provider:
+        return AiDashboardBriefOut(
+            text=_fallback_dashboard_brief(payload, extra_tips=digest_tips),
+            source="fallback",
+        )
+
+    conn = deepseek if use_provider == PROVIDER_DEEPSEEK else yandex
+    assert conn is not None and conn.api_key_ciphertext
+    try:
+        api_key = decrypt_token(conn.api_key_ciphertext)
+    except Exception:
+        return AiDashboardBriefOut(
+            text=_fallback_dashboard_brief(payload, extra_tips=digest_tips),
+            source="fallback",
+        )
+
+    period = (payload.period_label or "текущий период").strip()
+    focus = (payload.focus_hint or "cashflow").strip() or "cashflow"
+    previous = [t.strip() for t in payload.previous_tips if t and t.strip()][:8]
+    avoid_block = ""
+    if previous:
+        avoid_block = (
+            "\nНе повторяй эти уже показанные советы (дай другой ракурс):\n"
+            + "\n".join(f"- {t}" for t in previous)
+            + "\n"
+        )
+    digest_block = (
+        f"Полный срез учёта пользователя:\n{user_digest}\n"
+        if user_digest
+        else "Полный срез учёта сейчас недоступен — опирайся на сводку дашборда.\n"
+    )
+    user_prompt = (
+        "Сводка с дашборда (текущий экран):\n"
+        f"- Чистые активы: {_format_rub(payload.net_worth_rub)}\n"
+        f"- Активы: {_format_rub(payload.assets_rub)}\n"
+        f"- Обязательства: {_format_rub(payload.liabilities_rub)}\n"
+        f"- Доходы ({period}): {_format_rub(payload.income_rub)}\n"
+        f"- Расходы ({period}): {_format_rub(payload.expense_rub)}\n"
+        f"- Ракурс совета: {focus}\n"
+        f"\n{digest_block}"
+        f"{avoid_block}\n"
+        "Напиши одно короткое предложение (макс. 140 символов) на русском: "
+        "практичный совет на основе любых данных пользователя "
+        "(счета, активы, долги, цели, категории, недавние операции), "
+        "не ограничивайся только цифрами дашборда. "
+        "Без списков, без кавычек, без эмодзи, без повторов."
+    )
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "Ты финансовый ассистент Finatik. Отвечай только одной короткой фразой "
+                "для виджета ИИ-помощника. Опирайся на весь учёт пользователя, "
+                "а не только на агрегаты дашборда. Без приветствий и без воды."
+            ),
+        },
+        {"role": "user", "content": user_prompt},
+    ]
+
+    try:
+        if use_provider == PROVIDER_YANDEX:
+            folder_id = _folder_id_from_settings(conn.settings_json)
+            if not folder_id:
+                return AiDashboardBriefOut(
+                    text=_fallback_dashboard_brief(payload, extra_tips=digest_tips),
+                    source="fallback",
+                )
+            model = (conn.default_model or "yandexgpt-lite/latest").strip()
+            raw = yandex_provider.chat_completions(
+                api_key=api_key,
+                folder_id=folder_id,
+                model=model,
+                messages=messages,
+                tools=None,
+                base_url=conn.base_url,
+                timeout_s=25.0,
+            )
+        else:
+            model = (conn.default_model or "deepseek-chat").strip() or "deepseek-chat"
+            raw = deepseek_provider.chat_completions(
+                api_key=api_key,
+                model=model,
+                messages=messages,
+                tools=None,
+                base_url=conn.base_url,
+                timeout_s=25.0,
+            )
+        choice = (raw.get("choices") or [{}])[0]
+        msg = choice.get("message") or {}
+        text = str(msg.get("content") or "").strip().strip('"').strip("'")
+        # Одна строка, без переносов.
+        text = " ".join(text.split())
+        if len(text) > 180:
+            text = text[:177].rstrip() + "…"
+        if not text:
+            return AiDashboardBriefOut(
+                text=_fallback_dashboard_brief(payload, extra_tips=digest_tips),
+                source="fallback",
+            )
+        return AiDashboardBriefOut(text=text, source="ai")
+    except Exception:
+        return AiDashboardBriefOut(
+            text=_fallback_dashboard_brief(payload, extra_tips=digest_tips),
+            source="fallback",
+        )

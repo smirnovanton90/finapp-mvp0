@@ -39,7 +39,7 @@ export function AssetItemIcon({
 }) {
   const [iconFormat, setIconFormat] = useState<"png" | null>("png");
   const [photoError, setPhotoError] = useState(false);
-  const icon3dPath = assetIconPath(item.type_code, iconFormat);
+  const icon3dPath = assetIconPath(item.type_code, iconFormat, item.card_kind);
   const TypeIcon = TYPE_ICON_BY_CODE[item.type_code];
   const itemPhotoUrl = getItemPhotoUrl(item, apiBase);
 

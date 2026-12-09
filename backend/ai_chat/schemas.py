@@ -179,3 +179,23 @@ class AiMessageSendResponse(BaseModel):
     tool_trace: list[AiToolTraceItem] = Field(default_factory=list)
     entity_cards: list[AiEntityCard] = Field(default_factory=list)
     thread: AiThreadOut
+
+
+class AiDashboardBriefIn(BaseModel):
+    """Сводка с дашборда; полный учёт подмешивается на бэкенде из БД пользователя."""
+
+    net_worth_rub: float | None = None
+    assets_rub: float | None = None
+    liabilities_rub: float | None = None
+    income_rub: float | None = None
+    expense_rub: float | None = None
+    period_label: str | None = Field(default=None, max_length=120)
+    # Уже показанные советы — модель должна дать другой.
+    previous_tips: list[str] = Field(default_factory=list, max_length=8)
+    # Ракурс: expenses / savings / liabilities / goals / cashflow / recent_transactions / ...
+    focus_hint: str | None = Field(default=None, max_length=40)
+
+
+class AiDashboardBriefOut(BaseModel):
+    text: str
+    source: Literal["ai", "fallback"] = "ai"

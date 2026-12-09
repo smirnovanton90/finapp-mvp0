@@ -329,16 +329,47 @@ def default_counterparty_has_branded_static(*, inn: str | None, entity_type: str
     return path.is_file()
 
 
-def category_static_image(icon_name: str | None) -> tuple[bytes, str, str] | None:
-    name = (icon_name or "").strip()
-    if not name:
-        return None
-    # Frontend uses PascalCase filenames matching Lucide names.
-    return _read_png_if_exists(_FRONTEND_CATEGORY_IMAGES / f"{name}.png")
+def category_static_image(
+    icon_name: str | None = None,
+    *,
+    category_path: str | None = None,
+) -> tuple[bytes, str, str] | None:
+    """PNG иконки категории из public/images/categories.
+
+    Сначала имя от листа к корню (`<имя категории>.png`), затем lucide icon_name.
+    """
+    candidates: list[str] = []
+    if category_path:
+        parts = [part.strip() for part in category_path.split(" / ") if part.strip()]
+        candidates.extend(reversed(parts))
+    legacy = (icon_name or "").strip()
+    if legacy and legacy not in candidates:
+        candidates.append(legacy)
+    for name in candidates:
+        loaded = _read_png_if_exists(_FRONTEND_CATEGORY_IMAGES / f"{name}.png")
+        if loaded is not None:
+            return loaded
+    return None
 
 
-def asset_type_static_image(type_code: str | None) -> tuple[bytes, str, str] | None:
+def asset_type_static_image(
+    type_code: str | None,
+    *,
+    card_kind: str | None = None,
+) -> tuple[bytes, str, str] | None:
     code = (type_code or "").strip()
     if not code:
         return None
-    return _read_png_if_exists(_FRONTEND_ASSET_IMAGES / f"{code}.png")
+    if code == "bank_card":
+        code = (
+            "bank_card_credit"
+            if (card_kind or "").strip().upper() == "CREDIT"
+            else "bank_card_debit"
+        )
+    loaded = _read_png_if_exists(_FRONTEND_ASSET_IMAGES / f"{code}.png")
+    if loaded is not None:
+        return loaded
+    # Legacy fallback for older bank_card.png
+    if code in ("bank_card_debit", "bank_card_credit"):
+        return _read_png_if_exists(_FRONTEND_ASSET_IMAGES / "bank_card.png")
+    return None

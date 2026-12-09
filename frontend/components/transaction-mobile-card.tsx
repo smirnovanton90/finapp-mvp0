@@ -1,19 +1,22 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import Image from "next/image";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
-import { Building2, Check, Pencil, Plus, Trash2, Undo2, User, Wallet, type LucideIcon } from "lucide-react";
+import { ArrowRight, Building2, Pencil, Plus, Trash2, Undo2, User, Wallet, type LucideIcon } from "lucide-react";
 import { CounterpartyOut, ItemOut, TransactionOut } from "@/lib/api";
 import {
-  ACCENT,
   ACCENT2,
-  ACCENT_FILL_MEDIUM,
+  ACCENT_FILL_LIGHT,
   ACTIVE_TEXT_DARK,
   DROPDOWN_BG,
   GREEN,
   MODAL_BG,
   RED,
+  TX_HEADER_EXPENSE_BG,
+  TX_HEADER_INCOME_BG,
+  TX_HEADER_TRANSFER_BG,
 } from "@/lib/colors";
 import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
 import { formatAmount } from "@/lib/item-utils";
@@ -22,11 +25,12 @@ import { useCounterpartyImage } from "@/hooks/use-counterparty-image";
 import { useCategoryImage } from "@/hooks/use-category-icon";
 import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CardIcon } from "@/components/card-icon";
+import { CurrencyChip, type CurrencyChipTone } from "@/components/currency-chip";
 import { Skeleton } from "@/components/ui/skeleton";
+import { transferIconPath } from "@/lib/image-paths";
 import { cn } from "@/lib/utils";
 
 const MUTED = "rgba(255,255,255,0.55)";
-const CHIP_TEXT = "#191732";
 
 /** Как MobileCardPress на дашборде: масштаб только после короткой задержки и без сдвига пальца. */
 const TAP_MOVE_PX = 10;
@@ -226,11 +230,6 @@ function formatTxTime(value: string) {
   });
 }
 
-function currencyLabel(code: string | null | undefined) {
-  const value = (code || "RUB").toUpperCase();
-  return value === "RUB" ? "RUR" : value;
-}
-
 export type TransactionMobileCardTx = TransactionOut & { isDeleted?: boolean };
 
 function IconWell({
@@ -292,6 +291,26 @@ function CategoryMark({
   );
 }
 
+function TransferMark({ size = 24 }: { size?: 24 | 36 }) {
+  const [format, setFormat] = useState<"png" | null>("png");
+  const src = transferIconPath(format);
+
+  return (
+    <IconWell size={size}>
+      <CardIcon
+        src={src}
+        alt=""
+        size={size}
+        shadow={false}
+        objectFit="contain"
+        fallbackIcon={ArrowRight}
+        fallbackIconColor="rgba(255,255,255,0.85)"
+        onError={() => setFormat(null)}
+      />
+    </IconWell>
+  );
+}
+
 function AccountMark({
   item,
   counterparty,
@@ -346,25 +365,6 @@ function CounterpartyMark({
   );
 }
 
-function CurrencyChipBadge({
-  code,
-  tone,
-}: {
-  code: string;
-  tone: "income" | "expense" | "transfer";
-}) {
-  const backgroundColor = tone === "income" ? GREEN : tone === "expense" ? RED : ACCENT;
-  const color = tone === "transfer" ? ACTIVE_TEXT_DARK : CHIP_TEXT;
-  return (
-    <span
-      className="inline-flex h-6 shrink-0 items-center justify-center rounded-[4px] px-2 text-xs font-normal leading-none"
-      style={{ backgroundColor, color }}
-    >
-      {code}
-    </span>
-  );
-}
-
 function StatusMark({
   confirmed,
   disabled,
@@ -384,9 +384,14 @@ function StatusMark({
         if (!disabled && !confirmed) onConfirm();
       }}
       className="grid size-4 shrink-0 place-items-center rounded-[4px] disabled:opacity-100"
-      style={{ backgroundColor: confirmed ? GREEN : "transparent", boxShadow: confirmed ? undefined : "inset 0 0 0 1px rgba(255,255,255,0.35)" }}
     >
-      <Check className="size-3" strokeWidth={3} style={{ color: confirmed ? "#fff" : MUTED }} />
+      <Image
+        src={confirmed ? "/images/transaction-status/confirmed.png" : "/images/transaction-status/unconfirmed.png"}
+        width={16}
+        height={16}
+        alt=""
+        unoptimized
+      />
     </button>
   );
 }
@@ -411,14 +416,14 @@ function AmountWithChip({
   text: string;
   color: string;
   currency: string;
-  tone: "income" | "expense" | "transfer";
+  tone: CurrencyChipTone;
 }) {
   return (
     <div className="flex items-center gap-3">
       <p className="text-[24px] font-bold leading-7 tracking-[-0.4px] tabular-nums" style={{ color }}>
         {text}
       </p>
-      <CurrencyChipBadge code={currency} tone={tone} />
+      <CurrencyChip code={currency} tone={tone} />
     </div>
   );
 }
@@ -530,9 +535,12 @@ export function TransactionMobileCard({
   const timeLabel = formatTxTime(tx.transaction_date);
   const primaryCode = (primaryItem?.currency_code || "RUB").toUpperCase();
   const destinationCode = (counterpartyItem?.currency_code || primaryCode).toUpperCase();
-  const primaryCurrency = currencyLabel(primaryCode);
-  const destinationCurrency = currencyLabel(destinationCode);
-  const tone = isTransfer ? "transfer" : isIncome ? "income" : "expense";
+  const tone = isIncome ? "income" : "expense";
+  const headerBg = isTransfer
+    ? TX_HEADER_TRANSFER_BG
+    : isIncome
+      ? TX_HEADER_INCOME_BG
+      : TX_HEADER_EXPENSE_BG;
   const amountColor = tx.isDeleted ? "rgba(255,255,255,0.35)" : isTransfer ? ACTIVE_TEXT_DARK : isIncome ? GREEN : RED;
   const signedAmount = `${isIncome ? "+" : "-"}${formatAmount(Math.abs(tx.amount))}`;
   const destinationAmount = `+${formatAmount(Math.abs(tx.amount_counterparty ?? tx.amount))}`;
@@ -744,11 +752,9 @@ export function TransactionMobileCard({
         WebkitUserSelect: "none",
       }}
     >
-      <div className="flex items-center gap-3 px-6 py-3" style={{ backgroundColor: MODAL_BG }}>
+      <div className="flex items-center gap-3 px-6 py-3" style={{ backgroundColor: headerBg }}>
         {isTransfer ? (
-          <IconWell size={24}>
-            <span className="size-3.5" />
-          </IconWell>
+          <TransferMark size={36} />
         ) : (
           <CategoryMark categoryId={tx.category_id} categoryLookup={categoryLookup} apiBase={apiBase} size={36} />
         )}
@@ -757,7 +763,7 @@ export function TransactionMobileCard({
         </p>
         {compact ? (
           <span className="shrink-0">
-            <AmountWithChip text={signedAmount} color={amountColor} currency={primaryCurrency} tone={tone} />
+            <AmountWithChip text={signedAmount} color={amountColor} currency={primaryCode} tone={tone} />
           </span>
         ) : null}
         <StatusMark
@@ -774,7 +780,7 @@ export function TransactionMobileCard({
 
       <div
         className="flex flex-col gap-3 px-6 py-3"
-        style={{ backgroundColor: isPlanned ? "transparent" : ACCENT_FILL_MEDIUM }}
+        style={{ backgroundColor: isPlanned ? "transparent" : ACCENT_FILL_LIGHT }}
       >
         {compact ? (
           <>
@@ -807,7 +813,7 @@ export function TransactionMobileCard({
           <div className="flex flex-col items-center gap-1">
             <div className="flex w-full items-center gap-3">
               <div className="flex shrink-0 flex-col justify-center rounded-[10px] px-6 py-3" style={{ backgroundColor: MODAL_BG }}>
-                <AmountWithChip text={signedAmount} color={amountColor} currency={primaryCurrency} tone="transfer" />
+                <AmountWithChip text={signedAmount} color={amountColor} currency={primaryCode} tone="expense" />
               </div>
               <div className="flex min-w-0 flex-1 items-center gap-3">
                 <AccountMark item={primaryItem} counterparty={primaryCounterparty} apiBase={apiBase} />
@@ -819,7 +825,7 @@ export function TransactionMobileCard({
             <span className="text-xl font-semibold leading-none text-white">↓</span>
             <div className="flex w-full items-center gap-3">
               <div className="flex shrink-0 flex-col justify-center rounded-[10px] px-6 py-3" style={{ backgroundColor: MODAL_BG }}>
-                <AmountWithChip text={destinationAmount} color={amountColor} currency={destinationCurrency} tone="transfer" />
+                <AmountWithChip text={destinationAmount} color={amountColor} currency={destinationCode} tone="income" />
               </div>
               <div className="flex min-w-0 flex-1 items-center gap-3">
                 <AccountMark item={counterpartyItem} counterparty={counterpartyItemCounterparty} apiBase={apiBase} />
@@ -832,7 +838,7 @@ export function TransactionMobileCard({
         ) : (
           <div className="flex items-stretch gap-3">
             <div className="flex shrink-0 flex-col justify-center rounded-[10px] px-6 py-3" style={{ backgroundColor: MODAL_BG }}>
-              <AmountWithChip text={signedAmount} color={amountColor} currency={primaryCurrency} tone={tone} />
+              <AmountWithChip text={signedAmount} color={amountColor} currency={primaryCode} tone={tone} />
               {rubLine ? (
                 <p className="text-sm font-normal leading-4" style={{ color: MUTED }}>
                   {rubLine}
@@ -944,16 +950,32 @@ export function TransactionMobileSplitGroup({
   );
 }
 
-/** Плейсхолдер карточки: шапка, сумма и одна строка. */
+/** Плейсхолдер: шапка (иконка + название + статус) и тело (сумма слева, счёт/контрагент справа). */
 export function TransactionMobileCardSkeleton() {
   return (
     <div className="flex w-full flex-col overflow-hidden rounded-[10px]" aria-hidden>
-      <div className="flex items-center px-6 py-3" style={{ backgroundColor: MODAL_BG }}>
-        <Skeleton className="h-3.5 w-2/5 rounded-[4px]" />
+      <div className="flex items-center gap-3 px-6 py-3" style={{ backgroundColor: MODAL_BG }}>
+        <Skeleton className="size-9 shrink-0 rounded-[8px]" />
+        <Skeleton className="h-3.5 min-w-0 flex-1 rounded-[4px]" />
+        <Skeleton className="size-4 shrink-0 rounded-[4px]" />
       </div>
-      <div className="flex flex-col gap-3 px-6 py-3" style={{ backgroundColor: ACCENT_FILL_MEDIUM }}>
-        <Skeleton className="h-7 w-32 rounded-[10px]" />
-        <Skeleton className="h-3.5 w-1/2 rounded-[4px]" />
+      <div className="flex items-stretch gap-3 px-6 py-3" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
+        <div
+          className="flex shrink-0 flex-col justify-center rounded-[10px] px-6 py-3"
+          style={{ backgroundColor: MODAL_BG }}
+        >
+          <Skeleton className="h-7 w-24 rounded-[4px]" />
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col justify-center gap-3">
+          <div className="flex items-center gap-3">
+            <Skeleton className="size-6 shrink-0 rounded-[6px]" />
+            <Skeleton className="h-3.5 w-3/5 rounded-[4px]" />
+          </div>
+          <div className="flex items-center gap-3">
+            <Skeleton className="size-6 shrink-0 rounded-[6px]" />
+            <Skeleton className="h-3.5 w-2/5 rounded-[4px]" />
+          </div>
+        </div>
       </div>
     </div>
   );

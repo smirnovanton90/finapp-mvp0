@@ -282,7 +282,71 @@ export const CATEGORY_ICON_BY_L1: Record<string, CategoryIcon> = {
   "Комиссии": Receipt,
   "Парфюмерия": Droplets,
   "Tax-free": CirclePercent,
+  "Продажа активов": Banknote,
+  "Подарки мне": Gift,
+  "Родители": Heart,
+  "Свидания": Heart,
 };
+
+/**
+ * Категории с отдельным PNG в `public/images/categories/<имя>.png`.
+ * Имя файла совпадает с именем категории. Для вложенных категорий берётся
+ * ближайшее имя из этого набора (например, «Продукты питания», иначе «Питание»).
+ */
+export const CATEGORY_IMAGE_NAMES: ReadonlySet<string> = new Set([
+  "Tax-free",
+  "Алименты полученные",
+  "Алименты оплаченные",
+  "Благотворительность",
+  "Бонусы и Cash-back",
+  "Вредные привычки",
+  "Дети",
+  "Домашние животные",
+  "Доход от основного места работы",
+  "Доход от подработок",
+  "Здоровье",
+  "Интернет и связь",
+  "Комиссии",
+  "Кредиты",
+  "Личный транспорт",
+  "Налоги",
+  "Недвижимость",
+  "Образование",
+  "Одежда и обувь",
+  "Отдых и развлечения",
+  "Парфюмерия",
+  "Пассивный доход",
+  "Питание",
+  "Подарки",
+  "Подарки мне",
+  "Подписки",
+  "Приобретение активов",
+  "Продажа активов",
+  "Продукты питания",
+  "Прочие доходы",
+  "Прочие расходы",
+  "Путешествия",
+  "Родители",
+  "Свидания",
+  "Социальные выплаты",
+  "Страхование",
+  "Транспорт",
+  "Услуги",
+  "Уход за собой",
+  "Хобби и увлечения",
+  "Хозяйственные расходы",
+]);
+
+export function categoryImageNameFromPath(
+  path: readonly string[] | null | undefined
+): string | null {
+  if (!path?.length) return null;
+  for (let index = path.length - 1; index >= 0; index -= 1) {
+    const name = path[index]?.trim();
+    if (name && CATEGORY_IMAGE_NAMES.has(name)) return name;
+  }
+  return null;
+}
 
 const CATEGORY_ICON_NAME_BY_COMPONENT = new Map<CategoryIcon, string>(
   Object.entries(CATEGORY_ICON_BY_NAME).map(([name, Icon]) => [Icon, name])

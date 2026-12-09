@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
@@ -21,7 +22,10 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
         className="relative flex min-h-dvh items-center justify-center overflow-hidden"
         style={{ background: APP_BG_START }}
       >
-        <div className="relative text-white/70">Загрузка…</div>
+        <div role="status" className="relative text-white/70 flex flex-col items-center gap-3">
+          <Image src="/images/brand/loading-hourglass.png" width={64} height={64} alt="" loading="eager" unoptimized />
+          Загрузка…
+        </div>
       </div>
     );
   }

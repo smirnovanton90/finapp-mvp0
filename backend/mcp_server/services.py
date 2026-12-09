@@ -849,6 +849,7 @@ def get_transaction(db: Session, user: User, transaction_id: int) -> dict[str, A
         "primary_item_id": tx.primary_item_id,
         "primary_item_name": primary.name if primary is not None else None,
         "primary_item_type_code": primary.type_code if primary is not None else None,
+        "primary_item_card_kind": getattr(primary, "card_kind", None) if primary is not None else None,
         "primary_item_has_photo": bool(getattr(primary, "photo_data", None)) if primary else False,
         "primary_item_counterparty_id": primary.counterparty_id if primary is not None else None,
         "primary_item_counterparty_entity_type": (
@@ -861,6 +862,9 @@ def get_transaction(db: Session, user: User, transaction_id: int) -> dict[str, A
         ),
         "counterparty_item_type_code": (
             counterparty_item.type_code if counterparty_item is not None else None
+        ),
+        "counterparty_item_card_kind": (
+            getattr(counterparty_item, "card_kind", None) if counterparty_item is not None else None
         ),
         "counterparty_item_has_photo": (
             bool(getattr(counterparty_item, "photo_data", None)) if counterparty_item else False
@@ -956,6 +960,7 @@ def _resolve_item_mark_bytes(
     item_type_code: str | None,
     item_has_photo: bool,
     item_counterparty_id: int | None,
+    item_card_kind: str | None = None,
 ) -> tuple[bytes, str, str] | None:
     from mcp_server.images import asset_type_static_image
 
@@ -969,7 +974,7 @@ def _resolve_item_mark_bytes(
             return get_entity_image_bytes(db, user, entity_type="item", entity_id=int(item_id))
         except HTTPException:
             pass
-    return asset_type_static_image(item_type_code)
+    return asset_type_static_image(item_type_code, card_kind=item_card_kind)
 
 
 def enrich_transaction_card_images(
@@ -992,7 +997,10 @@ def enrich_transaction_card_images(
         except HTTPException:
             cat_bytes = None
     if cat_bytes is None:
-        static = category_static_image(card.get("category_icon_name"))
+        static = category_static_image(
+            card.get("category_icon_name"),
+            category_path=card.get("category_path"),
+        )
         if static is not None:
             cat_bytes = static[0]
     if cat_bytes:
@@ -1007,6 +1015,7 @@ def enrich_transaction_card_images(
         item_type_code=card.get("primary_item_type_code"),
         item_has_photo=bool(card.get("primary_item_has_photo")),
         item_counterparty_id=card.get("primary_item_counterparty_id"),
+        item_card_kind=card.get("primary_item_card_kind"),
     )
     if primary is not None:
         out["primary_item_icon_data_url"] = _thumb_data_url(
@@ -1020,6 +1029,7 @@ def enrich_transaction_card_images(
         item_type_code=card.get("counterparty_item_type_code"),
         item_has_photo=bool(card.get("counterparty_item_has_photo")),
         item_counterparty_id=card.get("counterparty_item_counterparty_id"),
+        item_card_kind=card.get("counterparty_item_card_kind"),
     )
     if dest is not None:
         out["counterparty_item_icon_data_url"] = _thumb_data_url(

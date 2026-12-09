@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { Sidebar } from "@/components/ui/sidebar";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { AppHeader } from "@/components/app-header";
@@ -52,6 +53,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
   const isCategoriesPage = pathname === "/categories" || pathname?.startsWith("/categories/");
   const isCounterpartiesPage = pathname === "/counterparties" || pathname?.startsWith("/counterparties/");
   const isAssistantPage = pathname === "/assistant" || pathname?.startsWith("/assistant/");
+  const isCabinetPage = pathname === "/cabinet" || pathname?.startsWith("/cabinet/");
   const isSpecialPage = isTransactionsPage || isAssetsPageWithFilters || isFinancialPlanningPage || isGoalsPage || isCategoriesPage || isCounterpartiesPage || isAssistantPage;
   const filtersOpen = isSpecialPage && !isFilterPanelCollapsed;
   const showFiltersStrip = isSpecialPage && !isCollapsed;
@@ -134,22 +136,32 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
   const mobileCanvasBg = "#000000";
 
   const loadingContent = (
-    <div className="relative min-h-screen overflow-hidden flex items-center justify-center">
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden">
+      {/* Мобилка: сплошной чёрный, как основной canvas — без десктопного градиента. */}
       <div
-        className="pointer-events-none fixed inset-0 z-0 transition-opacity duration-700 ease-in-out"
+        className="pointer-events-none fixed inset-0 z-0 bg-black md:hidden"
+        aria-hidden
+      />
+      <div
+        className="pointer-events-none fixed inset-0 z-0 hidden transition-opacity duration-700 ease-in-out md:block"
         style={{
           background: APP_BG_GRADIENT,
           opacity: isDark ? 1 : 0,
         }}
+        aria-hidden
       />
       <div
-        className="pointer-events-none fixed inset-0 z-0 transition-opacity duration-700 ease-in-out"
+        className="pointer-events-none fixed inset-0 z-0 hidden transition-opacity duration-700 ease-in-out md:block"
         style={{
           background: AUTH_BG_GRADIENT_LIGHT,
           opacity: isDark ? 0 : 1,
         }}
+        aria-hidden
       />
-      <div className="relative z-10 text-muted-foreground">Загрузка…</div>
+      <div role="status" className="relative z-10 text-muted-foreground flex flex-col items-center gap-3">
+        <Image src="/images/brand/loading-hourglass.png" width={64} height={64} alt="" loading="eager" unoptimized />
+        Загрузка…
+      </div>
     </div>
   );
 
@@ -227,15 +239,22 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
           <Sidebar />
           <MobilePullToRefreshScroll
             className={cn(
-              "min-h-0 flex-1 transition-all duration-300 @container",
+              // Только margin — иначе при гидрации/скроллбаре анимируется ширина («сужение» экрана).
+              "min-h-0 flex-1 transition-[margin-left] duration-300 @container",
               // Десктоп: скролл здесь. AI — свой внутренний скролл.
               isDesktop &&
                 (isAssistantPage
                   ? "overflow-hidden"
                   : "scrollbar-app overflow-y-auto overscroll-y-none"),
               // Вертикальное центрирование только на десктопе — на мобиле оно обрезает верхние заголовки.
+              // Длинный контент (карточка актива, кабинет) иначе уезжает за верх экрана.
               // Колонка, а не ряд: иначе блок контента сжимается по ширине и прилипает к левому краю.
-              isDesktop && !isSpecialPage && "flex min-h-full flex-col justify-center",
+              isDesktop &&
+                !isSpecialPage &&
+                !isAssetDetailPage &&
+                !isCabinetPage &&
+                !isDashboardPage &&
+                "flex min-h-full flex-col justify-center",
               !isDesktop && isAssistantPage && "flex min-h-0 flex-col overflow-hidden px-3",
               !isDesktop &&
                 !isAssistantPage &&

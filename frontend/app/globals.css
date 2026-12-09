@@ -360,6 +360,12 @@
   scrollbar-color: rgba(93, 95, 215, 0.5) transparent;
 }
 
+/* Резерв под ползунок: без скачка ширины, когда контент становится выше вьюпорта. */
+.scrollbar-app,
+[data-app-scroll-container] {
+  scrollbar-gutter: stable;
+}
+
 .selector-dropdown::-webkit-scrollbar,
 .scrollbar-dropdown::-webkit-scrollbar,
 .scrollbar-app::-webkit-scrollbar,
@@ -536,6 +542,140 @@
       transform: scaleY(0.55);
     }
   }
+
+}
+
+/* ИИ-помощник: чистая «магия» при перегенерации
+   Ритм как у текста совета: text-base / leading-6 → 16px / 24px
+   Свечение — только внутри строки (без box-shadow), контейнер без overflow:hidden */
+@keyframes ai-advisor-sweep {
+  0% {
+    transform: translateX(-130%);
+    opacity: 0;
+  }
+  18% {
+    opacity: 1;
+  }
+  82% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(130%);
+    opacity: 0;
+  }
+}
+@keyframes ai-advisor-ambient {
+  0%,
+  100% {
+    opacity: 0.5;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@keyframes ai-advisor-line-breathe {
+  0%,
+  100% {
+    background-color: rgba(255, 255, 255, 0.08);
+  }
+  50% {
+    background-color: rgba(147, 112, 255, 0.18);
+  }
+}
+@keyframes ai-advisor-tip-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.ai-advisor-magic {
+  position: relative;
+  z-index: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px; /* 14px bar + 10px gap ≈ 24px leading-6 */
+  min-height: 4.5rem; /* ~3 строки × 24px */
+  /* без overflow:hidden — иначе обрезается ambient-свечение */
+}
+.ai-advisor-magic::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: 8px;
+  background:
+    radial-gradient(
+      ellipse 70% 90% at 30% 45%,
+      rgba(127, 92, 255, 0.2),
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 55% 80% at 75% 55%,
+      rgba(214, 188, 255, 0.1),
+      transparent 68%
+    );
+  animation: ai-advisor-ambient 3.2s ease-in-out infinite;
+  pointer-events: none;
+}
+.ai-advisor-magic-line {
+  position: relative;
+  display: block;
+  height: 14px; /* близко к x-height text-base */
+  border-radius: 4px;
+  overflow: hidden; /* только клип блика внутри строки */
+  background-color: rgba(255, 255, 255, 0.08);
+  animation: ai-advisor-line-breathe 2.6s ease-in-out infinite;
+}
+.ai-advisor-magic-line::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(214, 188, 255, 0) 20%,
+    rgba(167, 139, 250, 0.4) 42%,
+    rgba(255, 255, 255, 0.55) 50%,
+    rgba(214, 188, 255, 0.42) 58%,
+    rgba(214, 188, 255, 0) 80%,
+    transparent 100%
+  );
+  width: 80%;
+  animation: ai-advisor-sweep 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+.ai-advisor-magic-line:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.ai-advisor-magic-line:nth-child(2)::after {
+  animation-delay: 0.22s;
+}
+.ai-advisor-magic-line:nth-child(3) {
+  animation-delay: 0.3s;
+}
+.ai-advisor-magic-line:nth-child(3)::after {
+  animation-delay: 0.44s;
+}
+.ai-advisor-tip-enter {
+  animation: ai-advisor-tip-in 0.4s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-advisor-magic::before,
+  .ai-advisor-magic-line,
+  .ai-advisor-magic-line::after {
+    animation: none;
+  }
+  .ai-advisor-magic-line::after {
+    opacity: 0;
+  }
+  .ai-advisor-tip-enter {
+    animation: none;
+  }
 }
 
 @keyframes transaction-menu-in {
@@ -553,6 +693,29 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .transaction-menu-enter {
+    animation: none;
+  }
+}
+
+/* Плавное появление страниц на мобилке (как у личного кабинета). */
+@keyframes mobile-page-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.mobile-page-enter {
+  animation: none;
+}
+@media (max-width: 767px) {
+  .mobile-page-enter {
+    animation: mobile-page-enter 0.3s ease-in-out both;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mobile-page-enter {
     animation: none;
   }
 }

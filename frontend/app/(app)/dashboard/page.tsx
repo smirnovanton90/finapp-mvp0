@@ -11,24 +11,15 @@ import {
 import { useSession } from "next-auth/react";
 import { useAccountingStart } from "@/components/accounting-start-context";
 import { dateKeyInTimezone, hasTransactionOccurred, todayDateKey, transactionDateKey } from "@/lib/timezone";
+import Image from "next/image";
 import Link from "next/link";
 import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
-  Bell,
-  Calendar,
-  ChevronDown,
-  PieChart,
-  Plus,
-  Settings,
-  Target,
   User,
-  Wallet,
 } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tag } from "@/components/ui/tag";
 import {
   Dialog,
   DialogContent,
@@ -59,6 +50,7 @@ import {
   type DashboardCashflowOut,
   fetchUserMe,
   fetchUserPhotoAsBlob,
+  fetchAiDashboardBrief,
   FxRateOut,
   ItemKind,
   ItemOut,
@@ -66,13 +58,16 @@ import {
   TransactionOut,
   UserMeOut,
 } from "@/lib/api";
-import { CategoryIconImage } from "@/components/category-icon-image";
 import { MobileWidgetStack, WidgetDragHandle } from "@/components/mobile-widget-stack";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { ITEM_TYPE_LABELS } from "@/lib/item-types";
 import { getEffectiveItemKind, formatAmount, getItemPrimaryValueCents } from "@/lib/item-utils";
 import { getGoalProgressColor } from "@/lib/goal-progress-color";
-import { ACCENT, ACCENT_FILL_LIGHT, GREEN, GREEN_FILL, MODAL_BG, ORANGE, ORANGE_FILL, RED, RED_FILL } from "@/lib/colors";
+import {
+  AI_ASSISTANT_CLOSED_PATH,
+  AI_ASSISTANT_ICON_PATH,
+} from "@/lib/image-paths";
+import { ACCENT, ACCENT_FILL_LIGHT, GREEN, GREEN_FILL, MODAL_BG, ORANGE, ORANGE_FILL, RED, RED_FILL, TX_HEADER_EXPENSE_BG, TX_HEADER_INCOME_BG } from "@/lib/colors";
 import { cn } from "@/lib/utils";
 import {
   CASHFLOW_BUCKET_ORDER,
@@ -84,9 +79,6 @@ import {
 /** Подложка в стиле карточки актива: MODAL_BG, rounded-lg, без бордера. */
 const assetCardSurfaceClass =
   "relative rounded-lg overflow-hidden border-0 outline-none";
-
-/** Верхняя плашка метрики на мобильном дашборде — color/app-bg-end. */
-const MOBILE_METRIC_HEADER_BG = "#4B4197";
 
 const TAP_MOVE_PX = 10;
 const PRESS_DELAY_MS = 80;
@@ -210,11 +202,49 @@ function MobilePlusLink({ href, label }: { href: string; label: string }) {
     <Link
       href={href}
       aria-label={label}
-      className="grid size-9 shrink-0 place-items-center rounded-[4px] text-white/85 transition-transform active:scale-90"
+      className="grid size-9 shrink-0 place-items-center rounded-[4px] transition-transform active:scale-90"
       style={{ backgroundColor: ACCENT }}
     >
-      <Plus className="size-5" strokeWidth={2.25} />
+      <Image
+        src="/images/navigation/add.png"
+        width={22}
+        height={22}
+        className="size-[22px] object-contain"
+        alt=""
+        draggable={false}
+        unoptimized
+      />
     </Link>
+  );
+}
+
+function MobileAdvisorRefreshButton({
+  onClick,
+  loading,
+}: {
+  onClick: () => void;
+  loading: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={loading}
+      aria-label="Обновить совет"
+      aria-busy={loading}
+      className="grid size-9 shrink-0 place-items-center rounded-[4px] transition-transform active:scale-90 disabled:opacity-60"
+      style={{ backgroundColor: ACCENT }}
+    >
+      <Image
+        src="/images/navigation/refresh.png"
+        width={22}
+        height={22}
+        className={cn("size-[22px] object-contain", loading && "animate-spin")}
+        alt=""
+        draggable={false}
+        unoptimized
+      />
+    </button>
   );
 }
 
@@ -469,6 +499,59 @@ function formatRub(valueInCents: number) {
 function formatLiabilityRub(valueInCents: number) {
   if (valueInCents === 0) return formatRub(0);
   return `−${formatRub(valueInCents)}`;
+}
+
+const ADVISOR_FOCUS_HINTS = [
+  "expenses",
+  "savings",
+  "liabilities",
+  "goals",
+  "cashflow",
+  "assets",
+  "recent_transactions",
+  "categories",
+  "investments",
+  "cash_accounts",
+] as const;
+
+const LOCAL_ADVISOR_TIPS = [
+  "Загляните в доходы и расходы — там самое важное на сегодня.",
+  "Кратко: сверьте крупные траты с планом и отложите лишнее.",
+  "Проверьте обязательства: платежи по кредитам не должны съедать весь запас.",
+  "Если есть свободный остаток — направьте часть на цель или подушку.",
+  "Сравните этот период с прошлым: где расходы выросли без причины?",
+  "Отметьте 1–2 категории, которые можно сократить на этой неделе.",
+] as const;
+
+/** Локальный совет, если API/ИИ недоступны; ротация по nonce. */
+function buildLocalDashboardBrief(input: {
+  netWorthCents: number;
+  incomeCents: number;
+  expenseCents: number;
+  periodLabel: string;
+  nonce: number;
+  previousTips: string[];
+}): string {
+  const { netWorthCents, incomeCents, expenseCents, periodLabel, nonce, previousTips } = input;
+  const previous = new Set(previousTips.map((t) => t.trim()).filter(Boolean));
+  const contextual: string[] = [];
+  if (expenseCents > incomeCents * 1.05) {
+    contextual.push(
+      `За ${periodLabel} расходы выше доходов — стоит посмотреть крупные категории трат.`
+    );
+  }
+  if (incomeCents > 0 && expenseCents < incomeCents * 0.7) {
+    contextual.push("Доходы заметно выше расходов — хорошая подушка для целей и накоплений.");
+  }
+  if (netWorthCents < 0) {
+    contextual.push("Чистые активы отрицательные — обратите внимание на обязательства.");
+  }
+  if (expenseCents > 0) {
+    contextual.push("Кратко: следите за расходами в периоде и сверяйте их с планом.");
+  }
+  const pool = [...contextual, ...LOCAL_ADVISOR_TIPS].filter((t) => !previous.has(t));
+  const tips = pool.length > 0 ? pool : [...LOCAL_ADVISOR_TIPS];
+  return tips[Math.abs(nonce) % tips.length]!;
 }
 
 function formatPercent(value: number) {
@@ -1190,6 +1273,23 @@ export default function DashboardPage() {
   const [goalProgress, setGoalProgress] = useState<GoalProgress[]>([]);
   const [goalsProgressLoading, setGoalsProgressLoading] = useState(true);
   const [userProfile, setUserProfile] = useState<UserMeOut | null>(null);
+  /** Кэш имени: чтобы на мобилке сразу «Антон», а не логин из сессии до fetchUserMe. */
+  const [cachedGreetingName, setCachedGreetingName] = useState(() => {
+    if (typeof window === "undefined") return "";
+    try {
+      return window.localStorage.getItem("finapp.dashboard.greetingName")?.trim() || "";
+    } catch {
+      return "";
+    }
+  });
+  const [aiBriefText, setAiBriefText] = useState<string | null>(null);
+  const [aiBriefLoading, setAiBriefLoading] = useState(false);
+  const [advisorNonce, setAdvisorNonce] = useState(0);
+  const [advisorRobotEyesClosed, setAdvisorRobotEyesClosed] = useState(false);
+  const advisorRobotBlinkTimersRef = useRef<number[]>([]);
+  const previousAdvisorTipsRef = useRef<string[]>([]);
+  const advisorRequestIdRef = useRef(0);
+  const advisorLoadingStartedAtRef = useRef(0);
   const [userPhotoUrl, setUserPhotoUrl] = useState<string | null>(null);
   const [fxRates, setFxRates] = useState<FxRateOut[]>([]);
   const [categoryNodes, setCategoryNodes] = useState<CategoryNode[]>([]);
@@ -1395,10 +1495,20 @@ export default function DashboardPage() {
     };
   }, [session]);
 
-  const profileFirstName = userProfile?.first_name?.trim() || userProfile?.name?.trim().split(/\s+/)[0] || "";
-  const sessionName = (session?.user as { name?: string } | undefined)?.name?.trim().split(/\s+/)[0] || "";
-  const greetingName = profileFirstName || sessionName;
+  const profileFirstName =
+    userProfile?.first_name?.trim() || userProfile?.name?.trim().split(/\s+/)[0] || "";
+  const greetingName = profileFirstName || cachedGreetingName;
   const avatarLetter = greetingName.slice(0, 1).toUpperCase();
+
+  useEffect(() => {
+    if (!profileFirstName) return;
+    setCachedGreetingName(profileFirstName);
+    try {
+      window.localStorage.setItem("finapp.dashboard.greetingName", profileFirstName);
+    } catch {
+      /* ignore quota / private mode */
+    }
+  }, [profileFirstName]);
 
   const rateByCode = useMemo(() => {
     const map: Record<string, number> = { RUB: 1 };
@@ -2245,6 +2355,7 @@ export default function DashboardPage() {
       setComparisonReady(true);
     }
     setLoading(false);
+    setAdvisorNonce((n) => n + 1);
   }, [feedStartKey, periodEndKey, periodStartKey, twelveMonthEndKey, twelveMonthStartKey]);
 
   usePullToRefresh(refreshDashboard);
@@ -2253,6 +2364,84 @@ export default function DashboardPage() {
     periodStartKey,
     periodEndKey
   );
+
+  const refreshAdvisorTip = useCallback(() => {
+    // Сразу включаем «магию», не дожидаясь эффекта — иначе кадр без анимации.
+    advisorLoadingStartedAtRef.current = Date.now();
+    setAiBriefLoading(true);
+    setAdvisorNonce((n) => n + 1);
+  }, []);
+
+  useEffect(() => {
+    if (loading || cashflowLoading) return;
+    const previousTips = previousAdvisorTipsRef.current.slice(-5);
+    const focusHint = ADVISOR_FOCUS_HINTS[Math.abs(advisorNonce) % ADVISOR_FOCUS_HINTS.length]!;
+    const localBrief = buildLocalDashboardBrief({
+      netWorthCents: netTotal,
+      incomeCents: incomeBreakdown.total,
+      expenseCents: expenseBreakdown.total,
+      periodLabel: mobileCashflowPeriodLabel,
+      nonce: advisorNonce,
+      previousTips,
+    });
+    // Не подменяем текст локальным заранее — иначе совет «прыгает» дважды (локальный → ИИ).
+    const requestId = ++advisorRequestIdRef.current;
+    if (!advisorLoadingStartedAtRef.current) {
+      advisorLoadingStartedAtRef.current = Date.now();
+    }
+    setAiBriefLoading(true);
+
+    const centsToRub = (cents: number) => Math.round(cents) / 100;
+    const payload = {
+      net_worth_rub: centsToRub(netTotal),
+      assets_rub: centsToRub(totalAssets),
+      liabilities_rub: centsToRub(totalLiabilities),
+      income_rub: centsToRub(incomeBreakdown.total),
+      expense_rub: centsToRub(expenseBreakdown.total),
+      period_label: mobileCashflowPeriodLabel,
+      previous_tips: previousTips,
+      focus_hint: focusHint,
+    };
+
+    let cancelled = false;
+    let finishTimer: number | null = null;
+    const MIN_MAGIC_MS = 900;
+
+    const revealTip = (text: string) => {
+      if (cancelled || requestId !== advisorRequestIdRef.current) return;
+      const elapsed = Date.now() - (advisorLoadingStartedAtRef.current || Date.now());
+      const wait = Math.max(0, MIN_MAGIC_MS - elapsed);
+      finishTimer = window.setTimeout(() => {
+        if (cancelled || requestId !== advisorRequestIdRef.current) return;
+        setAiBriefText(text);
+        previousAdvisorTipsRef.current = [...previousTips, text].slice(-8);
+        advisorLoadingStartedAtRef.current = 0;
+        setAiBriefLoading(false);
+      }, wait);
+    };
+
+    fetchAiDashboardBrief(payload)
+      .then((res) => {
+        revealTip((res.text || "").trim() || localBrief);
+      })
+      .catch(() => {
+        revealTip(localBrief);
+      });
+    return () => {
+      cancelled = true;
+      if (finishTimer != null) window.clearTimeout(finishTimer);
+    };
+  }, [
+    loading,
+    cashflowLoading,
+    netTotal,
+    totalAssets,
+    totalLiabilities,
+    incomeBreakdown.total,
+    expenseBreakdown.total,
+    mobileCashflowPeriodLabel,
+    advisorNonce,
+  ]);
 
   const mobileCashflowRows = (direction: "INCOME" | "EXPENSE") => {
     const groups = direction === "INCOME" ? incomeBucketGroups : expenseBucketGroups;
@@ -2361,7 +2550,7 @@ export default function DashboardPage() {
     const total = Math.max(0, fullTotal - excludedSum);
     const sign = direction === "income" ? "+" : "−";
     const signColor = direction === "income" ? GREEN : RED;
-    const headerBg = direction === "income" ? MOBILE_METRIC_HEADER_BG : MODAL_BG;
+    const headerBg = direction === "income" ? TX_HEADER_INCOME_BG : TX_HEADER_EXPENSE_BG;
     const excludedNote =
       !cashflowLoading && excludedLabels.size > 0
         ? excludedCategoryNote(excludedLabels.size)
@@ -2423,60 +2612,141 @@ export default function DashboardPage() {
 
   return (
     <>
-      <main className="min-h-0 text-white/85 md:hidden">
+      <main className="min-h-0 text-white/85 md:mx-auto md:max-w-[560px] md:px-2 md:pb-10">
         <header
           data-screen-header
-          className="sticky top-0 z-30 -mx-4 flex items-center gap-3 bg-black px-4 pb-2"
-          style={{ paddingTop: "calc(env(safe-area-inset-top, 0px) + 16px)" }}
+          className="flex flex-col items-center gap-2.5 px-1 pb-2 pt-4 max-md:[padding-top:calc(env(safe-area-inset-top,0px)+16px)] md:pt-8"
         >
           <Link
             href="/cabinet"
             aria-label="Открыть личный кабинет"
-            className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-full bg-[rgba(93,95,215,0.22)] text-base font-semibold text-white"
+            className="grid size-20 shrink-0 place-items-center overflow-hidden rounded-full bg-[rgba(93,95,215,0.22)] text-2xl font-semibold text-white"
           >
             {userPhotoUrl ? (
               <img src={userPhotoUrl} alt="" className="h-full w-full object-cover" />
             ) : avatarLetter ? (
               avatarLetter
             ) : (
-              <User className="size-5" />
+              <User className="size-8" />
             )}
           </Link>
-          <p className="min-w-0 flex-1 truncate text-[22px] font-semibold leading-[26px] tracking-[-0.4px] text-white">
-            {greetingName || "Добрый день"}
-          </p>
-          <button
-            type="button"
-            aria-label="Уведомления"
-            className="inline-flex h-9 shrink-0 items-center justify-center rounded-[4px] px-3 text-white/85 transition-transform active:scale-90"
-            style={{ backgroundColor: ACCENT_FILL_LIGHT }}
-          >
-            <Bell className="size-4" strokeWidth={1.75} />
-          </button>
-          <Link
-            href="/cabinet"
-            aria-label="Настройки"
-            className="inline-flex h-9 shrink-0 items-center justify-center rounded-[4px] px-3 text-white/85 transition-transform active:scale-90"
-            style={{ backgroundColor: ACCENT_FILL_LIGHT }}
-          >
-            <Settings className="size-4" strokeWidth={1.75} />
-          </Link>
+          <h1 className="text-center text-2xl font-semibold leading-none text-white/95">
+            {greetingName ? `Привет, ${greetingName}!` : "Привет!"}{" "}
+            <span aria-hidden>👋</span>
+          </h1>
         </header>
 
         <div className="flex flex-col gap-8 pt-6">
           <MobileWidgetStack
             storageKey="finapp.dashboard.mobileWidgets"
             items={{
+              advisor: (
+          <section className="flex flex-col gap-3">
+            <div className="flex items-center gap-3">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <button
+                  type="button"
+                  aria-label="Моргнуть"
+                  className="relative size-11 shrink-0 touch-manipulation"
+                  onClick={() => {
+                    if (
+                      typeof window !== "undefined" &&
+                      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+                    ) {
+                      return;
+                    }
+                    advisorRobotBlinkTimersRef.current.forEach((id) =>
+                      window.clearTimeout(id)
+                    );
+                    advisorRobotBlinkTimersRef.current = [];
+                    // Двойное моргание: open ↔ closed без fade — иначе «мерцает» яркость.
+                    const schedule = (ms: number, closed: boolean) => {
+                      advisorRobotBlinkTimersRef.current.push(
+                        window.setTimeout(() => setAdvisorRobotEyesClosed(closed), ms)
+                      );
+                    };
+                    setAdvisorRobotEyesClosed(true);
+                    schedule(90, false);
+                    schedule(200, true);
+                    schedule(290, false);
+                  }}
+                >
+                  <Image
+                    src={AI_ASSISTANT_ICON_PATH}
+                    width={44}
+                    height={44}
+                    className={cn(
+                      "size-11 object-contain",
+                      advisorRobotEyesClosed && "invisible"
+                    )}
+                    alt=""
+                    draggable={false}
+                    unoptimized
+                    priority
+                  />
+                  <Image
+                    src={AI_ASSISTANT_CLOSED_PATH}
+                    width={44}
+                    height={44}
+                    className={cn(
+                      "pointer-events-none absolute inset-0 size-11 object-contain",
+                      !advisorRobotEyesClosed && "invisible"
+                    )}
+                    alt=""
+                    draggable={false}
+                    unoptimized
+                    priority
+                  />
+                </button>
+                <div className="min-w-0 flex-1">
+                  <WidgetDragHandle id="advisor">
+                    <h2 className="text-[22px] font-semibold leading-[23px] tracking-[-0.3px] text-white/95">
+                      ИИ-помощник
+                    </h2>
+                  </WidgetDragHandle>
+                </div>
+              </div>
+              <MobileAdvisorRefreshButton
+                loading={aiBriefLoading}
+                onClick={() => {
+                  if (aiBriefLoading) return;
+                  refreshAdvisorTip();
+                }}
+              />
+            </div>
+            <MobileCardPress className="overflow-hidden rounded-[10px]">
+              <div className="px-6 py-[18px]" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
+                {aiBriefLoading ? (
+                  <div className="ai-advisor-magic" aria-hidden>
+                    <span className="ai-advisor-magic-line w-[88%]" />
+                    <span className="ai-advisor-magic-line w-[70%]" />
+                    <span className="ai-advisor-magic-line w-[52%]" />
+                  </div>
+                ) : (
+                  <p
+                    key={aiBriefText || "empty"}
+                    className="ai-advisor-tip-enter text-base font-normal leading-6 text-white/90"
+                  >
+                    {aiBriefText || "Финатик готовит совет…"}
+                  </p>
+                )}
+              </div>
+            </MobileCardPress>
+          </section>
+              ),
               assets: (
           <section className="flex flex-col gap-3">
             <div className="flex items-center gap-3">
-              <div className="min-w-0 flex-1">
-                <WidgetDragHandle id="assets">
-                  <h2 className="text-[22px] font-semibold leading-[23px] tracking-[-0.3px] text-white/95">
-                    Чистые активы
-                  </h2>
-                </WidgetDragHandle>
-                <p className="mt-1 text-sm leading-4 text-white/55">на текущий момент</p>
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <Image src="/images/dashboard-widgets/net-worth.png" width={44} height={44} className="size-11 shrink-0" alt="" draggable={false} unoptimized />
+                <div className="min-w-0 flex-1">
+                  <WidgetDragHandle id="assets">
+                    <h2 className="text-[22px] font-semibold leading-[23px] tracking-[-0.3px] text-white/95">
+                      Чистые активы
+                    </h2>
+                  </WidgetDragHandle>
+                  <p className="mt-1 text-sm leading-4 text-white/55">на текущий момент</p>
+                </div>
               </div>
               <MobilePlusLink href="/assets?openCreate=1" label="Добавить актив" />
             </div>
@@ -2492,7 +2762,7 @@ export default function DashboardPage() {
             >
               <div
                 className="px-6 py-[18px]"
-                style={{ backgroundColor: MOBILE_METRIC_HEADER_BG }}
+                style={{ backgroundColor: "#4B4197" }}
               >
                 {loading ? (
                   <MobileNumberSkeleton className="h-8 w-44" />
@@ -2537,20 +2807,34 @@ export default function DashboardPage() {
               cashflow: (
           <section className="flex flex-col gap-3">
             <div className="flex items-center gap-3">
-              <div className="min-w-0 flex-1">
-                <WidgetDragHandle id="cashflow">
-                  <h2 className="text-[22px] font-semibold leading-[23px] tracking-[-0.3px] text-white/95">
-                    Доходы и расходы
-                  </h2>
-                </WidgetDragHandle>
-                <button
-                  type="button"
-                  onClick={openPeriodDialog}
-                  className="mt-1 block text-left text-sm leading-4 text-white/55"
-                  aria-label="Выбрать отчётный период"
-                >
-                  {mobileCashflowPeriodLabel}
-                </button>
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <Image src="/images/dashboard-widgets/cashflow.png" width={44} height={44} className="size-11 shrink-0" alt="" draggable={false} unoptimized />
+                <div className="min-w-0 flex-1">
+                  <WidgetDragHandle id="cashflow">
+                    <h2 className="text-[22px] font-semibold leading-[23px] tracking-[-0.3px] text-white/95">
+                      Доходы и расходы
+                    </h2>
+                  </WidgetDragHandle>
+                  <button
+                    type="button"
+                    onClick={openPeriodDialog}
+                    className="mt-1 block max-w-full truncate text-left text-sm leading-4 text-white/55 transition-opacity active:opacity-70"
+                    aria-label="Выбрать отчётный период"
+                  >
+                    {mobileCashflowPeriodLabel.startsWith("За ") ? (
+                      <>
+                        За{" "}
+                        <span className="font-semibold" style={{ color: ACCENT }}>
+                          {mobileCashflowPeriodLabel.slice(3)}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="font-semibold" style={{ color: ACCENT }}>
+                        {mobileCashflowPeriodLabel}
+                      </span>
+                    )}
+                  </button>
+                </div>
               </div>
               <MobilePlusLink href="/transactions?openCreate=1" label="Добавить транзакцию" />
             </div>
@@ -2562,11 +2846,14 @@ export default function DashboardPage() {
               goals: (
           <section className="flex flex-col gap-3">
             <div className="flex items-center gap-3">
-              <WidgetDragHandle id="goals" className="flex-1">
-                <h2 className="text-[22px] font-semibold leading-[23px] tracking-[-0.3px] text-white/95">
-                  Цели
-                </h2>
-              </WidgetDragHandle>
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <Image src="/images/dashboard-widgets/goals.png" width={44} height={44} className="size-11 shrink-0" alt="" draggable={false} unoptimized />
+                <WidgetDragHandle id="goals" className="min-w-0 flex-1">
+                  <h2 className="text-[22px] font-semibold leading-[23px] tracking-[-0.3px] text-white/95">
+                    Цели
+                  </h2>
+                </WidgetDragHandle>
+              </div>
               <MobilePlusLink href="/goals" label="Добавить цель" />
             </div>
             {loading ? (
@@ -2642,554 +2929,8 @@ export default function DashboardPage() {
             }}
           />
 
-          <MobileCardPress className="overflow-hidden rounded-[4px]">
-          <button
-            type="button"
-            className="flex h-12 w-full items-center justify-center text-[18px] font-medium leading-7 text-white/85"
-            style={{ backgroundColor: ACCENT_FILL_LIGHT }}
-          >
-            Добавить виджет
-          </button>
-          </MobileCardPress>
         </div>
       </main>
-
-      <main className="hidden min-h-screen px-8 py-8 md:block">
-      <div
-        className="flex w-full flex-col gap-6"
-        style={{
-          opacity: loading ? 0 : 1,
-          transition: "opacity 0.3s ease-in-out",
-        }}
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={openPeriodDialog}
-            className="inline-flex max-w-full items-center gap-2 rounded-full border border-white/15 px-3 py-1.5 text-sm text-white/90 transition-opacity hover:opacity-90"
-            style={{ backgroundColor: MODAL_BG }}
-            aria-label="Выбрать отчётный период"
-          >
-            <Calendar className="h-4 w-4 shrink-0 text-slate-400" strokeWidth={1.5} />
-            <span className="truncate font-medium text-white">{periodLabel}</span>
-            <ChevronDown className="h-4 w-4 shrink-0 text-slate-500" strokeWidth={1.5} />
-          </button>
-        </div>
-
-        <div className="grid gap-4">
-          <Card className="relative overflow-hidden border-0 bg-gradient-to-br from-violet-600 via-violet-500 to-fuchsia-500 text-white shadow-[0_20px_50px_-28px_rgba(76,29,149,0.8)]">
-            <div className="pointer-events-none absolute right-4 top-3 h-32 w-60 opacity-90">
-              <div ref={chartRef} className="h-full w-full">
-                {!activityLoading && !error && chartData.length > 1 && (
-                  <svg
-                    viewBox={`0 0 ${width} ${height}`}
-                    className="h-full w-full"
-                    aria-hidden="true"
-                  >
-                    <defs>
-                      <linearGradient id="netWorthArea" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.35" />
-                        <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
-                      </linearGradient>
-                    </defs>
-
-                    {pastAreaPath && <path d={pastAreaPath} fill="url(#netWorthArea)" />}
-                    {futureAreaPath && (
-                      <path d={futureAreaPath} fill="url(#netWorthArea)" />
-                    )}
-                    {pastLinePath && (
-                      <path
-                        d={pastLinePath}
-                        fill="none"
-                        stroke="rgba(255,255,255,0.9)"
-                        strokeWidth="2.5"
-                        strokeLinecap="round"
-                      />
-                    )}
-                    {futureLinePath && (
-                      <path
-                        d={futureLinePath}
-                        fill="none"
-                        stroke="rgba(255,255,255,0.9)"
-                        strokeWidth="2.5"
-                        strokeLinecap="round"
-                      />
-                    )}
-                  </svg>
-                )}
-              </div>
-            </div>
-            <CardHeader className="pb-2">
-              <CardTitle className="flex items-center gap-2 text-2xl font-normal text-white/90">
-                <Wallet className="h-5 w-5 text-white/90" />
-                Чистые активы
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <div className="break-words text-[48px] font-semibold leading-tight text-white">
-                {loading
-                  ? "..."
-                  : netTotal < 0
-                  ? `-${formatRub(Math.abs(netTotal))}`
-                  : formatRub(netTotal)}
-              </div>
-              <div className="flex items-center gap-2 text-xs text-white/80">
-                <span>{netTotalChangeLabel}</span>
-                <Tag variant={getChangeVariant(netTotalChangePercent, "income")}>
-                  {activityLoading ? "..." : formatChangePercent(netTotalChangePercent)}
-                </Tag>
-              </div>
-              <div className="space-y-1 text-xs text-white/80">
-                <div className="flex items-center justify-between">
-                  <span>Активы</span>
-                  <span className="whitespace-nowrap text-white/90">
-                    {loading ? "..." : formatRub(totalAssets)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span>Обязательства</span>
-                  <span className="whitespace-nowrap text-white/90">
-                    {loading ? "..." : formatLiabilityRub(totalLiabilities)}
-                  </span>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-
-        <div className="space-y-6">
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-3">
-              <div className="text-sm font-medium text-foreground">Доходы</div>
-              <div
-                className="text-lg font-semibold whitespace-nowrap"
-                style={{ color: GREEN }}
-              >
-                {cashflowLoading ? "..." : formatRub(incomeBreakdown.total)}
-              </div>
-            </div>
-            {cashflowLoading ? (
-              <div className="text-sm text-muted-foreground">Загрузка...</div>
-            ) : incomeSegments.length === 0 ? (
-              <div className="text-sm text-muted-foreground">
-                Нет данных за период
-              </div>
-            ) : (
-              <>
-                <div className="relative" onMouseLeave={() => setIncomeHover(null)}>
-                  {incomeHover && (
-                    <div className="pointer-events-none absolute left-1/2 top-0 z-10 -translate-x-1/2 -translate-y-full -mt-2 whitespace-nowrap rounded-full bg-slate-900 px-3 py-1 text-xs text-white shadow">
-                      <span className="font-medium">{incomeHover.label}</span>
-                      <span className="opacity-80">
-                        {" "}
-                        - {Math.round(incomeHover.percent * 100)}%
-                      </span>
-                      <span className="opacity-80">
-                        {" "}
-                        - {formatRub(incomeHover.value)}
-                      </span>
-                    </div>
-                  )}
-                  <div className="flex h-4 w-full overflow-hidden rounded-full bg-white/70 shadow-[0_12px_24px_-16px_rgba(15,23,42,0.35)]">
-                    {incomeSegments.map((segment, index) => (
-                      <div
-                        key={`${segment.label}-${index}`}
-                        className="h-full"
-                        style={{
-                          width: `${segment.percent * 100}%`,
-                          backgroundColor: segment.color,
-                        }}
-                        onMouseEnter={() => setIncomeHover(segment)}
-                      />
-                    ))}
-                  </div>
-                </div>
-                <div className="mt-3 space-y-2 overflow-x-auto pb-1">
-                  {incomeLegendRows.map((row, index) => {
-                    const CategoryIcon =
-                      topLevelIconByLabel.get(row.label) ?? CATEGORY_ICON_FALLBACK;
-                    return (
-                      <div
-                        key={`${row.label}-${index}`}
-                        className="grid min-w-[26rem] grid-cols-[minmax(0,1fr)_8rem_4.5rem_4.5rem_4.5rem] items-center gap-2 text-xs text-slate-600"
-                      >
-                        <div className="flex min-w-0 items-center gap-2">
-                          <span
-                            className="h-2.5 w-2.5 shrink-0 rounded-full"
-                            style={{ backgroundColor: row.color }}
-                          />
-                          <span style={{ color: ACCENT }}>
-                            <CategoryIcon className="h-3.5 w-3.5" />
-                          </span>
-                          <span className="truncate font-medium text-foreground">
-                            {row.label}
-                          </span>
-                        </div>
-                        <span className="text-right text-foreground whitespace-nowrap">
-                          {formatRub(row.value)}
-                        </span>
-                        <span className="text-right text-white/80 whitespace-nowrap">
-                          {formatPercent(row.percent * 100)}%
-                        </span>
-                        <div className="flex justify-end">
-                          <Tag variant={getChangeVariant(row.prevDelta, "income")}>
-                            {formatChangePercent(row.prevDelta)}
-                          </Tag>
-                        </div>
-                        <div className="flex justify-end">
-                          <Tag variant={getChangeVariant(row.avgDelta, "income")}>
-                            {formatChangePercent(row.avgDelta)}
-                          </Tag>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </>
-            )}
-          </div>
-
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-3">
-              <div className="text-sm font-medium text-foreground">
-                Расходы
-              </div>
-              <div
-                className="text-lg font-semibold whitespace-nowrap"
-                style={{ color: RED }}
-              >
-                {cashflowLoading ? "..." : formatRub(expenseBreakdown.total)}
-              </div>
-            </div>
-            {cashflowLoading ? (
-              <div className="text-sm text-muted-foreground">Загрузка...</div>
-            ) : expenseSegments.length === 0 ? (
-              <div className="text-sm text-muted-foreground">
-                Нет данных за период
-              </div>
-            ) : (
-              <>
-                <div className="relative" onMouseLeave={() => setExpenseHover(null)}>
-                  {expenseHover && (
-                    <div className="pointer-events-none absolute left-1/2 top-0 z-10 -translate-x-1/2 -translate-y-full -mt-2 whitespace-nowrap rounded-full bg-slate-900 px-3 py-1 text-xs text-white shadow">
-                      <span className="font-medium">{expenseHover.label}</span>
-                      <span className="opacity-80">
-                        {" "}
-                        - {Math.round(expenseHover.percent * 100)}%
-                      </span>
-                      <span className="opacity-80">
-                        {" "}
-                        - {formatRub(expenseHover.value)}
-                      </span>
-                    </div>
-                  )}
-                  <div className="flex h-4 w-full overflow-hidden rounded-full bg-white/70 shadow-[0_12px_24px_-16px_rgba(15,23,42,0.35)]">
-                    {expenseSegments.map((segment, index) => (
-                      <div
-                        key={`${segment.label}-${index}`}
-                        className="h-full"
-                        style={{
-                          width: `${segment.percent * 100}%`,
-                          backgroundColor: segment.color,
-                        }}
-                        onMouseEnter={() => setExpenseHover(segment)}
-                      />
-                    ))}
-                  </div>
-                </div>
-                <div className="mt-3 space-y-2 overflow-x-auto pb-1">
-                  {expenseLegendRows.map((row, index) => {
-                    const CategoryIcon =
-                      topLevelIconByLabel.get(row.label) ?? CATEGORY_ICON_FALLBACK;
-                    return (
-                      <div
-                        key={`${row.label}-${index}`}
-                        className="grid min-w-[26rem] grid-cols-[minmax(0,1fr)_8rem_4.5rem_4.5rem_4.5rem] items-center gap-2 text-xs text-slate-600"
-                      >
-                        <div className="flex min-w-0 items-center gap-2">
-                          <span
-                            className="h-2.5 w-2.5 shrink-0 rounded-full"
-                            style={{ backgroundColor: row.color }}
-                          />
-                          <span style={{ color: ACCENT }}>
-                            <CategoryIcon className="h-3.5 w-3.5" />
-                          </span>
-                          <span className="truncate font-medium text-foreground">
-                            {row.label}
-                          </span>
-                        </div>
-                        <span className="text-right text-foreground whitespace-nowrap">
-                          {formatRub(row.value)}
-                        </span>
-                        <span className="text-right text-white/80 whitespace-nowrap">
-                          {formatPercent(row.percent * 100)}%
-                        </span>
-                        <div className="flex justify-end">
-                          <Tag variant={getChangeVariant(row.prevDelta, "expense")}>
-                            {formatChangePercent(row.prevDelta)}
-                          </Tag>
-                        </div>
-                        <div className="flex justify-end">
-                          <Tag variant={getChangeVariant(row.avgDelta, "expense")}>
-                            {formatChangePercent(row.avgDelta)}
-                          </Tag>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </>
-            )}
-          </div>
-
-        </div>
-
-        <Card className="overflow-hidden border-0 bg-gradient-to-br from-sky-600 via-blue-600 to-indigo-600 text-white shadow-[0_20px_50px_-28px_rgba(30,64,175,0.7)]">
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-2xl font-normal text-white/90">
-              <Target className="h-5 w-5 text-white/90" />
-              Цели
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {goalsProgressLoading ? (
-              <div className="text-sm text-white/80">Загрузка целей...</div>
-            ) : activeGoals.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-white/40 bg-white/10 p-4 text-center text-sm text-white/80">
-                Активных целей пока нет.
-              </div>
-            ) : (
-              <div className="grid gap-3 md:grid-cols-2">
-                {activeGoals.map((goal) => {
-                  const summary = goalSummaryById.get(goal.id) ?? {
-                    amount: 0,
-                    progress: 0,
-                    rangeLabel: "",
-                  };
-                  const ratio =
-                    goal.amount > 0 ? summary.amount / goal.amount : 0;
-                  const isIncomeGoal =
-                    categoryLookup.idToScope?.get(goal.category_id) === "INCOME";
-                  const progressColor = getGoalProgressColor(ratio, isIncomeGoal);
-                  const textColor = progressColor;
-                  return (
-                    <div
-                      key={goal.id}
-                      className="rounded-xl px-3 py-2"
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="truncate text-sm font-medium text-white/90">
-                            {goal.name}
-                          </div>
-                          <div className="flex min-w-0 items-center gap-2 truncate text-xs text-white/70">
-                            <CategoryIconImage
-                              categoryId={goal.category_id}
-                              categoryLookup={categoryLookup}
-                              apiBase={API_BASE}
-                              size={16}
-                              className="h-4 w-4 shrink-0"
-                              fallbackIconColor="rgba(255,255,255,0.7)"
-                            />
-                            <span className="truncate">
-                              {formatGoalCategoryLabel(goal.category_id)}
-                            </span>
-                          </div>
-                        </div>
-                        <div
-                          className="shrink-0 text-sm font-semibold whitespace-nowrap"
-                        >
-                          <span style={{ color: textColor }}>
-                            {formatRub(summary.amount)}
-                          </span>{" "}
-                          <span className="text-white/90">/ {formatRub(goal.amount)}</span>
-                        </div>
-                      </div>
-                      <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-white/20">
-                        <div
-                          className="h-full"
-                          style={{
-                            width: `${summary.progress * 100}%`,
-                            backgroundColor: progressColor,
-                          }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card className="overflow-hidden border-0 bg-gradient-to-br from-slate-700 via-slate-600 to-slate-800 text-white shadow-[0_20px_50px_-28px_rgba(15,23,42,0.5)]">
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-2xl font-normal text-white/90">
-              <PieChart className="h-5 w-5 text-white/90" />
-              Структура активов и обязательств
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-6 xl:flex-row xl:gap-8">
-            {loading ? (
-              <div className="text-sm text-white/80">Загрузка...</div>
-            ) : (
-              <>
-                <div className="flex min-w-0 flex-1 flex-col gap-3 xl:min-w-0">
-                  <span className="text-sm font-medium text-white/90">Активы</span>
-                  <div className="flex flex-row items-start gap-4">
-                    <div className="flex shrink-0 justify-center">
-                      {assetSegments.length === 0 ? (
-                        <div className="flex h-40 w-40 items-center justify-center rounded-full border border-dashed border-white/40 bg-white/5 sm:h-44 sm:w-44">
-                          <span className="text-center text-xs text-white/60">
-                            Нет активов
-                          </span>
-                        </div>
-                      ) : (
-                        <svg
-                          viewBox="0 0 200 200"
-                          className="h-40 w-40 sm:h-44 sm:w-44"
-                          aria-hidden="true"
-                        >
-                          {assetSegments.map((segment, index) => {
-                            const startAngle =
-                              Math.PI / 2 -
-                              2 * Math.PI * assetSegments
-                                .slice(0, index)
-                                .reduce((s, x) => s + x.percent, 0);
-                            const endAngle =
-                              startAngle - 2 * Math.PI * segment.percent;
-                            const d = describeDonutArc(
-                              100,
-                              100,
-                              80,
-                              48,
-                              startAngle,
-                              endAngle
-                            );
-                            return (
-                              <path
-                                key={segment.label}
-                                d={d}
-                                fill={segment.color}
-                                className="transition-opacity hover:opacity-90"
-                              />
-                            );
-                          })}
-                        </svg>
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1 space-y-2">
-                      {assetSegments.map((segment) => (
-                        <div
-                          key={segment.label}
-                          className="flex items-center justify-between gap-3 text-sm"
-                        >
-                          <div className="flex min-w-0 flex-1 items-center gap-2">
-                            <span
-                              className="h-3 w-3 shrink-0 rounded-full"
-                              style={{ backgroundColor: segment.color }}
-                            />
-                            <span className="min-w-0 truncate text-white/90">
-                              {segment.label}
-                            </span>
-                          </div>
-                          <div className="flex shrink-0 items-center gap-2 text-right text-white/90">
-                            <span className="whitespace-nowrap font-medium">
-                              {formatRub(segment.value)}
-                            </span>
-                            <span className="whitespace-nowrap text-white/70">
-                              {formatPercent(segment.percent * 100)}%
-                            </span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="pt-6 xl:pt-0 xl:pl-8">
-                  <div className="flex min-w-0 flex-1 flex-col gap-3 xl:min-w-0">
-                    <span className="text-sm font-medium text-white/90">
-                      Обязательства
-                    </span>
-                    <div className="flex flex-row items-start gap-4">
-                      <div className="flex shrink-0 justify-center">
-                        {liabilitySegments.length === 0 ? (
-                          <div className="flex h-40 w-40 items-center justify-center rounded-full border border-dashed border-white/40 bg-white/5 sm:h-44 sm:w-44">
-                            <span className="text-center text-xs text-white/60">
-                              Нет обязательств
-                            </span>
-                          </div>
-                        ) : (
-                          <svg
-                            viewBox="0 0 200 200"
-                            className="h-40 w-40 sm:h-44 sm:w-44"
-                            aria-hidden="true"
-                          >
-                            {liabilitySegments.map((segment, index) => {
-                              const startAngle =
-                                Math.PI / 2 -
-                                2 * Math.PI * liabilitySegments
-                                  .slice(0, index)
-                                  .reduce((s, x) => s + x.percent, 0);
-                              const endAngle =
-                                startAngle - 2 * Math.PI * segment.percent;
-                              const d = describeDonutArc(
-                                100,
-                                100,
-                                80,
-                                48,
-                                startAngle,
-                                endAngle
-                              );
-                              return (
-                                <path
-                                  key={segment.label}
-                                  d={d}
-                                  fill={segment.color}
-                                  className="transition-opacity hover:opacity-90"
-                                />
-                              );
-                            })}
-                          </svg>
-                        )}
-                      </div>
-                      <div className="min-w-0 flex-1 space-y-2">
-                        {liabilitySegments.map((segment) => (
-                          <div
-                            key={segment.label}
-                            className="flex items-center justify-between gap-3 text-sm"
-                          >
-                            <div className="flex min-w-0 flex-1 items-center gap-2">
-                              <span
-                                className="h-3 w-3 shrink-0 rounded-full"
-                                style={{ backgroundColor: segment.color }}
-                              />
-                              <span className="min-w-0 truncate text-white/90">
-                                {segment.label}
-                              </span>
-                            </div>
-                            <div className="flex shrink-0 items-center gap-2 text-right text-white/90">
-                              <span className="whitespace-nowrap font-medium">
-                                {formatRub(segment.value)}
-                              </span>
-                              <span className="whitespace-nowrap text-white/70">
-                                {formatPercent(segment.percent * 100)}%
-                              </span>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </>
-            )}
-          </CardContent>
-        </Card>
-
-      </div>
-    </main>
 
     <Dialog open={mobileDetail !== null} onOpenChange={(open) => !open && setMobileDetail(null)}>
       <DialogContent

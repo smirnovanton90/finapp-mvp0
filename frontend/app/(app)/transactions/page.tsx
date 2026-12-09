@@ -1416,10 +1416,10 @@ function TransactionMobileTableRow({
               {isTransfer ? (
                 <>
                   <div className="flex items-center gap-2 min-w-0">
-                    <CurrencyChip code={currencyCode} className="text-sm" />
                     <span className="tabular-nums truncate" style={{ fontSize: 20, fontWeight: 600, color: amountColor }}>
                       −{formatAmount(primaryAmountCents)}
                     </span>
+                    <CurrencyChip code={currencyCode} tone="expense" />
                   </div>
                   <div className="shrink-0" style={{ width: 28, height: 28 }}>
                     <CardIcon
@@ -1433,10 +1433,10 @@ function TransactionMobileTableRow({
                     />
                   </div>
                   <div className="flex items-center gap-2 min-w-0 justify-end">
-                    <CurrencyChip code={counterpartyCurrencyCode} className="text-sm" />
                     <span className="tabular-nums truncate" style={{ fontSize: 20, fontWeight: 600, color: rightAmountColor }}>
                       +{formatAmount(counterpartyAmountCents)}
                     </span>
+                    <CurrencyChip code={counterpartyCurrencyCode} tone="income" />
                   </div>
                 </>
               ) : (
@@ -1470,11 +1470,11 @@ function TransactionMobileTableRow({
                     </span>
                   </div>
                   <div className="flex items-center gap-2 min-w-0 justify-end">
-                    <CurrencyChip code={currencyCode} className="text-sm" />
                     <span className="tabular-nums truncate" style={{ fontSize: 20, fontWeight: 600, color: amountColor }}>
                       {isExpense ? "−" : "+"}
                       {formatAmount(tx.amount)}
                     </span>
+                    <CurrencyChip code={currencyCode} tone={isIncome ? "income" : "expense"} />
                   </div>
                 </>
               )}
@@ -2056,14 +2056,20 @@ function TransactionCardRow({
                 <AlertCircle className="h-5 w-5 shrink-0" style={{ color: RED }} aria-label="Расхождение сумм" />
               </Tooltip>
             )}
-            {isTransfer ? (
-              <>-{amountValue}</>
-            ) : (
-              <>
-                {isExpense ? "-" : "+"}
-                {amountValue}
-              </>
-            )}
+            <span className="tabular-nums">
+              {isTransfer ? (
+                <>-{amountValue}</>
+              ) : (
+                <>
+                  {isExpense ? "-" : "+"}
+                  {amountValue}
+                </>
+              )}
+            </span>
+            <CurrencyChip
+              code={currencyCode}
+              tone={isTransfer ? "expense" : isIncome ? "income" : "expense"}
+            />
           </div>
           {showRubEquivalent && !isTransfer && rubEquivalent !== null && (
             <div
@@ -2201,7 +2207,7 @@ function TransactionCardRow({
           {isTransfer ? (
             <>
               <div
-                className="truncate"
+                className="flex items-center justify-center gap-2"
                 style={{
                   fontSize: 24,
                   fontWeight: 500,
@@ -2209,7 +2215,8 @@ function TransactionCardRow({
                   textAlign: "center",
                 }}
               >
-                +{counterpartyAmountValue}
+                <span className="truncate tabular-nums">+{counterpartyAmountValue}</span>
+                <CurrencyChip code={counterpartyCurrency} tone="income" />
               </div>
               <div
                 className="truncate"

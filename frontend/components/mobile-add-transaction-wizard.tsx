@@ -2480,10 +2480,10 @@ export function MobileAddTransactionWizard({
                       {isTransfer ? (
                         <>
                           <div className="flex items-center gap-2 min-w-0">
-                            <CurrencyChip code={currencyCode} className="text-sm" />
                             <span className="tabular-nums truncate" style={{ fontSize: 20, fontWeight: 600, color: amountColor }}>
                               −{formatAmount(primaryAmountCents)}
                             </span>
+                            <CurrencyChip code={currencyCode} tone="expense" />
                           </div>
                           <div className="shrink-0" style={{ width: 28, height: 28 }}>
                             <CardIcon
@@ -2497,10 +2497,10 @@ export function MobileAddTransactionWizard({
                             />
                           </div>
                           <div className="flex items-center gap-2 min-w-0 justify-end">
-                            <CurrencyChip code={rightCurrencyCode} className="text-sm" />
                             <span className="tabular-nums truncate" style={{ fontSize: 20, fontWeight: 600, color: rightAmountColor }}>
                               +{formatAmount(counterpartyAmountCents)}
                             </span>
+                            <CurrencyChip code={rightCurrencyCode} tone="income" />
                           </div>
                         </>
                       ) : (
@@ -2528,11 +2528,11 @@ export function MobileAddTransactionWizard({
                             </span>
                           </div>
                           <div className="flex items-center gap-2 min-w-0 justify-end">
-                            <CurrencyChip code={currencyCode} className="text-sm" />
                             <span className="tabular-nums truncate" style={{ fontSize: 20, fontWeight: 600, color: amountColor }}>
                               {isIncome ? "+" : "−"}
                               {formatAmount(primaryAmountCents)}
                             </span>
+                            <CurrencyChip code={currencyCode} tone={isIncome ? "income" : "expense"} />
                           </div>
                         </>
                       )}

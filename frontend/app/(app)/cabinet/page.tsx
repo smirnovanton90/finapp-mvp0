@@ -4,12 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bot, Camera, ChevronDown, Upload, CheckCircle2, CircleCheck } from "lucide-react";
+import { ArrowLeft, Bot, Camera, ChevronDown, Upload, CheckCircle2, CircleCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
 import { TextField, DateField, SelectField } from "@/components/ui/form-field";
 import { TimezoneSelector } from "@/components/timezone-selector";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Switch } from "@/components/ui/switch";
+import { useSidebar } from "@/components/ui/sidebar-context";
 import {
   fetchUserMe,
   updateUserProfile,
@@ -33,7 +35,6 @@ import {
   type UserIntegrationOut,
 } from "@/lib/api";
 import { DEEPSEEK_MODELS, YANDEX_MODELS } from "@/lib/ai-chat-providers";
-import { useTheme } from "@/components/theme-provider";
 import { useAccountingStart } from "@/components/accounting-start-context";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { RestoreFromBackupModal } from "@/components/restore-from-backup-modal";
@@ -42,6 +43,7 @@ import { buildExportCsv } from "@/lib/data-export-import";
 import {
   MODAL_BG,
   ACCENT,
+  ACCENT_FILL_LIGHT,
   ACTIVE_TEXT_DARK,
   ACTIVE_TEXT_LIGHT,
   PLACEHOLDER_COLOR_DARK,
@@ -74,28 +76,44 @@ function formatShortDate(dateKey: string) {
   return `${paddedDay}.${paddedMonth}.${year}`;
 }
 
-/** Блок-карточка в стиле карточки актива: подложка MODAL_BG */
+/** Карточка как виджет «Чистые активы»: фиолетовая шапка + светлая заливка тела. */
+const CABINET_CARD_HEADER_BG = "#4B4197";
+
 function CabinetCard({
+  title,
   children,
   className,
 }: {
+  title: React.ReactNode;
   children: React.ReactNode;
   className?: string;
 }) {
   return (
     <div
-      className={`relative rounded-lg overflow-hidden border-0 outline-none ${className ?? ""}`}
-      style={{ backgroundColor: MODAL_BG }}
+      className={cn(
+        "relative overflow-hidden rounded-[10px] border-0 outline-none",
+        className
+      )}
     >
-      <div className="p-6">{children}</div>
+      <div
+        className="flex items-center gap-2 px-4 py-3 md:px-6 md:py-[18px]"
+        style={{ backgroundColor: CABINET_CARD_HEADER_BG }}
+      >
+        <h3 className="flex min-w-0 flex-1 items-center gap-2 text-[22px] font-semibold leading-[23px] tracking-[-0.3px] text-white/95 md:text-2xl md:font-medium md:leading-normal md:tracking-normal">
+          {title}
+        </h3>
+      </div>
+      <div className="p-4 md:p-6" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
+        {children}
+      </div>
     </div>
   );
 }
 
 export default function CabinetPage() {
   const router = useRouter();
+  const { isDesktop } = useSidebar();
   const { data: session } = useSession();
-  const { theme, setTheme } = useTheme();
   const { accountingStartDate, refresh: refreshAccountingStart, setDateSetupComplete } = useAccountingStart();
   const [profile, setProfile] = useState<UserMeOut | null>(null);
   const [loading, setLoading] = useState(true);
@@ -586,9 +604,37 @@ export default function CabinetPage() {
     : ACTIVE_TEXT_DARK;
 
   return (
-    <main className="min-h-screen px-8 py-8">
+    <main
+      className={cn(
+        "min-h-screen",
+        isDesktop ? "px-8 py-8" : "px-0 pb-2 pt-0"
+      )}
+    >
+      {!isDesktop ? (
+        <header
+          data-screen-header
+          className="sticky top-0 z-30 -mx-4 flex items-center gap-3 bg-black px-4 pb-2"
+          style={{ paddingTop: "calc(env(safe-area-inset-top, 0px) + 16px)" }}
+        >
+          <IconButton
+            type="button"
+            appearance="default"
+            aria-label="Назад"
+            onClick={() => router.push("/dashboard")}
+          >
+            <ArrowLeft className="size-4" strokeWidth={1.5} style={{ color: PLACEHOLDER_COLOR_DARK }} />
+          </IconButton>
+          <h1 className="min-w-0 flex-1 truncate text-[22px] font-semibold leading-[26px] tracking-[-0.4px] text-white">
+            Личный кабинет
+          </h1>
+        </header>
+      ) : null}
+
       <div
-        className="flex w-full flex-col gap-6"
+        className={cn(
+          "flex w-full flex-col",
+          isDesktop ? "gap-6" : "gap-4 pt-4"
+        )}
         style={{
           opacity: loading ? 0 : 1,
           transition: "opacity 0.3s ease-in-out",
@@ -623,52 +669,59 @@ export default function CabinetPage() {
           </div>
         )}
 
-        {/* Профиль — как карточка актива */}
-        <CabinetCard>
-          <h3
-            className="text-2xl font-medium mb-3 flex items-center gap-2"
-            style={{ color: ACTIVE_TEXT_DARK }}
-          >
-            Профиль
-            {profile?.google_sub && (
-              <Tooltip content="Профиль синхронизирован с Google аккаунтом">
-                <CheckCircle2
-                  className="w-5 h-5 shrink-0"
-                  style={{ color: PLACEHOLDER_COLOR_DARK }}
-                />
-              </Tooltip>
-            )}
-          </h3>
-          <div className="flex items-start gap-6">
-            {/* Фото — как в модалке добавления актива */}
-            <div className="relative flex-shrink-0">
+        {/* Профиль */}
+        <CabinetCard
+          title={
+            <>
+              Профиль
+              {profile?.google_sub ? (
+                <Tooltip content="Профиль синхронизирован с Google аккаунтом">
+                  <CheckCircle2
+                    className="size-5 shrink-0"
+                    style={{ color: "rgba(255,255,255,0.7)" }}
+                  />
+                </Tooltip>
+              ) : null}
+            </>
+          }
+        >
+          <div className="flex flex-col items-stretch gap-4 md:flex-row md:items-start md:gap-6">
+            {/* Фото: на мобилке компактнее и над полями */}
+            <div className="relative mx-auto w-fit shrink-0 md:mx-0">
               <div
-                className="relative w-[200px] h-[200px] rounded-lg overflow-hidden cursor-pointer transition-all group"
+                className="relative h-28 w-28 cursor-pointer overflow-hidden rounded-[10px] transition-all group md:h-[200px] md:w-[200px] md:rounded-lg"
                 onClick={() => !uploadingPhoto && photoInputRef.current?.click()}
               >
                 {photoUrl ? (
                   <img
                     src={photoUrl}
                     alt="Фото профиля"
-                    className="w-full h-full object-cover"
+                    className="h-full w-full object-cover"
                   />
                 ) : (
                   <div
-                    className="w-full h-full flex items-center justify-center"
+                    className="flex h-full w-full items-center justify-center"
                     style={{ backgroundColor: "rgba(93,95,215,0.22)" }}
                   >
                     <Camera
-                      className="w-12 h-12"
+                      className="size-8 md:size-12"
                       style={{ color: PLACEHOLDER_COLOR_DARK }}
                     />
                   </div>
                 )}
-                <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
-                  <Upload className="w-8 h-8 text-white" />
+                <div className="pointer-events-none absolute inset-0 hidden items-center justify-center bg-black/50 opacity-0 transition-opacity group-hover:opacity-100 md:flex">
+                  <Upload className="size-8 text-white" />
+                </div>
+                <div
+                  className="pointer-events-none absolute bottom-1.5 right-1.5 grid size-8 place-items-center rounded-full md:hidden"
+                  style={{ backgroundColor: "rgba(0,0,0,0.55)" }}
+                  aria-hidden
+                >
+                  <Camera className="size-4 text-white" strokeWidth={1.75} />
                 </div>
                 {uploadingPhoto && (
                   <div
-                    className="absolute inset-0 flex items-center justify-center rounded-lg pointer-events-none"
+                    className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-[10px] md:rounded-lg"
                     style={{ backgroundColor: "rgba(0,0,0,0.6)" }}
                   >
                     <span className="text-sm text-white">Загрузка...</span>
@@ -683,19 +736,19 @@ export default function CabinetPage() {
                 onChange={(e) => handlePhotoChange(e.target.files?.[0] ?? null)}
               />
               {photoError && (
-                <p className="text-xs mt-1" style={{ color: "#FB4C4F" }}>
+                <p className="mt-1 text-center text-xs md:text-left" style={{ color: "#FB4C4F" }}>
                   {photoError}
                 </p>
               )}
             </div>
 
-            <div className="flex-1 grid gap-4 min-w-0">
+            <div className="grid min-w-0 flex-1 gap-4">
               {saving && (
                 <p className="text-xs" style={{ color: PLACEHOLDER_COLOR_DARK }}>
                   Сохранение...
                 </p>
               )}
-              <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid gap-4 md:grid-cols-2">
                 <TextField
                   label="Имя"
                   required
@@ -734,14 +787,8 @@ export default function CabinetPage() {
           </div>
         </CabinetCard>
 
-        <CabinetCard>
+        <CabinetCard title="Часовой пояс">
           <div className="space-y-4">
-            <h3
-              className="text-2xl font-medium"
-              style={{ color: ACTIVE_TEXT_DARK }}
-            >
-              Часовой пояс
-            </h3>
             <div className="flex items-center justify-between gap-4">
               <label className="text-base" style={{ color: ACTIVE_TEXT_DARK }}>
                 Определять автоматически
@@ -756,42 +803,16 @@ export default function CabinetPage() {
           </div>
         </CabinetCard>
 
-        {/* Настройки */}
-        <CabinetCard>
-          <div className="space-y-4">
-            <h3
-              className="text-2xl font-medium"
-              style={{ color: ACTIVE_TEXT_DARK }}
-            >
-              Настройки
-            </h3>
-            <div className="flex items-center justify-between">
-              <label
-                className="text-base"
-                style={{ color: ACTIVE_TEXT_DARK }}
-              >
-                Темная тема
-              </label>
-              <Switch
-                checked={theme === "dark"}
-                disabled={theme === "dark"}
-                onCheckedChange={(checked) => {
-                  setTheme(checked ? "dark" : "light");
-                }}
-              />
-            </div>
-          </div>
-        </CabinetCard>
-
         {/* AI providers */}
-        <CabinetCard>
+        <CabinetCard
+          title={
+            <>
+              <Bot className="size-6 shrink-0" strokeWidth={1.5} aria-hidden />
+              AI-чат
+            </>
+          }
+        >
           <div id="ai-settings" className="scroll-mt-6 space-y-4">
-            <div className="flex items-center gap-2">
-              <Bot className="size-6 shrink-0" strokeWidth={1.5} style={{ color: ACTIVE_TEXT_DARK }} />
-              <h3 className="text-2xl font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-                AI-чат
-              </h3>
-            </div>
             <p className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
               Нажмите на провайдера, чтобы добавить или изменить ключ. Подключённые
               плашки подсвечены.
@@ -1092,14 +1113,8 @@ export default function CabinetPage() {
         </CabinetCard>
 
         {/* Интеграции */}
-        <CabinetCard>
+        <CabinetCard title="Интеграции">
           <div className="space-y-4">
-            <h3
-              className="text-2xl font-medium"
-              style={{ color: ACTIVE_TEXT_DARK }}
-            >
-              Интеграции
-            </h3>
             <div
               className={cn(
                 "flex flex-col gap-3 rounded-lg px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4",
@@ -1213,14 +1228,8 @@ export default function CabinetPage() {
         )}
 
         {/* Telegram */}
-        <CabinetCard>
+        <CabinetCard title="Telegram">
           <div className="space-y-4">
-            <h3
-              className="text-2xl font-medium"
-              style={{ color: ACTIVE_TEXT_DARK }}
-            >
-              Telegram
-            </h3>
             <p
               className="text-sm"
               style={{ color: PLACEHOLDER_COLOR_DARK }}
@@ -1243,7 +1252,7 @@ export default function CabinetPage() {
                   type="button"
                   variant="glass"
                   size="sm"
-                  className="rounded-lg"
+                  className="w-full rounded-lg md:w-auto"
                   style={{
                     "--glass-bg": "rgba(239, 68, 68, 0.15)",
                     "--glass-bg-hover": "rgba(239, 68, 68, 0.3)",
@@ -1299,7 +1308,7 @@ export default function CabinetPage() {
                   type="button"
                   variant="authPrimary"
                   size="sm"
-                  className="rounded-lg border-0"
+                  className="w-full rounded-lg border-0 md:w-auto"
                   style={
                     {
                       "--auth-primary-bg":
@@ -1319,18 +1328,12 @@ export default function CabinetPage() {
         </CabinetCard>
 
         {/* Данные: экспорт, импорт из файла, импорт из других приложений */}
-        <CabinetCard>
+        <CabinetCard title="Данные">
           <div className="space-y-4">
-            <h3
-              className="text-2xl font-medium"
-              style={{ color: ACTIVE_TEXT_DARK }}
-            >
-              Данные
-            </h3>
-            <div className="flex flex-wrap gap-3">
+            <div className="flex flex-col gap-3 md:flex-row md:flex-wrap">
               <Button
                 variant="authPrimary"
-                className="rounded-lg border-0"
+                className="w-full rounded-lg border-0 md:w-auto"
                 disabled={exporting}
                 style={
                   {
@@ -1346,7 +1349,7 @@ export default function CabinetPage() {
               </Button>
               <Button
                 variant="authPrimary"
-                className="rounded-lg border-0"
+                className="w-full rounded-lg border-0 md:w-auto"
                 style={
                   {
                     "--auth-primary-bg":
@@ -1362,7 +1365,7 @@ export default function CabinetPage() {
               <Button
                 type="button"
                 variant="glass"
-                className="rounded-lg border-0 ml-auto"
+                className="w-full rounded-lg border-0 md:ml-auto md:w-auto"
                 style={
                   {
                     "--glass-bg": "rgba(239, 68, 68, 0.2)",
@@ -1473,13 +1476,7 @@ export default function CabinetPage() {
 
         {/* Информация */}
         {accountingStartDate && (
-          <CabinetCard>
-            <h3
-              className="text-2xl font-medium mb-3"
-              style={{ color: ACTIVE_TEXT_DARK }}
-            >
-              Информация
-            </h3>
+          <CabinetCard title="Информация">
             <div>
               <div
                 className="text-sm font-normal"
@@ -1488,7 +1485,7 @@ export default function CabinetPage() {
                 Дата начала учета
               </div>
               <p
-                className="text-lg font-normal mt-2"
+                className="mt-2 text-lg font-normal"
                 style={{ color: ACTIVE_TEXT_DARK }}
               >
                 {formatShortDate(accountingStartDate)}

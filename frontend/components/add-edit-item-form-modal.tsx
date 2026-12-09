@@ -2435,9 +2435,9 @@ export function AddEditItemFormModal({
                 >
                   {itemPhotoPreview ? (
                     <img src={itemPhotoPreview} alt="" className="w-full h-full object-cover" />
-                  ) : typeCode && assetIconPath((typeCode === "bank_card_debit" || typeCode === "bank_card_credit") ? "bank_card" : typeCode, icon3dFormat) ? (
+                  ) : typeCode && assetIconPath(typeCode, icon3dFormat) ? (
                     <img
-                      src={assetIconPath((typeCode === "bank_card_debit" || typeCode === "bank_card_credit") ? "bank_card" : typeCode, icon3dFormat)!}
+                      src={assetIconPath(typeCode, icon3dFormat)!}
                       alt=""
                       className="w-full h-full object-contain"
                       onError={() => setIcon3dFormat(null)}

@@ -13,7 +13,7 @@ import {
   type ReactNode,
 } from "react";
 
-export const DASHBOARD_WIDGET_IDS = ["assets", "cashflow", "goals"] as const;
+export const DASHBOARD_WIDGET_IDS = ["advisor", "assets", "cashflow", "goals"] as const;
 export type DashboardWidgetId = (typeof DASHBOARD_WIDGET_IDS)[number];
 
 const GAP_PX = 32;

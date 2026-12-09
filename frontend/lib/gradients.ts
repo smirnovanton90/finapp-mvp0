@@ -1,5 +1,19 @@
 export const PINK_GRADIENT = "linear-gradient(90deg, #2491FF 0%, #6C5DD7 45%, #B33F77 100%)";
 
+/**
+ * Шапка раздела активов: холодный сине-индиговый градиент,
+ * чтобы зелёные суммы (#34D399) читались контрастно.
+ */
+export const ASSET_SECTION_GRADIENT =
+  "linear-gradient(90deg, #0F6B8C 0%, #2A5A9E 48%, #3D3A8C 100%)";
+
+/**
+ * Шапка раздела обязательств: тёмный сливово-бордовый градиент,
+ * чтобы красные суммы (#FB4C4F) читались контрастно.
+ */
+export const LIABILITY_SECTION_GRADIENT =
+  "linear-gradient(90deg, #3A1A52 0%, #6B1D4A 52%, #7A2040 100%)";
+
 /** Градиент голубой: линейный от #0082D3 до #4D3BF6 */
 export const BLUE_GRADIENT = "linear-gradient(90deg, #0082D3 0%, #4D3BF6 100%)";
 

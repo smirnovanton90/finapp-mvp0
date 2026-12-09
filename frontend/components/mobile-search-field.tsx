@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useState, forwardRef } from "react";
-import { Search, X } from "lucide-react";
+import Image from "next/image";
 import { Input } from "@/components/ui/input";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
-import { ACCENT_FILL_LIGHT, ACCENT_FILL_MEDIUM, PLACEHOLDER_COLOR_DARK, ACTIVE_TEXT_DARK, ACCENT } from "@/lib/colors";
+import { SearchIcon } from "@/components/search-icon";
+import { ACCENT_FILL_LIGHT, ACCENT_FILL_MEDIUM, ACTIVE_TEXT_DARK } from "@/lib/colors";
 
 export interface MobileSearchFieldProps {
   /** Текущее значение поля. */
@@ -47,17 +48,15 @@ export const MobileSearchField = forwardRef<HTMLInputElement, MobileSearchFieldP
 
     const hasValue = value.length > 0;
     const style = getMobileSearchFieldStyle(focused, hasValue);
-    const iconColor = focused ? ACCENT : (hasValue ? ACTIVE_TEXT_DARK : PLACEHOLDER_COLOR_DARK);
 
     const content = (
       <div
         className="relative flex items-center rounded-[9px] transition-[background-color,box-shadow] duration-200"
         style={style}
       >
-        <Search
-          className="absolute left-3 h-4 w-4 shrink-0 pointer-events-none transition-colors duration-200"
-          style={{ color: iconColor }}
-          aria-hidden
+        <SearchIcon
+          size={18}
+          className="pointer-events-none absolute left-2.5"
         />
         <Input
           ref={ref}
@@ -67,6 +66,7 @@ export const MobileSearchField = forwardRef<HTMLInputElement, MobileSearchFieldP
           onChange={(e) => onChange(e.target.value)}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
+          data-keep-mobile-bar=""
           className="w-full pl-10 pr-10 py-2 text-base font-normal border-0 shadow-none outline-none focus-visible:ring-0 focus-visible:border-0 rounded-[9px] placeholder:text-[rgba(197,191,241,0.6)]"
           style={{
             color: ACTIVE_TEXT_DARK,
@@ -79,10 +79,15 @@ export const MobileSearchField = forwardRef<HTMLInputElement, MobileSearchFieldP
             type="button"
             onClick={() => onChange("")}
             className="absolute right-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-md touch-manipulation transition-colors duration-200"
-            style={{ color: iconColor }}
             aria-label="Очистить поиск"
           >
-            <X className="h-4 w-4" />
+            <Image
+              src="/images/chat-controls/close.png"
+              width={18}
+              height={18}
+              alt=""
+              unoptimized
+            />
           </button>
         )}
       </div>

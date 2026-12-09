@@ -1,0 +1,236 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { SlidersHorizontal } from "lucide-react";
+import { PeriodRangeSheet } from "@/components/period-range-sheet";
+import { MobileFilterSearchOverlay } from "@/components/mobile-filter-search-overlay";
+import { QuickFilterChip } from "@/components/quick-filter-chip";
+import { DIRECTION_CHIP_ACTIVE_COLORS } from "@/components/mobile-filter-chips";
+import { AssetItemIcon } from "@/components/asset-item-icon";
+import { CategoryIconImage } from "@/components/category-icon-image";
+import { ACCENT, ACTIVE_TEXT_DARK, MODAL_BG } from "@/lib/colors";
+import { buildCategoryLookup, makeCategoryPathKey, type CategoryNode } from "@/lib/categories";
+import type { CounterpartyOut, ItemOut } from "@/lib/api";
+
+type Direction = "INCOME" | "EXPENSE" | "TRANSFER";
+
+type CategoryFilterOption = {
+  key: string;
+  id: number | null;
+  l1: string;
+  l2: string;
+  l3: string;
+  label: string;
+};
+
+const DIRECTION_CHIPS: { key: Direction; label: string }[] = [
+  { key: "INCOME", label: "Доход" },
+  { key: "EXPENSE", label: "Расход" },
+  { key: "TRANSFER", label: "Перевод" },
+];
+
+function formatDateChipLabel(dateFrom: string, dateTo: string): string {
+  if (!dateFrom && !dateTo) return "Даты";
+  const fmt = (iso: string) => {
+    const [y, m, d] = iso.split("-");
+    if (!y || !m || !d) return iso;
+    return `${d}.${m}`;
+  };
+  if (dateFrom && dateTo) {
+    if (dateFrom === dateTo) return fmt(dateFrom);
+    return `${fmt(dateFrom)}–${fmt(dateTo)}`;
+  }
+  if (dateFrom) return `с ${fmt(dateFrom)}`;
+  return `до ${fmt(dateTo)}`;
+}
+
+export function TransactionsMobileFilterBar({
+  filtersActive,
+  selectedDirections,
+  dateFrom,
+  dateTo,
+  accountActive,
+  categoryActive,
+  onOpenFilters,
+  onToggleDirection,
+  onChangeDates,
+  items,
+  selectedItemIds,
+  onToggleItemId,
+  getCounterpartyForItemId,
+  apiBase,
+  categoryNodes,
+  selectedCategoryFilterKeys,
+  onToggleCategoryPath,
+  normalizeCategoryValue,
+}: {
+  filtersActive: boolean;
+  selectedDirections: Set<Direction>;
+  dateFrom: string;
+  dateTo: string;
+  accountActive: boolean;
+  categoryActive: boolean;
+  onOpenFilters: () => void;
+  onToggleDirection: (direction: Direction) => void;
+  onChangeDates: (from: string, to: string) => void;
+  items: ItemOut[];
+  selectedItemIds: Set<number>;
+  onToggleItemId: (id: number) => void;
+  getCounterpartyForItemId: (id: number | null | undefined) => CounterpartyOut | null;
+  apiBase: string;
+  categoryNodes: CategoryNode[];
+  selectedCategoryFilterKeys: Set<string>;
+  onToggleCategoryPath: (path: { l1: string; l2: string; l3: string }) => void;
+  normalizeCategoryValue: (value: string) => string;
+}) {
+  const [datesOpen, setDatesOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [categoryOpen, setCategoryOpen] = useState(false);
+  const datesActive = Boolean(dateFrom || dateTo);
+
+  const categoryLookup = useMemo(() => buildCategoryLookup(categoryNodes), [categoryNodes]);
+
+  const categoryOptions = useMemo(() => {
+    const list: CategoryFilterOption[] = [];
+    categoryLookup.idToPath.forEach((path, id) => {
+      const l1 = path[0] ?? "";
+      const l2 = path[1] ?? "";
+      const l3 = path[2] ?? "";
+      const key = makeCategoryPathKey(
+        normalizeCategoryValue(l1),
+        normalizeCategoryValue(l2),
+        normalizeCategoryValue(l3)
+      );
+      const label = [l1, l2, l3].filter(Boolean).join(" / ") || l1 || "—";
+      list.push({ key, id, l1, l2, l3, label });
+    });
+    return list;
+  }, [categoryLookup, normalizeCategoryValue]);
+
+  const selectedItemKeys = useMemo(
+    () => new Set<string | number>(Array.from(selectedItemIds)),
+    [selectedItemIds]
+  );
+
+  const selectedCategoryKeys = useMemo(
+    () => new Set<string | number>(Array.from(selectedCategoryFilterKeys)),
+    [selectedCategoryFilterKeys]
+  );
+
+  return (
+    <>
+      <div className="-mx-4 mb-1 mt-1">
+        <div className="overflow-x-auto scrollbar-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="flex w-max min-w-full items-center gap-2 px-4">
+            <button
+              type="button"
+              onClick={onOpenFilters}
+              aria-label="Все фильтры"
+              aria-pressed={filtersActive}
+              className="inline-flex size-9 shrink-0 items-center justify-center rounded-[9px] text-white/85 active:scale-95"
+              style={{ backgroundColor: filtersActive ? ACCENT : MODAL_BG }}
+            >
+              <SlidersHorizontal className="size-4" strokeWidth={1.75} />
+            </button>
+            {DIRECTION_CHIPS.map((chip) => (
+              <QuickFilterChip
+                key={chip.key}
+                label={chip.label}
+                active={selectedDirections.has(chip.key)}
+                activeColor={DIRECTION_CHIP_ACTIVE_COLORS[chip.key]}
+                onClick={() => onToggleDirection(chip.key)}
+              />
+            ))}
+            <QuickFilterChip
+              label={formatDateChipLabel(dateFrom, dateTo)}
+              active={datesActive}
+              showChevron
+              onClick={() => setDatesOpen(true)}
+              ariaLabel="Фильтр по датам"
+            />
+            <QuickFilterChip
+              label="Счёт"
+              active={accountActive}
+              showChevron
+              onClick={() => setAccountOpen(true)}
+              ariaLabel="Фильтр по счёту"
+            />
+            <QuickFilterChip
+              label="Категория"
+              active={categoryActive}
+              showChevron
+              onClick={() => setCategoryOpen(true)}
+              ariaLabel="Фильтр по категории"
+            />
+          </div>
+        </div>
+      </div>
+
+      <PeriodRangeSheet
+        open={datesOpen}
+        onOpenChange={setDatesOpen}
+        startKey={dateFrom}
+        endKey={dateTo}
+        allowClear
+        onClear={() => onChangeDates("", "")}
+        onApply={(range) => onChangeDates(range.startKey, range.endKey)}
+      />
+
+      <MobileFilterSearchOverlay
+        open={accountOpen}
+        onOpenChange={setAccountOpen}
+        options={items}
+        getOptionLabel={(item) => item.name}
+        getOptionKey={(item) => item.id}
+        selectedKeys={selectedItemKeys}
+        onToggleKey={(key) => onToggleItemId(Number(key))}
+        searchPlaceholder="Счёт"
+        emptyMessage="Нет активов или обязательств"
+        renderOption={(item) => (
+          <span className="flex min-h-12 w-full items-center gap-3 px-1 py-2">
+            <AssetItemIcon
+              item={item}
+              counterparty={getCounterpartyForItemId(item.id)}
+              apiBase={apiBase}
+              size={32}
+              fallbackIconColor={ACTIVE_TEXT_DARK}
+            />
+            <span className="min-w-0 flex-1 break-words text-base" style={{ color: ACTIVE_TEXT_DARK }}>
+              {item.name}
+            </span>
+          </span>
+        )}
+      />
+
+      <MobileFilterSearchOverlay
+        open={categoryOpen}
+        onOpenChange={setCategoryOpen}
+        options={categoryOptions}
+        getOptionLabel={(opt) => opt.label}
+        getOptionKey={(opt) => opt.key}
+        selectedKeys={selectedCategoryKeys}
+        onToggleKey={(key) => {
+          const option = categoryOptions.find((opt) => opt.key === key);
+          if (!option) return;
+          onToggleCategoryPath({ l1: option.l1, l2: option.l2, l3: option.l3 });
+        }}
+        searchPlaceholder="Категория"
+        emptyMessage="Нет категорий"
+        renderOption={(opt) => (
+          <span className="flex min-h-12 w-full items-center gap-3 px-1 py-2">
+            <CategoryIconImage
+              categoryId={opt.id}
+              categoryLookup={categoryLookup}
+              apiBase={apiBase}
+              size={32}
+              fallbackIconColor={ACTIVE_TEXT_DARK}
+            />
+            <span className="min-w-0 flex-1 break-words text-base" style={{ color: ACTIVE_TEXT_DARK }}>
+              {opt.label}
+            </span>
+          </span>
+        )}
+      />
+    </>
+  );
+}

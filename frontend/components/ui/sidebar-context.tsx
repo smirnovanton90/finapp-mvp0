@@ -1,6 +1,13 @@
 "use client";
 
-import { createContext, useContext, useState, useEffect, ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useState,
+  useEffect,
+  type ReactNode,
+} from "react";
 import { useIsDesktop } from "@/hooks/use-media-query";
 import { SIDEBAR_FILTERS_SLOT_ID, MOBILE_FILTERS_SLOT_ID } from "@/lib/sidebar-filters-slot";
 
@@ -14,6 +21,9 @@ type SidebarContextType = {
   setMobileOpen: (open: boolean) => void;
   mobileFiltersOpen: boolean;
   setMobileFiltersOpen: (open: boolean) => void;
+  /** Сброс всех фильтров текущей страницы (мобильная шторка). */
+  mobileFiltersOnReset: (() => void) | null;
+  setMobileFiltersOnReset: (handler: (() => void) | null) => void;
   /** DOM id for filters portal: sidebar slot on desktop, mobile drawer slot on mobile. */
   filtersSlotId: string;
 };
@@ -26,6 +36,12 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
   const [isFilterPanelCollapsed, setIsFilterPanelCollapsed] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [mobileFiltersOnReset, setMobileFiltersOnResetState] = useState<(() => void) | null>(
+    null
+  );
+  const setMobileFiltersOnReset = useCallback((handler: (() => void) | null) => {
+    setMobileFiltersOnResetState(() => handler);
+  }, []);
 
   // Загружаем состояние из localStorage при монтировании (только на десктопе)
   useEffect(() => {
@@ -78,6 +94,8 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
         setMobileOpen,
         mobileFiltersOpen,
         setMobileFiltersOpen,
+        mobileFiltersOnReset,
+        setMobileFiltersOnReset,
         filtersSlotId,
       }}
     >

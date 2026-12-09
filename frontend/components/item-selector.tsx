@@ -14,6 +14,7 @@ import {
 
 import { ItemKind, ItemOut, CounterpartyOut } from "@/lib/api";
 import { AssetItemIcon } from "@/components/asset-item-icon";
+import { SelectionChip } from "@/components/selection-chip";
 import {
   formatAmount,
   getItemPrimaryValueCents,
@@ -451,40 +452,27 @@ export function ItemSelector({
           )}
       </label>
       {showChips && selectionMode === "multi" && selectedItems.length > 0 && (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-1.5">
           {selectedItems.map((item) => {
             const isClosed = Boolean(item.closed_at);
             const isArchived = Boolean(item.archived_at);
-            const useDefaultChipStyle = !isClosed && !isArchived;
             return (
-              <div
+              <SelectionChip
                 key={item.id}
-                className={
-                  useDefaultChipStyle
-                    ? "flex items-center gap-2 rounded-[9px] border px-3 py-1 text-xs"
-                    : `flex items-center gap-2 rounded-[9px] border px-3 py-1 text-xs ${
-                        isClosed
-                          ? "border-red-200 text-red-700"
-                          : "border-slate-200 text-slate-500"
-                      }`
+                label={item.name}
+                muted={isClosed || isArchived}
+                icon={
+                  <AssetItemIcon
+                    item={item}
+                    counterparty={getCounterpartyForItemId?.(item.id) ?? null}
+                    apiBase={apiBase ?? ""}
+                    size={14}
+                    fallbackIconColor={ACTIVE_TEXT_DARK}
+                  />
                 }
-                style={
-                  useDefaultChipStyle
-                    ? { borderColor: ACCENT_FILL_MEDIUM, color: PLACEHOLDER_COLOR_DARK }
-                    : undefined
-                }
-              >
-                <span>{item.name}</span>
-                <button
-                  type="button"
-                  className={useDefaultChipStyle ? "transition-colors hover:opacity-80" : isClosed ? "text-red-600 hover:text-red-700" : "text-slate-500 hover:text-slate-600"}
-                  style={useDefaultChipStyle ? { color: ACTIVE_TEXT_DARK } : undefined}
-                  onClick={() => applySelection(item.id)}
-                  aria-label={`Удалить фильтр ${item.name}`}
-                >
-                  ×
-                </button>
-              </div>
+                onRemove={() => applySelection(item.id)}
+                removeAriaLabel={`Удалить фильтр ${item.name}`}
+              />
             );
           })}
         </div>

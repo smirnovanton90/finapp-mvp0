@@ -136,6 +136,8 @@ import { AssetItemIcon } from "@/components/asset-item-icon";
 import { TransactionMobileCard as TransactionMobileCardView, TransactionMobileCardSkeleton, TransactionMobileSplitGroup } from "@/components/transaction-mobile-card";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { TransactionsMobileHeader } from "@/components/transactions-mobile-header";
+import { TransactionsMobileFilterBar } from "@/components/transactions-mobile-filter-bar";
+import { TransactionsMobileFiltersForm } from "@/components/transactions-mobile-filters-form";
 import { ItemSelector } from "@/components/item-selector";
 import { CounterpartySelector } from "@/components/counterparty-selector";
 import { CategorySelector } from "@/components/category-selector";
@@ -255,16 +257,6 @@ import {
 import { ImportAccountsOperationsModal } from "@/components/import-accounts-operations-modal";
 
 type TransactionsViewMode = "actual" | "planning";
-type MobileFilterKey =
-  | "direction"
-  | "amount"
-  | "date"
-  | "item"
-  | "category"
-  | "counterparty"
-  | "comment"
-  | "checkpoints";
-
 type TransactionCard = TransactionOut & { isDeleted?: boolean };
 
 type TransactionFormMode = "STANDARD" | "LOAN_REPAYMENT" | "DEBTS";
@@ -297,16 +289,6 @@ type CategoryPathOption = {
 };
 
 const PAGE_SIZE = 50;
-const MOBILE_FILTER_LABELS: Record<MobileFilterKey, string> = {
-  direction: "Вид операции",
-  amount: "Сумма",
-  date: "Дата",
-  item: "Счёт",
-  category: "Категория",
-  counterparty: "Контрагент",
-  comment: "Комментарий",
-  checkpoints: "Контрольные точки",
-};
 const EMPTY_NUMBER_ARRAY: number[] = [];
 const EMPTY_DIRECTION_ARRAY: TransactionOut["direction"][] = [];
 const MOEX_TYPE_CODES = new Set([
@@ -2579,9 +2561,11 @@ function TransactionsView({
     isFilterPanelCollapsed,
     toggleFilterPanel,
     setMobileFiltersOpen,
+    setMobileFiltersOnReset,
   } = useSidebar();
   const isPlanningView = view === "planning";
   const defaultShowActual = !isPlanningView;
+  // В обычном списке по умолчанию только фактические; плановые — в planning.
   const defaultShowPlannedRealized = isPlanningView;
   const defaultShowPlannedUnrealized = isPlanningView;
   const isOverduePreset = searchParams.get("preset") === "overdue-planned";
@@ -2795,7 +2779,7 @@ function TransactionsView({
   const [dateTo, setDateTo] = useState(initialDateTo);
 
   // Deep-link: фильтр по конкретным id транзакций (AI-чат и внешние ссылки)
-  const [transactionIdsFilter] = useState<number[]>(() =>
+  const [transactionIdsFilter, setTransactionIdsFilter] = useState<number[]>(() =>
     isIdsPreset ? idsFromQuery : []
   );
   // preset=chain: дополнительный фильтр по chain_id + подтип (total/realized/overdue/upcoming/deleted)
@@ -2826,9 +2810,6 @@ function TransactionsView({
   const [selectedCategoryFilterKeys, setSelectedCategoryFilterKeys] = useState<
     Set<string>
   >(() => new Set());
-  const [mobileFilterKeys, setMobileFilterKeys] = useState<Set<MobileFilterKey>>(
-    () => new Set()
-  );
   const [isCurrencyFilterOpen, setIsCurrencyFilterOpen] = useState(false);
   const [selectedCurrencyCodes, setSelectedCurrencyCodes] = useState<Set<string>>(
     () => new Set()
@@ -2895,6 +2876,8 @@ function TransactionsView({
   const receiptToolbarInputRef = useRef<HTMLInputElement>(null);
   /** На мобильной: меню выбора типа добавления (Простая транзакция / Погашение кредита / Долг / Чек) по нажатию "+". */
   const [mobileAddMenuOpen, setMobileAddMenuOpen] = useState(false);
+  const [mobileTxSearchOpen, setMobileTxSearchOpen] = useState(false);
+  const [mobileTxSearch, setMobileTxSearch] = useState("");
   const [wizardEntry, setWizardEntry] = useState<"LOAN_REPAYMENT" | "DEBTS" | null>(null);
   /** На мобильной: полноэкранный визард добавления транзакции (открывается по "+", контекст скрывает нижнюю панель). */
   const { mobileWizardOpen, setMobileWizardOpen } = useMobileWizardOpen() ?? { mobileWizardOpen: false, setMobileWizardOpen: () => {} };
@@ -3009,6 +2992,53 @@ function TransactionsView({
     () => buildCategoryLookup(categoryNodes),
     [categoryNodes]
   );
+
+  const categoryTxCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    txs.forEach((tx) => {
+      if (!tx.category_id) return;
+      const path = categoryLookup.idToPath.get(tx.category_id);
+      if (!path) return;
+      const key = makeCategoryPathKey(
+        normalizeCategoryValue(path[0] ?? ""),
+        normalizeCategoryValue(path[1] ?? ""),
+        normalizeCategoryValue(path[2] ?? "")
+      );
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    });
+    return counts;
+  }, [txs, categoryLookup, normalizeCategoryValue]);
+
+  const chainTxCounts = useMemo(() => {
+    const counts = new Map<number, number>();
+    txs.forEach((tx) => {
+      if (tx.chain_id == null) return;
+      counts.set(tx.chain_id, (counts.get(tx.chain_id) ?? 0) + 1);
+    });
+    return counts;
+  }, [txs]);
+
+  const relatedItemTxCounts = useMemo(() => {
+    const counts = new Map<number, number>();
+    txs.forEach((tx) => {
+      if (tx.related_item_id == null) return;
+      counts.set(tx.related_item_id, (counts.get(tx.related_item_id) ?? 0) + 1);
+    });
+    return counts;
+  }, [txs]);
+
+  const transferDestinationTxCounts = useMemo(() => {
+    const counts = new Map<number, number>();
+    txs.forEach((tx) => {
+      if (tx.direction !== "TRANSFER") return;
+      if (tx.counterparty_item_id == null) return;
+      counts.set(
+        tx.counterparty_item_id,
+        (counts.get(tx.counterparty_item_id) ?? 0) + 1
+      );
+    });
+    return counts;
+  }, [txs]);
 
   const getCategoryParts = useCallback(
     (categoryId: number | null): [string, string, string] => {
@@ -4806,13 +4836,13 @@ function TransactionsView({
     if (commentQuery) return true;
     if (minAmount != null || maxAmount != null) return true;
     if (!(showConfirmed && showUnconfirmed)) return true;
-    if (showActual !== initialShowActual) return true;
-    if (showPlanned !== (initialShowPlannedRealized || initialShowPlannedUnrealized))
+    if (showActual !== defaultShowActual) return true;
+    if (showPlanned !== (defaultShowPlannedRealized || defaultShowPlannedUnrealized))
       return true;
     if (
       showPlanned &&
-      (showPlannedRealized !== initialShowPlannedRealized ||
-        showPlannedUnrealized !== initialShowPlannedUnrealized)
+      (showPlannedRealized !== defaultShowPlannedRealized ||
+        showPlannedUnrealized !== defaultShowPlannedUnrealized)
     )
       return true;
     if (!showActive || showDeleted) return true;
@@ -4851,9 +4881,9 @@ function TransactionsView({
     showPlannedUnrealized,
     showActive,
     showDeleted,
-    initialShowActual,
-    initialShowPlannedRealized,
-    initialShowPlannedUnrealized,
+    defaultShowActual,
+    defaultShowPlannedRealized,
+    defaultShowPlannedUnrealized,
     isOverduePreset,
     isTodayPlannedPreset,
     isChainPreset,
@@ -5260,6 +5290,65 @@ function TransactionsView({
     });
     return list;
   }, [filteredTxs, displayTimezone]);
+
+  const feedTxs = useMemo(() => {
+    const q = mobileTxSearch.trim().toLocaleLowerCase("ru");
+    if (!q) return sortedTxs;
+
+    const compactQuery = q.replace(/\s/g, "");
+    const amountQuery = compactQuery.replace(",", ".");
+    const hasAmountDigits = /[0-9]/.test(amountQuery);
+
+    const amountMatches = (cents: number) => {
+      const formatted = formatAmount(Math.abs(cents)).toLocaleLowerCase("ru");
+      const compactFormatted = formatted.replace(/\s/g, "");
+      if (formatted.includes(q) || compactFormatted.includes(compactQuery)) return true;
+      if (!hasAmountDigits) return false;
+      const valueDot = (Math.abs(cents) / 100).toFixed(2);
+      const valueComma = valueDot.replace(".", ",");
+      return (
+        valueDot.includes(amountQuery) ||
+        valueComma.includes(compactQuery) ||
+        String(Math.abs(cents)).includes(amountQuery.replace(".", ""))
+      );
+    };
+
+    return sortedTxs.filter((tx) => {
+      if (tx.comment?.toLocaleLowerCase("ru").includes(q)) return true;
+
+      if (tx.counterparty_id) {
+        const cp = counterpartiesById.get(tx.counterparty_id);
+        if (cp && buildCounterpartyName(cp).toLocaleLowerCase("ru").includes(q)) return true;
+      }
+
+      const primaryId = getDisplayPrimaryItemId(tx);
+      const destinationId = getDisplayCounterpartyItemId(tx);
+      if (itemName(primaryId).toLocaleLowerCase("ru").includes(q)) return true;
+      if (destinationId && itemName(destinationId).toLocaleLowerCase("ru").includes(q)) return true;
+
+      if (tx.category_id) {
+        const path = categoryLookup.idToPath.get(tx.category_id);
+        if (path) {
+          const joined = path.join(" ").toLocaleLowerCase("ru");
+          const joinedSlash = path.join(" / ").toLocaleLowerCase("ru");
+          if (joined.includes(q) || joinedSlash.includes(q)) return true;
+          if (path.some((part) => part.toLocaleLowerCase("ru").includes(q))) return true;
+        }
+      }
+
+      if (amountMatches(tx.amount)) return true;
+      if (tx.amount_counterparty != null && amountMatches(tx.amount_counterparty)) return true;
+
+      return false;
+    });
+  }, [
+    sortedTxs,
+    mobileTxSearch,
+    counterpartiesById,
+    categoryLookup.idToPath,
+    itemsById,
+  ]);
+
   const childrenSumByParentId = useMemo(() => {
     const map = new Map<number, number>();
     for (const tx of sortedTxs) {
@@ -5305,13 +5394,17 @@ function TransactionsView({
 
   const mergedRows = useMemo((): MergedRow[] => {
     const dateKeys = new Set<string>();
-    sortedTxs.forEach((tx) => {
+    feedTxs.forEach((tx) => {
       const d = getDateKey(tx.transaction_date, tx.timezone);
       if (d) dateKeys.add(d);
     });
-    checkpointsInWindow.forEach((cp) => {
-      dateKeys.add(dateKeyInTimezone(new Date(cp.checkpoint_at), displayTimezone));
-    });
+    // При активном поиске контрольные точки в ленте не показываем — только найденные транзакции.
+    const includeCheckpoints = !mobileTxSearch.trim();
+    if (includeCheckpoints) {
+      checkpointsInWindow.forEach((cp) => {
+        dateKeys.add(dateKeyInTimezone(new Date(cp.checkpoint_at), displayTimezone));
+      });
+    }
     const sortedDates = Array.from(dateKeys).sort((a, b) => b.localeCompare(a));
     const rows: MergedRow[] = [];
     for (const dateKey of sortedDates) {
@@ -5340,28 +5433,30 @@ function TransactionsView({
 
       const pending: PendingDayRow[] = [];
 
-      const cpsOnDate = checkpointsInWindow.filter(
-        (c) => dateKeyInTimezone(new Date(c.checkpoint_at), displayTimezone) === dateKey
-      );
-      const byTime = new Map<string, BalanceCheckpointWithItemOut[]>();
-      for (const cp of cpsOnDate) {
-        const timeKey = timeInTimezone(new Date(cp.checkpoint_at), displayTimezone);
-        if (!byTime.has(timeKey)) byTime.set(timeKey, []);
-        byTime.get(timeKey)!.push(cp);
-      }
-      for (const [, cps] of byTime) {
-        const first = cps[0]!;
-        const sortKey = absoluteSortKey(first.checkpoint_at);
-        pending.push({
-          kind: "checkpoint_line",
-          sortKey,
-          tie: `cp:${first.id}`,
-          timeKey: timeInTimezone(new Date(first.checkpoint_at), displayTimezone),
-          checkpoints: cps,
-        });
+      if (includeCheckpoints) {
+        const cpsOnDate = checkpointsInWindow.filter(
+          (c) => dateKeyInTimezone(new Date(c.checkpoint_at), displayTimezone) === dateKey
+        );
+        const byTime = new Map<string, BalanceCheckpointWithItemOut[]>();
+        for (const cp of cpsOnDate) {
+          const timeKey = timeInTimezone(new Date(cp.checkpoint_at), displayTimezone);
+          if (!byTime.has(timeKey)) byTime.set(timeKey, []);
+          byTime.get(timeKey)!.push(cp);
+        }
+        for (const [, cps] of byTime) {
+          const first = cps[0]!;
+          const sortKey = absoluteSortKey(first.checkpoint_at);
+          pending.push({
+            kind: "checkpoint_line",
+            sortKey,
+            tie: `cp:${first.id}`,
+            timeKey: timeInTimezone(new Date(first.checkpoint_at), displayTimezone),
+            checkpoints: cps,
+          });
+        }
       }
 
-      const txsOnDate = sortedTxs.filter((tx) => getDateKey(tx.transaction_date, tx.timezone) === dateKey);
+      const txsOnDate = feedTxs.filter((tx) => getDateKey(tx.transaction_date, tx.timezone) === dateKey);
       const skipTxIds = new Set<number>();
       for (const tx of txsOnDate) {
         if (skipTxIds.has(tx.id)) continue;
@@ -5418,7 +5513,7 @@ function TransactionsView({
       }
     }
     return rows;
-  }, [sortedTxs, checkpointsInWindow]);
+  }, [feedTxs, checkpointsInWindow, mobileTxSearch, displayTimezone]);
 
   /** Для мобильной верстки: те же дни и порядок, что и у mergedRows (включая КТ). */
   const mobileDaySections = useMemo(() => {
@@ -5459,11 +5554,11 @@ function TransactionsView({
       counterpartyMissing ||
       commentFilter.trim() !== "" ||
       !(showConfirmed && showUnconfirmed) ||
-      showActual !== initialShowActual ||
-      showPlanned !== (initialShowPlannedRealized || initialShowPlannedUnrealized) ||
+      showActual !== defaultShowActual ||
+      showPlanned !== (defaultShowPlannedRealized || defaultShowPlannedUnrealized) ||
       (showPlanned &&
-        (showPlannedRealized !== initialShowPlannedRealized ||
-          showPlannedUnrealized !== initialShowPlannedUnrealized)) ||
+        (showPlannedRealized !== defaultShowPlannedRealized ||
+          showPlannedUnrealized !== defaultShowPlannedUnrealized)) ||
       !showActive ||
       showDeleted;
     return !hasOtherFilter;
@@ -5489,9 +5584,9 @@ function TransactionsView({
     showPlannedUnrealized,
     showActive,
     showDeleted,
-    initialShowActual,
-    initialShowPlannedRealized,
-    initialShowPlannedUnrealized,
+    defaultShowActual,
+    defaultShowPlannedRealized,
+    defaultShowPlannedUnrealized,
   ]);
 
   const selectableIds = useMemo(
@@ -5613,6 +5708,85 @@ function TransactionsView({
     setSelectedCounterpartyIds(new Set());
     setCounterpartyMissing(false);
   };
+
+  const resetAllFilters = useCallback(() => {
+    setSelectedDirections(new Set());
+    setAmountFrom("");
+    setAmountTo("");
+    setDateFrom("");
+    setDateTo("");
+    setSelectedCurrencyCodes(new Set());
+    setSelectedItemIds(new Set());
+    setItemFilterResetKey((prev) => prev + 1);
+    setSelectedRelatedItemIds(new Set());
+    setSelectedTransferDestinationItemIds(new Set());
+    setSelectedCategoryFilterKeys(new Set());
+    setChainIdFilter(null);
+    setChainPresetFilter(null);
+    setChainMissing(false);
+    setChainFilterResetKey((prev) => prev + 1);
+    setSelectedCounterpartyIds(new Set());
+    setCounterpartyMissing(false);
+    setCommentFilter("");
+    setTransactionIdsFilter([]);
+    setShowConfirmed(true);
+    setShowUnconfirmed(true);
+    setShowActual(defaultShowActual);
+    setShowPlanned(defaultShowPlannedRealized || defaultShowPlannedUnrealized);
+    setShowPlannedRealized(defaultShowPlannedRealized);
+    setShowPlannedUnrealized(defaultShowPlannedUnrealized);
+    setShowActive(true);
+    setShowDeleted(false);
+    setShowCheckpoints(false);
+    setShowAllFiltered(false);
+    setMobileTxSearch("");
+    setMobileTxSearchOpen(false);
+
+    // Сбрасываем URL-пресеты (cashflow / chain / overdue / ids / item_id),
+    // иначе локальный сброс не вернёт список к значениям по умолчанию.
+    const params = new URLSearchParams(searchParams.toString());
+    const filterParamKeys = [
+      "preset",
+      "direction",
+      "bucket",
+      "month",
+      "date_from",
+      "date_to",
+      "category_l1",
+      "uncategorized",
+      "chain_id",
+      "chain_filter",
+      "ids",
+      "item_id",
+    ] as const;
+    let changed = false;
+    for (const key of filterParamKeys) {
+      if (params.has(key)) {
+        params.delete(key);
+        changed = true;
+      }
+    }
+    if (changed) {
+      const next = params.toString() ? `${pathname}?${params}` : pathname;
+      router.replace(next);
+    }
+  }, [
+    defaultShowActual,
+    defaultShowPlannedRealized,
+    defaultShowPlannedUnrealized,
+    pathname,
+    router,
+    searchParams,
+  ]);
+
+  useEffect(() => {
+    if (isDesktop) {
+      setMobileFiltersOnReset(null);
+      return;
+    }
+    setMobileFiltersOnReset(resetAllFilters);
+    return () => setMobileFiltersOnReset(null);
+  }, [isDesktop, resetAllFilters, setMobileFiltersOnReset]);
   const toggleCurrencySelection = (value: string) => {
     setSelectedCurrencyCodes((prev) => {
       const next = new Set(prev);
@@ -5635,26 +5809,6 @@ function TransactionsView({
       return next;
     });
   };
-  const addMobileFilter = (key: MobileFilterKey) => {
-    setMobileFilterKeys((prev) => new Set(prev).add(key));
-    if (key === "checkpoints") setShowCheckpoints(true);
-  };
-  const removeMobileFilter = (key: MobileFilterKey) => {
-    setMobileFilterKeys((prev) => {
-      const next = new Set(prev);
-      next.delete(key);
-      return next;
-    });
-    if (key === "direction") setSelectedDirections(new Set());
-    if (key === "amount") { setAmountFrom(""); setAmountTo(""); }
-    if (key === "date") { setDateFrom(""); setDateTo(""); }
-    if (key === "item") { setSelectedItemIds(new Set()); setItemFilterResetKey((value) => value + 1); }
-    if (key === "category") setSelectedCategoryFilterKeys(new Set());
-    if (key === "counterparty") resetCounterpartyFilters();
-    if (key === "comment") setCommentFilter("");
-    if (key === "checkpoints") setShowCheckpoints(false);
-  };
-
   const deleteCount = deleteIds?.length ?? 0;
   const isBulkDelete = deleteCount > 1;
   const hasSplitParentInDelete = (deleteIds ?? []).some(
@@ -6226,79 +6380,93 @@ function TransactionsView({
 
       {mounted && !isDesktop && typeof document !== "undefined" && (() => {
         const el = document.getElementById(filtersSlotId);
-        return el ? createPortal(
-          <div className="space-y-5 pb-8">
-            <div className="rounded-[10px] border border-white/10 bg-[rgba(37,36,63,0.72)] p-3">
-              <label className="mb-2 block text-xs font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }} htmlFor="mobile-transaction-filter">Добавить фильтр</label>
-              <select
-                id="mobile-transaction-filter"
-                value=""
-                className="h-11 w-full rounded-lg border border-white/10 bg-[#25243F] px-3 text-sm outline-none"
-                style={{ color: ACTIVE_TEXT_DARK }}
-                onChange={(event) => {
-                  const key = event.target.value as MobileFilterKey;
-                  if (key) addMobileFilter(key);
-                }}
-              >
-                <option value="">Выберите условие</option>
-                {(Object.keys(MOBILE_FILTER_LABELS) as MobileFilterKey[])
-                  .filter((key) => !mobileFilterKeys.has(key))
-                  .map((key) => <option key={key} value={key}>{MOBILE_FILTER_LABELS[key]}</option>)}
-              </select>
-            </div>
-
-            {mobileFilterKeys.has("direction") && (
-              <FilterSection label="Вид операции" onReset={() => removeMobileFilter("direction")} showReset>
-                <SegmentedSelector options={[{ value: "INCOME", label: "Доход", colorScheme: "green" }, { value: "EXPENSE", label: "Расход", colorScheme: "red" }, { value: "TRANSFER", label: "Перевод", colorScheme: "purple" }]} value={selectedDirections} onChange={(value) => setSelectedDirections(value instanceof Set ? value as Set<TransactionOut["direction"]> : new Set(value as TransactionOut["direction"][]))} multiple />
-              </FilterSection>
-            )}
-            {mobileFilterKeys.has("amount") && (
-              <FilterSection label="Сумма" onReset={() => removeMobileFilter("amount")} showReset>
-                <div className="flex items-center gap-2"><AuthInput type="text" inputMode="decimal" placeholder="От" value={amountFrom} onChange={(event) => setAmountFrom(formatRubInput(event.target.value))} onBlur={() => setAmountFrom((value) => normalizeRubOnBlur(value))} /><span style={{ color: PLACEHOLDER_COLOR_DARK }}>—</span><AuthInput type="text" inputMode="decimal" placeholder="До" value={amountTo} onChange={(event) => setAmountTo(formatRubInput(event.target.value))} onBlur={() => setAmountTo((value) => normalizeRubOnBlur(value))} /></div>
-              </FilterSection>
-            )}
-            {mobileFilterKeys.has("date") && (
-              <FilterSection label="Дата" onReset={() => removeMobileFilter("date")} showReset>
-                <div className="flex items-center gap-2"><AuthInput type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /><span style={{ color: PLACEHOLDER_COLOR_DARK }}>—</span><AuthInput type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></div>
-              </FilterSection>
-            )}
-            {mobileFilterKeys.has("item") && (
-              <FilterSection label="Счёт" onReset={() => removeMobileFilter("item")} showReset>
-                <ItemSelector items={itemsForSelector} selectedIds={Array.from(selectedItemIds)} onChange={(ids) => setSelectedItemIds(new Set(ids))} selectionMode="multi" placeholder="Начните вводить название" getItemTypeLabel={getItemTypeLabel} getItemKind={resolveItemEffectiveKind} getCounterpartyForItemId={getCounterpartyForItemId} apiBase={API_BASE} getBankLogoUrl={itemBankLogoUrl} getBankName={itemBankName} getItemBalance={getItemDisplayBalanceCents} itemCounts={itemTxCounts} resetSignal={itemFilterResetKey} />
-              </FilterSection>
-            )}
-            {mobileFilterKeys.has("category") && (
-              <FilterSection label="Категория" onReset={() => removeMobileFilter("category")} showReset>
-                <CategorySelector categoryNodes={categoryNodes} selectedPathKeys={selectedCategoryFilterKeys} onTogglePath={toggleCategoryFilterSelection} selectionMode="multi" placeholder="Поиск категории" showChips />
-              </FilterSection>
-            )}
-            {mobileFilterKeys.has("counterparty") && (
-              <FilterSection label="Контрагент" onReset={() => removeMobileFilter("counterparty")} showReset>
-                <CounterpartySelector counterparties={selectableCounterparties} selectedIds={Array.from(selectedCounterpartyIds)} onChange={(ids) => setSelectedCounterpartyIds(new Set(ids))} selectionMode="multi" placeholder="Начните вводить название" industries={industries} counterpartyCounts={counterpartyTxCounts} showChips apiBase={API_BASE} />
-              </FilterSection>
-            )}
-            {mobileFilterKeys.has("comment") && (
-              <FilterSection label="Комментарий" onReset={() => removeMobileFilter("comment")} showReset>
-                <AuthInput type="text" placeholder="Введите текст" value={commentFilter} onChange={(event) => setCommentFilter(event.target.value)} />
-              </FilterSection>
-            )}
-            {mobileFilterKeys.has("checkpoints") && (
-              <FilterSection label="Контрольные точки" onReset={() => removeMobileFilter("checkpoints")} showReset>
-                <div className="flex items-center justify-between gap-4">
-                  <span className="text-sm font-medium" style={{ color: SIDEBAR_TEXT_ACTIVE }}>
-                    Показывать контрольные точки
-                  </span>
-                  <Switch
-                    checked={showCheckpoints}
-                    onCheckedChange={setShowCheckpoints}
-                    aria-label="Показывать контрольные точки"
-                  />
-                </div>
-              </FilterSection>
-            )}
-          </div>,
-          el
-        ) : null;
+        return el
+          ? createPortal(
+              <TransactionsMobileFiltersForm
+                displayTimezone={displayTimezone}
+                selectedDirections={selectedDirections}
+                setSelectedDirections={setSelectedDirections}
+                amountFrom={amountFrom}
+                setAmountFrom={setAmountFrom}
+                amountTo={amountTo}
+                setAmountTo={setAmountTo}
+                dateFrom={dateFrom}
+                dateTo={dateTo}
+                setDateFrom={setDateFrom}
+                setDateTo={setDateTo}
+                currencyOptions={currencyOptions}
+                selectedCurrencyCodes={selectedCurrencyCodes}
+                toggleCurrencySelection={toggleCurrencySelection}
+                setSelectedCurrencyCodes={setSelectedCurrencyCodes}
+                itemsForSelector={itemsForSelector}
+                selectedItemIds={selectedItemIds}
+                setSelectedItemIds={setSelectedItemIds}
+                itemFilterResetKey={itemFilterResetKey}
+                resetItemFilters={resetItemFilters}
+                selectedRelatedItemIds={selectedRelatedItemIds}
+                setSelectedRelatedItemIds={setSelectedRelatedItemIds}
+                selectedTransferDestinationItemIds={selectedTransferDestinationItemIds}
+                setSelectedTransferDestinationItemIds={setSelectedTransferDestinationItemIds}
+                getItemTypeLabel={getItemTypeLabel}
+                resolveItemEffectiveKind={resolveItemEffectiveKind}
+                getCounterpartyForItemId={getCounterpartyForItemId}
+                apiBase={API_BASE}
+                itemBankLogoUrl={itemBankLogoUrl}
+                itemBankName={itemBankName}
+                getItemDisplayBalanceCents={getItemDisplayBalanceCents}
+                itemTxCounts={itemTxCounts}
+                relatedItemTxCounts={relatedItemTxCounts}
+                transferDestinationTxCounts={transferDestinationTxCounts}
+                categoryNodes={categoryNodes}
+                selectedCategoryFilterKeys={selectedCategoryFilterKeys}
+                toggleCategoryFilterSelection={toggleCategoryFilterSelection}
+                resetCategoryFilters={resetCategoryFilters}
+                categoryTxCounts={categoryTxCounts}
+                chains={chains}
+                chainIdFilter={chainIdFilter}
+                setChainIdFilter={setChainIdFilter}
+                setChainPresetFilter={setChainPresetFilter}
+                chainMissing={chainMissing}
+                setChainMissing={setChainMissing}
+                chainFilterResetKey={chainFilterResetKey}
+                setChainFilterResetKey={setChainFilterResetKey}
+                chainTxCounts={chainTxCounts}
+                selectableCounterparties={selectableCounterparties}
+                selectedCounterpartyIds={selectedCounterpartyIds}
+                setSelectedCounterpartyIds={setSelectedCounterpartyIds}
+                counterpartyMissing={counterpartyMissing}
+                setCounterpartyMissing={setCounterpartyMissing}
+                resetCounterpartyFilters={resetCounterpartyFilters}
+                industries={industries}
+                counterpartyTxCounts={counterpartyTxCounts}
+                commentFilter={commentFilter}
+                setCommentFilter={setCommentFilter}
+                showConfirmed={showConfirmed}
+                setShowConfirmed={setShowConfirmed}
+                showUnconfirmed={showUnconfirmed}
+                setShowUnconfirmed={setShowUnconfirmed}
+                showActual={showActual}
+                setShowActual={setShowActual}
+                showPlanned={showPlanned}
+                setShowPlanned={setShowPlanned}
+                showPlannedRealized={showPlannedRealized}
+                setShowPlannedRealized={setShowPlannedRealized}
+                showPlannedUnrealized={showPlannedUnrealized}
+                setShowPlannedUnrealized={setShowPlannedUnrealized}
+                defaultShowActual={defaultShowActual}
+                defaultShowPlannedRealized={defaultShowPlannedRealized}
+                defaultShowPlannedUnrealized={defaultShowPlannedUnrealized}
+                showActive={showActive}
+                setShowActive={setShowActive}
+                showDeleted={showDeleted}
+                setShowDeleted={setShowDeleted}
+                showCheckpoints={showCheckpoints}
+                setShowCheckpoints={setShowCheckpoints}
+                normalizeCategoryValue={normalizeCategoryValue}
+              />,
+              el
+            )
+          : null;
       })()}
 
             {/* Тулбар: фото чека — OCR (распознавание по изображению) */}
@@ -8281,20 +8449,50 @@ function TransactionsView({
         <div className={cn("min-w-0 flex-1", isDesktop ? "pt-[30px]" : "pt-0")}>
           <div className={CONTENT_WIDTH_CLASS}>
             {!isDesktop && (
-              <TransactionsMobileHeader
-                filtersActive={mobileFilterKeys.size > 0}
-                onOpenFilters={() => setMobileFiltersOpen(true)}
-                onAdd={() => setMobileAddMenuOpen(true)}
-              />
-            )}
-            {!isDesktop && mobileFilterKeys.size > 0 && (
-              <div className="mb-4 flex items-center gap-2 overflow-x-auto pb-1 text-xs scrollbar-none">
-                {Array.from(mobileFilterKeys).map((key) => (
-                  <button key={key} type="button" className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[rgba(127,92,255,0.45)] bg-[rgba(93,95,215,0.22)] px-3 py-1.5 font-medium text-[#CFCFD6] active:scale-95" onClick={() => removeMobileFilter(key)}>
-                    {MOBILE_FILTER_LABELS[key]} <span className="text-[#AFA5FF]" aria-hidden>×</span><span className="sr-only">Убрать фильтр</span>
-                  </button>
-                ))}
-              </div>
+              <>
+                <TransactionsMobileHeader
+                  searchOpen={mobileTxSearchOpen}
+                  onToggleSearch={() => {
+                    setMobileTxSearchOpen((open) => {
+                      if (open) setMobileTxSearch("");
+                      return !open;
+                    });
+                  }}
+                  searchValue={mobileTxSearch}
+                  onSearchChange={setMobileTxSearch}
+                  searchAriaLabel="Поиск транзакций"
+                />
+                <TransactionsMobileFilterBar
+                  filtersActive={hasAnyFilter}
+                  selectedDirections={selectedDirections}
+                  dateFrom={dateFrom}
+                  dateTo={dateTo}
+                  accountActive={selectedItemIds.size > 0}
+                  categoryActive={selectedCategoryFilterKeys.size > 0}
+                  onOpenFilters={() => setMobileFiltersOpen(true)}
+                  onToggleDirection={toggleDirectionFilter}
+                  onChangeDates={(from, to) => {
+                    setDateFrom(from);
+                    setDateTo(to);
+                  }}
+                  items={itemsForSelector}
+                  selectedItemIds={selectedItemIds}
+                  onToggleItemId={(id) => {
+                    setSelectedItemIds((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(id)) next.delete(id);
+                      else next.add(id);
+                      return next;
+                    });
+                  }}
+                  getCounterpartyForItemId={getCounterpartyForItemId}
+                  apiBase={API_BASE}
+                  categoryNodes={categoryNodes}
+                  selectedCategoryFilterKeys={selectedCategoryFilterKeys}
+                  onToggleCategoryPath={toggleCategoryFilterSelection}
+                  normalizeCategoryValue={normalizeCategoryValue}
+                />
+              </>
             )}
             {isDesktop && (
             <div className="mb-4 flex flex-wrap items-center gap-2">

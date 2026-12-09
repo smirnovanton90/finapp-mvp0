@@ -75,6 +75,11 @@ export function counterpartyNoneIconPath(): string {
   return `${IMAGES_BASE}/counterparties/none.png`;
 }
 
+/** 3D-иконка поиска (лупа). */
+export function searchIconPath(): string {
+  return `${IMAGES_BASE}/ui/search.png`;
+}
+
 /** 3D-иконка комментария. */
 export function commentIconPath(): string {
   return `${IMAGES_BASE}/ui/comment.png`;

@@ -1,0 +1,167 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { Check, X } from "lucide-react";
+import { MobileSearchField } from "@/components/mobile-search-field";
+import { IconButton } from "@/components/ui/icon-button";
+import { useStableSafeAreaBottom } from "@/hooks/use-stable-safe-area-bottom";
+import { ACCENT, ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
+import { cn } from "@/lib/utils";
+
+export type MobileFilterSearchOverlayProps<T> = {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  options: T[];
+  getOptionLabel: (option: T) => string;
+  getOptionKey: (option: T) => string | number;
+  selectedKeys: ReadonlySet<string | number>;
+  onToggleKey: (key: string | number) => void;
+  searchPlaceholder?: string;
+  emptyMessage?: string;
+  noResultsMessage?: string;
+  renderOption?: (option: T, selected: boolean) => ReactNode;
+};
+
+/**
+ * Полноэкранный мультивыбор с поиском — тот же паттерн, что у MobileSearchSelectOverlay
+ * при заведении транзакции, но с переключением нескольких пунктов и кнопкой «Показать».
+ */
+export function MobileFilterSearchOverlay<T>({
+  open,
+  onOpenChange,
+  options,
+  getOptionLabel,
+  getOptionKey,
+  selectedKeys,
+  onToggleKey,
+  searchPlaceholder = "Поиск",
+  emptyMessage = "Нет вариантов",
+  noResultsMessage = "Ничего не найдено",
+  renderOption,
+}: MobileFilterSearchOverlayProps<T>) {
+  const [query, setQuery] = useState("");
+  const [headerVisible, setHeaderVisible] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const safeAreaBottom = useStableSafeAreaBottom();
+
+  useEffect(() => {
+    if (!open) {
+      setQuery("");
+      setHeaderVisible(false);
+      return;
+    }
+    const show = requestAnimationFrame(() => setHeaderVisible(true));
+    const focus = window.setTimeout(() => inputRef.current?.focus(), 100);
+    return () => {
+      cancelAnimationFrame(show);
+      window.clearTimeout(focus);
+    };
+  }, [open]);
+
+  const filteredOptions = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter((option) => getOptionLabel(option).toLowerCase().includes(q));
+  }, [options, query, getOptionLabel]);
+
+  if (!open || typeof document === "undefined") return null;
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[110] flex flex-col"
+      style={{
+        backgroundColor: "#000",
+        paddingTop: "env(safe-area-inset-top, 0px)",
+      }}
+      aria-modal
+      aria-label={searchPlaceholder}
+      role="dialog"
+    >
+      <header
+        className="flex shrink-0 items-center gap-2 px-3 py-2 transition-[transform,opacity] duration-300 ease-out"
+        style={{
+          transform: headerVisible ? "translateY(0)" : "translateY(80px)",
+          opacity: headerVisible ? 1 : 0.6,
+        }}
+      >
+        <div className="min-w-0 flex-1">
+          <MobileSearchField
+            ref={inputRef}
+            value={query}
+            onChange={setQuery}
+            placeholder={searchPlaceholder}
+            aria-label={searchPlaceholder}
+            noTapScale
+            className="w-full"
+          />
+        </div>
+        <IconButton type="button" aria-label="Закрыть" onClick={() => onOpenChange(false)} appearance="default">
+          <X className="size-5" strokeWidth={1.5} />
+        </IconButton>
+      </header>
+
+      <div
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2"
+        style={{ WebkitOverflowScrolling: "touch" }}
+      >
+        {filteredOptions.length === 0 ? (
+          <p className="py-4 text-center text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+            {options.length === 0 ? emptyMessage : noResultsMessage}
+          </p>
+        ) : (
+          <ul className="space-y-0" role="listbox" aria-multiselectable>
+            {filteredOptions.map((option) => {
+              const key = getOptionKey(option);
+              const selected = selectedKeys.has(key);
+              return (
+                <li key={String(key)} role="option" aria-selected={selected} className="mb-2 last:mb-0">
+                  <button
+                    type="button"
+                    className={cn(
+                      "flex w-full items-center gap-3 overflow-hidden rounded-lg text-left transition-colors active:opacity-90",
+                      renderOption ? "min-h-0 p-0" : "min-h-12 px-3 py-3"
+                    )}
+                    style={renderOption ? undefined : { color: ACTIVE_TEXT_DARK }}
+                    onClick={() => onToggleKey(key)}
+                  >
+                    {renderOption ? (
+                      <span className="min-w-0 flex-1">{renderOption(option, selected)}</span>
+                    ) : (
+                      <span className="min-w-0 flex-1 break-words text-base">{getOptionLabel(option)}</span>
+                    )}
+                    <span
+                      className="grid size-6 shrink-0 place-items-center rounded-full"
+                      style={{
+                        backgroundColor: selected ? ACCENT : "rgba(255,255,255,0.08)",
+                        color: selected ? "#fff" : "transparent",
+                      }}
+                      aria-hidden
+                    >
+                      <Check className="size-3.5" strokeWidth={2.5} />
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
+      <div
+        className="shrink-0 px-3 pt-2"
+        style={{ paddingBottom: `max(0.75rem, ${safeAreaBottom}px)` }}
+      >
+        <button
+          type="button"
+          onClick={() => onOpenChange(false)}
+          className="inline-flex h-14 w-full items-center justify-center rounded-2xl border-0 text-base font-medium text-white active:scale-[0.98]"
+          style={{ backgroundColor: ACCENT }}
+        >
+          Показать
+        </button>
+      </div>
+    </div>,
+    document.body
+  );
+}

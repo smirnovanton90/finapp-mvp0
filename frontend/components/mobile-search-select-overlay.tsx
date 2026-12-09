@@ -2,9 +2,10 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { X, Search, Pencil } from "lucide-react";
+import { X, Pencil } from "lucide-react";
+import { SearchIcon } from "@/components/search-icon";
 import { cn } from "@/lib/utils";
-import { ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK, ACCENT, ACCENT_FILL_LIGHT } from "@/lib/colors";
+import { ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK, ACCENT_FILL_LIGHT } from "@/lib/colors";
 import { IconButton } from "@/components/ui/icon-button";
 import { MobileSearchField, getMobileSearchFieldStyle } from "@/components/mobile-search-field";
 
@@ -169,11 +170,7 @@ export function MobileSearchSelectOverlay<T>({
     >
       {value == null ? (
         renderEmptyTriggerContent ? renderEmptyTriggerContent() : <>
-          <Search
-            className="size-4 shrink-0"
-            style={{ color: triggerFocused ? ACCENT : PLACEHOLDER_COLOR_DARK }}
-            aria-hidden
-          />
+          <SearchIcon size={18} />
           <span className={cn("truncate flex-1 font-normal")}>
             {placeholder}
           </span>

@@ -24,6 +24,7 @@ import {
 import { CirclePlus, CircleX } from "lucide-react";
 import { ACCENT_FILL_MEDIUM, ACTIVE_TEXT_DARK, DROPDOWN_BG, PLACEHOLDER_COLOR_DARK, SIDEBAR_TEXT_ACTIVE, SIDEBAR_TEXT_INACTIVE } from "@/lib/colors";
 import { AuthInput } from "@/components/ui/auth-input";
+import { SelectionChip } from "@/components/selection-chip";
 import { useSelectorDropdownPortalContainer } from "@/components/selector-dropdown-portal-context";
 
 type CounterpartySelectorProps = {
@@ -520,55 +521,37 @@ export function CounterpartySelector({
           )}
       </label>
       {showChips && selectionMode === "multi" && (missingOptionSelected || selectedCounterparties.length > 0) && (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-1.5">
           {missingOptionSelected && (
-            <div
-              className="flex items-center gap-2 rounded-[9px] border px-3 py-1 text-xs"
-              style={{ borderColor: ACCENT_FILL_MEDIUM, color: PLACEHOLDER_COLOR_DARK }}
-            >
-              <CircleX className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              <span>Без контрагента</span>
-              <button
-                type="button"
-                className="transition-colors hover:opacity-80"
-                style={{ color: ACTIVE_TEXT_DARK }}
-                onClick={() => {
-                  onMissingOptionChange?.(false);
-                  onChange([]);
-                }}
-                aria-label="Удалить фильтр Без контрагента"
-              >
-                ×
-              </button>
-            </div>
+            <SelectionChip
+              label="Без контрагента"
+              icon={<CircleX className="size-3.5" aria-hidden />}
+              onRemove={() => {
+                onMissingOptionChange?.(false);
+                onChange([]);
+              }}
+              removeAriaLabel="Удалить фильтр Без контрагента"
+            />
           )}
           {selectedCounterparties.map((counterparty) => {
             const isDeleted = Boolean(counterparty.deleted_at);
+            const name = buildCounterpartyDisplayName(counterparty);
             return (
-              <div
+              <SelectionChip
                 key={counterparty.id}
-                className={
-                  isDeleted
-                    ? "flex items-center gap-2 rounded-[9px] border border-slate-200 px-3 py-1 text-xs text-slate-500"
-                    : "flex items-center gap-2 rounded-[9px] border px-3 py-1 text-xs"
+                label={name}
+                muted={isDeleted}
+                icon={
+                  <CounterpartyIconImage
+                    counterparty={counterparty}
+                    apiBase={apiBase}
+                    size={14}
+                    fallbackIconColor={ACTIVE_TEXT_DARK}
+                  />
                 }
-                style={
-                  !isDeleted
-                    ? { borderColor: ACCENT_FILL_MEDIUM, color: PLACEHOLDER_COLOR_DARK }
-                    : undefined
-                }
-              >
-                <span>{buildCounterpartyDisplayName(counterparty)}</span>
-                <button
-                  type="button"
-                  className={isDeleted ? "text-slate-500 hover:text-slate-600" : "transition-colors hover:opacity-80"}
-                  style={!isDeleted ? { color: ACTIVE_TEXT_DARK } : undefined}
-                  onClick={() => applySelection(counterparty.id)}
-                  aria-label={`Удалить фильтр ${buildCounterpartyDisplayName(counterparty)}`}
-                >
-                  ×
-                </button>
-              </div>
+                onRemove={() => applySelection(counterparty.id)}
+                removeAriaLabel={`Удалить фильтр ${name}`}
+              />
             );
           })}
         </div>

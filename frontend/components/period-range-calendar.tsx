@@ -65,8 +65,6 @@ export type PeriodRangeCalendarProps = {
   startKey: string;
   endKey: string;
   onChange: (range: { startKey: string; endKey: string }) => void;
-  /** Вызывается, когда диапазон полностью выбран (вторая дата или весь месяц). */
-  onComplete?: (range: { startKey: string; endKey: string }) => void;
   className?: string;
 };
 
@@ -74,7 +72,6 @@ export function PeriodRangeCalendar({
   startKey,
   endKey,
   onChange,
-  onComplete,
   className,
 }: PeriodRangeCalendarProps) {
   const initialView = parseDateKey(startKey || toDateKey(new Date()));
@@ -108,7 +105,6 @@ export function PeriodRangeCalendar({
   const commitRange = (nextStart: string, nextEnd: string) => {
     const range = normalizeRange(nextStart, nextEnd);
     onChange(range);
-    onComplete?.(range);
     setAwaitingEnd(false);
   };
 

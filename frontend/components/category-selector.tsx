@@ -23,6 +23,7 @@ import {
 import { ACCENT_FILL_MEDIUM, ACTIVE_TEXT_DARK, DROPDOWN_BG, PLACEHOLDER_COLOR_DARK, SIDEBAR_TEXT_ACTIVE, SIDEBAR_TEXT_INACTIVE } from "@/lib/colors";
 import { AuthInput } from "@/components/ui/auth-input";
 import { CategoryIconImage } from "@/components/category-icon-image";
+import { SelectionChip } from "@/components/selection-chip";
 import { useSelectorDropdownPortalContainer } from "@/components/selector-dropdown-portal-context";
 
 export type CategoryPathOption = {
@@ -586,7 +587,7 @@ export function CategorySelector({
           )}
       </label>
       {showChips && selectionMode === "multi" && selectedPathsOptions.length > 0 && (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-1.5">
           {selectedPathsOptions.map((path) => {
             const pathKey = makeCategoryPathKey(
               normalizeCategoryValue(path.l1),
@@ -594,24 +595,23 @@ export function CategorySelector({
               normalizeCategoryValue(path.l3)
             );
             return (
-              <div
+              <SelectionChip
                 key={pathKey}
-                className="flex items-center gap-2 rounded-[9px] border px-3 py-1 text-xs"
-                style={{ borderColor: ACCENT_FILL_MEDIUM, color: PLACEHOLDER_COLOR_DARK }}
-              >
-                <span>{path.label}</span>
-                {onTogglePath && (
-                  <button
-                    type="button"
-                    className="transition-colors hover:opacity-80"
-                    style={{ color: ACTIVE_TEXT_DARK }}
-                    onClick={() => onTogglePath(path)}
-                    aria-label={`Удалить фильтр ${path.label}`}
-                  >
-                    ×
-                  </button>
-                )}
-              </div>
+                label={path.label}
+                icon={
+                  path.categoryId != null ? (
+                    <CategoryIconImage
+                      categoryId={path.categoryId}
+                      categoryLookup={categoryLookup}
+                      apiBase={apiBase ?? API_BASE}
+                      size={14}
+                      fallbackIconColor={ACTIVE_TEXT_DARK}
+                    />
+                  ) : undefined
+                }
+                onRemove={onTogglePath ? () => onTogglePath(path) : undefined}
+                removeAriaLabel={`Удалить фильтр ${path.label}`}
+              />
             );
           })}
         </div>

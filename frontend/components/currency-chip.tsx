@@ -1,6 +1,7 @@
 "use client";
 
 import React, { type CSSProperties } from "react";
+import { CHIP_SHELL_CLASS } from "@/components/selection-chip";
 import { ACCENT, ACTIVE_TEXT_DARK, BACKGROUND_DT, GREEN, RED } from "@/lib/colors";
 import { cn } from "@/lib/utils";
 
@@ -44,9 +45,6 @@ export const CURRENCY_CHART_COLORS: Record<string, string> = CURRENCY_SOLID_COLO
 const FALLBACK_SOLID_COLOR = ACCENT;
 /** Ниже этого порога яркости на чипе белый текст, выше — тёмный. */
 const LIGHT_TEXT_LUMINANCE = 0.22;
-
-const CHIP_SHELL_CLASS =
-  "inline-flex h-6 shrink-0 items-center justify-center rounded-[4px] px-2 text-xs font-normal uppercase leading-none";
 
 export type CurrencyChipTone = "income" | "expense" | "transfer";
 
@@ -100,7 +98,7 @@ export function CurrencyChip({ code, tone, className, style }: CurrencyChipProps
 
   return (
     <span
-      className={cn(CHIP_SHELL_CLASS, className)}
+      className={cn(CHIP_SHELL_CLASS, "uppercase", className)}
       style={{ ...(tone ? TONE_STYLE[tone] : currencyPaint(code)), ...style }}
     >
       {currencyChipText(code, tone)}

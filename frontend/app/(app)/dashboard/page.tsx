@@ -25,7 +25,7 @@ import {
   DialogContent,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { PeriodRangeCalendar } from "@/components/period-range-calendar";
+import { PeriodRangeSheet } from "@/components/period-range-sheet";
 import {
   buildCategoryLookup,
   makeCategoryPathKey,
@@ -1319,9 +1319,6 @@ export default function DashboardPage() {
     () => getCurrentMonthRangeKeys().endKey
   );
   const [periodDialogOpen, setPeriodDialogOpen] = useState(false);
-  const [periodCalendarKey, setPeriodCalendarKey] = useState(0);
-  const [draftPeriodStartKey, setDraftPeriodStartKey] = useState(periodStartKey);
-  const [draftPeriodEndKey, setDraftPeriodEndKey] = useState(periodEndKey);
   const chartRef = useRef<HTMLDivElement | null>(null);
   const [chartSize, setChartSize] = useState({ width: 240, height: 128 });
   const now = new Date();
@@ -2225,27 +2222,17 @@ export default function DashboardPage() {
   const activityLoading = loading || !txsLoaded;
 
   const openPeriodDialog = useCallback(() => {
-    setDraftPeriodStartKey(periodStartKey);
-    setDraftPeriodEndKey(periodEndKey);
-    setPeriodCalendarKey((key) => key + 1);
     setPeriodDialogOpen(true);
-  }, [periodEndKey, periodStartKey]);
+  }, []);
 
   const applyPeriodRange = useCallback(
     (range: { startKey: string; endKey: string }) => {
       if (!range.startKey || !range.endKey) return;
       setPeriodStartKey(range.startKey);
       setPeriodEndKey(range.endKey);
-      setDraftPeriodStartKey(range.startKey);
-      setDraftPeriodEndKey(range.endKey);
-      setPeriodDialogOpen(false);
     },
     []
   );
-
-  const resetPeriodToCurrentMonth = useCallback(() => {
-    applyPeriodRange(getCurrentMonthRangeKeys(new Date()));
-  }, [applyPeriodRange]);
 
   const chartData = useMemo(
     () =>
@@ -2461,6 +2448,7 @@ export default function DashboardPage() {
     const apiDirection = direction === "income" ? "INCOME" : "EXPENSE";
     const rows = mobileCashflowRows(apiDirection);
     const excluded = excludedCashflowLabels[direction];
+    const amountColor = direction === "income" ? GREEN : RED;
     if (cashflowLoading) {
       return (
         <div className="flex flex-col gap-3">
@@ -2488,6 +2476,12 @@ export default function DashboardPage() {
             (configuredIconName ? CATEGORY_ICON_BY_NAME[configuredIconName] : undefined) ??
             topLevelIconByLabel.get(row.label) ??
             CATEGORY_ICON_FALLBACK;
+          const amountLabel =
+            direction === "expense"
+              ? row.value === 0
+                ? formatRub(0)
+                : `−${formatRub(row.value)}`
+              : formatRub(row.value);
           return (
             <button
               key={`${row.bucket}-${row.label}`}
@@ -2534,11 +2528,12 @@ export default function DashboardPage() {
               <span className="relative shrink-0">
                 <span
                   className={cn(
-                    "block text-base font-medium leading-[18px] tabular-nums transition-colors duration-300 motion-reduce:transition-none",
-                    isExcluded ? "text-white/55" : "text-white/90"
+                    "block text-base font-medium leading-[18px] tabular-nums transition-[color,opacity] duration-300 motion-reduce:transition-none",
+                    isExcluded ? "opacity-55" : "opacity-100"
                   )}
+                  style={{ color: amountColor }}
                 >
-                  {formatRub(row.value)}
+                  {amountLabel}
                 </span>
                 <CashflowStrike on={isExcluded} delay />
               </span>
@@ -2592,7 +2587,10 @@ export default function DashboardPage() {
               {cashflowLoading ? (
                 <MobileNumberSkeleton className="h-7 w-28" />
               ) : (
-                <span className="block truncate text-[28px] font-semibold leading-7 tabular-nums text-white/85">
+                <span
+                  className="block truncate text-[28px] font-semibold leading-7 tabular-nums"
+                  style={{ color: signColor }}
+                >
                   {formatRub(total)}
                 </span>
               )}
@@ -2980,34 +2978,14 @@ export default function DashboardPage() {
       </DialogContent>
     </Dialog>
 
-    <Dialog open={periodDialogOpen} onOpenChange={setPeriodDialogOpen}>
-      <DialogContent
-        title="Отчётный период"
-        className="max-w-sm gap-4 border-white/10 bg-[#1C1B2E] text-slate-50"
-        overlayClassName="bg-black/55"
-      >
-        <DialogTitle className="pr-10 text-xl">Отчётный период</DialogTitle>
-        {periodDialogOpen && (
-          <PeriodRangeCalendar
-            key={periodCalendarKey}
-            startKey={draftPeriodStartKey}
-            endKey={draftPeriodEndKey}
-            onChange={(range) => {
-              setDraftPeriodStartKey(range.startKey);
-              setDraftPeriodEndKey(range.endKey);
-            }}
-            onComplete={applyPeriodRange}
-          />
-        )}
-        <button
-          type="button"
-          onClick={resetPeriodToCurrentMonth}
-          className="text-sm font-medium text-violet-400 transition-opacity active:opacity-80"
-        >
-          Текущий месяц
-        </button>
-      </DialogContent>
-    </Dialog>
+    <PeriodRangeSheet
+      open={periodDialogOpen}
+      onOpenChange={setPeriodDialogOpen}
+      title="Отчётный период"
+      startKey={periodStartKey}
+      endKey={periodEndKey}
+      onApply={applyPeriodRange}
+    />
 
     </>
   );

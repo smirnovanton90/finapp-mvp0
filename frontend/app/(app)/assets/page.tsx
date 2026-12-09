@@ -48,7 +48,7 @@ import { FilterSection } from "@/components/filter-panel";
 import { AssetSectionHeading } from "@/components/asset-section-heading";
 import { AssetCard } from "@/components/asset-card";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
-import { MobileSearchField } from "@/components/mobile-search-field";
+import { MobileProfileHeader } from "@/components/mobile-profile-header";
 import { MobileAddAssetWizard } from "@/components/mobile-add-asset-wizard";
 import { Skeleton } from "@/components/ui/skeleton";
 import { BuySellAssetModal } from "@/components/buy-sell-asset-modal";
@@ -659,6 +659,7 @@ export default function Page() {
   const [filterStatus, setFilterStatus] = useState<Set<string>>(new Set(["active"]));
   const [filterName, setFilterName] = useState("");
   const [mobileAssetsSearch, setMobileAssetsSearch] = useState("");
+  const [mobileAssetsSearchOpen, setMobileAssetsSearchOpen] = useState(false);
   const [filterAmountFrom, setFilterAmountFrom] = useState("");
   const [filterAmountTo, setFilterAmountTo] = useState("");
   const [filterDateFrom, setFilterDateFrom] = useState("");
@@ -3722,20 +3723,26 @@ export default function Page() {
       })()}
 
       <div className="flex-1 min-w-0">
-        <div className={CONTENT_WIDTH_CLASS} style={{ paddingTop: "30px" }}>
+        <div
+          className={CONTENT_WIDTH_CLASS}
+          style={{ paddingTop: isDesktop ? "30px" : 0 }}
+        >
             {loading || !countsLoaded ? (
               <>
-                {/* На мобильной при загрузке сразу показываем поле поиска и скелетоны (без экрана «Загрузка…»). На десктопе этот блок скрыт через CSS. */}
+                {/* На мобильной при загрузке сразу показываем шапку и скелетоны (без экрана «Загрузка…»). На десктопе этот блок скрыт через CSS. */}
                 <div className="relative flex flex-col gap-4 md:hidden">
-                  <div data-screen-header className="sticky top-0 z-30 -mx-4 px-4 py-4" style={{ backgroundColor: "var(--app-bg, #000)" }}>
-                    <MobileSearchField
-                      value={mobileAssetsSearch}
-                      onChange={setMobileAssetsSearch}
-                      placeholder="Поиск"
-                      aria-label="Поиск активов и обязательств"
-                      className="w-full"
-                    />
-                  </div>
+                  <MobileProfileHeader
+                    searchOpen={mobileAssetsSearchOpen}
+                    onToggleSearch={() => {
+                      setMobileAssetsSearchOpen((open) => {
+                        if (open) setMobileAssetsSearch("");
+                        return !open;
+                      });
+                    }}
+                    searchValue={mobileAssetsSearch}
+                    onSearchChange={setMobileAssetsSearch}
+                    searchAriaLabel="Поиск активов и обязательств"
+                  />
                   <div className="space-y-8">
                     {[1, 2].map((i) => (
                       <div key={i}>
@@ -4001,17 +4008,20 @@ export default function Page() {
                 </div>
               </div>
             ) : (
-              /* Мобильная: поле поиска (при потягивании вниз видно) + карточки активов */
+              /* Мобильная: шапка профиля + поиск по кнопке + карточки активов */
               <div className="relative flex flex-col gap-4">
-                <div data-screen-header className="sticky top-0 z-30 -mx-4 px-4 py-4" style={{ backgroundColor: "var(--app-bg, #000)" }}>
-                  <MobileSearchField
-                    value={mobileAssetsSearch}
-                    onChange={setMobileAssetsSearch}
-                    placeholder="Поиск"
-                    aria-label="Поиск активов и обязательств"
-                    className="w-full"
-                  />
-                </div>
+                <MobileProfileHeader
+                  searchOpen={mobileAssetsSearchOpen}
+                  onToggleSearch={() => {
+                    setMobileAssetsSearchOpen((open) => {
+                      if (open) setMobileAssetsSearch("");
+                      return !open;
+                    });
+                  }}
+                  searchValue={mobileAssetsSearch}
+                  onSearchChange={setMobileAssetsSearch}
+                  searchAriaLabel="Поиск активов и обязательств"
+                />
                 <div className="space-y-8">
                   {mobileOrderedSectionsWithItems.map(({ section, items, totalRubCents }) => {
                     const sectionCollapsed = collapsedSectionIds.has(section.id);

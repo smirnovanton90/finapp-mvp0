@@ -35,6 +35,7 @@ import {
   fetchTransaction,
   fetchTransactions,
   unsplitTransaction,
+  updateTransactionStatus,
   type AssetLinkType,
   type CounterpartyOut,
   type ItemOut,
@@ -48,6 +49,7 @@ import {
   ACCENT_FILL_LIGHT_SOLID,
   ACTIVE_TEXT_DARK,
   GREEN,
+  ORANGE_FILL,
   PLACEHOLDER_COLOR_DARK,
   RED,
   TX_HEADER_EXPENSE_BG,
@@ -587,7 +589,7 @@ export default function TransactionDetailPage() {
       </section>
     ) : null;
 
-  const typeChip = (
+  const typeChip = !isPlanned ? (
     <div className="inline-flex items-center gap-1.5 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
       <Image
         src={transactionTypeIconPath(isActualType ? "ACTUAL" : "PLANNED")}
@@ -599,7 +601,7 @@ export default function TransactionDetailPage() {
       />
       <span>{typeLabel}</span>
     </div>
-  );
+  ) : null;
 
   const heroMeta = (
     <div className="inline-flex flex-wrap items-center justify-center gap-2">
@@ -608,12 +610,71 @@ export default function TransactionDetailPage() {
     </div>
   );
 
+  const plannedScheduleCard = isPlanned ? (
+    <section
+      className={`${surfaceClass} flex flex-col gap-3 px-4 py-4`}
+      style={{ backgroundColor: ORANGE_FILL }}
+    >
+      <h2 className="text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+        Запланировано
+      </h2>
+      <div className="flex items-center gap-3">
+        <div className="grid size-9 shrink-0 place-items-center overflow-hidden">
+          <Image
+            src={transactionTypeIconPath("PLANNED")}
+            alt=""
+            width={36}
+            height={36}
+            unoptimized
+            className="size-9 object-contain"
+          />
+        </div>
+        <span className="min-w-0 break-words text-base font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+          {heroDateLabel(tx.transaction_date)}
+        </span>
+      </div>
+    </section>
+  ) : null;
+
   const isDeleted = Boolean(tx.deleted_at);
   const isSplitParent = tx.is_split_parent === true;
   const headerActionsDisabled = isDeleted || actionBusy;
 
   const headerEditDelete = (
     <div className="flex items-center gap-1">
+      {!isConfirmed ? (
+        <IconButton
+          type="button"
+          aria-label="Подтвердить"
+          disabled={headerActionsDisabled}
+          onClick={() => {
+            if (headerActionsDisabled || isConfirmed) return;
+            void (async () => {
+              setActionBusy(true);
+              setError(null);
+              try {
+                const updated = await updateTransactionStatus(tx.id, "CONFIRMED");
+                setTx((prev) => (prev ? { ...prev, status: updated.status } : prev));
+              } catch (cause) {
+                setError(
+                  cause instanceof Error ? cause.message : "Не удалось подтвердить транзакцию"
+                );
+              } finally {
+                setActionBusy(false);
+              }
+            })();
+          }}
+        >
+          <Image
+            src="/images/transaction-status/confirmed.png"
+            width={20}
+            height={20}
+            alt=""
+            unoptimized
+            className="size-5 object-contain"
+          />
+        </IconButton>
+      ) : null}
       <IconButton
         type="button"
         aria-label="Редактировать"
@@ -746,12 +807,8 @@ export default function TransactionDetailPage() {
 
   const titleCard = isTransfer ? (
     <section
-      className={cn(
-        surfaceClass,
-        "flex items-center gap-3 px-4 py-3",
-        isPlanned && "border-2 border-dashed"
-      )}
-      style={{ backgroundColor: headerBg, ...(isPlanned ? { borderColor: ACCENT2 } : {}) }}
+      className={cn(surfaceClass, "flex items-center gap-3 px-4 py-3")}
+      style={{ backgroundColor: headerBg }}
     >
       <div className="min-w-0 flex-1">
         <AccountRow item={primaryItem} counterpartiesById={counterpartiesById} />
@@ -768,8 +825,8 @@ export default function TransactionDetailPage() {
     </section>
   ) : (
     <section
-      className={cn(surfaceClass, "flex flex-col gap-2 px-4 py-3", isPlanned && "border-2 border-dashed")}
-      style={{ backgroundColor: headerBg, ...(isPlanned ? { borderColor: ACCENT2 } : {}) }}
+      className={cn(surfaceClass, "flex flex-col gap-2 px-4 py-3")}
+      style={{ backgroundColor: headerBg }}
     >
       <h2 className="text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
         Категория
@@ -911,9 +968,13 @@ export default function TransactionDetailPage() {
             />
             <div className="relative z-10 flex items-center justify-center">
               <div className="absolute left-0 top-1/2 -translate-y-1/2">{backButton}</div>
-              <div className="px-12 text-center text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                {heroDateLabel(tx.transaction_date)}
-              </div>
+              {!isPlanned ? (
+                <div className="px-12 text-center text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                  {heroDateLabel(tx.transaction_date)}
+                </div>
+              ) : (
+                <div className="h-4 px-12" aria-hidden />
+              )}
               <div className="absolute right-0 top-1/2 -translate-y-1/2">{headerEditDelete}</div>
             </div>
             <div className="relative z-10 flex flex-col items-center text-center px-2">
@@ -942,6 +1003,7 @@ export default function TransactionDetailPage() {
           <div className="relative z-10 -mt-4 flex w-full flex-col gap-6">
             {actionsBar}
             {titleCard}
+            {plannedScheduleCard}
             {transferDirectionArrow}
             {accountsCard}
             {assetLinkCard}
@@ -969,9 +1031,11 @@ export default function TransactionDetailPage() {
           <h1 className="mt-4 text-2xl font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
             {isTransfer ? "Перевод" : merchantName}
           </h1>
-          <div className="mt-2 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-            {heroDateLabel(tx.transaction_date)}
-          </div>
+          {!isPlanned ? (
+            <div className="mt-2 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+              {heroDateLabel(tx.transaction_date)}
+            </div>
+          ) : null}
           <div className="mt-5 flex items-center gap-2">
             <span className="text-3xl font-semibold tabular-nums" style={{ color: amountColor }}>
               {signedAmount}
@@ -983,6 +1047,7 @@ export default function TransactionDetailPage() {
 
         {actionsBar}
         {titleCard}
+        {plannedScheduleCard}
         {transferDirectionArrow}
         {accountsCard}
         {assetLinkCard}

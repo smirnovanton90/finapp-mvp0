@@ -7,7 +7,6 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, Building2, Pencil, Plus, Trash2, Undo2, User, Wallet, type LucideIcon } from "lucide-react";
 import { CounterpartyOut, ItemOut, TransactionOut } from "@/lib/api";
 import {
-  ACCENT2,
   ACCENT_FILL_LIGHT,
   ACTIVE_TEXT_DARK,
   DROPDOWN_BG,
@@ -565,7 +564,11 @@ export function TransactionMobileCard({
     : isIncome
       ? TX_HEADER_INCOME_BG
       : TX_HEADER_EXPENSE_BG;
-  const amountColor = tx.isDeleted ? "rgba(255,255,255,0.35)" : isTransfer ? ACTIVE_TEXT_DARK : isIncome ? GREEN : RED;
+  const mutedAmount = "rgba(255,255,255,0.35)";
+  const amountColor = tx.isDeleted ? mutedAmount : isIncome ? GREEN : RED;
+  const transferOutColor = tx.isDeleted ? mutedAmount : RED;
+  const transferInColor = tx.isDeleted ? mutedAmount : GREEN;
+  const plannedBorderColor = headerBg;
   const signedAmount = `${isIncome ? "+" : "-"}${formatAmount(Math.abs(tx.amount))}`;
   const destinationAmount = `+${formatAmount(Math.abs(tx.amount_counterparty ?? tx.amount))}`;
   const title = isTransfer ? "Перевод" : categoryLabel;
@@ -769,7 +772,7 @@ export function TransactionMobileCard({
         pressed && "scale-[0.97] motion-reduce:scale-100"
       )}
       style={{
-        ...(isPlanned ? { borderColor: ACCENT2 } : {}),
+        ...(isPlanned ? { borderColor: plannedBorderColor } : {}),
         WebkitTouchCallout: "none",
         WebkitUserSelect: "none",
       }}
@@ -835,7 +838,7 @@ export function TransactionMobileCard({
           <div className="flex flex-col items-center gap-1">
             <div className="flex w-full items-center gap-3">
               <div className="flex shrink-0 flex-col justify-center rounded-[10px] px-6 py-3" style={{ backgroundColor: MODAL_BG }}>
-                <AmountWithChip text={signedAmount} color={amountColor} currency={primaryCode} tone="expense" />
+                <AmountWithChip text={signedAmount} color={transferOutColor} currency={primaryCode} tone="expense" />
               </div>
               <div className="flex min-w-0 flex-1 items-center gap-3">
                 <AccountMark item={primaryItem} counterparty={primaryCounterparty} apiBase={apiBase} />
@@ -847,7 +850,7 @@ export function TransactionMobileCard({
             <span className="text-xl font-semibold leading-none text-white">↓</span>
             <div className="flex w-full items-center gap-3">
               <div className="flex shrink-0 flex-col justify-center rounded-[10px] px-6 py-3" style={{ backgroundColor: MODAL_BG }}>
-                <AmountWithChip text={destinationAmount} color={amountColor} currency={destinationCode} tone="income" />
+                <AmountWithChip text={destinationAmount} color={transferInColor} currency={destinationCode} tone="income" />
               </div>
               <div className="flex min-w-0 flex-1 items-center gap-3">
                 <AccountMark item={counterpartyItem} counterparty={counterpartyItemCounterparty} apiBase={apiBase} />

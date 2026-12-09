@@ -86,8 +86,13 @@ export function MobileFloatingBar() {
   const safeBottom = useStableSafeAreaBottom();
   const addButtonRef = useRef<HTMLAnchorElement | HTMLButtonElement>(null);
   const bottomInset = `calc(0.875rem + ${safeBottom}px)`;
+  // Поиск в шапке (MobileSearchField) не должен прятать нижнюю навигацию.
+  const keepBarForSearch =
+    typeof document !== "undefined" &&
+    document.activeElement instanceof HTMLElement &&
+    Boolean(document.activeElement.closest("[data-keep-mobile-bar]"));
 
-  if (isDesktop || keyboardOpen) return null;
+  if (isDesktop || (keyboardOpen && !keepBarForSearch)) return null;
 
   const isAssets =
     pathname === ASSETS_HREF || (pathname?.startsWith(ASSETS_HREF + "/") ?? false);

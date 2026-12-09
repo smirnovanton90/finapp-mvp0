@@ -283,9 +283,12 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
             <div
               className={cn("w-full min-w-0", !isDesktop && isAssistantPage && "flex min-h-0 flex-1 flex-col")}
               style={
-                // Контент над нижним меню (меню прижато к низу, без safe-area gap).
+                // Контент над нижним меню (половина safe-zone).
                 !isDesktop && !isAssistantPage
-                  ? { paddingBottom: "7.5rem" }
+                  ? {
+                      paddingBottom:
+                        "calc(7.25rem + env(safe-area-inset-bottom, 0px) / 2)",
+                    }
                   : undefined
               }
             >

@@ -70,9 +70,13 @@ function NavButton({
   );
 }
 
+/** Половина прежнего отступа: было 0.875rem + safe-area → сейчас половина. */
+const BOTTOM_INSET =
+  "calc(0.4375rem + env(safe-area-inset-bottom, 0px) / 2)";
+
 /**
- * Нижняя навигация: прижата к низу экрана (без safe-area gap).
- * При открытой клавиатуре скрывается — иначе iOS поднимает fixed-бар над инпутом.
+ * Нижняя навигация у края экрана (половина safe-zone).
+ * При фокусе/клавиатуре полностью скрывается — иначе iOS поднимает fixed-бар на инпут.
  */
 export function MobileFloatingBar() {
   const pathname = usePathname();
@@ -124,7 +128,7 @@ export function MobileFloatingBar() {
         <div
           className="pointer-events-none fixed inset-x-0 bottom-0 z-20"
           style={{
-            height: "7.5rem",
+            height: `calc(7.25rem + env(safe-area-inset-bottom, 0px) / 2)`,
             background:
               "linear-gradient(to top, #000000 0%, #000000 42%, rgba(0, 0, 0, 0.88) 58%, rgba(0, 0, 0, 0.45) 78%, transparent 100%)",
           }}
@@ -133,12 +137,12 @@ export function MobileFloatingBar() {
       ) : null}
       <nav
         className={cn(
-          "fixed bottom-0 z-30 flex min-h-16 flex-col justify-center px-3 pb-1",
+          "fixed z-30 flex min-h-16 flex-col justify-center px-3 pb-1",
           "left-[calc(0.75rem+env(safe-area-inset-left,0px))]",
           "right-[calc(0.75rem+env(safe-area-inset-right,0px))]",
           "rounded-[12px] border-0 shadow-none outline-none"
         )}
-        style={{ backgroundColor: "transparent" }}
+        style={{ backgroundColor: "transparent", bottom: BOTTOM_INSET }}
         aria-label="Основная навигация"
       >
         <div className="relative grid grid-cols-5 items-stretch rounded-xl">

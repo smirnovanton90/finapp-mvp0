@@ -38,8 +38,6 @@ export const viewport: Viewport = {
   maximumScale: 1,
   userScalable: false,
   viewportFit: "cover",
-  // Клавиатура сжимает layout, а не наезжает поверх fixed-меню / инпута.
-  interactiveWidget: "resizes-content",
   // Один цвет для light/dark: иначе iOS standalone рисует светлую полосу при системной светлой теме.
   themeColor: PWA_CHROME_COLOR,
 };

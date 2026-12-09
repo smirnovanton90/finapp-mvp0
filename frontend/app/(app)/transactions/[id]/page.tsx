@@ -807,7 +807,7 @@ export default function TransactionDetailPage() {
 
   const titleCard = isTransfer ? (
     <section
-      className={cn(surfaceClass, "flex items-center gap-3 px-4 py-3")}
+      className={cn(surfaceClass, "flex min-h-[60px] items-center gap-3 px-4 py-3")}
       style={{ backgroundColor: headerBg }}
     >
       <div className="min-w-0 flex-1">
@@ -873,7 +873,7 @@ export default function TransactionDetailPage() {
 
   const accountsCard = isTransfer ? (
     <section
-      className={cn(surfaceClass, "flex items-center gap-3 px-4 py-4")}
+      className={cn(surfaceClass, "flex min-h-[60px] items-center gap-3 px-4 py-3")}
       style={{ backgroundColor: headerBg }}
     >
       <div className="min-w-0 flex-1">

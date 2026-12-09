@@ -5307,12 +5307,12 @@ function TransactionsView({
     return list;
   }, [filteredTxs, displayTimezone]);
 
-  // Поиск идёт на сервере (search_query) по всей глубине; пагинация — по найденным.
-  // Пока debounce/запрос в полёте — локально фильтруем уже загруженную страницу.
+  // Сервер ищет по всей глубине (search_query) и отдаёт страницы результатов.
+  // Клиентский фильтр всегда активен, пока в поле есть текст — иначе в момент
+  // совпадения debounce со старым списком на долю секунды мелькают все транзакции.
   const feedTxs = useMemo(() => {
     const qRaw = mobileTxSearch.trim();
     if (!qRaw) return sortedTxs;
-    if (searchQuery === qRaw) return sortedTxs;
 
     const q = qRaw.toLocaleLowerCase("ru");
     const compactQuery = q.replace(/\s/g, "");
@@ -5364,7 +5364,6 @@ function TransactionsView({
   }, [
     sortedTxs,
     mobileTxSearch,
-    searchQuery,
     counterpartiesById,
     categoryLookup.idToPath,
     itemsById,

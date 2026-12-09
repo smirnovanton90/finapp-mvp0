@@ -58,6 +58,7 @@ import {
   TransactionOut,
   UserMeOut,
 } from "@/lib/api";
+import { CategoryIconImage } from "@/components/category-icon-image";
 import { MobileWidgetStack, WidgetDragHandle } from "@/components/mobile-widget-stack";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { ITEM_TYPE_LABELS } from "@/lib/item-types";
@@ -2480,8 +2481,10 @@ export default function DashboardPage() {
       <div className="flex flex-col">
         {rows.map((row) => {
           const isExcluded = Boolean(excluded[row.label]);
+          const categoryId =
+            categoryLookup.pathToId.get(makeCategoryPathKey(row.label)) ?? null;
           const configuredIconName = CATEGORY_ICON_NAME_BY_L1[row.label];
-          const CategoryIcon =
+          const FallbackIcon =
             (configuredIconName ? CATEGORY_ICON_BY_NAME[configuredIconName] : undefined) ??
             topLevelIconByLabel.get(row.label) ??
             CATEGORY_ICON_FALLBACK;
@@ -2499,9 +2502,21 @@ export default function DashboardPage() {
                   "shrink-0 transition-opacity duration-300 motion-reduce:transition-none",
                   isExcluded ? "opacity-45" : "opacity-100"
                 )}
-                style={{ color: ACCENT }}
               >
-                <CategoryIcon className="size-4" strokeWidth={1.75} />
+                {categoryId != null ? (
+                  <CategoryIconImage
+                    categoryId={categoryId}
+                    categoryLookup={categoryLookup}
+                    apiBase={API_BASE}
+                    size={20}
+                    className="size-5"
+                    fallbackIconColor={ACCENT}
+                  />
+                ) : (
+                  <span style={{ color: ACCENT }}>
+                    <FallbackIcon className="size-5" strokeWidth={1.75} />
+                  </span>
+                )}
               </span>
               <span className="flex min-w-0 flex-1">
                 <span className="relative inline-grid min-w-0 max-w-full">

@@ -3,29 +3,26 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { Banknote, Calendar, Coins, Tag, User, Wallet, X } from "lucide-react";
 import { commentIconPath } from "@/lib/image-paths";
-import { AssetCard } from "@/components/asset-card";
 import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { CounterpartyIconImage } from "@/components/counterparty-icon-image";
 import { MobileSearchSelectOverlay } from "@/components/mobile-search-select-overlay";
+import { MobileAssetSearchOption } from "@/components/mobile-search-option-card";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { TimezoneSelector } from "@/components/timezone-selector";
 import { DateInput } from "@/components/ui/date-input";
 import { FormField, TextField } from "@/components/ui/form-field";
 import { SegmentedSelector } from "@/components/ui/segmented-selector";
 import { TimeInput } from "@/components/ui/time-input";
-import { Table, TableBody } from "@/components/ui/table";
-import { AuthInput } from "@/components/ui/auth-input";
+import { TxAmountField, TxCommentField } from "@/components/mobile-transaction-fields";
+import { MobileWizardStepHeader } from "@/components/mobile-field-flow-shell";
 import { ACTIVE_TEXT_DARK, MODAL_BG, PLACEHOLDER_COLOR_DARK, RED } from "@/lib/colors";
 import { formatAmount } from "@/lib/item-utils";
-import { formatRubInput, normalizeRubOnBlur, parseRubToCents } from "@/lib/format-rub";
-import { getPrimaryValueLabel } from "@/lib/asset-item-form-constants";
+import { normalizeRubOnBlur, parseRubToCents } from "@/lib/format-rub";
 import { DEBT_DIRECTION_OPTIONS, type SpecialFlow } from "@/lib/special-transaction-wizard";
 import { API_BASE, type CounterpartyOut, type DebtDirection, type ItemOut, type TransactionOut } from "@/lib/api";
 import type { CategoryLookup } from "@/lib/categories";
 import { cn } from "@/lib/utils";
-
-const QUESTION = "text-[22px] font-medium leading-snug mb-6 flex items-center gap-2";
 
 function WizardAutoFocus({ children, active = true }: { children: ReactNode; active?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -114,6 +111,7 @@ export type SpecialStepProps = {
   getItemDisplayBalanceCents: (item: ItemOut) => number;
   getItemCounterparty: (id: number | null | undefined) => CounterpartyOut | null;
   counterpartiesById: Map<number, CounterpartyOut>;
+  itemTxCounts: Map<number, number>;
 };
 
 function StepError({ error }: { error: string | null }) {
@@ -128,35 +126,26 @@ function StepError({ error }: { error: string | null }) {
   );
 }
 
-function Question({ icon, children }: { icon?: ReactNode; children: ReactNode }) {
-  return (
-    <p className={QUESTION} style={{ color: ACTIVE_TEXT_DARK }}>
-      {icon}
-      {children}
-    </p>
-  );
+function Question({
+  children,
+  description,
+}: {
+  icon?: ReactNode;
+  children: string;
+  description?: string;
+}) {
+  return <MobileWizardStepHeader title={children} description={description} />;
 }
 
 export function MobileSpecialTransactionStep(props: SpecialStepProps) {
   const { stepId, animClass, error } = props;
 
   const renderItemOption = (item: ItemOut) => (
-    <div className="rounded-lg overflow-hidden border-0 outline-none shadow-lg p-4" style={{ backgroundColor: MODAL_BG }}>
-      <Table className="table-fixed w-full border-separate border-spacing-0 [&_tr]:border-b-0">
-        <TableBody className="[&_tr]:bg-transparent [&_tr:hover]:bg-transparent">
-          <AssetCard
-            item={item}
-            layout="tableRow"
-            accountingStartDate={props.accountingStartDate}
-            getItemDisplayBalanceCents={props.getItemDisplayBalanceCents}
-            counterparty={props.getItemCounterparty(item.id)}
-            counterpartiesById={props.counterpartiesById}
-            showRubEquivalent={false}
-            primaryValueLabel={getPrimaryValueLabel(item.primary_value_kind)}
-          />
-        </TableBody>
-      </Table>
-    </div>
+    <MobileAssetSearchOption
+      item={item}
+      counterparty={props.getItemCounterparty(item.id)}
+      getBalanceCents={props.getItemDisplayBalanceCents}
+    />
   );
 
   const itemPicker = (
@@ -175,6 +164,7 @@ export function MobileSpecialTransactionStep(props: SpecialStepProps) {
         options={options}
         getOptionLabel={(item) => item.name}
         getOptionKey={(item) => item.id}
+        getOptionCount={(item) => props.itemTxCounts.get(item.id) ?? 0}
         onSelect={(item) => {
           onSelect(item.id);
           props.onAdvance(stepId);
@@ -224,10 +214,10 @@ export function MobileSpecialTransactionStep(props: SpecialStepProps) {
           </>
         )}
         renderOption={(c) => (
-          <span className="flex min-h-12 w-full items-center gap-3 px-3 py-3">
+          <>
             <CounterpartyIconImage counterparty={c} apiBase={API_BASE} size={32} fallbackIconColor={ACTIVE_TEXT_DARK} />
-            <span className="min-w-0 flex-1 truncate text-base" style={{ color: ACTIVE_TEXT_DARK }}>{props.counterpartyName(c)}</span>
-          </span>
+            <span className="min-w-0 flex-1 truncate text-base">{props.counterpartyName(c)}</span>
+          </>
         )}
       />
     </MobileTapScale>
@@ -235,33 +225,12 @@ export function MobileSpecialTransactionStep(props: SpecialStepProps) {
 
   const amountField = (value: string, onChange: (value: string) => void, currency: string | null, placeholder: string) => (
     <WizardAutoFocus>
-      <div className="relative [&_input]:!text-base">
-        <TextField
-          label=""
-          currencyCode={currency ?? undefined}
-          value={value}
-          onChange={(e) => onChange(formatRubInput(e.target.value))}
-          onBlur={() => onChange(normalizeRubOnBlur(value))}
-          inputMode="decimal"
-          placeholder={placeholder}
-          className={value ? "pr-14" : undefined}
-        />
-        {value ? (
-          <button
-            type="button"
-            aria-label="Очистить поле"
-            onClick={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              onChange("");
-            }}
-            className="absolute right-2 top-1/2 z-10 flex size-11 -translate-y-1/2 items-center justify-center rounded-md"
-            style={{ color: PLACEHOLDER_COLOR_DARK }}
-          >
-            <X className="size-4" strokeWidth={1.5} />
-          </button>
-        ) : null}
-      </div>
+      <TxAmountField
+        value={value}
+        onChange={onChange}
+        currencyCode={currency ?? "RUB"}
+        aria-label={placeholder}
+      />
     </WizardAutoFocus>
   );
 
@@ -415,10 +384,10 @@ export function MobileSpecialTransactionStep(props: SpecialStepProps) {
               </>
             )}
             renderOption={(opt) => (
-              <span className="flex min-h-12 w-full items-center gap-3 px-3 py-3">
+              <>
                 <CategoryIconImage categoryId={opt.id} categoryLookup={props.categoryLookup} apiBase={API_BASE} size={32} fallbackIconColor={ACTIVE_TEXT_DARK} />
-                <span className="min-w-0 flex-1 break-words text-base" style={{ color: ACTIVE_TEXT_DARK }}>{opt.label}</span>
-              </span>
+                <span className="min-w-0 flex-1 break-words text-base">{opt.label}</span>
+              </>
             )}
           />
         </MobileTapScale>
@@ -552,7 +521,7 @@ export function MobileSpecialTransactionStep(props: SpecialStepProps) {
   } else if (stepId === "extras") {
     body = (
       <>
-        <Question>Что ещё добавить?</Question>
+        <Question description="Необязательно — можно перейти дальше.">Что ещё добавить?</Question>
         <p className="text-sm -mt-4 mb-6" style={{ color: PLACEHOLDER_COLOR_DARK }}>Необязательно — можно перейти дальше</p>
         <div className="flex w-full items-stretch overflow-hidden rounded-lg" style={{ backgroundColor: MODAL_BG }}>
           <button
@@ -591,25 +560,7 @@ export function MobileSpecialTransactionStep(props: SpecialStepProps) {
       <>
         <Question icon={<img src={commentIconPath()} alt="" width={20} height={20} className="size-5 shrink-0 object-contain" />}>Комментарий</Question>
         <WizardAutoFocus>
-          <div className="relative">
-            <AuthInput
-              value={props.comment}
-              onChange={(e) => props.onComment(e.target.value)}
-              placeholder="Комментарий"
-              className={cn("w-full text-base", props.comment ? "pr-14" : undefined)}
-            />
-            {props.comment ? (
-              <button
-                type="button"
-                aria-label="Очистить поле"
-                onClick={() => props.onComment("")}
-                className="absolute right-2 top-1/2 z-10 flex size-11 -translate-y-1/2 items-center justify-center"
-                style={{ color: PLACEHOLDER_COLOR_DARK }}
-              >
-                <X className="size-4" strokeWidth={1.5} />
-              </button>
-            ) : null}
-          </div>
+          <TxCommentField value={props.comment} onChange={props.onComment} />
         </WizardAutoFocus>
       </>
     );
@@ -700,8 +651,7 @@ function Preview(props: SpecialStepProps) {
 
   return (
     <>
-      <p className="text-[22px] font-medium leading-snug mb-2" style={{ color: "rgba(255,255,255,0.95)" }}>{title}</p>
-      <p className="text-sm mb-6" style={{ color: PLACEHOLDER_COLOR_DARK }}>Так операция будет сохранена</p>
+      <MobileWizardStepHeader title={title} description="Так операция будет сохранена." />
       <div className="rounded-lg overflow-hidden flex items-stretch" style={{ backgroundColor: MODAL_BG }}>
         <div className="shrink-0" style={{ width: 6, backgroundColor: amountColor }} />
         <div className="flex-1 px-3 py-3 text-[20px] font-medium tabular-nums" style={{ color: amountColor }}>{amountLabel}</div>

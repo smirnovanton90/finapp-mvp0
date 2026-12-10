@@ -50,7 +50,9 @@ export function categoryIconPath(
   format?: "png" | null
 ): string | null {
   if (!format || !iconName) return null;
-  return `${IMAGES_BASE}/categories/${encodeURIComponent(iconName)}.${format}`;
+  // Windows forbid `/` in filenames; seed uses ASCII `/`, assets use fullwidth `／`.
+  const fileName = iconName.replaceAll("/", "／");
+  return `${IMAGES_BASE}/categories/${encodeURIComponent(fileName)}.${format}`;
 }
 
 export function transferIconPath(format?: "png" | null): string | null {
@@ -80,9 +82,34 @@ export function searchIconPath(): string {
   return `${IMAGES_BASE}/ui/search.png`;
 }
 
+/** 3D-иконка календаря. */
+export function calendarIconPath(): string {
+  return `${IMAGES_BASE}/ui/calendar.png`;
+}
+
 /** 3D-иконка комментария. */
 export function commentIconPath(): string {
   return `${IMAGES_BASE}/ui/comment.png`;
+}
+
+/** 3D-иконка раздела/фильтра контрагентов. */
+export function contactsIconPath(): string {
+  return `${IMAGES_BASE}/navigation/contacts.png`;
+}
+
+/** 3D-иконка раздела/фильтра активов. */
+export function assetsNavIconPath(): string {
+  return `${IMAGES_BASE}/navigation/assets.png`;
+}
+
+/** 3D-иконка раздела/фильтра категорий. */
+export function categoriesNavIconPath(): string {
+  return `${IMAGES_BASE}/navigation/categories.png`;
+}
+
+/** 3D-иконка целей. */
+export function goalsIconPath(): string {
+  return `${IMAGES_BASE}/dashboard-widgets/goals.png`;
 }
 
 /** 3D-иконка редактирования. */
@@ -105,6 +132,18 @@ export function transactionTypeIconPath(type: "ACTUAL" | "PLANNED"): string {
   return type === "ACTUAL"
     ? `${IMAGES_BASE}/transaction-type/actual.png`
     : `${IMAGES_BASE}/transaction-type/planned.png`;
+}
+
+/** 3D-иконка вида операции в мобильном визарде транзакции. */
+export type TransactionKindIcon =
+  | "income"
+  | "expense"
+  | "transfer"
+  | "loan"
+  | "debts";
+
+export function transactionKindIconPath(kind: TransactionKindIcon): string {
+  return `${IMAGES_BASE}/transaction-kind/${kind}.png`;
 }
 
 /**

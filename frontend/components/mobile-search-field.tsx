@@ -1,11 +1,15 @@
 "use client";
 
-import React, { useState, forwardRef } from "react";
+import React, { useState, forwardRef, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import Image from "next/image";
 import { Input } from "@/components/ui/input";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { SearchIcon } from "@/components/search-icon";
 import { ACCENT_FILL_LIGHT, ACCENT_FILL_MEDIUM, ACTIVE_TEXT_DARK } from "@/lib/colors";
+import { cn } from "@/lib/utils";
+
+const MULTILINE_MIN_HEIGHT_PX = 44;
+const MULTILINE_MAX_HEIGHT_PX = 220;
 
 export interface MobileSearchFieldProps {
   /** Текущее значение поля. */
@@ -20,6 +24,25 @@ export interface MobileSearchFieldProps {
   className?: string;
   /** Не оборачивать в MobileTapScale (для использования внутри оверлея и т.п.). */
   noTapScale?: boolean;
+  /** Показывать иконку лупы слева. По умолчанию true. */
+  showSearchIcon?: boolean;
+  /** Кастомный элемент слева вместо лупы (например CurrencyChip). */
+  leading?: ReactNode;
+  /** Подпись для кнопки очистки. */
+  clearAriaLabel?: string;
+  autoFocus?: boolean;
+  disabled?: boolean;
+  id?: string;
+  type?: React.HTMLInputTypeAttribute;
+  inputMode?: React.HTMLAttributes<HTMLInputElement>["inputMode"];
+  onKeyDown?: React.KeyboardEventHandler<HTMLInputElement | HTMLTextAreaElement>;
+  onFocus?: React.FocusEventHandler<HTMLInputElement | HTMLTextAreaElement>;
+  onBlur?: React.FocusEventHandler<HTMLInputElement | HTMLTextAreaElement>;
+  onClick?: React.MouseEventHandler<HTMLInputElement | HTMLTextAreaElement>;
+  /** Доп. классы для input (например pl-16 под CurrencyChip). */
+  inputClassName?: string;
+  /** Многострочный режим: textarea с переносом и авто-ростом высоты. */
+  multiline?: boolean;
 }
 
 /** Стили поля поиска как у остальных полей: заливка ACCENT_FILL_LIGHT/ACCENT_FILL_MEDIUM, без обводки и подсветки. */
@@ -29,10 +52,13 @@ export function getMobileSearchFieldStyle(focused: boolean, hasValue: boolean) {
 }
 
 /**
- * Поле поиска для мобильной вёрстки: лупа слева, плейсхолдер, крестик сброса при вводе,
- * обводка и подсветка при фокусе, анимация при клике. Предназначено для переиспользования.
+ * Поле поиска / текста для мобильной вёрстки: опциональная лупа слева, плейсхолдер,
+ * крестик сброса при вводе, анимация при клике. Предназначено для переиспользования.
  */
-export const MobileSearchField = forwardRef<HTMLInputElement, MobileSearchFieldProps>(
+export const MobileSearchField = forwardRef<
+  HTMLInputElement | HTMLTextAreaElement,
+  MobileSearchFieldProps
+>(
   function MobileSearchField(
     {
       value,
@@ -41,45 +67,160 @@ export const MobileSearchField = forwardRef<HTMLInputElement, MobileSearchFieldP
       "aria-label": ariaLabel = "Поиск",
       className,
       noTapScale = false,
+      showSearchIcon = true,
+      leading,
+      clearAriaLabel = "Очистить",
+      autoFocus = false,
+      disabled = false,
+      id,
+      type = "text",
+      inputMode,
+      onKeyDown,
+      onFocus,
+      onBlur,
+      onClick,
+      inputClassName,
+      multiline = false,
     },
     ref
   ) {
     const [focused, setFocused] = useState(false);
+    const innerRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+
+    useEffect(() => {
+      if (!autoFocus || disabled) return;
+      const t = window.setTimeout(() => {
+        const el =
+          (typeof ref === "object" && ref?.current) || innerRef.current;
+        el?.focus();
+      }, 50);
+      return () => window.clearTimeout(t);
+    }, [autoFocus, disabled, ref]);
+
+    const setRefs = (node: HTMLInputElement | HTMLTextAreaElement | null) => {
+      innerRef.current = node;
+      if (typeof ref === "function") ref(node);
+      else if (ref) {
+        (ref as React.MutableRefObject<HTMLInputElement | HTMLTextAreaElement | null>).current =
+          node;
+      }
+    };
+
+    useLayoutEffect(() => {
+      if (!multiline) return;
+      const el = innerRef.current;
+      if (!el || !(el instanceof HTMLTextAreaElement)) return;
+      el.style.height = `${MULTILINE_MIN_HEIGHT_PX}px`;
+      const next = Math.min(
+        Math.max(el.scrollHeight, MULTILINE_MIN_HEIGHT_PX),
+        MULTILINE_MAX_HEIGHT_PX
+      );
+      el.style.height = `${next}px`;
+    }, [multiline, value]);
 
     const hasValue = value.length > 0;
     const style = getMobileSearchFieldStyle(focused, hasValue);
+    const hasLeading = Boolean(leading) || showSearchIcon;
+
+    const fieldClassName = cn(
+      "w-full py-2.5 text-base font-normal border-0 shadow-none outline-none focus-visible:ring-0 focus-visible:border-0 rounded-[9px] placeholder:text-[rgba(197,191,241,0.6)]",
+      hasLeading ? "pl-10" : "pl-3",
+      "pr-10",
+      multiline && "resize-none overflow-y-auto leading-snug whitespace-pre-wrap break-words",
+      inputClassName
+    );
+    const fieldStyle = {
+      color: ACTIVE_TEXT_DARK,
+      backgroundColor: "transparent",
+      ...(multiline ? { minHeight: MULTILINE_MIN_HEIGHT_PX } : null),
+    } as const;
 
     const content = (
       <div
-        className="relative flex items-center rounded-[9px] transition-[background-color,box-shadow] duration-200"
+        className={cn(
+          "relative flex rounded-[9px] transition-[background-color,box-shadow] duration-200",
+          multiline ? "items-start" : "items-center",
+          disabled && "opacity-60"
+        )}
         style={style}
       >
-        <SearchIcon
-          size={18}
-          className="pointer-events-none absolute left-2.5"
-        />
-        <Input
-          ref={ref}
-          type="text"
-          placeholder={placeholder}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          data-keep-mobile-bar=""
-          className="w-full pl-10 pr-10 py-2 text-base font-normal border-0 shadow-none outline-none focus-visible:ring-0 focus-visible:border-0 rounded-[9px] placeholder:text-[rgba(197,191,241,0.6)]"
-          style={{
-            color: ACTIVE_TEXT_DARK,
-            backgroundColor: "transparent",
-          }}
-          aria-label={ariaLabel}
-        />
-        {hasValue && (
+        {leading ? (
+          <span
+            className={cn(
+              "pointer-events-none absolute left-3 flex items-center",
+              multiline && "top-2.5"
+            )}
+          >
+            {leading}
+          </span>
+        ) : showSearchIcon ? (
+          <SearchIcon
+            size={18}
+            className={cn(
+              "pointer-events-none absolute left-2.5",
+              multiline && "top-3"
+            )}
+          />
+        ) : null}
+        {multiline ? (
+          <textarea
+            ref={setRefs as React.RefCallback<HTMLTextAreaElement>}
+            id={id}
+            rows={1}
+            placeholder={placeholder}
+            value={value}
+            disabled={disabled}
+            onChange={(e) => onChange(e.target.value)}
+            onKeyDown={onKeyDown}
+            onClick={onClick}
+            onFocus={(e) => {
+              setFocused(true);
+              onFocus?.(e);
+            }}
+            onBlur={(e) => {
+              setFocused(false);
+              onBlur?.(e);
+            }}
+            data-keep-mobile-bar=""
+            className={fieldClassName}
+            style={fieldStyle}
+            aria-label={ariaLabel}
+          />
+        ) : (
+          <Input
+            ref={setRefs as React.RefCallback<HTMLInputElement>}
+            id={id}
+            type={type}
+            inputMode={inputMode}
+            placeholder={placeholder}
+            value={value}
+            disabled={disabled}
+            onChange={(e) => onChange(e.target.value)}
+            onKeyDown={onKeyDown}
+            onClick={onClick}
+            onFocus={(e) => {
+              setFocused(true);
+              onFocus?.(e);
+            }}
+            onBlur={(e) => {
+              setFocused(false);
+              onBlur?.(e);
+            }}
+            data-keep-mobile-bar=""
+            className={fieldClassName}
+            style={fieldStyle}
+            aria-label={ariaLabel}
+          />
+        )}
+        {hasValue && !disabled && (
           <button
             type="button"
             onClick={() => onChange("")}
-            className="absolute right-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-md touch-manipulation transition-colors duration-200"
-            aria-label="Очистить поиск"
+            className={cn(
+              "absolute right-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-md touch-manipulation transition-colors duration-200",
+              multiline ? "top-2" : "top-1/2 -translate-y-1/2"
+            )}
+            aria-label={clearAriaLabel}
           >
             <Image
               src="/images/chat-controls/close.png"

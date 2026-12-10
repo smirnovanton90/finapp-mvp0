@@ -21,6 +21,14 @@ import { CurrencyChip } from "@/components/currency-chip";
 import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CardIcon } from "@/components/card-icon";
 import { ConfirmModal } from "@/components/confirm-modal";
+import { MobileFieldEditChooser } from "@/components/mobile-field-edit-chooser";
+import { TappableField } from "@/components/mobile-tappable-field";
+import { MobileTransactionFieldEditor } from "@/components/mobile-transaction-field-editor";
+import {
+  TX_FIELD_META,
+  txDateKey,
+  type TransactionFieldId,
+} from "@/components/mobile-transaction-fields";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { useCounterpartyImage } from "@/hooks/use-counterparty-image";
@@ -178,6 +186,8 @@ export default function TransactionDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
+  const [editChooserOpen, setEditChooserOpen] = useState(false);
+  const [editingField, setEditingField] = useState<TransactionFieldId | null>(null);
   const loadedRef = useRef(false);
 
   const load = useCallback(async () => {
@@ -639,6 +649,13 @@ export default function TransactionDetailPage() {
   const isDeleted = Boolean(tx.deleted_at);
   const isSplitParent = tx.is_split_parent === true;
   const headerActionsDisabled = isDeleted || actionBusy;
+  const canEditFields = !isDesktop && !isDeleted && !tx.is_split_parent;
+  const openFieldEdit = (field: TransactionFieldId) => {
+    if (!canEditFields) return;
+    if (field === "category" && isTransfer) return;
+    setEditChooserOpen(false);
+    setEditingField(field);
+  };
 
   const headerEditDelete = (
     <div className="flex items-center gap-1">
@@ -681,7 +698,11 @@ export default function TransactionDetailPage() {
         disabled={headerActionsDisabled}
         onClick={() => {
           if (headerActionsDisabled) return;
-          router.push(`/transactions?edit=${tx.id}`);
+          if (isDesktop) {
+            router.push(`/transactions?edit=${tx.id}`);
+            return;
+          }
+          setEditChooserOpen(true);
         }}
       >
         <Image
@@ -810,10 +831,20 @@ export default function TransactionDetailPage() {
       className={cn(surfaceClass, "flex min-h-[60px] items-center gap-3 px-4 py-3")}
       style={{ backgroundColor: headerBg }}
     >
-      <div className="min-w-0 flex-1">
+      <TappableField
+        ariaLabel="Изменить актив списания"
+        disabled={!canEditFields}
+        onClick={canEditFields ? () => openFieldEdit("primaryItem") : undefined}
+        className="min-w-0 flex-1"
+      >
         <AccountRow item={primaryItem} counterpartiesById={counterpartiesById} />
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
+      </TappableField>
+      <TappableField
+        ariaLabel="Изменить сумму"
+        disabled={!canEditFields}
+        onClick={canEditFields ? () => openFieldEdit("amount") : undefined}
+        className="flex shrink-0 items-center gap-2"
+      >
         <span
           className="text-[24px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
           style={{ color: RED }}
@@ -821,7 +852,7 @@ export default function TransactionDetailPage() {
           {signedAmount}
         </span>
         <CurrencyChip code={currencyCode} tone="expense" />
-      </div>
+      </TappableField>
     </section>
   ) : (
     <section
@@ -831,7 +862,12 @@ export default function TransactionDetailPage() {
       <h2 className="text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
         Категория
       </h2>
-      <div className="flex items-center gap-3">
+      <TappableField
+        ariaLabel="Изменить категорию"
+        disabled={!canEditFields}
+        onClick={canEditFields ? () => openFieldEdit("category") : undefined}
+        className="flex w-full items-center gap-3"
+      >
         <div className="grid size-9 shrink-0 place-items-center overflow-hidden">
           {categoryImageSrc && !categoryShowFallbackIcon ? (
             <CardIcon
@@ -867,7 +903,7 @@ export default function TransactionDetailPage() {
             {title}
           </p>
         </div>
-      </div>
+      </TappableField>
     </section>
   );
 
@@ -900,7 +936,14 @@ export default function TransactionDetailPage() {
           ? "Пассив"
           : "Актив"}
       </h2>
-      <AccountRow item={primaryItem} counterpartiesById={counterpartiesById} />
+      <TappableField
+        ariaLabel="Изменить актив"
+        disabled={!canEditFields}
+        onClick={canEditFields ? () => openFieldEdit("primaryItem") : undefined}
+        className="w-full"
+      >
+        <AccountRow item={primaryItem} counterpartiesById={counterpartiesById} />
+      </TappableField>
     </section>
   );
 
@@ -917,26 +960,33 @@ export default function TransactionDetailPage() {
     </div>
   ) : null;
 
-  const commentCard = tx.comment?.trim() ? (
-    <section
-      className={`${surfaceClass} flex items-center gap-3 px-4 py-4`}
-      style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID, color: ACTIVE_TEXT_DARK }}
+  const commentCard = (
+    <TappableField
+      ariaLabel="Изменить комментарий"
+      disabled={!canEditFields}
+      onClick={canEditFields ? () => openFieldEdit("comment") : undefined}
+      className="w-full"
     >
-      <div className="grid size-9 shrink-0 place-items-center overflow-hidden">
-        <Image
-          src={commentIconPath()}
-          alt=""
-          width={36}
-          height={36}
-          unoptimized
-          className="size-9 object-contain"
-        />
-      </div>
-      <span className="min-w-0 break-words text-base font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-        {tx.comment.trim()}
-      </span>
-    </section>
-  ) : null;
+      <section
+        className={`${surfaceClass} flex items-center gap-3 px-4 py-4`}
+        style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID, color: ACTIVE_TEXT_DARK }}
+      >
+        <div className="grid size-9 shrink-0 place-items-center overflow-hidden">
+          <Image
+            src={commentIconPath()}
+            alt=""
+            width={36}
+            height={36}
+            unoptimized
+            className="size-9 object-contain"
+          />
+        </div>
+        <span className="min-w-0 break-words text-base font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+          {tx.comment?.trim() || (canEditFields ? "Добавить комментарий" : "Без комментария")}
+        </span>
+      </section>
+    </TappableField>
+  );
 
   const metaFooter = (
     <div className="flex flex-col gap-1.5 px-1 text-center text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
@@ -986,7 +1036,12 @@ export default function TransactionDetailPage() {
                 {isTransfer ? "Перевод" : merchantName}
               </h1>
               {!isTransfer && (
-                <div className="mt-3 flex items-center justify-center gap-2">
+                <TappableField
+                  ariaLabel="Изменить сумму"
+                  disabled={!canEditFields}
+                  onClick={canEditFields ? () => openFieldEdit("amount") : undefined}
+                  className="mt-3 inline-flex items-center justify-center gap-2"
+                >
                   <span
                     className="text-[28px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
                     style={{ color: amountColor }}
@@ -994,9 +1049,16 @@ export default function TransactionDetailPage() {
                     {signedAmount}
                   </span>
                   <CurrencyChip code={currencyCode} tone={isIncome ? "income" : "expense"} />
-                </div>
+                </TappableField>
               )}
-              <div className="mt-2.5">{heroMeta}</div>
+              <TappableField
+                ariaLabel="Изменить дату"
+                disabled={!canEditFields || isPlanned}
+                onClick={canEditFields && !isPlanned ? () => openFieldEdit("date") : undefined}
+                className="mt-2.5"
+              >
+                {heroMeta}
+              </TappableField>
             </div>
           </div>
 
@@ -1014,6 +1076,51 @@ export default function TransactionDetailPage() {
           </div>
         </div>
         {deleteModal}
+        <MobileFieldEditChooser
+          open={editChooserOpen}
+          options={[
+            {
+              id: "amount",
+              label: TX_FIELD_META.amount.editLabel,
+              valueLabel: signedAmount,
+            },
+            {
+              id: "date",
+              label: TX_FIELD_META.date.editLabel,
+              valueLabel: txDateKey(tx),
+            },
+            {
+              id: "category",
+              label: TX_FIELD_META.category.editLabel,
+              valueLabel: isTransfer ? "Нет у перевода" : title,
+              disabled: isTransfer,
+            },
+            {
+              id: "primaryItem",
+              label: TX_FIELD_META.primaryItem.editLabel,
+              valueLabel: primaryItem?.name ?? "—",
+            },
+            {
+              id: "comment",
+              label: TX_FIELD_META.comment.editLabel,
+              valueLabel: tx.comment?.trim() || "Не задан",
+            },
+          ]}
+          onClose={() => setEditChooserOpen(false)}
+          onSelect={(id) => openFieldEdit(id as TransactionFieldId)}
+        />
+        <MobileTransactionFieldEditor
+          open={editingField != null}
+          field={editingField}
+          tx={tx}
+          items={items}
+          categoryNodes={categories}
+          onClose={() => setEditingField(null)}
+          onSaved={async (updated) => {
+            setTx(updated);
+            await load();
+          }}
+        />
       </main>
     );
   }

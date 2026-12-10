@@ -1,13 +1,18 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Image from "next/image";
 import { createPortal } from "react-dom";
-import { X, Pencil } from "lucide-react";
+import { Pencil } from "lucide-react";
 import { SearchIcon } from "@/components/search-icon";
 import { cn } from "@/lib/utils";
-import { ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK, ACCENT_FILL_LIGHT } from "@/lib/colors";
+import { ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
 import { IconButton } from "@/components/ui/icon-button";
 import { MobileSearchField, getMobileSearchFieldStyle } from "@/components/mobile-search-field";
+import {
+  MOBILE_SEARCH_OPTION_ROW_CLASS,
+  mobileSearchOptionRowStyle,
+} from "@/components/mobile-search-option-card";
 
 function defaultFilter<T>(options: T[], query: string, getLabel: (t: T) => string): T[] {
   const q = query.trim().toLowerCase();
@@ -42,11 +47,14 @@ export interface MobileSearchSelectOverlayProps<T> {
   emptyMessage?: string;
   /** Сообщение при отсутствии результатов поиска. */
   noResultsMessage?: string;
-  /** Дополнительный класс триггера. */
+  /** Дополнительный класс обёртки. */
   className?: string;
-  /** Высота триггера (для выравнивания с другими полями). */
+  /** Высота/классы триггера (для выравнивания с другими полями). */
   triggerClassName?: string;
-  /** Использовать поверхность нижней мобильной панели вместо стандартного фона триггера. */
+  /**
+   * @deprecated Триггер всегда как MobileSearchField.
+   * Оставлено для совместимости вызовов.
+   */
   useMobileBarSurface?: boolean;
   /** aria-label для триггера. */
   ariaLabel?: string;
@@ -56,14 +64,19 @@ export interface MobileSearchSelectOverlayProps<T> {
   renderEmptyTriggerContent?: () => React.ReactNode;
   /** Открыть поиск сразу, если значение ещё не выбрано. */
   autoOpen?: boolean;
-  /** Сбросить выбранное значение. После очистки поиск открывается снова. */
+  /** Сбросить выбранное значение. Крестик внутри поля, как у MobileSearchField. */
   onClear?: () => void;
+  /** Доп. пункт в начале списка (например «Добавить категорию»). */
+  listHeaderAction?: {
+    label: string;
+    onClick: () => void;
+    icon?: React.ReactNode;
+  };
 }
 
 /**
- * Мобильный выбор из списка: при клике открывается полноэкранный оверлей,
- * поле переносится вверх, под ним — поиск и список вариантов. После выбора оверлей закрывается.
- * Только для мобильной вёрстки.
+ * Мобильный выбор из списка: триггер как MobileSearchField, по клику —
+ * полноэкранный оверлей с поиском. После выбора оверлей закрывается.
  */
 export function MobileSearchSelectOverlay<T>({
   value,
@@ -81,16 +94,17 @@ export function MobileSearchSelectOverlay<T>({
   noResultsMessage = "Ничего не найдено",
   className,
   triggerClassName,
-  useMobileBarSurface = false,
   ariaLabel,
   renderTriggerContent,
   renderEmptyTriggerContent,
   autoOpen = false,
   onClear,
+  listHeaderAction,
 }: MobileSearchSelectOverlayProps<T>) {
   const [open, setOpen] = useState(() => autoOpen && value == null && !disabled);
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+  const [triggerFocused, setTriggerFocused] = useState(false);
 
   const filterOptions = useMemo(
     () =>
@@ -111,7 +125,9 @@ export function MobileSearchSelectOverlay<T>({
     });
   }, [options, query, filterOptions, getOptionCount, getOptionLabel]);
 
-  const displayLabel = value != null ? getOptionLabel(value) : "";
+  const hasValue = value != null;
+  const displayLabel = hasValue ? getOptionLabel(value) : "";
+  const triggerStyle = getMobileSearchFieldStyle(triggerFocused, hasValue);
 
   const openOverlay = useCallback(() => {
     if (disabled) return;
@@ -121,7 +137,6 @@ export function MobileSearchSelectOverlay<T>({
 
   useEffect(() => {
     if (!open) return;
-    // Небольшая задержка, чтобы оверлей успел смонтироваться в DOM — тогда фокус и клавиатура откроются надёжно на мобильных
     const t = setTimeout(() => {
       inputRef.current?.focus();
     }, 100);
@@ -146,56 +161,9 @@ export function MobileSearchSelectOverlay<T>({
       event.stopPropagation();
       onClear?.();
       setQuery("");
-      setOpen(true);
+      setOpen(false);
     },
-    [onClear],
-  );
-
-  /** Стиль триггера в пустом состоянии — как у поля поиска с вкладки «Активы». */
-  const [triggerFocused, setTriggerFocused] = useState(false);
-  const triggerEmptyStyle = getMobileSearchFieldStyle(triggerFocused, false);
-
-  const trigger = (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={openOverlay}
-      onFocus={() => setTriggerFocused(true)}
-      onBlur={() => setTriggerFocused(false)}
-      aria-label={ariaLabel ?? placeholder}
-      aria-haspopup="dialog"
-      aria-expanded={open}
-      className={cn(
-        "w-full min-h-10 h-auto py-2 flex items-center gap-2 rounded-[9px] text-left text-base font-normal transition-all duration-200",
-        "focus:outline-none focus:ring-0",
-        disabled && "opacity-50 pointer-events-none",
-        triggerClassName
-      )}
-      style={{
-        ...(!useMobileBarSurface && (value == null ? triggerEmptyStyle : { backgroundColor: ACCENT_FILL_LIGHT, boxShadow: "none" })),
-        color: displayLabel ? ACTIVE_TEXT_DARK : PLACEHOLDER_COLOR_DARK,
-        paddingLeft: 12,
-        paddingRight: 12,
-      }}
-    >
-      {value == null ? (
-        renderEmptyTriggerContent ? renderEmptyTriggerContent() : <>
-          <SearchIcon size={18} />
-          <span className={cn("truncate flex-1 font-normal")}>
-            {placeholder}
-          </span>
-        </>
-      ) : renderTriggerContent ? (
-        <span className="flex items-center gap-2 min-w-0 flex-1 break-words">
-          {renderTriggerContent(value)}
-        </span>
-      ) : (
-        <span className="flex-1 font-normal break-words">{displayLabel}</span>
-      )}
-      {value != null && !onClear && (
-        <Pencil className="size-4 shrink-0 opacity-70" aria-hidden />
-      )}
-    </button>
+    [onClear]
   );
 
   const [headerVisible, setHeaderVisible] = useState(false);
@@ -212,7 +180,7 @@ export function MobileSearchSelectOverlay<T>({
     typeof document !== "undefined" &&
     createPortal(
       <div
-        className="fixed inset-0 flex flex-col z-[110]"
+        className="fixed inset-0 flex flex-col z-[130]"
         style={{
           backgroundColor: "#000",
           paddingTop: "env(safe-area-inset-top, 0px)",
@@ -246,7 +214,14 @@ export function MobileSearchSelectOverlay<T>({
             onClick={handleClose}
             appearance="default"
           >
-            <X className="size-5" strokeWidth={1.5} />
+            <Image
+              src="/images/chat-controls/close.png"
+              alt=""
+              width={20}
+              height={20}
+              unoptimized
+              className="size-5 object-contain"
+            />
           </IconButton>
         </header>
 
@@ -254,7 +229,7 @@ export function MobileSearchSelectOverlay<T>({
           className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-2"
           style={{ WebkitOverflowScrolling: "touch" }}
         >
-          {filteredOptions.length === 0 ? (
+          {filteredOptions.length === 0 && !listHeaderAction ? (
             <p
               className="text-sm py-4 text-center"
               style={{ color: PLACEHOLDER_COLOR_DARK }}
@@ -263,35 +238,63 @@ export function MobileSearchSelectOverlay<T>({
             </p>
           ) : (
             <ul className="space-y-0" role="listbox">
-              {filteredOptions.map((option) => {
-                const key =
-                  getOptionKey != null
-                    ? getOptionKey(option)
-                    : (getOptionLabel(option) as string | number);
-                const label = getOptionLabel(option);
-                const isSelected =
-                  value != null &&
-                  (getOptionKey != null
-                    ? getOptionKey(value) === key
-                    : getOptionLabel(value) === label);
-                return (
-                  <li key={String(key)} role="option" aria-selected={isSelected} className="mb-2 last:mb-0">
-                    <button
-                      type="button"
-                      className={cn(
-                        "w-full text-left transition-colors active:opacity-90 rounded-lg overflow-hidden",
-                        renderOption
-                          ? "p-0 min-h-0 flex flex-col items-stretch"
-                          : "py-3 px-3 min-h-[48px] flex items-center gap-3"
-                      )}
-                      style={renderOption ? undefined : { color: ACTIVE_TEXT_DARK }}
-                      onClick={() => handleSelect(option)}
-                    >
-                      {renderOption ? renderOption(option) : label}
-                    </button>
-                  </li>
-                );
-              })}
+              {listHeaderAction ? (
+                <li>
+                  <button
+                    type="button"
+                    className={cn(
+                      MOBILE_SEARCH_OPTION_ROW_CLASS,
+                      "text-base transition-colors active:opacity-90"
+                    )}
+                    style={mobileSearchOptionRowStyle()}
+                    onClick={() => {
+                      listHeaderAction.onClick();
+                      setOpen(false);
+                    }}
+                  >
+                    {listHeaderAction.icon}
+                    <span>{listHeaderAction.label}</span>
+                  </button>
+                </li>
+              ) : null}
+              {filteredOptions.length === 0 ? (
+                <li>
+                  <p
+                    className="text-sm py-4 text-center"
+                    style={{ color: PLACEHOLDER_COLOR_DARK }}
+                  >
+                    {options.length === 0 ? emptyMessage : noResultsMessage}
+                  </p>
+                </li>
+              ) : (
+                filteredOptions.map((option) => {
+                  const key =
+                    getOptionKey != null
+                      ? getOptionKey(option)
+                      : (getOptionLabel(option) as string | number);
+                  const label = getOptionLabel(option);
+                  const isSelected =
+                    value != null &&
+                    (getOptionKey != null
+                      ? getOptionKey(value) === key
+                      : getOptionLabel(value) === label);
+                  return (
+                    <li key={String(key)} role="option" aria-selected={isSelected}>
+                      <button
+                        type="button"
+                        className={cn(
+                          MOBILE_SEARCH_OPTION_ROW_CLASS,
+                          "overflow-hidden transition-colors active:opacity-90"
+                        )}
+                        style={mobileSearchOptionRowStyle()}
+                        onClick={() => handleSelect(option)}
+                      >
+                        {renderOption ? renderOption(option) : label}
+                      </button>
+                    </li>
+                  );
+                })
+              )}
             </ul>
           )}
         </div>
@@ -300,17 +303,66 @@ export function MobileSearchSelectOverlay<T>({
     );
 
   return (
-    <div className={cn("flex min-w-0 items-center gap-2", className)}>
-      <div className="min-w-0 flex-1">{trigger}</div>
-      {value != null && onClear ? (
+    <div className={cn("relative w-full", className)}>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={openOverlay}
+        onFocus={() => setTriggerFocused(true)}
+        onBlur={() => setTriggerFocused(false)}
+        aria-label={ariaLabel ?? placeholder}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        className={cn(
+          "relative flex w-full min-h-[44px] items-center gap-2 rounded-[9px] py-2.5 pl-3 text-left text-base font-normal transition-[background-color,box-shadow] duration-200",
+          "focus:outline-none focus:ring-0",
+          hasValue && onClear ? "pr-10" : "pr-3",
+          disabled && "opacity-50 pointer-events-none",
+          triggerClassName
+        )}
+        style={{
+          ...triggerStyle,
+          color: hasValue ? ACTIVE_TEXT_DARK : PLACEHOLDER_COLOR_DARK,
+        }}
+      >
+        {!hasValue ? (
+          renderEmptyTriggerContent ? (
+            renderEmptyTriggerContent()
+          ) : (
+            <>
+              <SearchIcon size={18} />
+              <span className="min-w-0 flex-1 truncate font-normal">{placeholder}</span>
+            </>
+          )
+        ) : renderTriggerContent ? (
+          <span className="flex min-w-0 flex-1 items-center gap-2 break-words">
+            {renderTriggerContent(value)}
+          </span>
+        ) : (
+          <span className="min-w-0 flex-1 break-words font-normal">{displayLabel}</span>
+        )}
+        {hasValue && !onClear ? (
+          <Pencil className="size-4 shrink-0 opacity-70" aria-hidden />
+        ) : null}
+      </button>
+      {hasValue && onClear && !disabled ? (
         <button
           type="button"
-          aria-label="Очистить"
+          onPointerDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
           onClick={handleClear}
-          className="flex size-11 shrink-0 items-center justify-center rounded-lg active:opacity-70"
-          style={{ color: PLACEHOLDER_COLOR_DARK, backgroundColor: "rgba(255,255,255,0.06)" }}
+          className="absolute right-2 top-1/2 z-10 flex h-7 w-7 -translate-y-1/2 shrink-0 items-center justify-center rounded-md touch-manipulation transition-colors duration-200"
+          aria-label="Очистить"
         >
-          <X className="size-4" strokeWidth={1.5} />
+          <Image
+            src="/images/chat-controls/close.png"
+            width={18}
+            height={18}
+            alt=""
+            unoptimized
+          />
         </button>
       ) : null}
       {overlay}

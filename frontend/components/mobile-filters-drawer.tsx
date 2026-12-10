@@ -1,26 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type TouchEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type TouchEvent } from "react";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { Button } from "@/components/ui/button";
 import { MOBILE_FILTERS_SLOT_ID } from "@/lib/sidebar-filters-slot";
+import {
+  MOBILE_SHEET_BUTTON_CLASS,
+  MOBILE_SHEET_GLASS_BUTTON_STYLE,
+  MOBILE_SHEET_PRIMARY_BUTTON_STYLE,
+} from "@/lib/mobile-sheet-button-styles";
 import { useStableSafeAreaBottom } from "@/hooks/use-stable-safe-area-bottom";
 import { cn } from "@/lib/utils";
 
 const SHEET_BG = "#1C1B2E";
 const SWIPE_CLOSE_THRESHOLD_PX = 80;
-
-const PRIMARY_BUTTON_STYLE: CSSProperties = {
-  "--auth-primary-bg":
-    "linear-gradient(135deg, #483BA6 0%, #6C5DD7 57%, #6C5DD7 79%, #9487F3 100%)",
-  "--auth-primary-bg-hover":
-    "linear-gradient(315deg, #9487F3 0%, #6C5DD7 57%, #6C5DD7 79%, #483BA6 100%)",
-} as CSSProperties;
-
-const GLASS_BUTTON_STYLE: CSSProperties = {
-  "--glass-bg": "rgba(108, 93, 215, 0.22)",
-  "--glass-bg-hover": "rgba(108, 93, 215, 0.4)",
-} as CSSProperties;
 
 export function MobileFiltersDrawer() {
   const {
@@ -130,8 +123,8 @@ export function MobileFiltersDrawer() {
                   mobileFiltersOnReset();
                   close();
                 }}
-                className="min-h-12 rounded-lg border-0 text-base font-medium"
-                style={GLASS_BUTTON_STYLE}
+                className={MOBILE_SHEET_BUTTON_CLASS}
+                style={MOBILE_SHEET_GLASS_BUTTON_STYLE}
               >
                 Сбросить
               </Button>
@@ -140,8 +133,8 @@ export function MobileFiltersDrawer() {
               type="button"
               variant="authPrimary"
               onClick={close}
-              className="min-h-12 rounded-lg border-0 text-base font-medium"
-              style={PRIMARY_BUTTON_STYLE}
+              className={MOBILE_SHEET_BUTTON_CLASS}
+              style={MOBILE_SHEET_PRIMARY_BUTTON_STYLE}
             >
               Показать
             </Button>

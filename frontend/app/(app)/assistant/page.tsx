@@ -12,29 +12,21 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { createPortal } from "react-dom";
 import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
 import {
-  Bot,
   FileText,
   Image as ImageIcon,
-  MessageSquare,
-  PanelLeft,
-  Plus,
-  Trash2,
-  X,
 } from "lucide-react";
 
 import { AiChatComposerInput } from "@/components/ai-chat-composer-input";
+import { AiChatHistoryStack } from "@/components/ai-chat-history-stack";
 import { AiChatMarkdown } from "@/components/ai-chat-markdown";
-import { MobileLeftEdgeSwipe } from "@/components/mobile-left-edge-swipe";
 import { MobileProfileHeader } from "@/components/mobile-profile-header";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { Button } from "@/components/ui/button";
-import { IconButton } from "@/components/ui/icon-button";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { useMobileKeyboardOpen } from "@/hooks/use-mobile-keyboard-open";
 import { useStableSafeAreaBottom } from "@/hooks/use-stable-safe-area-bottom";
@@ -70,6 +62,7 @@ import {
   visionModelForProvider,
 } from "@/lib/ai-chat-providers";
 import { consumeSharedAiChatFiles } from "@/lib/ai-chat-share-target";
+import { ASSISTANT_HOME_EVENT } from "@/lib/assistant-home";
 import { formatAiToolTraceLabel } from "@/lib/ai-tool-labels";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import {
@@ -77,8 +70,6 @@ import {
   ACCENT,
   ACCENT_FILL_LIGHT_SOLID,
   PLACEHOLDER_COLOR_DARK,
-  SIDEBAR_BG,
-  SIDEBAR_TEXT_INACTIVE,
 } from "@/lib/colors";
 
 import { AI_ASSISTANT_ICON_PATH } from "@/lib/image-paths";
@@ -186,15 +177,18 @@ function SuggestionPromptCards({
   stacked,
   disabled,
   onSelect,
+  onExpandChange,
 }: {
   stacked: boolean;
   disabled?: boolean;
   onSelect: (prompt: string) => void;
+  onExpandChange?: (expanded: boolean) => void;
 }) {
   const [progress, setProgress] = useState(0);
   const progressRef = useRef(0);
   const animFrameRef = useRef<number | null>(null);
   const suppressClickRef = useRef(false);
+  const expandedNotifyRef = useRef(false);
   const pointerRef = useRef<{
     id: number;
     startX: number;
@@ -209,6 +203,15 @@ function SuggestionPromptCards({
   const count = SUGGESTION_PROMPTS.length;
   const cardH = SUGGESTION_CARD_HEIGHT_PX;
 
+  const notifyExpand = useCallback(
+    (expanded: boolean) => {
+      if (expandedNotifyRef.current === expanded) return;
+      expandedNotifyRef.current = expanded;
+      onExpandChange?.(expanded);
+    },
+    [onExpandChange]
+  );
+
   const stopAnim = useCallback(() => {
     if (animFrameRef.current != null) {
       window.cancelAnimationFrame(animFrameRef.current);
@@ -219,6 +222,7 @@ function SuggestionPromptCards({
   const animateTo = useCallback(
     (target: number, durationMs = 320) => {
       stopAnim();
+      if (target > 0.5) notifyExpand(true);
       const from = progressRef.current;
       const start = performance.now();
       const tick = (now: number) => {
@@ -233,11 +237,12 @@ function SuggestionPromptCards({
           animFrameRef.current = null;
           progressRef.current = target;
           setProgress(target);
+          notifyExpand(target >= 0.995);
         }
       };
       animFrameRef.current = window.requestAnimationFrame(tick);
     },
-    [stopAnim]
+    [notifyExpand, stopAnim]
   );
 
   useEffect(() => () => stopAnim(), [stopAnim]);
@@ -247,6 +252,7 @@ function SuggestionPromptCards({
     // После полного раскрытия жесты отдаём скроллу списка.
     if (fullyOpen) return;
     stopAnim();
+    notifyExpand(true);
     pointerRef.current = {
       id: event.pointerId,
       startX: event.clientX,
@@ -388,8 +394,8 @@ function SuggestionPromptCards({
   );
 }
 
-/** Высота нижнего градиента (маска). */
-const CHAT_BOTTOM_FADE_PX = 36;
+/** Высота нижнего fade ленты (mask → прозрачность, без чёрной заливки). */
+const CHAT_BOTTOM_FADE_PX = 56;
 /** Спейсер контента: больше градиента, чтобы последняя строка была выше поля ввода. */
 const CHAT_BOTTOM_SPACER_PX = 112;
 
@@ -398,11 +404,6 @@ const AUTH_PRIMARY_BUTTON_STYLE = {
     "linear-gradient(135deg, #483BA6 0%, #6C5DD7 57%, #6C5DD7 79%, #9487F3 100%)",
   "--auth-primary-bg-hover":
     "linear-gradient(315deg, #9487F3 0%, #6C5DD7 57%, #6C5DD7 79%, #483BA6 100%)",
-} as CSSProperties;
-
-const GLASS_INACTIVE_STYLE = {
-  "--glass-bg": "rgba(108, 93, 215, 0)",
-  "--glass-bg-hover": "rgba(108, 93, 215, 0.22)",
 } as CSSProperties;
 
 function isAiChatImageAttachment(att: {
@@ -499,8 +500,12 @@ function AssistantPageInner() {
   /** id треда, в котором сейчас ждём ответ (null = нигде). */
   const [sendingThreadId, setSendingThreadId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
-  const [mounted, setMounted] = useState(false);
+  /** На мобилке: какой стэк раскрыт — второй скрывается. */
+  const [emptyStackFocus, setEmptyStackFocus] = useState<
+    "prompts" | "history" | null
+  >(null);
+  /** Инкремент при возврате на главный экран — обе стопки монтируются свёрнутыми. */
+  const [emptyStacksKey, setEmptyStacksKey] = useState(0);
 
   const messagesScrollRef = useRef<HTMLDivElement | null>(null);
   const messagesContentRef = useRef<HTMLDivElement | null>(null);
@@ -578,31 +583,6 @@ function AssistantPageInner() {
     markProgrammaticScroll(480);
     el.scrollTo({ top: nextTop, behavior: "smooth" });
   }, [markProgrammaticScroll]);
-
-  const activeThread = threads.find((t) => t.id === activeThreadId) ?? null;
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  useEffect(() => {
-    if (isDesktop || !mobileDrawerOpen) {
-      document.body.style.overflow = "";
-      return;
-    }
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = "";
-    };
-  }, [isDesktop, mobileDrawerOpen]);
-
-  const openMobileDrawer = useCallback(() => {
-    if (!isDesktop) setMobileDrawerOpen(true);
-  }, [isDesktop]);
-
-  const closeMobileDrawer = useCallback(() => {
-    setMobileDrawerOpen(false);
-  }, []);
 
   const modelOptions = useMemo(
     () =>
@@ -805,10 +785,10 @@ function AssistantPageInner() {
   };
 
   const onSelectThread = async (id: number) => {
+    setEmptyStackFocus(null);
     setActiveThreadId(id);
     setToolTrace([]);
     setError(null);
-    closeMobileDrawer();
     const t = threads.find((x) => x.id === id);
     if (t?.model) setModel(t.model);
     try {
@@ -819,13 +799,25 @@ function AssistantPageInner() {
   };
 
   /** Новый диалог без записи в API — тред создаётся при первой отправке (ensureThread). */
-  const onNewThread = () => {
+  const onNewThread = useCallback(() => {
+    setEmptyStackFocus(null);
+    setEmptyStacksKey((k) => k + 1);
     setActiveThreadId(null);
     setMessages([]);
     setToolTrace([]);
     setError(null);
-    closeMobileDrawer();
-  };
+    setDraft("");
+    setPendingFiles((prev) => {
+      revokePendingAiChatFiles(prev);
+      return [];
+    });
+  }, []);
+
+  useEffect(() => {
+    const onHome = () => onNewThread();
+    window.addEventListener(ASSISTANT_HOME_EVENT, onHome);
+    return () => window.removeEventListener(ASSISTANT_HOME_EVENT, onHome);
+  }, [onNewThread]);
 
   const onDeleteThread = async (id: number) => {
     try {
@@ -866,7 +858,6 @@ function AssistantPageInner() {
     setSendingThreadId(activeThreadId ?? -1);
     setError(null);
     setToolTrace([]);
-    closeMobileDrawer();
     stickToBottomRef.current = true;
     scrollInstantRef.current = true;
 
@@ -1004,98 +995,6 @@ function AssistantPageInner() {
     });
   };
 
-  const threadList = (
-    <aside
-      className={cn(
-        "flex min-h-0 flex-col",
-        isDesktop ? "h-full min-h-0 rounded-[9px] p-[10px]" : "h-full w-full"
-      )}
-      style={isDesktop ? { backgroundColor: SIDEBAR_BG } : undefined}
-    >
-      <Button
-        type="button"
-        variant={activeThreadId == null ? "authPrimary" : "glass"}
-        style={activeThreadId == null ? AUTH_PRIMARY_BUTTON_STYLE : GLASS_INACTIVE_STYLE}
-        className="h-[50px] w-full justify-start rounded-[9px] px-[15px] text-base font-normal"
-        onClick={onNewThread}
-        disabled={!hasAnyAiKey}
-      >
-        <Plus className="size-[30px]" strokeWidth={1.5} />
-        <span className="ml-[10px]">Новый чат</span>
-      </Button>
-
-      <nav className="scrollbar-dropdown mt-[8px] flex min-h-0 flex-1 flex-col gap-[4px] overflow-y-auto pb-[8px]">
-        {threads.map((t) => {
-          const active = activeThreadId === t.id;
-          const itemColor = active ? ACTIVE_TEXT_DARK : SIDEBAR_TEXT_INACTIVE;
-          return (
-            <div key={t.id} className="group relative">
-              <Button
-                type="button"
-                variant={active ? "authPrimary" : "glass"}
-                style={active ? AUTH_PRIMARY_BUTTON_STYLE : GLASS_INACTIVE_STYLE}
-                className="h-[36px] w-full min-w-0 justify-start rounded-[9px] pl-[10px] pr-[34px] text-left text-sm font-normal"
-                onClick={() => void onSelectThread(t.id)}
-              >
-                <MessageSquare
-                  className="size-4 shrink-0"
-                  strokeWidth={1.5}
-                  style={{ color: itemColor }}
-                />
-                <span
-                  className="ml-[8px] min-w-0 flex-1 overflow-hidden whitespace-nowrap"
-                  style={{
-                    color: itemColor,
-                    WebkitMaskImage:
-                      "linear-gradient(to right, #000 0%, #000 calc(100% - 28px), transparent 100%)",
-                    maskImage:
-                      "linear-gradient(to right, #000 0%, #000 calc(100% - 28px), transparent 100%)",
-                  }}
-                >
-                  {t.title || "Новый чат"}
-                </span>
-              </Button>
-              <div
-                className="pointer-events-none absolute inset-y-0 right-0 w-[40px] rounded-r-[9px]"
-                style={{
-                  background: active
-                    ? "linear-gradient(to right, rgba(108, 93, 215, 0), rgba(72, 59, 166, 0.92) 45%, rgba(72, 59, 166, 1) 100%)"
-                    : `linear-gradient(to right, rgba(25, 23, 50, 0), ${SIDEBAR_BG} 55%, ${SIDEBAR_BG} 100%)`,
-                }}
-                aria-hidden
-              />
-              <div className="absolute right-[4px] top-1/2 z-[1] -translate-y-1/2 opacity-100 md:opacity-0 md:group-hover:opacity-100">
-                <IconButton
-                  type="button"
-                  appearance="inactive"
-                  aria-label="Удалить чат"
-                  className="h-7 w-7"
-                  style={{ backgroundColor: active ? "rgba(72, 59, 166, 0.95)" : SIDEBAR_BG }}
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    void onDeleteThread(t.id);
-                  }}
-                >
-                  <Trash2
-                    className="size-3.5"
-                    strokeWidth={1.5}
-                    style={{ color: SIDEBAR_TEXT_INACTIVE }}
-                  />
-                </IconButton>
-              </div>
-            </div>
-          );
-        })}
-        {threads.length === 0 ? (
-          <p className="px-[10px] py-3 text-sm font-normal" style={{ color: SIDEBAR_TEXT_INACTIVE }}>
-            Пока нет чатов
-          </p>
-        ) : null}
-      </nav>
-
-    </aside>
-  );
-
   // Стабильное дерево сообщений: при вводе в композер (draft) не пересоздаём markdown/иконки.
   const messageNodes = useMemo(
     () =>
@@ -1117,25 +1016,11 @@ function AssistantPageInner() {
   );
 
   const chatPane = (
-    <section className="flex min-h-0 flex-1 flex-col rounded-[9px] md:h-full">
-      {!isDesktop ? (
-        <MobileProfileHeader
-          showSearch={false}
-          trailing={
-            <IconButton
-              type="button"
-              appearance="default"
-              aria-label="Список чатов"
-              aria-expanded={mobileDrawerOpen}
-              onClick={openMobileDrawer}
-            >
-              <PanelLeft className="size-4" strokeWidth={1.5} style={{ color: SIDEBAR_TEXT_INACTIVE }} />
-            </IconButton>
-          }
-        />
-      ) : null}
+    <section className="flex min-h-0 w-full flex-1 flex-col rounded-[9px] md:h-full">
+      {!isDesktop ? <MobileProfileHeader showSearch={false} /> : null}
 
       <div className="relative min-h-0 flex-1">
+        {/* Скролл на всю ширину области контента — полоса у правого края экрана (не колонки). */}
         <div
           ref={messagesScrollRef}
           onScroll={() => {
@@ -1145,27 +1030,29 @@ function AssistantPageInner() {
             const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
             stickToBottomRef.current = gap < CHAT_BOTTOM_SPACER_PX;
           }}
-          className="scrollbar-app h-full min-h-0 overflow-y-auto overscroll-y-none px-1 md:px-[15px]"
+          className="scrollbar-app absolute inset-0 min-h-0 overflow-y-auto overscroll-y-none"
           data-app-scroll-container
-          style={
-            messages.length > 0 || showThinking || error
-              ? {
-                  WebkitMaskImage: `linear-gradient(to bottom, #000 0%, #000 calc(100% - ${CHAT_BOTTOM_FADE_PX}px), transparent 100%)`,
-                  maskImage: `linear-gradient(to bottom, #000 0%, #000 calc(100% - ${CHAT_BOTTOM_FADE_PX}px), transparent 100%)`,
-                }
-              : undefined
-          }
+          style={{
+            WebkitMaskImage: `linear-gradient(to bottom, #000 0%, #000 calc(100% - ${CHAT_BOTTOM_FADE_PX}px), transparent 100%)`,
+            maskImage: `linear-gradient(to bottom, #000 0%, #000 calc(100% - ${CHAT_BOTTOM_FADE_PX}px), transparent 100%)`,
+          }}
         >
+          <div
+            className={cn(
+              CONTENT_WIDTH_CLASS,
+              "min-h-full px-1 md:px-4"
+            )}
+          >
           <div
             ref={messagesContentRef}
             className={cn(
               messages.length === 0 && !showThinking
-                ? "flex min-h-full w-full flex-col items-center justify-center"
+                ? "flex min-h-full w-full flex-col items-center justify-center py-6"
                 : "space-y-[20px]"
             )}
           >
             {messages.length === 0 && !showThinking ? (
-              <div className="flex w-full max-w-[640px] flex-col items-center gap-[16px] px-1 py-4">
+              <div className="flex w-full max-w-[640px] flex-col items-center gap-[16px] px-1 md:max-w-none">
                 <div className="flex flex-col items-center gap-[10px] text-center">
                   <Image
                     src={AI_ASSISTANT_ICON_PATH}
@@ -1187,10 +1074,37 @@ function AssistantPageInner() {
                     </p>
                   </div>
                 </div>
-                <SuggestionPromptCards
-                  stacked={!isDesktop}
-                  disabled={!selectedProviderReady || anySending}
-                  onSelect={(prompt) => void sendText(prompt)}
+                <div className="flex w-full flex-col gap-[20px] md:gap-10">
+                  {emptyStackFocus !== "history" ? (
+                    <SuggestionPromptCards
+                      key={`prompts-${emptyStacksKey}`}
+                      stacked={!isDesktop}
+                      disabled={!selectedProviderReady || anySending}
+                      onSelect={(prompt) => void sendText(prompt)}
+                      onExpandChange={(expanded) => {
+                        // На мобилке стэк; на десктопе сетка — focus всё равно прячет историю при взаимодействии.
+                        setEmptyStackFocus(expanded ? "prompts" : null);
+                      }}
+                    />
+                  ) : null}
+                  {threads.length > 0 && emptyStackFocus !== "prompts" ? (
+                    <AiChatHistoryStack
+                      key={`history-${emptyStacksKey}`}
+                      threads={threads}
+                      stacked
+                      disabled={!hasAnyAiKey || anySending}
+                      onSelectThread={(id) => void onSelectThread(id)}
+                      onExpandChange={(expanded) => {
+                        setEmptyStackFocus(expanded ? "history" : null);
+                      }}
+                    />
+                  ) : null}
+                </div>
+                {/* Место под композер + fade, чтобы стопки уходили в градиент. */}
+                <div
+                  aria-hidden
+                  className="shrink-0 w-full"
+                  style={{ height: CHAT_BOTTOM_SPACER_PX }}
                 />
               </div>
             ) : null}
@@ -1233,13 +1147,13 @@ function AssistantPageInner() {
             ) : null}
             <div ref={bottomRef} />
           </div>
+          </div>
         </div>
-
       </div>
 
       <form
         onSubmit={onSend}
-        className="relative z-[1] shrink-0 px-1 pt-[10px] md:px-[15px] md:pb-0"
+        className="relative z-[1] w-full shrink-0"
         style={
           !isDesktop
             ? {
@@ -1252,47 +1166,49 @@ function AssistantPageInner() {
             : undefined
         }
       >
-        {/* На мобилке: градиент только над полем ввода (глобальный fade меню на ИИ отключён) */}
+        {/* На мобилке — мягкий fade в чёрный фон над меню; на десктопе только mask ленты (в прозрачность). */}
         {!isDesktop ? (
           <div
             aria-hidden
             className="pointer-events-none absolute inset-x-0 bottom-full h-12"
             style={{
               background:
-                "linear-gradient(to top, #000000 0%, rgba(0, 0, 0, 0.7) 40%, transparent 100%)",
+                "linear-gradient(to top, #000000 0%, rgba(0, 0, 0, 0.55) 45%, transparent 100%)",
             }}
           />
         ) : null}
-        <AiChatComposerInput
-          value={draft}
-          onChange={setDraft}
-          placeholder="Сообщение, файл или голос…"
-          disabled={!selectedProviderReady}
-          sending={anySending}
-          canSend={Boolean(draft.trim() || pendingFiles.length > 0)}
-          model={model}
-          models={
-            modelOptions.length
-              ? modelOptions.map((m) => ({
-                  value: m.value,
-                  label: formatAiModelMenuLabel(m),
-                }))
-              : [{ value: model, label: model }]
-          }
-          onModelChange={setModel}
-          onAddModel={() => router.push("/cabinet#ai-settings")}
-          pendingFiles={pendingFiles.map((p) => ({
-            id: p.id,
-            name: p.file.name,
-            isImage: isAiChatImageFile(p.file),
-            previewUrl: p.previewUrl,
-          }))}
-          onRemoveFile={removePendingFile}
-          accept={AI_CHAT_ACCEPT}
-          onFilesSelected={onPickFiles}
-          onSend={() => void sendText(draft)}
-          onVoiceError={setError}
-        />
+        <div className={cn(CONTENT_WIDTH_CLASS, "px-1 pt-[10px] md:px-4 md:pb-0")}>
+          <AiChatComposerInput
+            value={draft}
+            onChange={setDraft}
+            placeholder="Сообщение, файл или голос…"
+            disabled={!selectedProviderReady}
+            sending={anySending}
+            canSend={Boolean(draft.trim() || pendingFiles.length > 0)}
+            model={model}
+            models={
+              modelOptions.length
+                ? modelOptions.map((m) => ({
+                    value: m.value,
+                    label: formatAiModelMenuLabel(m),
+                  }))
+                : [{ value: model, label: model }]
+            }
+            onModelChange={setModel}
+            onAddModel={() => router.push("/cabinet#ai-settings")}
+            pendingFiles={pendingFiles.map((p) => ({
+              id: p.id,
+              name: p.file.name,
+              isImage: isAiChatImageFile(p.file),
+              previewUrl: p.previewUrl,
+            }))}
+            onRemoveFile={removePendingFile}
+            accept={AI_CHAT_ACCEPT}
+            onFilesSelected={onPickFiles}
+            onSend={() => void sendText(draft)}
+            onVoiceError={setError}
+          />
+        </div>
       </form>
     </section>
   );
@@ -1305,82 +1221,22 @@ function AssistantPageInner() {
     );
   }
 
-  const mobileThreadsDrawer =
-    mounted && !isDesktop
-      ? createPortal(
-          <>
-            <div
-              className={cn(
-                "fixed inset-0 z-40 bg-black/50 transition-opacity md:hidden",
-                mobileDrawerOpen ? "opacity-100" : "opacity-0 pointer-events-none"
-              )}
-              aria-hidden
-              onClick={closeMobileDrawer}
-            />
-            <aside
-              className={cn(
-                "fixed top-0 left-0 z-50 flex h-full w-[min(86vw,320px)] flex-col p-[10px] md:hidden",
-                "transition-transform duration-300 ease-out",
-                mobileDrawerOpen ? "translate-x-0" : "-translate-x-full"
-              )}
-              style={{
-                backgroundColor: SIDEBAR_BG,
-                paddingTop: "calc(0.5rem + env(safe-area-inset-top, 0px))",
-                paddingBottom: "calc(0.5rem + env(safe-area-inset-bottom, 0px))",
-              }}
-              aria-modal
-              aria-label="Список чатов"
-            >
-              <div className="mb-[10px] flex items-center justify-between gap-[8px] px-1">
-                <div className="flex min-w-0 items-center gap-[8px]" style={{ color: ACTIVE_TEXT_DARK }}>
-                  <Bot className="size-5 shrink-0" strokeWidth={1.5} style={{ color: ACCENT }} />
-                  <span className="truncate text-base font-normal">Чаты</span>
-                </div>
-                <IconButton
-                  type="button"
-                  appearance="default"
-                  aria-label="Закрыть список чатов"
-                  onClick={closeMobileDrawer}
-                >
-                  <X className="size-4" strokeWidth={1.5} style={{ color: SIDEBAR_TEXT_INACTIVE }} />
-                </IconButton>
-              </div>
-              <div className="min-h-0 flex-1">{threadList}</div>
-            </aside>
-          </>,
-          document.body
-        )
-      : null;
-
   return (
     <div
       className={cn(
-        CONTENT_WIDTH_CLASS,
+        // На всю ширину области контента (скролл справа у края экрана).
         "flex min-h-0 w-full flex-1 flex-col gap-[10px]",
         // Desktop: тот же вертикальный inset 10px, что у главного сайдбара (p-[10px] на h-screen).
         "h-full md:my-[10px] md:h-[calc(100dvh-20px)] md:max-h-[calc(100dvh-20px)] md:flex-none",
-        "pt-0 md:pt-[20px] pb-0 md:pb-0 px-0 md:px-4"
+        "pt-0 pb-0"
       )}
     >
-      <MobileLeftEdgeSwipe
-        enabled={!isDesktop}
-        open={mobileDrawerOpen}
-        onOpen={openMobileDrawer}
-        onClose={closeMobileDrawer}
-        edgeWidthPx={44}
-      />
-      {isDesktop ? (
-        <div className="flex flex-wrap items-center gap-[10px]">
-          <div className="flex items-center gap-[10px]" style={{ color: ACTIVE_TEXT_DARK }}>
-            <Bot className="size-[30px]" strokeWidth={1.5} style={{ color: ACCENT }} />
-            <h1 className="text-base font-normal">AI-чат</h1>
-          </div>
-        </div>
-      ) : null}
-
       {!hasAnyAiKey ? (
         <div
-          className="rounded-[9px] border border-dashed px-[15px] py-4 text-sm font-normal md:text-base"
+          className={cn(
+            CONTENT_WIDTH_CLASS,
+            "rounded-[9px] border border-dashed px-[15px] py-4 text-sm font-normal md:px-4 md:text-base"
+          )}
           style={{ color: PLACEHOLDER_COLOR_DARK, borderColor: "rgba(72,59,166,0.25)" }}
         >
           Чтобы пользоваться AI-чатом, сохраните ключ DeepSeek или Яндекс AI Studio в
@@ -1399,17 +1255,7 @@ function AssistantPageInner() {
         </div>
       ) : null}
 
-      <div
-        className={cn(
-          "min-h-0 flex-1",
-          isDesktop ? "grid gap-[10px] md:grid-cols-[280px_1fr] md:items-stretch" : "flex flex-col"
-        )}
-      >
-        {isDesktop ? threadList : null}
-        {chatPane}
-      </div>
-
-      {mobileThreadsDrawer}
+      <div className="flex min-h-0 w-full flex-1 flex-col">{chatPane}</div>
     </div>
   );
 }

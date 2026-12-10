@@ -9,6 +9,7 @@ import { useSidebar } from "@/components/ui/sidebar-context";
 import { useMobileWizardOpen } from "@/components/mobile-wizard-open-context";
 import { useMobileKeyboardOpen } from "@/hooks/use-mobile-keyboard-open";
 import { APP_NAV } from "@/lib/app-nav";
+import { requestAssistantHome } from "@/lib/assistant-home";
 import { ACCENT, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
 import { cn } from "@/lib/utils";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
@@ -102,7 +103,13 @@ export function MobileSectionsTray() {
                     aria-label={item.label}
                     aria-current={active ? "page" : undefined}
                     onPointerDown={() => triggerHaptic()}
-                    onClick={() => setOpen(false)}
+                    onClick={(e) => {
+                      if (item.href === "/assistant" && active) {
+                        e.preventDefault();
+                        requestAssistantHome();
+                      }
+                      setOpen(false);
+                    }}
                     className="flex flex-col items-center gap-2 px-1 py-1"
                   >
                     <span className="relative flex size-14 items-center justify-center">

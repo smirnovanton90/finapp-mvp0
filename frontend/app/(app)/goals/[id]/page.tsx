@@ -9,8 +9,16 @@ import { CategoryIconImage } from "@/components/category-icon-image";
 import { ConfirmModal } from "@/components/confirm-modal";
 import { CurrencyChip } from "@/components/currency-chip";
 import { GoalProgressBar } from "@/components/goal-progress-bar";
+import { MobileFieldEditChooser } from "@/components/mobile-field-edit-chooser";
+import { MobileGoalFieldEditor } from "@/components/mobile-goal-field-editor";
+import {
+  GOAL_FIELD_META,
+  type GoalFieldId,
+} from "@/components/mobile-goal-fields";
+import { TappableField } from "@/components/mobile-tappable-field";
 import { IconButton } from "@/components/ui/icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useAccountingStart } from "@/components/accounting-start-context";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import {
   API_BASE,
@@ -118,6 +126,7 @@ export default function GoalDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const { isDesktop } = useSidebar();
+  const { accountingStartDate } = useAccountingStart();
   const goalId = Number(params?.id);
 
   const [goal, setGoal] = useState<GoalOut | null>(null);
@@ -127,6 +136,8 @@ export default function GoalDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
+  const [editChooserOpen, setEditChooserOpen] = useState(false);
+  const [editingField, setEditingField] = useState<GoalFieldId | null>(null);
 
   const categoryLookup = useMemo(
     () => buildCategoryLookup(categoryNodes),
@@ -210,6 +221,12 @@ export default function GoalDetailPage() {
     </IconButton>
   );
 
+  const openFieldEdit = (field: GoalFieldId) => {
+    if (isDeleted) return;
+    setEditChooserOpen(false);
+    setEditingField(field);
+  };
+
   const headerEditDelete = goal ? (
     <div className="flex items-center gap-1">
       {!isDeleted ? (
@@ -217,7 +234,13 @@ export default function GoalDetailPage() {
           type="button"
           aria-label="Редактировать"
           disabled={actionBusy}
-          onClick={() => router.push(`/goals?edit=${goal.id}`)}
+          onClick={() => {
+            if (isDesktop) {
+              router.push(`/goals?edit=${goal.id}`);
+              return;
+            }
+            setEditChooserOpen(true);
+          }}
         >
           <Image
             src={editIconPath()}
@@ -299,6 +322,8 @@ export default function GoalDetailPage() {
     );
   }
 
+  const canEditFields = !isDesktop && !isDeleted;
+
   const categoryCard = (
     <section
       className={cn(surfaceClass, "flex flex-col gap-2 px-4 py-3")}
@@ -307,7 +332,12 @@ export default function GoalDetailPage() {
       <h2 className="text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
         Категория
       </h2>
-      <div className="flex items-center gap-3">
+      <TappableField
+        ariaLabel="Изменить категорию"
+        disabled={!canEditFields}
+        onClick={canEditFields ? () => openFieldEdit("category") : undefined}
+        className="flex w-full items-center gap-3"
+      >
         <CategoryIconImage
           categoryId={goal.category_id}
           categoryLookup={categoryLookup}
@@ -332,7 +362,7 @@ export default function GoalDetailPage() {
             {categoryLeaf}
           </p>
         </div>
-      </div>
+      </TappableField>
     </section>
   );
 
@@ -344,14 +374,19 @@ export default function GoalDetailPage() {
       <h2 className="text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
         Параметры
       </h2>
-      <div className="flex w-full items-center justify-between gap-3">
+      <TappableField
+        ariaLabel="Изменить период"
+        disabled={!canEditFields}
+        onClick={canEditFields ? () => openFieldEdit("period") : undefined}
+        className="flex w-full items-center justify-between gap-3"
+      >
         <span className="text-sm font-normal leading-4" style={{ color: MUTED }}>
           Частота
         </span>
         <span className="text-base font-medium leading-5" style={{ color: ACTIVE_TEXT_DARK }}>
           {periodLabel}
         </span>
-      </div>
+      </TappableField>
       {currentRange ? (
         <div className="flex w-full items-center justify-between gap-3">
           <span className="text-sm font-normal leading-4" style={{ color: MUTED }}>
@@ -462,12 +497,18 @@ export default function GoalDetailPage() {
             </div>
             <div className="relative z-10 flex flex-col items-center px-2 text-center">
               <div className="grid h-20 w-20 place-items-center overflow-hidden">{heroIcon}</div>
-              <h1
-                className="mt-3 max-w-full break-words text-[22px] font-semibold leading-[26px] tracking-[-0.4px]"
-                style={{ color: ACTIVE_TEXT_DARK }}
+              <TappableField
+                ariaLabel="Изменить название"
+                disabled={!canEditFields}
+                onClick={canEditFields ? () => openFieldEdit("name") : undefined}
               >
-                {goal.name}
-              </h1>
+                <h1
+                  className="mt-3 max-w-full break-words text-[22px] font-semibold leading-[26px] tracking-[-0.4px]"
+                  style={{ color: ACTIVE_TEXT_DARK }}
+                >
+                  {goal.name}
+                </h1>
+              </TappableField>
               <div className="mt-3 flex items-center justify-center gap-1.5">
                 <span
                   className="text-[28px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
@@ -478,13 +519,20 @@ export default function GoalDetailPage() {
                 <span className="text-base font-medium" style={{ color: MUTED }}>
                   /
                 </span>
-                <span
-                  className="text-[28px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
-                  style={{ color: ACTIVE_TEXT_DARK }}
+                <TappableField
+                  ariaLabel="Изменить сумму цели"
+                  disabled={!canEditFields}
+                  onClick={canEditFields ? () => openFieldEdit("amount") : undefined}
+                  className="inline-flex items-center gap-1.5"
                 >
-                  {formatAmount(goal.amount)}
-                </span>
-                <CurrencyChip code="RUB" tone={amountTone} />
+                  <span
+                    className="text-[28px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
+                    style={{ color: ACTIVE_TEXT_DARK }}
+                  >
+                    {formatAmount(goal.amount)}
+                  </span>
+                  <CurrencyChip code="RUB" tone={amountTone} />
+                </TappableField>
               </div>
               {heroProgressBar}
             </div>
@@ -498,6 +546,49 @@ export default function GoalDetailPage() {
           </div>
         </div>
         {deleteModal}
+        <MobileFieldEditChooser
+          open={editChooserOpen}
+          options={[
+            {
+              id: "name",
+              label: GOAL_FIELD_META.name.editLabel,
+              valueLabel: goal.name,
+            },
+            {
+              id: "amount",
+              label: GOAL_FIELD_META.amount.editLabel,
+              valueLabel: formatAmount(goal.amount),
+            },
+            {
+              id: "period",
+              label: GOAL_FIELD_META.period.editLabel,
+              valueLabel: periodLabel,
+            },
+            {
+              id: "category",
+              label: GOAL_FIELD_META.category.editLabel,
+              valueLabel: categoryLeaf,
+            },
+          ]}
+          onClose={() => setEditChooserOpen(false)}
+          onSelect={(id) => openFieldEdit(id as GoalFieldId)}
+        />
+        <MobileGoalFieldEditor
+          open={editingField != null}
+          field={editingField}
+          goal={goal}
+          categoryNodes={categoryNodes}
+          accountingStartDate={accountingStartDate}
+          onClose={() => setEditingField(null)}
+          onSaved={async (updated) => {
+            setGoal(updated);
+            await load(true);
+          }}
+          onCategoriesChanged={async () => {
+            const cats = await fetchCategories();
+            setCategoryNodes(cats);
+          }}
+        />
       </main>
     );
   }

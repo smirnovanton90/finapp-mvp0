@@ -1,15 +1,11 @@
 "use client";
 
-import type { CSSProperties } from "react";
 import NextImage from "next/image";
 import { Button } from "@/components/ui/button";
-
-const AUTH_PRIMARY_STYLE = {
-  "--auth-primary-bg":
-    "linear-gradient(135deg, #483BA6 0%, #6C5DD7 57%, #6C5DD7 79%, #9487F3 100%)",
-  "--auth-primary-bg-hover":
-    "linear-gradient(315deg, #9487F3 0%, #6C5DD7 57%, #6C5DD7 79%, #483BA6 100%)",
-} as CSSProperties;
+import {
+  MOBILE_SHEET_BUTTON_CLASS,
+  MOBILE_SHEET_PRIMARY_BUTTON_STYLE,
+} from "@/lib/mobile-sheet-button-styles";
 
 /** Глобальная кнопка «Сбросить» для панели фильтров (только в активном состоянии). */
 export function FilterResetButton({ onClick }: { onClick: () => void }) {
@@ -18,8 +14,8 @@ export function FilterResetButton({ onClick }: { onClick: () => void }) {
       type="button"
       variant="authPrimary"
       onClick={onClick}
-      className="min-h-11 w-full rounded-lg border-0 text-base font-medium"
-      style={AUTH_PRIMARY_STYLE}
+      className={MOBILE_SHEET_BUTTON_CLASS + " w-full"}
+      style={MOBILE_SHEET_PRIMARY_BUTTON_STYLE}
     >
       <NextImage
         src="/images/chat-controls/close.png"

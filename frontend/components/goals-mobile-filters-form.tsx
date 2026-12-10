@@ -212,20 +212,17 @@ export function GoalsMobileFiltersForm(props: GoalsMobileFiltersFormProps) {
             />
           )}
           renderSearchOption={(cp) => (
-            <span className="flex min-h-12 w-full items-center gap-3 px-1 py-2">
+            <>
               <CounterpartyIconImage
                 counterparty={cp}
                 apiBase={props.apiBase}
                 size={32}
                 fallbackIconColor={ACTIVE_TEXT_DARK}
               />
-              <span
-                className="min-w-0 flex-1 break-words text-base"
-                style={{ color: ACTIVE_TEXT_DARK }}
-              >
+              <span className="min-w-0 flex-1 break-words text-base">
                 {buildCounterpartyDisplayName(cp)}
               </span>
-            </span>
+            </>
           )}
         />
       </FilterSectionTitle>

@@ -238,7 +238,7 @@ export function AssetsMobileFiltersForm(props: AssetsMobileFiltersFormProps) {
           renderSearchOption={(code) => {
             const src = assetIconPath(code, "png");
             return (
-              <span className="flex min-h-12 w-full items-center gap-3 px-1 py-2">
+              <>
                 {src ? (
                   <Image
                     src={src}
@@ -249,13 +249,10 @@ export function AssetsMobileFiltersForm(props: AssetsMobileFiltersFormProps) {
                     className="size-8 shrink-0 object-contain"
                   />
                 ) : null}
-                <span
-                  className="min-w-0 flex-1 break-words text-base"
-                  style={{ color: ACTIVE_TEXT_DARK }}
-                >
+                <span className="min-w-0 flex-1 break-words text-base">
                   {ITEM_TYPE_LABELS[code] || code}
                 </span>
-              </span>
+              </>
             );
           }}
         />
@@ -438,20 +435,17 @@ export function AssetsMobileFiltersForm(props: AssetsMobileFiltersFormProps) {
             />
           )}
           renderSearchOption={(cp) => (
-            <span className="flex min-h-12 w-full items-center gap-3 px-1 py-2">
+            <>
               <CounterpartyIconImage
                 counterparty={cp}
                 apiBase={props.apiBase}
                 size={32}
                 fallbackIconColor={ACTIVE_TEXT_DARK}
               />
-              <span
-                className="min-w-0 flex-1 break-words text-base"
-                style={{ color: ACTIVE_TEXT_DARK }}
-              >
+              <span className="min-w-0 flex-1 break-words text-base">
                 {buildCounterpartyDisplayName(cp)}
               </span>
-            </span>
+            </>
           )}
         />
       </FilterSectionTitle>

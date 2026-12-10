@@ -112,7 +112,7 @@ interface AssetCardProps {
   onReady?: () => void;
   /** При клике по карточке (не по меню) — переход на детальную страницу */
   onNavigate?: (item: ItemOut) => void;
-  /** Показывать рублёвый эквивалент (по умолчанию true). На мобильной — false, только сальдо в валюте актива. */
+  /** Показывать рублёвый эквивалент (по умолчанию true). На мобильной для валютных активов — тоже true. */
   showRubEquivalent?: boolean;
   /** Для мобильной версии: точки основной стоимости за последние 30 дней (рубли, копейки) — рисуется мини-график справа. */
   dailyPrimaryValueRubCents?: { date: string; valueRubCents: number }[];
@@ -347,7 +347,17 @@ export function AssetCard({
 
   const tableRowFallbackIcon = (counterparty && CounterpartyFallbackIcon) || TypeIcon || null;
 
-  const menuDropdown = item.type_code !== "counterparty_settlements" && layout !== "tableRow" && (
+  const hasMenuActions = Boolean(
+    (onEdit && !isArchived && !isClosed) ||
+      (onBuySell && item.instrument_id && !isArchived && !isClosed) ||
+      (onClose && !isArchived && !isClosed) ||
+      (onArchive && !isArchived) ||
+      onDelete
+  );
+  const menuDropdown =
+    item.type_code !== "counterparty_settlements" &&
+    layout !== "tableRow" &&
+    hasMenuActions && (
     <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
       <DropdownMenu
         onOpenChange={(open) => {

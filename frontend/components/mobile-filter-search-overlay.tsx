@@ -1,11 +1,16 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import Image from "next/image";
 import { createPortal } from "react-dom";
-import { Check, X } from "lucide-react";
+import { Check } from "lucide-react";
 import { MobileSearchField } from "@/components/mobile-search-field";
 import { IconButton } from "@/components/ui/icon-button";
 import { useStableSafeAreaBottom } from "@/hooks/use-stable-safe-area-bottom";
+import {
+  MOBILE_SEARCH_OPTION_ROW_CLASS,
+  mobileSearchOptionRowStyle,
+} from "@/components/mobile-search-option-card";
 import { ACCENT, ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
 import { cn } from "@/lib/utils";
 
@@ -109,7 +114,14 @@ export function MobileFilterSearchOverlay<T>({
           />
         </div>
         <IconButton type="button" aria-label="Закрыть" onClick={() => onOpenChange(false)} appearance="default">
-          <X className="size-5" strokeWidth={1.5} />
+          <Image
+            src="/images/chat-controls/close.png"
+            alt=""
+            width={20}
+            height={20}
+            unoptimized
+            className="size-5 object-contain"
+          />
         </IconButton>
       </header>
 
@@ -127,18 +139,20 @@ export function MobileFilterSearchOverlay<T>({
               const key = getOptionKey(option);
               const selected = selectedKeys.has(key);
               return (
-                <li key={String(key)} role="option" aria-selected={selected} className="mb-2 last:mb-0">
+                <li key={String(key)} role="option" aria-selected={selected}>
                   <button
                     type="button"
                     className={cn(
-                      "flex w-full items-center gap-3 overflow-hidden rounded-lg text-left transition-colors active:opacity-90",
-                      renderOption ? "min-h-0 p-0" : "min-h-12 px-3 py-3"
+                      MOBILE_SEARCH_OPTION_ROW_CLASS,
+                      "overflow-hidden transition-colors active:opacity-90"
                     )}
-                    style={renderOption ? undefined : { color: ACTIVE_TEXT_DARK }}
+                    style={mobileSearchOptionRowStyle()}
                     onClick={() => onToggleKey(key)}
                   >
                     {renderOption ? (
-                      <span className="min-w-0 flex-1">{renderOption(option, selected)}</span>
+                      <span className="flex min-w-0 flex-1 items-center gap-3">
+                        {renderOption(option, selected)}
+                      </span>
                     ) : (
                       <span className="min-w-0 flex-1 break-words text-base">{getOptionLabel(option)}</span>
                     )}

@@ -295,6 +295,13 @@ export function GoalCard({
   const headerBg = isIncomeGoal ? TX_HEADER_INCOME_BG : TX_HEADER_EXPENSE_BG;
   const amountTone = isIncomeGoal ? "income" : "expense";
   const descriptionText = description?.trim() || "";
+  const categoryLeafLabel =
+    categoryLookup.idToPath.get(goal.category_id)
+      ?.map((part) => part.trim())
+      .filter(Boolean)
+      .at(-1) ??
+    categoryPathLabel.split(" / ").filter(Boolean).at(-1) ??
+    categoryPathLabel;
 
   const menu = (
     <DropdownMenu>
@@ -424,9 +431,9 @@ export function GoalCard({
             >
               {goal.name}
             </p>
-            {categoryPathLabel ? (
+            {categoryLeafLabel ? (
               <p className="mt-0.5 truncate text-sm font-normal leading-4" style={{ color: MUTED }}>
-                {categoryPathLabel}
+                {categoryLeafLabel}
               </p>
             ) : null}
           </div>

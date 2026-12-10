@@ -12,6 +12,7 @@ import { PeriodRangeSheet } from "@/components/period-range-sheet";
 import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { CounterpartyIconImage } from "@/components/counterparty-icon-image";
+import { MobileAssetSearchOption } from "@/components/mobile-search-option-card";
 import { buildCategoryPaths } from "@/components/category-selector";
 import { FilterSectionTitle } from "@/components/filter-section-title";
 import { AuthInput } from "@/components/ui/auth-input";
@@ -390,12 +391,11 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
   );
 
   const renderItemSearchOption = (item: ItemOut) => (
-    <span className="flex min-h-12 w-full items-center gap-3 px-1 py-2">
-      {renderItemChipIcon(item)}
-      <span className="min-w-0 flex-1 break-words text-base" style={{ color: ACTIVE_TEXT_DARK }}>
-        {item.name}
-      </span>
-    </span>
+    <MobileAssetSearchOption
+      item={item}
+      counterparty={props.getCounterpartyForItemId(item.id)}
+      apiBase={props.apiBase}
+    />
   );
 
   return (
@@ -641,7 +641,7 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
             ) : null
           }
           renderSearchOption={(opt) => (
-            <span className="flex min-h-12 w-full items-center gap-3 px-1 py-2">
+            <>
               {opt.id != null ? (
                 <CategoryIconImage
                   categoryId={opt.id}
@@ -651,10 +651,8 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
                   fallbackIconColor={ACTIVE_TEXT_DARK}
                 />
               ) : null}
-              <span className="min-w-0 flex-1 break-words text-base" style={{ color: ACTIVE_TEXT_DARK }}>
-                {opt.label}
-              </span>
-            </span>
+              <span className="min-w-0 flex-1 break-words text-base">{opt.label}</span>
+            </>
           )}
         />
         </FacetChipSlot>
@@ -755,17 +753,17 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
               />
             )}
             renderSearchOption={(cp) => (
-              <span className="flex min-h-12 w-full items-center gap-3 px-1 py-2">
+              <>
                 <CounterpartyIconImage
                   counterparty={cp}
                   apiBase={props.apiBase}
                   size={32}
                   fallbackIconColor={ACTIVE_TEXT_DARK}
                 />
-                <span className="min-w-0 flex-1 break-words text-base" style={{ color: ACTIVE_TEXT_DARK }}>
+                <span className="min-w-0 flex-1 break-words text-base">
                   {buildCounterpartyDisplayName(cp)}
                 </span>
-              </span>
+              </>
             )}
           />
           </FacetChipSlot>

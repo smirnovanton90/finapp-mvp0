@@ -17,6 +17,7 @@ import { useDisplayTimezone } from "@/components/timezone-context";
 import { timeInTimezone, timezoneCityName, timezoneUtcOffset } from "@/lib/timezone";
 import { SIDEBAR_FILTERS_SLOT_ID } from "@/lib/sidebar-filters-slot";
 import { APP_NAV } from "@/lib/app-nav";
+import { requestAssistantHome } from "@/lib/assistant-home";
 
 const SIDEBAR_BASE_WIDTH = 300;
 const FILTER_PANEL_WIDTH = 400;
@@ -302,7 +303,16 @@ export function Sidebar() {
                 className={commonClass}
                 style={buttonStyle}
               >
-                <Link href={item.href} aria-label={item.label} aria-current={active ? "page" : undefined}>
+                <Link
+                  href={item.href}
+                  aria-label={item.label}
+                  aria-current={active ? "page" : undefined}
+                  onClick={(e) => {
+                    if (item.href !== "/assistant" || !active) return;
+                    e.preventDefault();
+                    requestAssistantHome();
+                  }}
+                >
                   <IconFrame>
                     <picture className="flex">
                       {item.href === "/assistant" && (

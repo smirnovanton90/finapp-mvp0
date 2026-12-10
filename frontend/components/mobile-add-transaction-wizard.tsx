@@ -1,11 +1,24 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Image from "next/image";
 import { createPortal } from "react-dom";
-import { ChevronLeft, ArrowLeftRight, ArrowRight, ArrowUpDown, Building2, Coins, HandCoins, Receipt, QrCode, Banknote, Calendar, Wallet, Tag, User, MessageSquare, Link2, X, Plus, Trash2, SplitSquareVertical } from "lucide-react";
+import { ArrowUpDown, X, Plus, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { MODAL_BG, ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK, GREEN, GREEN_TRANSACTION, RED, ACCENT2, ACCENT, BACKGROUND_DT } from "@/lib/colors";
+import { ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK, GREEN, RED } from "@/lib/colors";
+import {
+  MOBILE_SHEET_BUTTON_CLASS,
+  MOBILE_SHEET_GLASS_BUTTON_STYLE,
+  MOBILE_SHEET_PRIMARY_BUTTON_STYLE,
+} from "@/lib/mobile-sheet-button-styles";
+import { useMobileSheetSlide } from "@/hooks/use-mobile-sheet-slide";
+import { useWizardSelectionPause } from "@/hooks/use-wizard-selection-pause";
+import { useMobileWizardOpen } from "@/components/mobile-wizard-open-context";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
+import {
+  MobileFieldChoiceButton,
+  MobileWizardStepHeader,
+} from "@/components/mobile-field-flow-shell";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { FormField, TextField, DateField, SelectField } from "@/components/ui/form-field";
@@ -18,24 +31,27 @@ import { nowInTimezone } from "@/lib/timezone";
 import { SegmentedSelector } from "@/components/ui/segmented-selector";
 import { CurrencyChip } from "@/components/currency-chip";
 import { MobileSearchSelectOverlay } from "@/components/mobile-search-select-overlay";
-import { CardIcon } from "@/components/card-icon";
+import { MobileAssetSearchOption } from "@/components/mobile-search-option-card";
+import { TxAmountField, TxCommentField } from "@/components/mobile-transaction-fields";
 import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CategoryIconImage } from "@/components/category-icon-image";
+import { CategoryPathStack } from "@/components/category-path-stack";
 import { CounterpartyIconImage } from "@/components/counterparty-icon-image";
-import { AssetCard } from "@/components/asset-card";
-import { Table, TableBody } from "@/components/ui/table";
+import { TransactionMobileCard } from "@/components/transaction-mobile-card";
 import { Switch } from "@/components/ui/switch";
-import { getPrimaryValueLabel } from "@/lib/asset-item-form-constants";
 import { buildCategoryLookup, makeCategoryPathKey } from "@/lib/categories";
-import { useCategoryImage } from "@/hooks/use-category-icon";
-import { useCounterpartyImage } from "@/hooks/use-counterparty-image";
-import { commentIconPath, transferIconPath } from "@/lib/image-paths";
+import {
+  assetsNavIconPath,
+  categoriesNavIconPath,
+  contactsIconPath,
+  transactionKindIconPath,
+  transactionTypeIconPath,
+} from "@/lib/image-paths";
 import type { CategoryNode } from "@/lib/categories";
 import { getItemTypeLabel } from "@/lib/item-types";
 import { getEffectiveItemKind, getItemPrimaryValueCents } from "@/lib/item-utils";
 import { buildOrderedItemsLikeAssetsPage } from "@/lib/order-items-like-assets";
 import { formatCentsForInput, formatRubInput, normalizeRubOnBlur, parseRubToCents } from "@/lib/format-rub";
-import { formatAmount } from "@/lib/item-utils";
 import { MobileSpecialTransactionStep } from "@/components/mobile-special-transaction-step";
 import {
   SPECIAL_STEP_TITLES,
@@ -66,25 +82,20 @@ const STEP_ASSET_TO = 12;
 /** Необязательные поля: кнопки, которые добавляют отдельные этапы. */
 const STEP_EXTRAS = 13;
 
-type SimpleExtra = "counterparty" | "comment" | "related" | "split";
-
-const EXTRA_STEP: Record<SimpleExtra, number> = {
-  counterparty: 7,
-  comment: 8,
-  related: 9,
-  split: 10,
-};
-
-const OPTIONAL_SIMPLE_STEPS = new Set<number>([7, 8, 9, 10]);
+/** Отдельный опциональный этап разделения — открывается кнопкой с экрана «Дополнительно». */
+const STEP_SPLIT = 10;
+const OPTIONAL_SIMPLE_STEPS = new Set<number>([STEP_SPLIT]);
 
 /**
  * Экраны простой транзакции.
- * Необязательные поля открываются с экрана «Дополнительно» и возвращают туда же.
+ * Контрагент / комментарий / связь с активом — инлайн на «Дополнительно».
+ * Разделение — отдельный этап с возвратом на «Дополнительно».
  * Перевод не предлагает контрагента, связанный актив и разделение.
  */
 function visibleWizardSteps(isTransfer: boolean): number[] {
-  if (isTransfer) return [1, 2, 3, 4, STEP_ASSET_TO, 5, STEP_EXTRAS, STEP_PREVIEW];
-  return [1, 2, 3, 4, 5, 6, STEP_EXTRAS, STEP_PREVIEW];
+  // 2 — вид операции (доход/расход/перевод/кредит/долги), затем тип, дата…
+  if (isTransfer) return [2, 1, 3, 4, STEP_ASSET_TO, 5, STEP_EXTRAS, STEP_PREVIEW];
+  return [2, 1, 3, 4, 5, 6, STEP_EXTRAS, STEP_PREVIEW];
 }
 
 function WizardAutoFocus({ children, active = true }: { children: React.ReactNode; active?: boolean }) {
@@ -103,81 +114,25 @@ function WizardAutoFocus({ children, active = true }: { children: React.ReactNod
   return <div ref={ref}>{children}</div>;
 }
 
-function ExtraAction({
-  icon,
-  addLabel,
-  title,
-  valueText,
-  included,
-  onOpen,
-  onClear,
-}: {
-  icon: React.ReactNode;
-  addLabel: string;
-  title: string;
-  valueText?: string | null;
-  included: boolean;
-  onOpen: () => void;
-  onClear: () => void;
-}) {
-  return (
-    <div className="flex w-full items-stretch overflow-hidden rounded-lg" style={{ backgroundColor: MODAL_BG }}>
-      <button
-        type="button"
-        onClick={onOpen}
-        className="flex min-h-14 flex-1 items-center gap-3 px-4 py-3 text-left active:opacity-80"
-      >
-        <span className="flex size-8 shrink-0 items-center justify-center">{icon}</span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-base" style={{ color: ACTIVE_TEXT_DARK }}>
-            {included ? title : addLabel}
-          </span>
-          {included ? (
-            <span className="mt-0.5 block truncate text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-              {valueText || "Не заполнено"}
-            </span>
-          ) : null}
-        </span>
-      </button>
-      {included ? (
-        <button
-          type="button"
-          aria-label={`Очистить: ${title}`}
-          onClick={onClear}
-          className="flex w-12 shrink-0 items-center justify-center active:opacity-70"
-          style={{ color: PLACEHOLDER_COLOR_DARK }}
-        >
-          <X className="size-4" strokeWidth={1.5} />
-        </button>
-      ) : null}
-    </div>
-  );
-}
-
 function buildTransactionDate(dateKey: string, timeHHmm: string): string {
   const t = /^\d{1,2}:\d{2}$/.test(timeHHmm) ? timeHHmm : "00:00";
   return `${dateKey}T${t}:00`;
 }
 
-function formatWizardDateLabel(dateKey: string, timeHHmm: string): string {
-  const [y, m, d] = dateKey.split("-");
-  if (!d || !m || !y) return dateKey;
-  const clock = /^\d{1,2}:\d{2}$/.test(timeHHmm) && timeHHmm !== "00:00" ? `, ${timeHHmm}` : "";
-  return `${d}.${m}.${y}${clock}`;
+function EmptyAssetTrigger({ label }: { label: string }) {
+  return (
+    <>
+      <img
+        src={assetsNavIconPath()}
+        alt=""
+        width={20}
+        height={20}
+        className="size-5 shrink-0 object-contain"
+      />
+      <span className="min-w-0 flex-1 truncate font-normal">{label}</span>
+    </>
+  );
 }
-
-const ASSET_LINK_LABELS: Record<string, string> = {
-  ASSET_PURCHASE: "Приобретение актива",
-  ASSET_INVESTMENT: "Вложение в актив",
-  ASSET_EXPENSE: "Расход по активу",
-  ASSET_SALE: "Продажа актива",
-  ASSET_INCOME: "Доход от актива",
-};
-
-const WIZARD_PRIMARY_BTN_STYLE = {
-  "--auth-primary-bg": "linear-gradient(135deg, #483BA6 0%, #6C5DD7 57%, #6C5DD7 79%, #9487F3 100%)",
-  "--auth-primary-bg-hover": "linear-gradient(315deg, #9487F3 0%, #6C5DD7 43%, #483BA6 100%)",
-} as React.CSSProperties;
 
 const MOEX_TYPE_CODES = new Set(["securities", "bonds", "etf", "bpif", "pif", "precious_metals"]);
 function isMoexItem(item?: ItemOut | null) {
@@ -197,14 +152,15 @@ function buildCounterpartyName(cp: CounterpartyOut) {
   return parts.join(" ") || cp.name;
 }
 
-export type WizardFlowType = "SIMPLE" | "LOAN_REPAYMENT" | "DEBTS" | "RECEIPT";
+export type WizardFlowType = "SIMPLE" | "LOAN_REPAYMENT" | "DEBTS";
 
 export interface MobileAddTransactionWizardProps {
   open: boolean;
   onClose: () => void;
-  /** Если задан, визард сразу открывает этот сценарий, минуя выбор типа. */
+  /** Если задан, визард сразу открывает этот сценарий, минуя выбор вида операции. */
   entryFlow?: "LOAN_REPAYMENT" | "DEBTS" | null;
-  onSelectReceipt: () => void;
+  /** @deprecated Сканирование чека убрано из визарда; проп сохранён для совместимости. */
+  onSelectReceipt?: () => void;
   items: ItemOut[];
   categoryNodes: CategoryNode[];
   counterparties: CounterpartyOut[];
@@ -219,7 +175,6 @@ export function MobileAddTransactionWizard({
   open,
   onClose,
   entryFlow = null,
-  onSelectReceipt,
   items,
   categoryNodes,
   counterparties,
@@ -229,8 +184,8 @@ export function MobileAddTransactionWizard({
   accountingStartDate,
   onCreateSuccess,
 }: MobileAddTransactionWizardProps) {
-  const [flowType, setFlowType] = useState<WizardFlowType | null>(null);
-  const [step, setStep] = useState(0);
+  const [flowType, setFlowType] = useState<WizardFlowType>("SIMPLE");
+  const [step, setStep] = useState(2);
   const [flowStepId, setFlowStepId] = useState("type");
   const [stepMotion, setStepMotion] = useState<"forward" | "back">("forward");
   const [formError, setFormError] = useState<string | null>(null);
@@ -257,7 +212,8 @@ export function MobileAddTransactionWizard({
   const effectiveAssetLinkType = assetLinkType ?? defaultAssetLinkType;
   const [splitEnabled, setSplitEnabled] = useState(false);
   const [splitParts, setSplitParts] = useState<{ amountStr: string; categoryId: number | null }[]>([]);
-  const [includedExtras, setIncludedExtras] = useState<Set<SimpleExtra>>(() => new Set());
+  const [splitOpened, setSplitOpened] = useState(false);
+  const [specialCommentOpen, setSpecialCommentOpen] = useState(false);
   const [primaryQuantityLots, setPrimaryQuantityLots] = useState("");
   const [counterpartyQuantityLots, setCounterpartyQuantityLots] = useState("");
   const [primaryQuantityUnitsStr, setPrimaryQuantityUnitsStr] = useState("");
@@ -272,6 +228,10 @@ export function MobileAddTransactionWizard({
   const [wherePaidCounterpartyId, setWherePaidCounterpartyId] = useState<number | null>(null);
   const [debtAmountStr, setDebtAmountStr] = useState("");
   const [debtSplitAmountStr, setDebtSplitAmountStr] = useState("");
+  const [kindChoice, setKindChoice] = useState<
+    "INCOME" | "EXPENSE" | "TRANSFER" | "LOAN" | "DEBTS" | null
+  >(null);
+  const pauseThen = useWizardSelectionPause();
 
   const entryFlowRef = React.useRef(entryFlow);
   entryFlowRef.current = entryFlow;
@@ -279,8 +239,8 @@ export function MobileAddTransactionWizard({
   const prevOpenRef = React.useRef(false);
   useEffect(() => {
     if (open && !prevOpenRef.current) {
-      setFlowType(null);
-      setStep(0);
+      setFlowType("SIMPLE");
+      setStep(2);
       setStepMotion("forward");
       setFormError(null);
       setFormErrorStep(null);
@@ -301,7 +261,8 @@ export function MobileAddTransactionWizard({
       setAssetLinkType(null);
       setSplitEnabled(false);
       setSplitParts([]);
-      setIncludedExtras(new Set());
+      setSplitOpened(false);
+      setSpecialCommentOpen(false);
       setPrimaryQuantityLots("");
       setCounterpartyQuantityLots("");
       setPrimaryQuantityUnitsStr("");
@@ -316,6 +277,7 @@ export function MobileAddTransactionWizard({
       setWherePaidCounterpartyId(null);
       setDebtAmountStr("");
       setDebtSplitAmountStr("");
+      setKindChoice(null);
       setFlowStepId("type");
       const entry = entryFlowRef.current;
       if (entry === "LOAN_REPAYMENT" || entry === "DEBTS") {
@@ -586,46 +548,26 @@ export function MobileAddTransactionWizard({
 
   const previewCategoryId = resolveCategoryId(cat1, cat2, cat3);
   const previewCounterparty = counterpartyId != null ? counterpartiesById.get(counterpartyId) ?? null : null;
-  const {
-    imageSrc: categoryImageSrc,
-    onError: categoryImageOnError,
-    showFallbackIcon: categoryShowFallbackIcon,
-    CategoryIcon: CategoryIconFallback,
-    setCategoryIconFormat,
-  } = useCategoryImage(previewCategoryId, categoryLookup, API_BASE);
-  const {
-    currentSrc: counterpartyLogoUrl,
-    onError: counterpartyLogoOnError,
-    showFallbackIcon: counterpartyShowFallbackIcon,
-  } = useCounterpartyImage(previewCounterparty, API_BASE);
-  const [transferIconFormat, setTransferIconFormat] = useState<"png" | null>("png");
-  const transferIcon3dPath = transferIconPath(transferIconFormat);
 
-  const resetToTypeSelection = useCallback(() => {
-    setFlowType(null);
-    setStep(0);
+  const resetToKindStep = useCallback(() => {
+    setFlowType("SIMPLE");
+    setStep(2);
+    setFlowStepId("type");
     setFormError(null);
-    setIncludedExtras(new Set());
+    setFormErrorStep(null);
+    setSplitOpened(false);
   }, []);
 
   const handleClose = useCallback(() => {
     onClose();
-    setFlowType(null);
-    setStep(0);
+    setFlowType("SIMPLE");
+    setStep(2);
     setFormError(null);
     setFormErrorStep(null);
   }, [onClose]);
 
-  const handleSelectSimple = useCallback(() => {
-    setIncludedExtras(new Set());
-    setFlowType("SIMPLE");
-    setStepMotion("forward");
-    setStep(1);
-    setFormError(null);
-  }, []);
-
   const handleSelectLoanRepayment = useCallback(() => {
-    setIncludedExtras(new Set());
+    setSplitOpened(false);
     setFlowType("LOAN_REPAYMENT");
     setDirection("EXPENSE");
     setFlowStepId("type");
@@ -636,7 +578,7 @@ export function MobileAddTransactionWizard({
   }, []);
 
   const handleSelectDebt = useCallback(() => {
-    setIncludedExtras(new Set());
+    setSplitOpened(false);
     setFlowType("DEBTS");
     setDebtDirection("I_PAID");
     setDirection("EXPENSE");
@@ -647,11 +589,7 @@ export function MobileAddTransactionWizard({
     setSelectedCategoryPath(null);
   }, []);
 
-  const handleSelectReceipt = useCallback(() => {
-    onSelectReceipt();
-  }, [onSelectReceipt]);
-
-  const includeComment = includedExtras.has("comment");
+  const includeComment = specialCommentOpen || comment.trim().length > 0;
 
   const specialStepsFor = useCallback(
     (special: SpecialWizardInput, debtDirectionOverride?: DebtDirection) =>
@@ -688,6 +626,13 @@ export function MobileAddTransactionWizard({
     }
   }, [isTransfer]);
 
+  const advanceFromStepAfterSelect = useCallback(
+    (fromStep: number) => {
+      pauseThen(() => advanceFromStep(fromStep));
+    },
+    [pauseThen, advanceFromStep]
+  );
+
   const advanceSpecial = useCallback((fromStep: string, debtDirectionOverride?: DebtDirection) => {
     const special = buildSpecialInput();
     if (!special) return;
@@ -701,43 +646,32 @@ export function MobileAddTransactionWizard({
     }
   }, [buildSpecialInput, specialStepsFor]);
 
-  const openExtra = useCallback((extra: SimpleExtra) => {
-    setIncludedExtras((prev) => {
-      const next = new Set(prev);
-      next.add(extra);
-      return next;
+  const advanceSpecialAfterSelect = useCallback(
+    (fromStep: string, debtDirectionOverride?: DebtDirection) => {
+      pauseThen(() => advanceSpecial(fromStep, debtDirectionOverride));
+    },
+    [pauseThen, advanceSpecial]
+  );
+
+  const openSplitStep = useCallback(() => {
+    setSplitOpened(true);
+    setSplitEnabled(true);
+    setSplitParts((prev) => {
+      if (prev.length > 0) return prev;
+      const totalCents = parseRubToCents(normalizeRubOnBlur(amountStr)) ?? 0;
+      const parentCat = resolveCategoryId(cat1, cat2, cat3);
+      return [{ amountStr: formatCentsForInput(totalCents), categoryId: parentCat ?? null }];
     });
-    if (extra === "split") {
-      setSplitEnabled(true);
-      setSplitParts((prev) => {
-        if (prev.length > 0) return prev;
-        const totalCents = parseRubToCents(normalizeRubOnBlur(amountStr)) ?? 0;
-        const parentCat = resolveCategoryId(cat1, cat2, cat3);
-        return [{ amountStr: formatCentsForInput(totalCents), categoryId: parentCat ?? null }];
-      });
-    }
     setFormError(null);
     setFormErrorStep(null);
     setStepMotion("forward");
-    setStep(EXTRA_STEP[extra]);
+    setStep(STEP_SPLIT);
   }, [amountStr, cat1, cat2, cat3, resolveCategoryId]);
 
-  const clearExtra = useCallback((extra: SimpleExtra) => {
-    setIncludedExtras((prev) => {
-      const next = new Set(prev);
-      next.delete(extra);
-      return next;
-    });
-    if (extra === "counterparty") setCounterpartyId(null);
-    if (extra === "comment") setComment("");
-    if (extra === "related") {
-      setRelatedItemId(null);
-      setAssetLinkType(null);
-    }
-    if (extra === "split") {
-      setSplitEnabled(false);
-      setSplitParts([]);
-    }
+  const clearSplit = useCallback(() => {
+    setSplitOpened(false);
+    setSplitEnabled(false);
+    setSplitParts([]);
   }, []);
 
   const goNext = useCallback(() => {
@@ -782,10 +716,8 @@ export function MobileAddTransactionWizard({
         setStepMotion("back");
         setFlowStepId(steps[idx - 1]);
       } else {
-        setStepMotion("forward");
-        setFlowType(null);
-        setFlowStepId("type");
-        setIncludedExtras(new Set());
+        setStepMotion("back");
+        resetToKindStep();
       }
       return;
     }
@@ -800,12 +732,9 @@ export function MobileAddTransactionWizard({
       setStepMotion("back");
       setStep(steps[idx - 1]);
     } else {
-      setStepMotion("forward");
-      setFlowType(null);
-      setStep(0);
-      setIncludedExtras(new Set());
+      handleClose();
     }
-  }, [flowType, step, isTransfer, buildSpecialInput, flowStepId, specialStepsFor, returnToExtras]);
+  }, [flowType, step, isTransfer, buildSpecialInput, flowStepId, specialStepsFor, returnToExtras, resetToKindStep, handleClose]);
 
   const canGoNext = useCallback(() => {
     if (flowType !== "SIMPLE") return true;
@@ -870,15 +799,12 @@ export function MobileAddTransactionWizard({
 
   const stepTitles: Record<number, string> = {
     1: "Тип транзакции",
-    2: "Направление",
+    2: "Вид операции",
     3: "Дата и время",
     4: "Актив",
     5: "Сумма",
     6: "Категория",
-    7: "Контрагент",
-    8: "Комментарий",
-    9: "Связанный актив",
-    10: "Разделение",
+    [STEP_SPLIT]: "Разделение",
     [STEP_PREVIEW]: "Проверка",
     [STEP_ASSET_TO]: "Куда",
     [STEP_EXTRAS]: "Дополнительно",
@@ -955,7 +881,7 @@ export function MobileAddTransactionWizard({
         Math.max(0, parseRubToCents(normalizeRubOnBlur(p.amountStr)) ?? 0);
       const filledSum = splitParts.reduce((s, p) => s + partCents(p), 0);
       if (filledSum !== totalCents) {
-        fail("Сумма частей должна совпадать с суммой транзакции.", 10);
+        fail("Сумма частей должна совпадать с суммой транзакции.", STEP_SPLIT);
         return;
       }
       const partsForApi: TransactionSplitPartCreate[] = splitParts
@@ -1097,10 +1023,17 @@ export function MobileAddTransactionWizard({
 
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
+  const { shouldRender, panelClassName, durationMs } = useMobileSheetSlide(open);
+  const setMobileWizardOpen = useMobileWizardOpen()?.setMobileWizardOpen;
+
+  useEffect(() => {
+    setMobileWizardOpen?.(shouldRender);
+    return () => setMobileWizardOpen?.(false);
+  }, [shouldRender, setMobileWizardOpen]);
 
   // Только для мобильной: при открытом визарде блокируем скролл страницы (в т.ч. iOS)
   useEffect(() => {
-    if (!open || typeof document === "undefined") return;
+    if (!shouldRender || typeof document === "undefined") return;
     const scrollY = window.scrollY;
     document.body.style.overflow = "hidden";
     document.body.style.position = "fixed";
@@ -1115,20 +1048,10 @@ export function MobileAddTransactionWizard({
       document.body.style.right = "";
       window.scrollTo(0, scrollY);
     };
-  }, [open]);
+  }, [shouldRender]);
 
-  const [typeSelectionRevealed, setTypeSelectionRevealed] = useState(false);
-  useEffect(() => {
-    if (open && flowType === null && step === 0) {
-      const t = requestAnimationFrame(() => setTypeSelectionRevealed(true));
-      return () => cancelAnimationFrame(t);
-    }
-    setTypeSelectionRevealed(false);
-  }, [open, flowType, step]);
+  if (!shouldRender) return null;
 
-  if (!open) return null;
-
-  const isTypeSelection = flowType === null && step === 0;
   const isSpecialFlow = flowType === "LOAN_REPAYMENT" || flowType === "DEBTS";
   const isFieldFlow = flowType === "SIMPLE" || isSpecialFlow;
   const specialNow = isSpecialFlow ? buildSpecialInput() : null;
@@ -1150,51 +1073,34 @@ export function MobileAddTransactionWizard({
 
   const wizardContent = (
     <div
-      className="fixed inset-0 flex flex-col"
+      className={cn(
+        "fixed inset-0 flex flex-col transition-transform ease-out motion-reduce:transition-none",
+        panelClassName
+      )}
       style={{
         backgroundColor: "#000000",
-        backgroundImage: isTypeSelection
-          ? `linear-gradient(#000000 0, #000000 env(safe-area-inset-top, 0px), ${ACCENT} env(safe-area-inset-top, 0px), ${ACCENT} calc(100% - env(safe-area-inset-bottom, 0px)), #000000 calc(100% - env(safe-area-inset-bottom, 0px)))`
-          : undefined,
-        zIndex: 100,
+        zIndex: 120,
         minHeight: "100dvh",
         paddingTop: "env(safe-area-inset-top, 0px)",
+        transitionDuration: `${durationMs}ms`,
       }}
       aria-modal
-      aria-label={isTypeSelection ? "Добавить транзакцию" : `Добавить транзакцию — ${stepTitles[step] ?? ""}`}
+      aria-label={`Добавить транзакцию — ${progressTitle || stepTitles[step] || ""}`}
     >
-      <header className="shrink-0 relative flex items-center min-h-12 px-5 py-2">
-        {isFieldFlow && progressIds.length > 0 && (
-          <div
-            className="flex min-w-0 flex-1 items-center gap-1 pr-12"
-            role="progressbar"
-            aria-valuenow={stepIndex + 1}
-            aria-valuemin={1}
-            aria-valuemax={progressIds.length}
-            aria-valuetext={`${progressTitle}, ${stepIndex + 1} из ${progressIds.length}`}
-          >
-            {progressIds.map((id, i) => (
-              <span
-                key={id}
-                className="rounded-full transition-all duration-300 ease-out"
-                style={{
-                  flex: i === stepIndex ? 2.4 : 1,
-                  height: i === stepIndex ? 8 : 6,
-                  backgroundColor:
-                    i < stepIndex ? "rgba(127, 92, 255, 0.55)" : i === stepIndex ? "#7F5CFF" : "rgba(255,255,255,0.16)",
-                }}
-              />
-            ))}
-          </div>
-        )}
+      <header className="relative flex min-h-12 shrink-0 items-center justify-end px-5 py-2">
         <IconButton
           type="button"
           aria-label="Закрыть"
           onClick={handleClose}
           appearance="default"
-          className="absolute right-3 top-2"
         >
-          <X className="size-5" strokeWidth={1.5} />
+          <img
+            src="/images/chat-controls/close.png"
+            alt=""
+            width={20}
+            height={20}
+            className="size-5 object-contain"
+          />
         </IconButton>
       </header>
 
@@ -1207,9 +1113,8 @@ export function MobileAddTransactionWizard({
       >
         <div
           className={cn(
-            "flex flex-col px-5",
-            isFieldFlow ? "min-h-full justify-center py-6" : "min-h-full pt-4",
-            isFieldFlow && "[&_input]:text-base [&_input::placeholder]:text-base [&_button]:text-base"
+            "flex flex-col px-5 min-h-full justify-center py-6",
+            "[&_input]:text-base [&_input::placeholder]:text-base [&_button]:text-base"
           )}
           style={
             flowType !== "SIMPLE"
@@ -1217,100 +1122,6 @@ export function MobileAddTransactionWizard({
               : undefined
           }
         >
-        {isTypeSelection && (
-          <div
-            className="flex flex-col justify-center px-6 pb-6 flex-1 min-h-0 transition-opacity duration-200 ease-out"
-            style={{ padding: "0 24px 24px", gap: 10, opacity: typeSelectionRevealed ? 1 : 0 }}
-          >
-            {/* Простая транзакция — широкая кнопка с заливкой BACKGROUND_DT */}
-            <MobileTapScale className="w-full">
-              <button
-                type="button"
-                className="flex flex-row items-center gap-2.5 w-full rounded-[9px] transition-opacity active:opacity-90 text-left"
-                style={{
-                  padding: "15px 24px",
-                  minHeight: 100,
-                  backgroundColor: BACKGROUND_DT,
-                }}
-                onClick={handleSelectSimple}
-              >
-                <div className="flex shrink-0 items-center justify-center w-[56px] h-[56px]">
-                  <ArrowLeftRight className="w-[36px] h-[36px]" style={{ color: "rgba(255, 255, 255, 0.85)" }} strokeWidth={2} />
-                </div>
-                <div className="flex flex-col justify-center gap-2.5 flex-1 min-w-0">
-                  <span className="text-lg leading-5 font-normal" style={{ color: "rgba(255, 255, 255, 0.85)" }}>
-                    Простая транзакция
-                  </span>
-                  <span className="text-sm leading-4 font-normal" style={{ color: "rgba(197, 191, 241, 0.6)" }}>
-                    Доход / расход / перевод
-                  </span>
-                </div>
-              </button>
-            </MobileTapScale>
-
-            {/* Погашение кредита и Долги — два блока в ряд */}
-            <div className="flex flex-row items-stretch gap-2.5 w-full" style={{ gap: 10 }}>
-              <MobileTapScale className="flex-1 min-w-0">
-                <button
-                  type="button"
-                  className="flex flex-1 flex-row items-center justify-center gap-2.5 rounded-[9px] transition-opacity active:opacity-90 min-h-[100px] text-left w-full"
-                  style={{
-                    padding: "15px 16px",
-                    backgroundColor: MODAL_BG,
-                  }}
-                  onClick={handleSelectLoanRepayment}
-                >
-                  <div className="flex shrink-0 items-center justify-center w-[40px] h-[40px]">
-                    <Coins className="w-[26px] h-[26px]" style={{ color: "rgba(255, 255, 255, 0.85)" }} strokeWidth={1.5} />
-                  </div>
-                  <span className="text-base leading-[18px] font-normal flex-1" style={{ color: "rgba(255, 255, 255, 0.85)" }}>
-                    Погашение кредита
-                  </span>
-                </button>
-              </MobileTapScale>
-              <MobileTapScale className="flex-1 min-w-0">
-                <button
-                  type="button"
-                  className="flex flex-1 flex-row items-center justify-center gap-2.5 rounded-[9px] transition-opacity active:opacity-90 min-h-[100px] text-left w-full"
-                  style={{
-                    padding: "15px 16px",
-                    backgroundColor: MODAL_BG,
-                  }}
-                  onClick={handleSelectDebt}
-                >
-                  <div className="flex shrink-0 items-center justify-center w-[40px] h-[40px]">
-                    <HandCoins className="w-[26px] h-[26px]" style={{ color: "rgba(255, 255, 255, 0.85)" }} strokeWidth={1.5} />
-                  </div>
-                  <span className="text-base leading-[18px] font-normal flex-1" style={{ color: "rgba(255, 255, 255, 0.85)" }}>
-                    Долги
-                  </span>
-                </button>
-              </MobileTapScale>
-            </div>
-
-            {/* Сканировать чек — широкая кнопка с заливкой BACKGROUND_DT (увеличенный отступ сверху) */}
-            <MobileTapScale className="w-full" style={{ marginTop: 32 }}>
-              <button
-                type="button"
-                className="flex flex-row items-center gap-2.5 w-full rounded-[9px] transition-opacity active:opacity-90 text-left"
-                style={{
-                  padding: "15px 24px",
-                  minHeight: 100,
-                  backgroundColor: BACKGROUND_DT,
-                }}
-                onClick={handleSelectReceipt}
-              >
-                <div className="flex shrink-0 items-center justify-center w-[56px] h-[56px]">
-                  <QrCode className="w-[36px] h-[36px]" style={{ color: "rgba(255, 255, 255, 0.85)" }} strokeWidth={2} />
-                </div>
-                <span className="text-lg leading-5 font-normal flex-1" style={{ color: "rgba(255, 255, 255, 0.85)" }}>
-                  Сканировать чек
-                </span>
-              </button>
-            </MobileTapScale>
-          </div>
-        )}
-
         {(flowType === "LOAN_REPAYMENT" || flowType === "DEBTS") && (
           <MobileSpecialTransactionStep
             key={flowStepId}
@@ -1330,26 +1141,18 @@ export function MobileAddTransactionWizard({
               setDebtSettlementItemId(null);
               setDebtSettlementNewName("");
               setDebtSettlementMode("existing");
-              advanceSpecial("debtDirection", value);
+              advanceSpecialAfterSelect("debtDirection", value);
             }}
-            onAdvance={advanceSpecial}
+            onAdvance={advanceSpecialAfterSelect}
             commentIncluded={includeComment}
             onIncludeComment={() => {
-              setIncludedExtras((prev) => {
-                const next = new Set(prev);
-                next.add("comment");
-                return next;
-              });
+              setSpecialCommentOpen(true);
               setFormError(null);
               setStepMotion("forward");
               setFlowStepId("comment");
             }}
             onClearComment={() => {
-              setIncludedExtras((prev) => {
-                const next = new Set(prev);
-                next.delete("comment");
-                return next;
-              });
+              setSpecialCommentOpen(false);
               setComment("");
               if (flowStepId === "comment") {
                 setStepMotion("back");
@@ -1418,60 +1221,180 @@ export function MobileAddTransactionWizard({
             getItemDisplayBalanceCents={getItemDisplayBalanceCents}
             getItemCounterparty={getItemCounterparty}
             counterpartiesById={counterpartiesById}
+            itemTxCounts={itemTxCounts}
           />
         )}
 
         {flowType === "SIMPLE" && step === 1 && (
           <div className={stepAnimClass}>
-            <p className="text-[22px] font-medium leading-snug mb-6 flex items-center gap-2" style={{ color: ACTIVE_TEXT_DARK }}>Какую транзакцию хотите добавить?</p>
-            <FormField label="" inlineLabel>
-              <MobileTapScale className="block w-full">
-                <SegmentedSelector
-                  options={[
-                    { value: "ACTUAL", label: "Фактическая", colorScheme: "purple" },
-                    { value: "PLANNED", label: "Плановая", colorScheme: "orange" },
-                  ]}
-                value={formTransactionType}
-                onChange={(v) => {
-                  setFormTransactionType(v as TransactionOut["transaction_type"]);
-                  advanceFromStep(1);
+            <MobileWizardStepHeader
+              title="Какую транзакцию хотите добавить?"
+              description="Фактическая уже произошла, плановая — ещё впереди."
+            />
+            <div className="flex flex-col gap-2">
+              <MobileFieldChoiceButton
+                selected={formTransactionType === "ACTUAL"}
+                title="Фактическая"
+                description="Уже произошла"
+                icon={
+                  <Image
+                    src={transactionTypeIconPath("ACTUAL")}
+                    alt=""
+                    width={40}
+                    height={40}
+                    unoptimized
+                    className="size-10 object-contain"
+                  />
+                }
+                onClick={() => {
+                  setFormTransactionType("ACTUAL");
+                  advanceFromStepAfterSelect(1);
                 }}
               />
-              </MobileTapScale>
-            </FormField>
+              <MobileFieldChoiceButton
+                selected={formTransactionType === "PLANNED"}
+                title="Плановая"
+                description="Запланирована на будущее"
+                icon={
+                  <Image
+                    src={transactionTypeIconPath("PLANNED")}
+                    alt=""
+                    width={40}
+                    height={40}
+                    unoptimized
+                    className="size-10 object-contain"
+                  />
+                }
+                onClick={() => {
+                  setFormTransactionType("PLANNED");
+                  advanceFromStepAfterSelect(1);
+                }}
+              />
+            </div>
           </div>
         )}
 
         {flowType === "SIMPLE" && step === 2 && (
           <div className={stepAnimClass}>
-            <p className="text-[22px] font-medium leading-snug mb-6 flex items-center gap-2" style={{ color: ACTIVE_TEXT_DARK }}>Это доход, расход или перевод?</p>
-            <FormField label="" inlineLabel>
-              <MobileTapScale className="block w-full">
-                <SegmentedSelector
-                  options={[
-                    { value: "INCOME", label: "Доход", colorScheme: "green" },
-                    { value: "EXPENSE", label: "Расход", colorScheme: "red" },
-                    { value: "TRANSFER", label: "Перевод", colorScheme: "purple" },
-                  ]}
-                value={direction}
-                onChange={(v) => {
-                  setDirection(v as "INCOME" | "EXPENSE" | "TRANSFER");
+            <MobileWizardStepHeader
+              title="Какую транзакцию хотите добавить?"
+              description="Доход, расход, перевод или особый случай."
+            />
+            <div className="flex flex-col gap-2">
+              <MobileFieldChoiceButton
+                selected={kindChoice === "INCOME"}
+                title="Доход"
+                description="Поступление денег"
+                icon={
+                  <Image
+                    src={transactionKindIconPath("income")}
+                    alt=""
+                    width={40}
+                    height={40}
+                    unoptimized
+                    className="size-10 object-contain"
+                  />
+                }
+                onClick={() => {
+                  setKindChoice("INCOME");
+                  setDirection("INCOME");
                   setCounterpartyItemId(null);
                   applyCategorySelection("", "", "");
-                  advanceFromStep(2);
+                  advanceFromStepAfterSelect(2);
                 }}
               />
-              </MobileTapScale>
-            </FormField>
+              <MobileFieldChoiceButton
+                selected={kindChoice === "EXPENSE"}
+                title="Расход"
+                description="Списание денег"
+                icon={
+                  <Image
+                    src={transactionKindIconPath("expense")}
+                    alt=""
+                    width={40}
+                    height={40}
+                    unoptimized
+                    className="size-10 object-contain"
+                  />
+                }
+                onClick={() => {
+                  setKindChoice("EXPENSE");
+                  setDirection("EXPENSE");
+                  setCounterpartyItemId(null);
+                  applyCategorySelection("", "", "");
+                  advanceFromStepAfterSelect(2);
+                }}
+              />
+              <MobileFieldChoiceButton
+                selected={kindChoice === "TRANSFER"}
+                title="Перевод"
+                description="Между своими активами"
+                icon={
+                  <Image
+                    src={transactionKindIconPath("transfer")}
+                    alt=""
+                    width={40}
+                    height={40}
+                    unoptimized
+                    className="size-10 object-contain"
+                  />
+                }
+                onClick={() => {
+                  setKindChoice("TRANSFER");
+                  setDirection("TRANSFER");
+                  setCounterpartyItemId(null);
+                  applyCategorySelection("", "", "");
+                  advanceFromStepAfterSelect(2);
+                }}
+              />
+              <MobileFieldChoiceButton
+                selected={kindChoice === "LOAN"}
+                title="Погашение кредита"
+                description="Платёж по кредиту или займу"
+                icon={
+                  <Image
+                    src={transactionKindIconPath("loan")}
+                    alt=""
+                    width={40}
+                    height={40}
+                    unoptimized
+                    className="size-10 object-contain"
+                  />
+                }
+                onClick={() => {
+                  setKindChoice("LOAN");
+                  pauseThen(() => handleSelectLoanRepayment());
+                }}
+              />
+              <MobileFieldChoiceButton
+                selected={kindChoice === "DEBTS"}
+                title="Долги"
+                description="Дал в долг или вернули мне"
+                icon={
+                  <Image
+                    src={transactionKindIconPath("debts")}
+                    alt=""
+                    width={40}
+                    height={40}
+                    unoptimized
+                    className="size-10 object-contain"
+                  />
+                }
+                onClick={() => {
+                  setKindChoice("DEBTS");
+                  pauseThen(() => handleSelectDebt());
+                }}
+              />
+            </div>
           </div>
         )}
 
         {flowType === "SIMPLE" && step === 3 && (
           <div className={stepAnimClass}>
-            <p className="text-[22px] font-medium leading-snug mb-6 flex items-center gap-2" style={{ color: ACTIVE_TEXT_DARK }}>
-              <Calendar className="h-5 w-5 shrink-0" />
-              Выберите дату и время (по желанию)
-            </p>
+            <MobileWizardStepHeader
+              title="Когда произошла?"
+              description="Дату и время можно оставить текущими или изменить."
+            />
             <FormField label="" inlineLabel>
               <MobileTapScale className="block w-full">
               <div className="flex w-full items-stretch gap-2">
@@ -1502,10 +1425,14 @@ export function MobileAddTransactionWizard({
 
         {flowType === "SIMPLE" && step === 4 && (
           <div className={stepAnimClass}>
-            <p className="text-[22px] font-medium leading-snug mb-6 flex items-center gap-2" style={{ color: ACTIVE_TEXT_DARK }}>
-              <Wallet className="h-5 w-5 shrink-0" />
-              {isTransfer ? "Откуда списать?" : "С какого актива?"}
-            </p>
+            <MobileWizardStepHeader
+              title={isTransfer ? "Откуда списать?" : "С какого актива?"}
+              description={
+                isTransfer
+                  ? "Счёт или актив, с которого уходят средства."
+                  : "Счёт или актив, с которым связана операция."
+              }
+            />
           <div className="grid gap-4">
             {isTransfer ? (
               <>
@@ -1520,7 +1447,7 @@ export function MobileAddTransactionWizard({
                     getOptionCount={(item) => itemTxCounts.get(item.id) ?? 0}
                     onSelect={(item) => {
                       setPrimaryItemId(item.id);
-                      if (!isMoexItem(item) && !isCryptoItem(item)) advanceFromStep(4);
+                      if (!isMoexItem(item) && !isCryptoItem(item)) advanceFromStepAfterSelect(4);
                     }}
                     onClear={() => {
                       setPrimaryItemId(null);
@@ -1529,6 +1456,7 @@ export function MobileAddTransactionWizard({
                     }}
                     placeholder="Откуда списать"
                     searchPlaceholder="Откуда списать"
+                    renderEmptyTriggerContent={() => <EmptyAssetTrigger label="Откуда списать" />}
                     renderTriggerContent={(item) => (
                       <>
                         <AssetItemIcon item={item} counterparty={getItemCounterparty(item.id)} apiBase={API_BASE} size={20} />
@@ -1536,25 +1464,11 @@ export function MobileAddTransactionWizard({
                       </>
                     )}
                     renderOption={(item) => (
-                      <div
-                        className="rounded-lg overflow-hidden border-0 outline-none shadow-lg p-4"
-                        style={{ backgroundColor: MODAL_BG }}
-                      >
-                        <Table className="table-fixed w-full border-separate border-spacing-0 [&_tr]:border-b-0">
-                          <TableBody className="[&_tr]:bg-transparent [&_tr:hover]:bg-transparent">
-                            <AssetCard
-                              item={item}
-                              layout="tableRow"
-                              accountingStartDate={accountingStartDate}
-                              getItemDisplayBalanceCents={getItemDisplayBalanceCents}
-                              counterparty={getItemCounterparty(item.id)}
-                              counterpartiesById={counterpartiesById}
-                              showRubEquivalent={false}
-                              primaryValueLabel={getPrimaryValueLabel(item.primary_value_kind)}
-                            />
-                          </TableBody>
-                        </Table>
-                      </div>
+                      <MobileAssetSearchOption
+                        item={item}
+                        counterparty={getItemCounterparty(item.id)}
+                        getBalanceCents={getItemDisplayBalanceCents}
+                      />
                     )}
                   />
                   </MobileTapScale>
@@ -1572,7 +1486,7 @@ export function MobileAddTransactionWizard({
                   getOptionCount={(item) => itemTxCounts.get(item.id) ?? 0}
                   onSelect={(item) => {
                     setPrimaryItemId(item.id);
-                    if (!isMoexItem(item) && !isCryptoItem(item)) advanceFromStep(4);
+                    if (!isMoexItem(item) && !isCryptoItem(item)) advanceFromStepAfterSelect(4);
                   }}
                   onClear={() => {
                     setPrimaryItemId(null);
@@ -1581,6 +1495,7 @@ export function MobileAddTransactionWizard({
                   }}
                   placeholder="Актив"
                   searchPlaceholder="Актив"
+                  renderEmptyTriggerContent={() => <EmptyAssetTrigger label="Актив" />}
                   renderTriggerContent={(item) => (
                     <>
                       <AssetItemIcon item={item} counterparty={getItemCounterparty(item.id)} apiBase={API_BASE} size={20} />
@@ -1588,25 +1503,11 @@ export function MobileAddTransactionWizard({
                     </>
                   )}
                   renderOption={(item) => (
-                    <div
-                      className="rounded-lg overflow-hidden border-0 outline-none shadow-lg p-4"
-                      style={{ backgroundColor: MODAL_BG }}
-                    >
-                      <Table className="table-fixed w-full border-separate border-spacing-0 [&_tr]:border-b-0">
-                        <TableBody className="[&_tr]:bg-transparent [&_tr:hover]:bg-transparent">
-                          <AssetCard
-                            item={item}
-                            layout="tableRow"
-                            accountingStartDate={accountingStartDate}
-                            getItemDisplayBalanceCents={getItemDisplayBalanceCents}
-                            counterparty={getItemCounterparty(item.id)}
-                            counterpartiesById={counterpartiesById}
-                            showRubEquivalent={false}
-                            primaryValueLabel={getPrimaryValueLabel(item.primary_value_kind)}
-                          />
-                        </TableBody>
-                      </Table>
-                    </div>
+                    <MobileAssetSearchOption
+                      item={item}
+                      counterparty={getItemCounterparty(item.id)}
+                      getBalanceCents={getItemDisplayBalanceCents}
+                    />
                   )}
                 />
                 </MobileTapScale>
@@ -1684,10 +1585,10 @@ export function MobileAddTransactionWizard({
 
         {flowType === "SIMPLE" && step === STEP_ASSET_TO && isTransfer && (
           <div className={stepAnimClass}>
-            <p className="text-[22px] font-medium leading-snug mb-6 flex items-center gap-2" style={{ color: ACTIVE_TEXT_DARK }}>
-              <Wallet className="h-5 w-5 shrink-0" strokeWidth={1.5} />
-              Куда зачислить?
-            </p>
+            <MobileWizardStepHeader
+              title="Куда зачислить?"
+              description="Счёт или актив, куда поступят средства."
+            />
             <div className="grid gap-4">
               <FormField label="" inlineLabel>
                 <MobileTapScale className="block w-full">
@@ -1700,7 +1601,7 @@ export function MobileAddTransactionWizard({
                     getOptionCount={(item) => itemTxCounts.get(item.id) ?? 0}
                     onSelect={(item) => {
                       setCounterpartyItemId(item.id);
-                      if (!isMoexItem(item) && !isCryptoItem(item)) advanceFromStep(STEP_ASSET_TO);
+                      if (!isMoexItem(item) && !isCryptoItem(item)) advanceFromStepAfterSelect(STEP_ASSET_TO);
                     }}
                     onClear={() => {
                       setCounterpartyItemId(null);
@@ -1709,6 +1610,7 @@ export function MobileAddTransactionWizard({
                     }}
                     placeholder="Куда зачислить"
                     searchPlaceholder="Куда зачислить"
+                    renderEmptyTriggerContent={() => <EmptyAssetTrigger label="Куда зачислить" />}
                     renderTriggerContent={(item) => (
                       <>
                         <AssetItemIcon item={item} counterparty={getItemCounterparty(item.id)} apiBase={API_BASE} size={20} />
@@ -1716,22 +1618,11 @@ export function MobileAddTransactionWizard({
                       </>
                     )}
                     renderOption={(item) => (
-                      <div className="rounded-lg overflow-hidden border-0 outline-none shadow-lg p-4" style={{ backgroundColor: MODAL_BG }}>
-                        <Table className="table-fixed w-full border-separate border-spacing-0 [&_tr]:border-b-0">
-                          <TableBody className="[&_tr]:bg-transparent [&_tr:hover]:bg-transparent">
-                            <AssetCard
-                              item={item}
-                              layout="tableRow"
-                              accountingStartDate={accountingStartDate}
-                              getItemDisplayBalanceCents={getItemDisplayBalanceCents}
-                              counterparty={getItemCounterparty(item.id)}
-                              counterpartiesById={counterpartiesById}
-                              showRubEquivalent={false}
-                              primaryValueLabel={getPrimaryValueLabel(item.primary_value_kind)}
-                            />
-                          </TableBody>
-                        </Table>
-                      </div>
+                      <MobileAssetSearchOption
+                        item={item}
+                        counterparty={getItemCounterparty(item.id)}
+                        getBalanceCents={getItemDisplayBalanceCents}
+                      />
                     )}
                   />
                 </MobileTapScale>
@@ -1818,82 +1709,35 @@ export function MobileAddTransactionWizard({
 
         {flowType === "SIMPLE" && step === 5 && (
           <div className={stepAnimClass}>
-            <p className="text-[22px] font-medium leading-snug mb-6 flex items-center gap-2" style={{ color: ACTIVE_TEXT_DARK }}>
-              <Banknote className="h-5 w-5 shrink-0" strokeWidth={1.5} />
-              Какая сумма?
-            </p>
+            <MobileWizardStepHeader
+              title="Какая сумма?"
+              description="Сумма в валюте выбранного актива."
+            />
             <div className="grid gap-4">
-              <FormField label="" inlineLabel>
-                <MobileTapScale className="block w-full">
-                <WizardAutoFocus>
-                <div className="relative [&_input]:!text-base">
-                  <TextField
-                    label=""
-                    currencyCode={primaryCurrencyCode ?? undefined}
-                    value={amountStr}
-                    onChange={(e) => setAmountStr(formatRubInput(e.target.value))}
-                    onBlur={() => {
-                      setAmountStr((prev) => normalizeRubOnBlur(prev));
-
-                    }}
-                    inputMode="decimal"
-                    placeholder="Сумма"
-                    className={amountStr ? "pr-14" : undefined}
-                  />
-                  {amountStr && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setAmountStr("");
-                      }}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 z-10 flex h-11 w-11 shrink-0 items-center justify-center rounded-md touch-manipulation min-h-[44px] min-w-[44px]"
-                      style={{ color: PLACEHOLDER_COLOR_DARK }}
-                      aria-label="Очистить поле"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  )}
-                </div>
-                </WizardAutoFocus>
-                </MobileTapScale>
-              </FormField>
+              <WizardAutoFocus>
+                <TxAmountField
+                  value={amountStr}
+                  onChange={setAmountStr}
+                  currencyCode={primaryCurrencyCode ?? "RUB"}
+                  onSubmit={() => {
+                    if (!isCrossCurrencyTransfer) advanceFromStepAfterSelect(5);
+                  }}
+                />
+              </WizardAutoFocus>
               {isCrossCurrencyTransfer && (
-                <FormField label="Сумма поступления" inlineLabel>
-                  <MobileTapScale className="block w-full">
-                  <div className="relative [&_input]:!text-base">
-                    <TextField
-                      label=""
-                      currencyCode={counterpartyCurrencyCode ?? undefined}
-                      value={amountCounterpartyStr}
-                      onChange={(e) => setAmountCounterpartyStr(formatRubInput(e.target.value))}
-                      onBlur={() => {
-                        setAmountCounterpartyStr((prev) => normalizeRubOnBlur(prev));
-
-                      }}
-                      inputMode="decimal"
-                      placeholder="Сумма поступления"
-                      className={amountCounterpartyStr ? "pr-14" : undefined}
-                    />
-                    {amountCounterpartyStr && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setAmountCounterpartyStr("");
-                        }}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 z-10 flex h-11 w-11 shrink-0 items-center justify-center rounded-md touch-manipulation min-h-[44px] min-w-[44px]"
-                        style={{ color: PLACEHOLDER_COLOR_DARK }}
-                        aria-label="Очистить поле"
-                      >
-                        <X className="h-4 w-4" />
-                      </button>
-                    )}
-                  </div>
-                  </MobileTapScale>
-                </FormField>
+                <div className="grid gap-2">
+                  <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                    Сумма поступления
+                  </p>
+                  <TxAmountField
+                    value={amountCounterpartyStr}
+                    onChange={setAmountCounterpartyStr}
+                    currencyCode={counterpartyCurrencyCode ?? "RUB"}
+                    autoFocus={false}
+                    aria-label="Сумма поступления"
+                    onSubmit={() => advanceFromStepAfterSelect(5)}
+                  />
+                </div>
               )}
             </div>
             {formError && formErrorStep === 5 && (
@@ -1913,10 +1757,10 @@ export function MobileAddTransactionWizard({
 
         {flowType === "SIMPLE" && step === 6 && !isTransfer && (
           <div className={stepAnimClass}>
-            <p className="text-[22px] font-medium leading-snug mb-6 flex items-center gap-2" style={{ color: ACTIVE_TEXT_DARK }}>
-              <Tag className="h-5 w-5 shrink-0" strokeWidth={1.5} />
-              Какая категория?
-            </p>
+            <MobileWizardStepHeader
+              title="Какая категория?"
+              description="Выберите категорию дохода или расхода."
+            />
           <FormField label="" inlineLabel>
             <MobileTapScale className="block w-full">
             <MobileSearchSelectOverlay
@@ -1927,13 +1771,25 @@ export function MobileAddTransactionWizard({
               getOptionKey={(opt) => opt.id}
               onSelect={(opt) => {
                 applyCategorySelection(opt.path[0], opt.path[1], opt.path[2]);
-                advanceFromStep(6);
+                advanceFromStepAfterSelect(6);
               }}
               onClear={() => applyCategorySelection("", "", "")}
               placeholder="Категория"
               searchPlaceholder="Категория"
               emptyMessage="Нет категорий"
               noResultsMessage="Ничего не найдено"
+              renderEmptyTriggerContent={() => (
+                <>
+                  <img
+                    src={categoriesNavIconPath()}
+                    alt=""
+                    width={20}
+                    height={20}
+                    className="size-5 shrink-0 object-contain"
+                  />
+                  <span className="min-w-0 flex-1 truncate font-normal">Категория</span>
+                </>
+              )}
               renderTriggerContent={(opt) => (
                 <>
                   <CategoryIconImage
@@ -1943,11 +1799,11 @@ export function MobileAddTransactionWizard({
                     size={20}
                     fallbackIconColor={ACTIVE_TEXT_DARK}
                   />
-                  <span className="break-words">{opt.path[2] || opt.path[1] || opt.path[0] || "—"}</span>
+                  <CategoryPathStack levels={opt.path} compact />
                 </>
               )}
               renderOption={(opt) => (
-                <span className="flex min-h-12 w-full items-center gap-3 px-3 py-3">
+                <>
                   <CategoryIconImage
                     categoryId={opt.id}
                     categoryLookup={categoryLookup}
@@ -1955,8 +1811,8 @@ export function MobileAddTransactionWizard({
                     size={32}
                     fallbackIconColor={ACTIVE_TEXT_DARK}
                   />
-                  <span className="min-w-0 flex-1 break-words text-base" style={{ color: ACTIVE_TEXT_DARK }}>{opt.label}</span>
-                </span>
+                  <CategoryPathStack levels={opt.path} />
+                </>
               )}
             />
             </MobileTapScale>
@@ -1976,174 +1832,165 @@ export function MobileAddTransactionWizard({
           </div>
         )}
 
-        {flowType === "SIMPLE" && step === 7 && !isTransfer && (
+        {flowType === "SIMPLE" && step === STEP_EXTRAS && (
           <div className={stepAnimClass}>
-            <p className="text-[22px] font-medium leading-snug mb-6 flex items-center gap-2" style={{ color: ACTIVE_TEXT_DARK }}>
-              <User className="h-5 w-5 shrink-0" strokeWidth={1.5} />
-              Контрагент
-            </p>
-          <FormField label="" inlineLabel>
-            <MobileTapScale className="block w-full">
-            <MobileSearchSelectOverlay
-              autoOpen
-              value={counterpartyId != null ? counterpartiesById.get(counterpartyId) ?? null : null}
-              options={selectableCounterparties}
-              getOptionLabel={buildCounterpartyName}
-              getOptionKey={(c) => c.id}
-              getOptionCount={(c) => counterpartyTxCounts.get(c.id) ?? 0}
-              onSelect={(c) => {
-                setCounterpartyId(c.id);
-                advanceFromStep(7);
-              }}
-              onClear={() => setCounterpartyId(null)}
-              placeholder="Контрагент"
-              searchPlaceholder="Контрагент"
-              emptyMessage="Нет контрагентов"
-              noResultsMessage="Ничего не найдено"
-              renderTriggerContent={(c) => (
-                <>
-                  <CounterpartyIconImage counterparty={c} apiBase={API_BASE} size={20} fallbackIconColor={ACTIVE_TEXT_DARK} />
-                  <span className="truncate">{buildCounterpartyName(c)}</span>
-                </>
-              )}
-              renderOption={(c) => (
-                <span className="flex min-h-12 w-full items-center gap-3 px-3 py-3">
-                  <CounterpartyIconImage counterparty={c} apiBase={API_BASE} size={32} fallbackIconColor={ACTIVE_TEXT_DARK} />
-                  <span className="min-w-0 flex-1 truncate text-base" style={{ color: ACTIVE_TEXT_DARK }}>{buildCounterpartyName(c)}</span>
-                </span>
-              )}
+            <MobileWizardStepHeader
+              title="Что ещё добавить?"
+              description="Необязательно — можно перейти дальше."
             />
-            </MobileTapScale>
-          </FormField>
-          </div>
-        )}
-
-        {flowType === "SIMPLE" && step === 8 && (
-          <div className={stepAnimClass}>
-            <p className="text-[22px] font-medium leading-snug mb-6 flex items-center gap-2" style={{ color: ACTIVE_TEXT_DARK }}>
-              <img src={commentIconPath()} alt="" width={20} height={20} className="size-5 shrink-0 object-contain" />
-              Комментарий
-            </p>
-          <FormField label="" inlineLabel>
-            <MobileTapScale className="block w-full">
-            <WizardAutoFocus>
-            <div className="relative [&_div.relative.flex.items-center]:h-10 [&_input]:!text-base">
-              <AuthInput
-                value={comment}
-                onChange={(e) => setComment(e.target.value)}
-                placeholder="Комментарий"
-                className={cn("w-full text-base", comment ? "pr-14" : undefined)}
-              />
-              {comment && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setComment("");
-                  }}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 z-10 flex h-11 w-11 shrink-0 items-center justify-center rounded-md touch-manipulation min-h-[44px] min-w-[44px]"
-                  style={{ color: PLACEHOLDER_COLOR_DARK }}
-                  aria-label="Очистить поле"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+            <div className="grid gap-4">
+              {!isTransfer && (
+                <MobileSearchSelectOverlay
+                  value={counterpartyId != null ? counterpartiesById.get(counterpartyId) ?? null : null}
+                  options={selectableCounterparties}
+                  getOptionLabel={buildCounterpartyName}
+                  getOptionKey={(c) => c.id}
+                  getOptionCount={(c) => counterpartyTxCounts.get(c.id) ?? 0}
+                  onSelect={(c) => setCounterpartyId(c.id)}
+                  onClear={() => setCounterpartyId(null)}
+                  placeholder="Контрагент"
+                  searchPlaceholder="Контрагент"
+                  ariaLabel="Контрагент"
+                  emptyMessage="Нет контрагентов"
+                  noResultsMessage="Ничего не найдено"
+                  renderEmptyTriggerContent={() => (
+                    <>
+                      <img
+                        src={contactsIconPath()}
+                        alt=""
+                        width={20}
+                        height={20}
+                        className="size-5 shrink-0 object-contain"
+                      />
+                      <span className="min-w-0 flex-1 truncate font-normal">Контрагент</span>
+                    </>
+                  )}
+                  renderTriggerContent={(c) => (
+                    <>
+                      <CounterpartyIconImage counterparty={c} apiBase={API_BASE} size={20} fallbackIconColor={ACTIVE_TEXT_DARK} />
+                      <span className="truncate">{buildCounterpartyName(c)}</span>
+                    </>
+                  )}
+                  renderOption={(c) => (
+                    <>
+                      <CounterpartyIconImage counterparty={c} apiBase={API_BASE} size={32} fallbackIconColor={ACTIVE_TEXT_DARK} />
+                      <span className="min-w-0 flex-1 truncate text-base">{buildCounterpartyName(c)}</span>
+                    </>
+                  )}
+                />
+              )}
+              {!isTransfer && (
+                <div className="grid gap-3">
+                  <MobileSearchSelectOverlay
+                    value={relatedItemId != null ? itemsById.get(relatedItemId) ?? null : null}
+                    options={itemsForRelatedSelector}
+                    getOptionLabel={(item) => item.name}
+                    getOptionKey={(item) => item.id}
+                    getOptionCount={(item) => itemTxCounts.get(item.id) ?? 0}
+                    onSelect={(item) => setRelatedItemId(item.id)}
+                    onClear={() => {
+                      setRelatedItemId(null);
+                      setAssetLinkType(null);
+                    }}
+                    placeholder="Связанный актив"
+                    searchPlaceholder="Связанный актив"
+                    ariaLabel="Связанный актив"
+                    renderEmptyTriggerContent={() => <EmptyAssetTrigger label="Связанный актив" />}
+                    renderTriggerContent={(item) => (
+                      <>
+                        <AssetItemIcon item={item} counterparty={getItemCounterparty(item.id)} apiBase={API_BASE} size={20} />
+                        <span className="truncate">{item.name}</span>
+                      </>
+                    )}
+                    renderOption={(item) => (
+                      <MobileAssetSearchOption
+                        item={item}
+                        counterparty={getItemCounterparty(item.id)}
+                        getBalanceCents={getItemDisplayBalanceCents}
+                      />
+                    )}
+                  />
+                  {relatedItemId != null && (
+                    <div className="flex gap-1.5">
+                      {(
+                        direction === "EXPENSE"
+                          ? [
+                              { value: "ASSET_PURCHASE" as const, label: "Приобретение актива" },
+                              { value: "ASSET_INVESTMENT" as const, label: "Вложение в актив" },
+                              { value: "ASSET_EXPENSE" as const, label: "Расход по активу" },
+                            ]
+                          : [
+                              { value: "ASSET_SALE" as const, label: "Продажа актива" },
+                              { value: "ASSET_INCOME" as const, label: "Доход от актива" },
+                            ]
+                      ).map((opt) => {
+                        const selected = effectiveAssetLinkType === opt.value;
+                        return (
+                          <Button
+                            key={opt.value}
+                            type="button"
+                            variant={selected ? "authPrimary" : "glass"}
+                            aria-pressed={selected}
+                            onClick={() => setAssetLinkType(opt.value)}
+                            className={cn(
+                              MOBILE_SHEET_BUTTON_CLASS,
+                              "h-auto min-h-0 flex-1 px-1.5 py-2 text-center whitespace-normal leading-tight",
+                              selected && "text-white"
+                            )}
+                            style={
+                              selected
+                                ? MOBILE_SHEET_PRIMARY_BUTTON_STYLE
+                                : MOBILE_SHEET_GLASS_BUTTON_STYLE
+                            }
+                          >
+                            <span
+                              className="block text-[11px] font-medium"
+                              style={{ color: selected ? "#fff" : ACTIVE_TEXT_DARK }}
+                            >
+                              {opt.label}
+                            </span>
+                          </Button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+              <TxCommentField value={comment} onChange={setComment} autoFocus={false} />
+              {!isTransfer && (
+                <MobileFieldChoiceButton
+                  selected={splitOpened && splitEnabled}
+                  title="Разделить транзакцию"
+                  description={
+                    splitOpened && splitEnabled
+                      ? `${splitParts.length} ${
+                          splitParts.length === 1
+                            ? "часть"
+                            : splitParts.length >= 2 && splitParts.length <= 4
+                              ? "части"
+                              : "частей"
+                        }`
+                      : "Несколько категорий и сумм"
+                  }
+                  icon={
+                    <img
+                      src={categoriesNavIconPath()}
+                      alt=""
+                      width={20}
+                      height={20}
+                      className="size-5 object-contain"
+                    />
+                  }
+                  onClick={openSplitStep}
+                />
               )}
             </div>
-            </WizardAutoFocus>
-            </MobileTapScale>
-          </FormField>
           </div>
         )}
 
-        {flowType === "SIMPLE" && step === 9 && !isTransfer && (
+        {flowType === "SIMPLE" && step === STEP_SPLIT && (
           <div className={stepAnimClass}>
-            <p className="text-[22px] font-medium leading-snug mb-6 flex items-center gap-2" style={{ color: ACTIVE_TEXT_DARK }}>
-              <Link2 className="h-5 w-5 shrink-0" strokeWidth={1.5} />
-              Связанный актив
-            </p>
-          <div className="grid gap-4">
-            <FormField label="" inlineLabel>
-              <MobileTapScale className="block w-full">
-              <MobileSearchSelectOverlay
-                autoOpen
-                value={relatedItemId != null ? itemsById.get(relatedItemId) ?? null : null}
-                options={itemsForRelatedSelector}
-                getOptionLabel={(item) => item.name}
-                getOptionKey={(item) => item.id}
-                onSelect={(item) => {
-                  setRelatedItemId(item.id);
-                }}
-                onClear={() => {
-                  setRelatedItemId(null);
-                  setAssetLinkType(null);
-                }}
-                placeholder="Связанный актив"
-                searchPlaceholder="Связанный актив"
-                renderTriggerContent={(item) => (
-                  <>
-                    <AssetItemIcon item={item} counterparty={getItemCounterparty(item.id)} apiBase={API_BASE} size={20} />
-                    <span className="truncate">{item.name}</span>
-                  </>
-                )}
-                renderOption={(item) => (
-                  <div
-                    className="rounded-lg overflow-hidden border-0 outline-none shadow-lg p-4"
-                    style={{ backgroundColor: MODAL_BG }}
-                  >
-                    <Table className="table-fixed w-full border-separate border-spacing-0 [&_tr]:border-b-0">
-                      <TableBody className="[&_tr]:bg-transparent [&_tr:hover]:bg-transparent">
-                        <AssetCard
-                          item={item}
-                          layout="tableRow"
-                          accountingStartDate={accountingStartDate}
-                          getItemDisplayBalanceCents={getItemDisplayBalanceCents}
-                          counterparty={getItemCounterparty(item.id)}
-                          counterpartiesById={counterpartiesById}
-                          showRubEquivalent={false}
-                          primaryValueLabel={getPrimaryValueLabel(item.primary_value_kind)}
-                        />
-                      </TableBody>
-                    </Table>
-                  </div>
-                )}
-              />
-              </MobileTapScale>
-            </FormField>
-            {relatedItemId != null && (
-              <FormField label="Тип привязки" inlineLabel>
-                <MobileTapScale className="block w-full">
-                  <SegmentedSelector
-                    options={
-                      direction === "EXPENSE"
-                        ? [
-                            { value: "ASSET_PURCHASE", label: "Приобретение актива", colorScheme: "purple" },
-                            { value: "ASSET_INVESTMENT", label: "Вложение в актив", colorScheme: "purple" },
-                            { value: "ASSET_EXPENSE", label: "Расход по активу", colorScheme: "purple" },
-                          ]
-                        : [
-                            { value: "ASSET_SALE", label: "Продажа актива", colorScheme: "purple" },
-                            { value: "ASSET_INCOME", label: "Доход от актива", colorScheme: "purple" },
-                          ]
-                    }
-                    value={effectiveAssetLinkType}
-                    onChange={(v) => {
-                      const next = (typeof v === "string" ? v : effectiveAssetLinkType) as AssetLinkType;
-                      setAssetLinkType(next);
-                      advanceFromStep(9);
-                    }}
-                    colorScheme="purple"
-                  />
-                </MobileTapScale>
-              </FormField>
-            )}
-          </div>
-          </div>
-        )}
-
-        {flowType === "SIMPLE" && step === 10 && (
-          <div className={stepAnimClass}>
-          {formError && formErrorStep === 10 && (
+          {formError && formErrorStep === STEP_SPLIT && (
             <div
               className="text-base rounded-md border p-2 mb-2"
               style={{
@@ -2155,10 +2002,10 @@ export function MobileAddTransactionWizard({
               {formError}
             </div>
           )}
-          <p className="text-[22px] font-medium leading-snug mb-6 flex items-center gap-2" style={{ color: ACTIVE_TEXT_DARK }}>
-            <SplitSquareVertical className="h-5 w-5 shrink-0" strokeWidth={1.5} />
-            Как разделить?
-          </p>
+          <MobileWizardStepHeader
+            title="Как разделить?"
+            description="Несколько категорий и сумм в одной операции."
+          />
           <div className="grid gap-4">
             <div className="flex w-full items-center justify-between gap-3 min-h-11">
               <span className="text-base" style={{ color: ACTIVE_TEXT_DARK }}>Разделить на несколько</span>
@@ -2166,14 +2013,15 @@ export function MobileAddTransactionWizard({
                 checked={splitEnabled}
                 onCheckedChange={(checked) => {
                   if (!checked) {
-                    setSplitEnabled(false);
-                  } else {
-                    setSplitEnabled(true);
-                    const totalCents = parseRubToCents(normalizeRubOnBlur(amountStr)) ?? 0;
-                    if (totalCents > 0) {
-                      const parentCat = resolveCategoryId(cat1, cat2, cat3);
-                      setSplitParts([{ amountStr: formatCentsForInput(totalCents), categoryId: parentCat ?? null }]);
-                    }
+                    clearSplit();
+                    return;
+                  }
+                  setSplitOpened(true);
+                  setSplitEnabled(true);
+                  const totalCents = parseRubToCents(normalizeRubOnBlur(amountStr)) ?? 0;
+                  if (totalCents > 0) {
+                    const parentCat = resolveCategoryId(cat1, cat2, cat3);
+                    setSplitParts([{ amountStr: formatCentsForInput(totalCents), categoryId: parentCat ?? null }]);
                   }
                 }}
                 aria-label="Включить или отключить разделение транзакции"
@@ -2221,60 +2069,25 @@ export function MobileAddTransactionWizard({
                           )}
                         </div>
                         <div className="grid gap-3">
-                          <MobileTapScale className="block w-full">
-                            <div className="relative [&_input]:!text-base">
-                              <TextField
-                                label=""
-                                currencyCode={partsCurrencyCode ?? undefined}
-                                value={part.amountStr}
-                                onChange={(e) => {
-                                  const next = [...splitParts];
-                                  next[idx] = { ...next[idx], amountStr: formatRubInput(e.target.value) };
-                                  if (next.length > 1 && idx < next.length - 1) {
-                                    const sumOthers = next.slice(0, -1).reduce((s, p) => s + partC(p), 0);
-                                    const remainder = Math.max(0, formTotalCents - sumOthers);
-                                    next[next.length - 1] = { ...next[next.length - 1], amountStr: formatCentsForInput(remainder) };
-                                  }
-                                  setSplitParts(next);
-                                }}
-                                onBlur={() => {
-                                  const next = [...splitParts];
-                                  next[idx] = { ...next[idx], amountStr: normalizeRubOnBlur(part.amountStr) };
-                                  if (next.length > 1 && idx < next.length - 1) {
-                                    const sumOthers = next.slice(0, -1).reduce((s, p) => s + partC(p), 0);
-                                    const remainder = Math.max(0, formTotalCents - sumOthers);
-                                    next[next.length - 1] = { ...next[next.length - 1], amountStr: formatCentsForInput(remainder) };
-                                  }
-                                  setSplitParts(next);
-                                }}
-                                inputMode="decimal"
-                                placeholder="Сумма"
-                                className={part.amountStr ? "pr-14" : undefined}
-                              />
-                              {part.amountStr && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    const next = [...splitParts];
-                                    next[idx] = { ...next[idx], amountStr: "" };
-                                    if (next.length > 1 && idx < next.length - 1) {
-                                      const sumOthers = next.slice(0, -1).reduce((s, p) => s + partC(p), 0);
-                                      const remainder = Math.max(0, formTotalCents - sumOthers);
-                                      next[next.length - 1] = { ...next[next.length - 1], amountStr: formatCentsForInput(remainder) };
-                                    }
-                                    setSplitParts(next);
-                                  }}
-                                  className="absolute right-2 top-1/2 -translate-y-1/2 z-10 flex h-11 w-11 shrink-0 items-center justify-center rounded-md touch-manipulation min-h-[44px] min-w-[44px]"
-                                  style={{ color: PLACEHOLDER_COLOR_DARK }}
-                                  aria-label="Очистить поле"
-                                >
-                                  <X className="h-4 w-4" />
-                                </button>
-                              )}
-                            </div>
-                          </MobileTapScale>
+                          <TxAmountField
+                            autoFocus={false}
+                            value={part.amountStr}
+                            currencyCode={partsCurrencyCode}
+                            aria-label={`Сумма части ${idx + 1}`}
+                            onChange={(nextAmount) => {
+                              const next = [...splitParts];
+                              next[idx] = { ...next[idx], amountStr: nextAmount };
+                              if (next.length > 1 && idx < next.length - 1) {
+                                const sumOthers = next.slice(0, -1).reduce((s, p) => s + partC(p), 0);
+                                const remainder = Math.max(0, formTotalCents - sumOthers);
+                                next[next.length - 1] = {
+                                  ...next[next.length - 1],
+                                  amountStr: formatCentsForInput(remainder),
+                                };
+                              }
+                              setSplitParts(next);
+                            }}
+                          />
                           <MobileTapScale className="block w-full">
                             <MobileSearchSelectOverlay
                               value={part.categoryId != null ? categoryOptionsForOverlay.find((o) => o.id === part.categoryId) ?? null : null}
@@ -2296,7 +2109,7 @@ export function MobileAddTransactionWizard({
                               emptyMessage="Нет категорий"
                               noResultsMessage="Ничего не найдено"
                               renderOption={(opt) => (
-                                <span className="flex min-h-12 w-full items-center gap-3 px-3 py-3">
+                                <>
                                   <CategoryIconImage
                                     categoryId={opt.id}
                                     categoryLookup={categoryLookup}
@@ -2304,8 +2117,8 @@ export function MobileAddTransactionWizard({
                                     size={32}
                                     fallbackIconColor={ACTIVE_TEXT_DARK}
                                   />
-                                  <span className="min-w-0 flex-1 break-words text-base" style={{ color: ACTIVE_TEXT_DARK }}>{opt.label}</span>
-                                </span>
+                                  <CategoryPathStack levels={opt.path} />
+                                </>
                               )}
                               renderTriggerContent={(opt) => (
                                 <>
@@ -2316,7 +2129,7 @@ export function MobileAddTransactionWizard({
                                     size={20}
                                     fallbackIconColor={ACTIVE_TEXT_DARK}
                                   />
-                                  <span className="break-words">{opt.path[2] || opt.path[1] || opt.path[0] || "—"}</span>
+                                  <CategoryPathStack levels={opt.path} compact />
                                 </>
                               )}
                             />
@@ -2347,76 +2160,12 @@ export function MobileAddTransactionWizard({
           </div>
         )}
 
-        {flowType === "SIMPLE" && step === STEP_EXTRAS && (
-          <div className={stepAnimClass}>
-            <p className="text-[22px] font-medium leading-snug mb-2" style={{ color: ACTIVE_TEXT_DARK }}>
-              Что ещё добавить?
-            </p>
-            <p className="text-sm mb-6" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-              Необязательно — можно перейти дальше
-            </p>
-            <div className="grid gap-2">
-              {!isTransfer && (
-                <ExtraAction
-                  icon={<User className="size-5" strokeWidth={1.5} style={{ color: ACTIVE_TEXT_DARK }} />}
-                  addLabel="Добавить контрагента"
-                  title="Контрагент"
-                  included={includedExtras.has("counterparty")}
-                  valueText={(() => {
-                    const picked = counterpartyId != null ? counterpartiesById.get(counterpartyId) : undefined;
-                    return picked ? buildCounterpartyName(picked) : null;
-                  })()}
-                  onOpen={() => openExtra("counterparty")}
-                  onClear={() => clearExtra("counterparty")}
-                />
-              )}
-              <ExtraAction
-                icon={<img src={commentIconPath()} alt="" width={20} height={20} className="size-5 object-contain" />}
-                addLabel="Добавить комментарий"
-                title="Комментарий"
-                included={includedExtras.has("comment")}
-                valueText={comment.trim() || null}
-                onOpen={() => openExtra("comment")}
-                onClear={() => clearExtra("comment")}
-              />
-              {!isTransfer && (
-                <ExtraAction
-                  icon={<Link2 className="size-5" strokeWidth={1.5} style={{ color: ACTIVE_TEXT_DARK }} />}
-                  addLabel="Связать с активом"
-                  title="Связанный актив"
-                  included={includedExtras.has("related")}
-                  valueText={relatedItemId != null ? itemsById.get(relatedItemId)?.name ?? null : null}
-                  onOpen={() => openExtra("related")}
-                  onClear={() => clearExtra("related")}
-                />
-              )}
-              {!isTransfer && (
-                <ExtraAction
-                  icon={<SplitSquareVertical className="size-5" strokeWidth={1.5} style={{ color: ACTIVE_TEXT_DARK }} />}
-                  addLabel="Разделить транзакцию"
-                  title="Разделение"
-                  included={includedExtras.has("split")}
-                  valueText={
-                    splitEnabled
-                      ? `${splitParts.length} ${splitParts.length === 1 ? "часть" : splitParts.length >= 2 && splitParts.length <= 4 ? "части" : "частей"}`
-                      : null
-                  }
-                  onOpen={() => openExtra("split")}
-                  onClear={() => clearExtra("split")}
-                />
-              )}
-            </div>
-          </div>
-        )}
-
         {flowType === "SIMPLE" && step === STEP_PREVIEW && (
           <div className={stepAnimClass}>
-            <p className="text-[22px] font-medium leading-snug mb-2" style={{ color: "rgba(255,255,255,0.95)" }}>
-              Проверьте транзакцию
-            </p>
-            <p className="text-sm mb-6" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-              Так она появится в списке
-            </p>
+            <MobileWizardStepHeader
+              title="Проверьте транзакцию"
+              description="Так она появится в списке."
+            />
             {formError && formErrorStep === STEP_PREVIEW && (
               <div
                 className="text-base rounded-md border p-2 mb-4"
@@ -2430,213 +2179,51 @@ export function MobileAddTransactionWizard({
               const counterpartyAmountCents = isCrossCurrencyTransfer
                 ? Math.max(0, parseRubToCents(normalizeRubOnBlur(amountCounterpartyStr)) ?? 0)
                 : primaryAmountCents;
-              const currencyCode = primaryCurrencyCode ?? "RUB";
-              const rightCurrencyCode = counterpartyCurrencyCode ?? currencyCode;
-              const visibleCat = [cat1?.trim(), cat2?.trim(), cat3?.trim()].map((s) => (s && s !== "—" ? s : null));
-              const lastCatIndex = visibleCat[2] ? 2 : visibleCat[1] ? 1 : visibleCat[0] ? 0 : -1;
-              const displayCategoryLabel = lastCatIndex >= 0 ? visibleCat[lastCatIndex]! : (isTransfer ? "Перевод" : "—");
-              const textColor = ACTIVE_TEXT_DARK;
-              const isIncome = direction === "INCOME";
-              const row1HighlightColor = isIncome ? GREEN_TRANSACTION : isTransfer ? ACCENT2 : RED;
-              const row1Bg = MODAL_BG;
-              const amountColor = isTransfer ? RED : isIncome ? GREEN : RED;
-              const rightAmountColor = isTransfer ? GREEN : textColor;
-              const accountName = primaryItemId ? itemsById.get(primaryItemId)?.name ?? "—" : "—";
-              const accountToName = counterpartyItemId ? itemsById.get(counterpartyItemId)?.name ?? "—" : "—";
-              const counterpartyName = previewCounterparty ? buildCounterpartyName(previewCounterparty) : "—";
-              const commentText = comment?.trim() || null;
-              const relatedName = !isTransfer && relatedItemId != null ? itemsById.get(relatedItemId)?.name ?? null : null;
-              const typeLabel = formTransactionType === "PLANNED" ? "Плановая" : "Фактическая";
-              const linkLabel = relatedName ? ASSET_LINK_LABELS[effectiveAssetLinkType] ?? null : null;
               const splitCount = splitEnabled && !isTransfer
                 ? splitParts.filter((p) => (parseRubToCents(normalizeRubOnBlur(p.amountStr)) ?? 0) > 0).length
                 : 0;
-              const previewRows: { label: string; value: string }[] = [
-                { label: "Дата", value: formatWizardDateLabel(date, time) },
-                { label: "Тип", value: typeLabel },
-              ];
-              if (relatedName) previewRows.push({ label: "Связанный актив", value: linkLabel ? `${relatedName} · ${linkLabel}` : relatedName });
-              if (splitCount > 0) {
-                const n10 = splitCount % 10;
-                const n100 = splitCount % 100;
-                const word =
-                  n10 === 1 && n100 !== 11
-                    ? "часть"
-                    : n10 >= 2 && n10 <= 4 && (n100 < 12 || n100 > 14)
-                      ? "части"
-                      : "частей";
-                previewRows.push({ label: "Разделение", value: `${splitCount} ${word}` });
-              }
-              const primaryItem = primaryItemId ? itemsById.get(primaryItemId) ?? null : null;
-              const counterpartyItem = counterpartyItemId ? itemsById.get(counterpartyItemId) ?? null : null;
-              const primaryCounterparty = getItemCounterparty(primaryItemId);
-              const counterpartyItemCounterparty = getItemCounterparty(counterpartyItemId);
-              const CounterpartyFallbackIcon = previewCounterparty?.entity_type === "PERSON" ? User : Building2;
+              const previewTx: TransactionOut = {
+                id: -1,
+                transaction_date: buildTransactionDate(date, time),
+                timezone: null,
+                primary_item_id: primaryItemId ?? 0,
+                primary_card_item_id: null,
+                counterparty_item_id: isTransfer ? counterpartyItemId : null,
+                counterparty_card_item_id: null,
+                counterparty_id: isTransfer ? null : counterpartyId,
+                chain_id: null,
+                chain_name: null,
+                amount: primaryAmountCents,
+                amount_counterparty: isTransfer ? counterpartyAmountCents : null,
+                primary_quantity_lots: null,
+                counterparty_quantity_lots: null,
+                primary_quantity_units: null,
+                counterparty_quantity_units: null,
+                direction,
+                transaction_type: formTransactionType,
+                status: formTransactionType === "PLANNED" ? "UNCONFIRMED" : "CONFIRMED",
+                category_id: isTransfer ? null : previewCategoryId,
+                comment: comment.trim() || null,
+                created_at: "",
+                deleted_at: null,
+                related_item_id: !isTransfer ? relatedItemId : null,
+                asset_link_type: !isTransfer && relatedItemId != null ? effectiveAssetLinkType : null,
+                parent_transaction_id: null,
+                is_split_parent: splitCount > 0,
+              };
               return (
-                <div className="flex flex-col gap-5">
-                <div className="flex flex-col gap-0 rounded-lg overflow-hidden min-w-0 w-full">
-                  <div className="flex items-stretch rounded-lg min-w-0 w-full">
-                    <div
-                      className="shrink-0 rounded-l-lg"
-                      style={{
-                        width: 6,
-                        backgroundColor: row1HighlightColor,
-                      }}
-                    />
-                    <div
-                      className="flex items-center justify-between gap-2 flex-1 min-w-0 rounded-r-lg"
-                      style={{ padding: "10px 12px", backgroundColor: row1Bg }}
-                    >
-                      {isTransfer ? (
-                        <>
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="tabular-nums truncate" style={{ fontSize: 20, fontWeight: 600, color: amountColor }}>
-                              −{formatAmount(primaryAmountCents)}
-                            </span>
-                            <CurrencyChip code={currencyCode} tone="expense" />
-                          </div>
-                          <div className="shrink-0" style={{ width: 28, height: 28 }}>
-                            <CardIcon
-                              src={transferIcon3dPath}
-                              alt=""
-                              size={28}
-                              shadow
-                              fallbackIcon={ArrowRight}
-                              fallbackIconColor={ACCENT2}
-                              onError={() => setTransferIconFormat(null)}
-                            />
-                          </div>
-                          <div className="flex items-center gap-2 min-w-0 justify-end">
-                            <span className="tabular-nums truncate" style={{ fontSize: 20, fontWeight: 600, color: rightAmountColor }}>
-                              +{formatAmount(counterpartyAmountCents)}
-                            </span>
-                            <CurrencyChip code={rightCurrencyCode} tone="income" />
-                          </div>
-                        </>
-                      ) : (
-                        <>
-                          <div className="flex items-center gap-2 min-w-0 shrink-0">
-                            <div className="shrink-0" style={{ width: 28, height: 28 }}>
-                              {categoryImageSrc && !categoryShowFallbackIcon ? (
-                                <CardIcon
-                                  src={categoryImageSrc}
-                                  alt=""
-                                  size={28}
-                                  shadow
-                                  fallbackIcon={CategoryIconFallback}
-                                  fallbackIconColor={ACCENT2}
-                                  onError={() => { categoryImageOnError(); setCategoryIconFormat(null); }}
-                                />
-                              ) : (
-                                <div className="flex items-center justify-center w-full h-full">
-                                  <CategoryIconFallback strokeWidth={1.5} style={{ width: 24, height: 24, color: ACCENT2 }} />
-                                </div>
-                              )}
-                            </div>
-                            <span className="truncate text-sm font-medium" style={{ color: textColor }}>
-                              {displayCategoryLabel}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-2 min-w-0 justify-end">
-                            <span className="tabular-nums truncate" style={{ fontSize: 20, fontWeight: 600, color: amountColor }}>
-                              {isIncome ? "+" : "−"}
-                              {formatAmount(primaryAmountCents)}
-                            </span>
-                            <CurrencyChip code={currencyCode} tone={isIncome ? "income" : "expense"} />
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                  <div
-                    className="flex items-center justify-between gap-3 flex-wrap"
-                    style={{ padding: "8px 12px", paddingBottom: commentText ? 6 : 10, backgroundColor: row1Bg }}
-                  >
-                    <div className="flex items-center gap-2 min-w-0 max-w-[50%]">
-                      <div className="shrink-0 flex items-center justify-center" style={{ width: 24, height: 24 }}>
-                        {primaryItem ? (
-                          <AssetItemIcon
-                            item={primaryItem}
-                            counterparty={primaryCounterparty}
-                            apiBase={API_BASE}
-                            size={20}
-                            fallbackIconColor={PLACEHOLDER_COLOR_DARK}
-                            alt=""
-                          />
-                        ) : (
-                          <Wallet className="h-5 w-5" style={{ color: PLACEHOLDER_COLOR_DARK }} />
-                        )}
-                      </div>
-                      <span className="truncate text-sm" style={{ color: textColor }}>{accountName}</span>
-                    </div>
-                    <div className="flex items-center gap-2 min-w-0 max-w-[50%]">
-                      {isTransfer ? (
-                        <>
-                          <span className="shrink-0 flex items-center justify-center" style={{ width: 24, height: 24 }}>
-                            {counterpartyItem ? (
-                              <AssetItemIcon
-                                item={counterpartyItem}
-                                counterparty={counterpartyItemCounterparty}
-                                apiBase={API_BASE}
-                                size={20}
-                                fallbackIconColor={PLACEHOLDER_COLOR_DARK}
-                                alt=""
-                              />
-                            ) : (
-                              <Wallet className="h-5 w-5" style={{ color: PLACEHOLDER_COLOR_DARK }} />
-                            )}
-                          </span>
-                          <span className="truncate text-sm" style={{ color: textColor }}>{accountToName}</span>
-                        </>
-                      ) : (
-                        <>
-                          <span className="shrink-0 flex items-center justify-center" style={{ width: 24, height: 24 }}>
-                            {previewCounterparty ? (
-                              counterpartyLogoUrl && !counterpartyShowFallbackIcon ? (
-                                <CardIcon
-                                  src={counterpartyLogoUrl}
-                                  alt=""
-                                  size={20}
-                                  shadow={false}
-                                  objectFit="contain"
-                                  fallbackIconColor={PLACEHOLDER_COLOR_DARK}
-                                  onError={counterpartyLogoOnError}
-                                />
-                              ) : (
-                                <CardIcon
-                                  src={null}
-                                  alt=""
-                                  fallbackIcon={CounterpartyFallbackIcon}
-                                  size={20}
-                                  shadow={false}
-                                  fallbackIconColor={PLACEHOLDER_COLOR_DARK}
-                                />
-                              )
-                            ) : (
-                              <User className="h-5 w-5" style={{ color: PLACEHOLDER_COLOR_DARK }} />
-                            )}
-                          </span>
-                          <span className="truncate text-sm" style={{ color: textColor }}>{counterpartyName}</span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                  {commentText && (
-                    <div className="flex items-start gap-2 min-w-0" style={{ paddingLeft: 12, paddingRight: 12, paddingBottom: 10, backgroundColor: row1Bg }}>
-                      <img src={commentIconPath()} alt="" width={16} height={16} className="mt-0.5 size-4 shrink-0 object-contain" />
-                      <span className="text-xs break-words min-w-0" style={{ color: PLACEHOLDER_COLOR_DARK }}>{commentText}</span>
-                    </div>
-                  )}
-                </div>
-                <dl className="grid gap-3">
-                  {previewRows.map((row) => (
-                    <div key={row.label} className="flex items-baseline justify-between gap-4">
-                      <dt className="text-sm shrink-0" style={{ color: PLACEHOLDER_COLOR_DARK }}>{row.label}</dt>
-                      <dd className="text-sm text-right min-w-0" style={{ color: ACTIVE_TEXT_DARK }}>{row.value}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </div>
+                <TransactionMobileCard
+                  tx={previewTx}
+                  counterparty={previewCounterparty}
+                  itemName={(id) => (id != null ? itemsById.get(id)?.name ?? "" : "")}
+                  categoryLookup={categoryLookup}
+                  getCategoryLines={getCategoryParts}
+                  itemsById={itemsById}
+                  getItemCounterparty={getItemCounterparty}
+                  apiBase={API_BASE}
+                  onActivate={() => {}}
+                  actionsDisabled
+                />
               );
             })()}
           </div>
@@ -2652,23 +2239,45 @@ export function MobileAddTransactionWizard({
             backgroundColor: "#000000",
           }}
         >
-          <div className="flex items-center gap-2">
+          <div
+            className="mb-3 flex w-full items-center justify-center gap-1.5"
+            role="progressbar"
+            aria-valuenow={stepIndex + 1}
+            aria-valuemin={1}
+            aria-valuemax={progressIds.length}
+            aria-valuetext={`${progressTitle}, ${stepIndex + 1} из ${progressIds.length}`}
+          >
+            {progressIds.map((id, i) => {
+              const isActive = i === stepIndex;
+              return (
+                <span
+                  key={id}
+                  className="shrink-0 rounded-full transition-all duration-300 ease-out"
+                  style={{
+                    height: 6,
+                    width: isActive ? 18 : 6,
+                    backgroundColor: isActive ? "#7F5CFF" : "rgba(255,255,255,0.28)",
+                  }}
+                />
+              );
+            })}
+          </div>
+          <div className="flex gap-2">
             <Button
               type="button"
-              variant="ghost"
-              className="min-h-12 px-4 rounded-lg text-base font-medium"
-              style={{ color: ACTIVE_TEXT_DARK, backgroundColor: "rgba(255,255,255,0.08)" }}
+              variant="glass"
+              className={cn(MOBILE_SHEET_BUTTON_CLASS, "w-[30%] shrink-0 px-3")}
+              style={MOBILE_SHEET_GLASS_BUTTON_STYLE}
               disabled={submitting}
               onClick={goBack}
             >
-              <ChevronLeft className="size-5" strokeWidth={1.5} />
               Назад
             </Button>
             <Button
               type="button"
               variant="authPrimary"
-              className="min-h-12 flex-1 rounded-lg text-base font-medium"
-              style={WIZARD_PRIMARY_BTN_STYLE}
+              className={cn(MOBILE_SHEET_BUTTON_CLASS, "min-w-0 flex-1")}
+              style={MOBILE_SHEET_PRIMARY_BUTTON_STYLE}
               disabled={submitting}
               onClick={handleNextOrSubmit}
             >

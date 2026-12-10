@@ -4,9 +4,9 @@ import { useMemo, useState } from "react";
 import { SlidersHorizontal } from "lucide-react";
 import { PeriodRangeSheet } from "@/components/period-range-sheet";
 import { MobileFilterSearchOverlay } from "@/components/mobile-filter-search-overlay";
+import { MobileAssetSearchOption } from "@/components/mobile-search-option-card";
 import { QuickFilterChip } from "@/components/quick-filter-chip";
 import { DIRECTION_CHIP_ACTIVE_COLORS } from "@/components/mobile-filter-chips";
-import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { ACCENT, ACTIVE_TEXT_DARK, MODAL_BG } from "@/lib/colors";
 import { buildCategoryLookup, makeCategoryPathKey, type CategoryNode } from "@/lib/categories";
@@ -226,18 +226,11 @@ export function TransactionsMobileFilterBar({
         searchPlaceholder="Актив / пассив"
         emptyMessage="Нет активов или обязательств"
         renderOption={(item) => (
-          <span className="flex min-h-12 w-full items-center gap-3 px-1 py-2">
-            <AssetItemIcon
-              item={item}
-              counterparty={getCounterpartyForItemId(item.id)}
-              apiBase={apiBase}
-              size={32}
-              fallbackIconColor={ACTIVE_TEXT_DARK}
-            />
-            <span className="min-w-0 flex-1 break-words text-base" style={{ color: ACTIVE_TEXT_DARK }}>
-              {item.name}
-            </span>
-          </span>
+          <MobileAssetSearchOption
+            item={item}
+            counterparty={getCounterpartyForItemId(item.id)}
+            apiBase={apiBase}
+          />
         )}
       />
 
@@ -257,7 +250,7 @@ export function TransactionsMobileFilterBar({
         searchPlaceholder="Категория"
         emptyMessage="Нет категорий"
         renderOption={(opt) => (
-          <span className="flex min-h-12 w-full items-center gap-3 px-1 py-2">
+          <>
             <CategoryIconImage
               categoryId={opt.id}
               categoryLookup={categoryLookup}
@@ -265,10 +258,8 @@ export function TransactionsMobileFilterBar({
               size={32}
               fallbackIconColor={ACTIVE_TEXT_DARK}
             />
-            <span className="min-w-0 flex-1 break-words text-base" style={{ color: ACTIVE_TEXT_DARK }}>
-              {opt.label}
-            </span>
-          </span>
+            <span className="min-w-0 flex-1 break-words text-base">{opt.label}</span>
+          </>
         )}
       />
     </>

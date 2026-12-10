@@ -1,12 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type FocusEvent, type KeyboardEvent } from "react";
-import { Calendar } from "lucide-react";
+import { CalendarIcon } from "@/components/calendar-icon";
+import { MobileTapScale } from "@/components/mobile-tap-scale";
+import { getMobileSearchFieldStyle } from "@/components/mobile-search-field";
 import { useTheme } from "@/components/theme-provider";
 import {
-  ACCENT2,
-  ACCENT_FILL_LIGHT,
-  ACCENT_FILL_MEDIUM,
   ACTIVE_TEXT_DARK,
   PLACEHOLDER_COLOR_DARK,
   PLACEHOLDER_COLOR_LIGHT,
@@ -25,12 +24,17 @@ import { cn } from "@/lib/utils";
 type DateInputProps = {
   value: string;
   onChange: (value: string) => void;
+  /**
+   * Полная дата зафиксирована: дописан год (4 цифры), выбор из календаря или вставка.
+   * Не вызывается при правке только дня/месяца у уже заполненной даты.
+   */
+  onComplete?: (value: string) => void;
   onBlur?: () => void;
   disabled?: boolean;
   className?: string;
 };
 
-function DateInput({ value, onChange, onBlur, disabled, className }: DateInputProps) {
+function DateInput({ value, onChange, onComplete, onBlur, disabled, className }: DateInputProps) {
   const { theme } = useTheme();
   const isDark = theme === "dark";
   const dayRef = useRef<HTMLInputElement>(null);
@@ -51,10 +55,7 @@ function DateInput({ value, onChange, onBlur, disabled, className }: DateInputPr
     setDraft(splitDateInput(value));
   }, [value]);
 
-  const backgroundColor = focused || hovered ? ACCENT_FILL_MEDIUM : ACCENT_FILL_LIGHT;
-  const borderColor = focused ? ACCENT2 : ACCENT_FILL_MEDIUM;
-  const insetBottom = `inset 0 -2px 0 0 ${borderColor}`;
-  const boxShadow = focused ? `${insetBottom}, 0 8px 25px -8px ${ACCENT2}` : insetBottom;
+  const fieldStyle = getMobileSearchFieldStyle(focused || hovered, hasValue);
 
   const publish = (parts: DateParts) => {
     const iso = datePartsToIso(parts);
@@ -93,7 +94,13 @@ function DateInput({ value, onChange, onBlur, disabled, className }: DateInputPr
     if (!parts) return;
     event.preventDefault();
     setDraft(parts);
-    publish(parts);
+    const iso = datePartsToIso(parts);
+    if (iso) {
+      if (iso !== value) onChange(iso);
+      onComplete?.(iso);
+    } else {
+      publish(parts);
+    }
     if (parts.day.length === 2 && parts.month.length === 2) focusYear();
     else if (parts.day.length === 2) focusMonth();
   };
@@ -119,6 +126,12 @@ function DateInput({ value, onChange, onBlur, disabled, className }: DateInputPr
   const updateYear = (raw: string) => {
     const next = { ...draft, year: clampYearSegment(raw) };
     setDraft(next);
+    const iso = datePartsToIso(next);
+    if (iso && next.year.length === 4) {
+      if (iso !== value) onChange(iso);
+      onComplete?.(iso);
+      return;
+    }
     publish(next);
   };
 
@@ -156,7 +169,8 @@ function DateInput({ value, onChange, onBlur, disabled, className }: DateInputPr
     }
   };
 
-  const segmentClass = "auth-input shrink-0 bg-transparent border-0 p-0 m-0 text-center text-sm font-normal outline-none focus-visible:outline-none";
+  const segmentClass =
+    "auth-input shrink-0 bg-transparent border-0 p-0 m-0 text-center text-base font-normal outline-none focus-visible:outline-none";
   const segmentStyle = (filled: boolean): CSSProperties => ({
     color: filled ? textColor : placeholder,
     ["--auth-placeholder-color" as string]: placeholder,
@@ -168,28 +182,49 @@ function DateInput({ value, onChange, onBlur, disabled, className }: DateInputPr
     event.currentTarget.select();
   };
 
+  const openPicker = () => {
+    const picker = pickerRef.current;
+    if (!picker) return;
+    try {
+      picker.showPicker();
+    } catch {
+      picker.click();
+    }
+  };
+
   const fill = className?.includes("w-full") ?? false;
 
   return (
-    <div
-      ref={shellRef}
-      className={cn("relative w-fit", disabled && "opacity-60", className)}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      onBlur={handleShellBlur}
-    >
+    <MobileTapScale className={cn(fill ? "w-full" : "w-fit", className)}>
       <div
-        className={cn("relative rounded-lg transition-all duration-200 box-border", fill && "w-full")}
-        style={{ backgroundColor, borderRadius: "8px", boxShadow }}
+        ref={shellRef}
+        className={cn("relative", disabled && "opacity-60")}
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
+        onBlur={handleShellBlur}
       >
         <div
-          className={cn("relative flex h-10 min-h-[40px] items-center gap-0 rounded-lg px-2", fill && "w-full")}
+          className={cn(
+            "relative flex min-h-[44px] items-center gap-2 rounded-[9px] px-3 transition-[background-color,box-shadow] duration-200 box-border",
+            fill && "w-full"
+          )}
+          style={fieldStyle}
           onMouseDown={(event) => {
             if (event.target !== event.currentTarget) return;
             event.preventDefault();
             dayRef.current?.focus();
           }}
         >
+          <button
+            type="button"
+            aria-label="Открыть календарь"
+            disabled={disabled}
+            className="flex size-5 shrink-0 items-center justify-center"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={openPicker}
+          >
+            <CalendarIcon size={18} />
+          </button>
           <input
             ref={dayRef}
             value={draft.day}
@@ -213,7 +248,7 @@ function DateInput({ value, onChange, onBlur, disabled, className }: DateInputPr
             onPaste={applyPaste}
           />
           <span
-            className="select-none px-0 text-sm leading-none"
+            className="select-none px-0 text-base leading-none"
             style={{ color: hasValue ? textColor : placeholder }}
             aria-hidden
             onMouseDown={(event) => {
@@ -246,7 +281,7 @@ function DateInput({ value, onChange, onBlur, disabled, className }: DateInputPr
             onPaste={applyPaste}
           />
           <span
-            className="select-none px-0 text-sm leading-none"
+            className="select-none px-0 text-base leading-none"
             style={{ color: hasValue ? textColor : placeholder }}
             aria-hidden
             onMouseDown={(event) => {
@@ -278,24 +313,6 @@ function DateInput({ value, onChange, onBlur, disabled, className }: DateInputPr
             onKeyDown={onYearKeyDown}
             onPaste={applyPaste}
           />
-          <button
-            type="button"
-            aria-label="Открыть календарь"
-            disabled={disabled}
-            className={cn("flex size-5 shrink-0 items-center justify-center", fill ? "ml-auto" : "ml-1.5")}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => {
-              const picker = pickerRef.current;
-              if (!picker) return;
-              try {
-                picker.showPicker();
-              } catch {
-                picker.click();
-              }
-            }}
-          >
-            <Calendar className="size-4" style={{ color: placeholder }} />
-          </button>
           <input
             ref={pickerRef}
             type="date"
@@ -304,14 +321,16 @@ function DateInput({ value, onChange, onBlur, disabled, className }: DateInputPr
             value={/^\d{4}-\d{2}-\d{2}$/.test(value) ? value : ""}
             onChange={(event) => {
               const iso = event.target.value;
+              if (!iso) return;
               setDraft(splitDateInput(iso));
               if (iso !== value) onChange(iso);
+              onComplete?.(iso);
             }}
             className="sr-only"
           />
         </div>
       </div>
-    </div>
+    </MobileTapScale>
   );
 }
 

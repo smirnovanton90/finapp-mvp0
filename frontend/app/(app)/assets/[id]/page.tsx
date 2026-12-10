@@ -53,6 +53,7 @@ import {
   fetchCounterparties,
   fetchCategories,
   fetchFxRatesBatch,
+  fetchCurrencies,
   uploadItemPhoto,
   updateItem,
   archiveItem,
@@ -60,6 +61,7 @@ import {
   updateItemClosedAt,
   API_BASE,
   ItemOut,
+  CurrencyOut,
   ItemCostsOut,
   ItemMarketValueOut,
   ItemCostHistoryOut,
@@ -87,7 +89,7 @@ import {
 import { ACCENT, ACCENT2, ACTIVE_TEXT_DARK, GREEN, RED, PLACEHOLDER_COLOR_DARK, BACKGROUND_DT, MODAL_BG, GREEN_FILL, RED_FILL } from "@/lib/colors";
 import { PINK_GRADIENT, ASSET_DETAIL_HEADER_GRADIENT_MOBILE } from "@/lib/gradients";
 import { TYPE_ICON_BY_CODE } from "@/lib/asset-icons";
-import { assetIconPath } from "@/lib/image-paths";
+import { assetIconPath, editIconPath } from "@/lib/image-paths";
 import { CurrencyChip, getCurrencyChartColor } from "@/components/currency-chip";
 import { LinkedBrokerageAccountsMeta } from "@/components/linked-brokerage-accounts-meta";
 import { CategoryIconImage } from "@/components/category-icon-image";
@@ -99,6 +101,14 @@ import { SegmentedSelector } from "@/components/ui/segmented-selector";
 import { BuySellAssetModal } from "@/components/buy-sell-asset-modal";
 import { EditMarketValueModal } from "@/components/edit-market-value-modal";
 import { AddEditItemFormModal } from "@/components/add-edit-item-form-modal";
+import { MobileAssetFieldEditor } from "@/components/mobile-asset-field-editor";
+import {
+  ASSET_FIELD_META,
+  formatOpenDateLabel,
+  type AssetFieldId,
+} from "@/components/mobile-asset-fields";
+import { MobileFieldEditChooser } from "@/components/mobile-field-edit-chooser";
+import { TappableField } from "@/components/mobile-tappable-field";
 import { MobileBottomSheet } from "@/components/mobile-bottom-sheet";
 import { TransactionMobileCard } from "@/components/transaction-mobile-card";
 import {
@@ -250,6 +260,7 @@ function AmountWithCurrency({
 export default function AssetDetailPage() {
   const params = useParams();
   const router = useRouter();
+  const { isDesktop } = useSidebar();
   const id = params?.id != null ? Number(params.id) : NaN;
   const [item, setItem] = useState<ItemOut | null>(null);
   const [costs, setCosts] = useState<ItemCostsOut | null>(null);
@@ -292,6 +303,9 @@ export default function AssetDetailPage() {
   const [itemPhotoError, setItemPhotoError] = useState<string | null>(null);
   const [itemPhotoUploading, setItemPhotoUploading] = useState(false);
   const [editModalOpen, setEditModalOpen] = useState(false);
+  const [editChooserOpen, setEditChooserOpen] = useState(false);
+  const [editingField, setEditingField] = useState<AssetFieldId | null>(null);
+  const [currencies, setCurrencies] = useState<CurrencyOut[]>([]);
   const costChartContainerRef = useRef<HTMLDivElement | null>(null);
   const costChartSvgRef = useRef<SVGSVGElement | null>(null);
   const costChartTooltipRef = useRef<HTMLDivElement | null>(null);
@@ -1069,8 +1083,28 @@ export default function AssetDetailPage() {
 
   const handleEditClick = useCallback(() => {
     if (!item) return;
+    if (!isDesktop) {
+      setEditChooserOpen(true);
+      if (currencies.length === 0) {
+        void fetchCurrencies()
+          .then(setCurrencies)
+          .catch(() => undefined);
+      }
+      return;
+    }
     setEditModalOpen(true);
-  }, [item]);
+  }, [item, isDesktop, currencies.length]);
+
+  const openAssetFieldEdit = useCallback((field: AssetFieldId) => {
+    if (!item || item.archived_at || item.closed_at) return;
+    setEditChooserOpen(false);
+    if (field === "currency" && currencies.length === 0) {
+      void fetchCurrencies()
+        .then(setCurrencies)
+        .catch(() => undefined);
+    }
+    setEditingField(field);
+  }, [item, currencies.length]);
 
   const handleBuySellClick = useCallback(() => {
     if (!item?.instrument_id) return;
@@ -1207,8 +1241,6 @@ export default function AssetDetailPage() {
       ? User
       : Building2
     : null;
-
-  const { isDesktop } = useSidebar();
 
   useEffect(() => {
     setMobileTxVisibleCount(5);
@@ -2946,13 +2978,34 @@ export default function AssetDetailPage() {
                 transformOrigin: "center top",
               }}
             >
-            {/* Строка под safe area: иконка назад */}
-            <div className="flex flex-row items-center">
-              <IconButton variant="ghost" size="icon" asChild aria-label="К активам и обязательствам">
-                <Link href="/assets" className="text-white/90 hover:text-white">
-                  <ArrowLeft className="h-4 w-4" />
-                </Link>
-              </IconButton>
+            {/* Строка под safe area: назад + редактировать */}
+            <div className="relative flex flex-row items-center justify-center">
+              <div className="absolute left-0 top-1/2 -translate-y-1/2">
+                <IconButton variant="ghost" size="icon" asChild aria-label="К активам и обязательствам">
+                  <Link href="/assets" className="text-white/90 hover:text-white">
+                    <ArrowLeft className="h-4 w-4" />
+                  </Link>
+                </IconButton>
+              </div>
+              {!isArchived && !isClosed ? (
+                <div className="absolute right-0 top-1/2 -translate-y-1/2">
+                  <IconButton
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Редактировать"
+                    onClick={handleEditClick}
+                  >
+                    <img
+                      src={editIconPath()}
+                      width={20}
+                      height={20}
+                      alt=""
+                      className="size-5 object-contain"
+                    />
+                  </IconButton>
+                </div>
+              ) : null}
             </div>
             {/* Картинка актива */}
             <div className="flex flex-col items-center gap-3">
@@ -2992,14 +3045,45 @@ export default function AssetDetailPage() {
                 <span className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
                   {getItemTypeLabel(item)}
                 </span>
-                <h2 className="text-center max-w-full text-3xl font-medium break-words" style={{ color: ACTIVE_TEXT_DARK }}>
-                  {item.name}
-                  {item.currency_code && (
-                    <span className="inline-flex ml-2 align-baseline shrink-0">
-                      <CurrencyChip code={item.currency_code} />
+                <TappableField
+                  ariaLabel="Изменить название"
+                  disabled={isArchived || isClosed}
+                  onClick={
+                    !isArchived && !isClosed ? () => openAssetFieldEdit("name") : undefined
+                  }
+                >
+                  <h2 className="text-center max-w-full text-3xl font-medium break-words" style={{ color: ACTIVE_TEXT_DARK }}>
+                    {item.name}
+                  </h2>
+                </TappableField>
+                {item.currency_code ? (
+                  <TappableField
+                    ariaLabel="Изменить валюту"
+                    disabled={isArchived || isClosed || Boolean(item.instrument_id)}
+                    onClick={
+                      !isArchived && !isClosed && !item.instrument_id
+                        ? () => openAssetFieldEdit("currency")
+                        : undefined
+                    }
+                    className="mt-1 inline-flex"
+                  >
+                    <CurrencyChip code={item.currency_code} />
+                  </TappableField>
+                ) : null}
+                {openDateLabel ? (
+                  <TappableField
+                    ariaLabel="Изменить дату появления"
+                    disabled={isArchived || isClosed}
+                    onClick={
+                      !isArchived && !isClosed ? () => openAssetFieldEdit("openDate") : undefined
+                    }
+                    className="mt-1 text-sm"
+                  >
+                    <span style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                      Дата появления: {openDateLabel}
                     </span>
-                  )}
-                </h2>
+                  </TappableField>
+                ) : null}
                 <LinkedBrokerageAccountsMeta
                   links={item.linked_brokerage_accounts}
                   counterpartiesById={counterpartiesById}
@@ -4142,7 +4226,7 @@ export default function AssetDetailPage() {
           </div>
         )}
 
-        {item && editModalOpen && (
+        {item && editModalOpen && isDesktop && (
           <AddEditItemFormModal
             open={true}
             onOpenChange={(next) => {
@@ -4159,6 +4243,47 @@ export default function AssetDetailPage() {
             askConfirm={askConfirm}
           />
         )}
+
+        {!isDesktop && item ? (
+          <>
+            <MobileFieldEditChooser
+              open={editChooserOpen}
+              options={[
+                {
+                  id: "name",
+                  label: ASSET_FIELD_META.name.editLabel,
+                  valueLabel: item.name,
+                  disabled: Boolean(item.archived_at || item.closed_at),
+                },
+                {
+                  id: "openDate",
+                  label: ASSET_FIELD_META.openDate.editLabel,
+                  valueLabel: openDateLabel || formatOpenDateLabel(item.open_date),
+                  disabled: Boolean(item.archived_at || item.closed_at),
+                },
+                {
+                  id: "currency",
+                  label: ASSET_FIELD_META.currency.editLabel,
+                  valueLabel: item.currency_code,
+                  disabled: Boolean(item.archived_at || item.closed_at || item.instrument_id),
+                },
+              ]}
+              onClose={() => setEditChooserOpen(false)}
+              onSelect={(id) => openAssetFieldEdit(id as AssetFieldId)}
+            />
+            <MobileAssetFieldEditor
+              open={editingField != null}
+              field={editingField}
+              item={item}
+              currencies={currencies}
+              onClose={() => setEditingField(null)}
+              onSaved={async (updated) => {
+                setItem(updated);
+                await load();
+              }}
+            />
+          </>
+        ) : null}
 
         <FormModal
           open={closeDialogOpen}

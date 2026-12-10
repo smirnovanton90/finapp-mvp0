@@ -181,7 +181,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
 import { MobileAddTransactionSheet } from "@/components/mobile-add-transaction-sheet";
 import { MobileAddTransactionWizard } from "@/components/mobile-add-transaction-wizard";
-import { useMobileWizardOpen } from "@/components/mobile-wizard-open-context";
 import { CreateCategoryModal } from "@/components/create-category-modal";
 import { CreateCounterpartyModal } from "@/components/create-counterparty-modal";
 import {
@@ -3063,8 +3062,8 @@ function TransactionsView({
   }, [mobileTxSearch]);
   const searchQuery = debouncedTxSearch;
   const [wizardEntry, setWizardEntry] = useState<"LOAN_REPAYMENT" | "DEBTS" | null>(null);
-  /** На мобильной: полноэкранный визард добавления транзакции (открывается по "+", контекст скрывает нижнюю панель). */
-  const { mobileWizardOpen, setMobileWizardOpen } = useMobileWizardOpen() ?? { mobileWizardOpen: false, setMobileWizardOpen: () => {} };
+  /** На мобильной: полноэкранный визард добавления транзакции (открывается по "+"). */
+  const [txWizardOpen, setTxWizardOpen] = useState(false);
 
   const [selectedTxIds, setSelectedTxIds] = useState<Set<number>>(() => new Set());
   const [deleteIds, setDeleteIds] = useState<number[] | null>(null);
@@ -4104,7 +4103,7 @@ function TransactionsView({
       openCreateDialog();
     } else {
       setWizardEntry(null);
-      setMobileWizardOpen(true);
+      setTxWizardOpen(true);
     }
   }, [pathname, searchParams, router, isDesktop, openCreateDialog]);
 
@@ -4121,6 +4120,10 @@ function TransactionsView({
   }, [pathname, searchParams, router, isFilterPanelCollapsed, toggleFilterPanel]);
 
   const openEditDialog = (tx: TransactionCard, trigger?: HTMLElement | null) => {
+    if (!isDesktop) {
+      router.push(`/transactions/${tx.id}`);
+      return;
+    }
     lastActiveElementRef.current =
       trigger ?? (document.activeElement as HTMLElement | null);
     setFormError(null);
@@ -4331,8 +4334,13 @@ function TransactionsView({
         }
       }
       if (cancelled || !tx) return;
-      if (mode === "edit") openEditDialog(tx as TransactionCard);
-      else if (mode === "createFrom") openCreateFromDialog(tx as TransactionCard);
+      if (mode === "edit") {
+        if (!isDesktop) {
+          router.replace(`/transactions/${tx.id}`);
+          return;
+        }
+        openEditDialog(tx as TransactionCard);
+      } else if (mode === "createFrom") openCreateFromDialog(tx as TransactionCard);
       else openAddChildDialog(tx as TransactionCard);
     })();
 
@@ -4341,7 +4349,7 @@ function TransactionsView({
     };
     // open*Dialog — замыкание текущего рендера; ключ — query.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pathname, searchParams, router, txs]);
+  }, [pathname, searchParams, router, txs, isDesktop]);
 
   const openRealizeDialog = (
     tx: TransactionCard,
@@ -6388,12 +6396,12 @@ function TransactionsView({
               onLoanRepayment={() => {
                 setMobileAddMenuOpen(false);
                 setWizardEntry("LOAN_REPAYMENT");
-                setMobileWizardOpen(true);
+                setTxWizardOpen(true);
               }}
               onDebt={() => {
                 setMobileAddMenuOpen(false);
                 setWizardEntry("DEBTS");
-                setMobileWizardOpen(true);
+                setTxWizardOpen(true);
               }}
               onReceipt={() => {
                 setMobileAddMenuOpen(false);
@@ -6405,8 +6413,8 @@ function TransactionsView({
             {/* Мобильный полноэкранный визард добавления транзакции (открывается по "+", первый экран — выбор типа). */}
             {!isDesktop && (
               <MobileAddTransactionWizard
-                open={mobileWizardOpen}
-                onClose={() => setMobileWizardOpen(false)}
+                open={txWizardOpen}
+                onClose={() => setTxWizardOpen(false)}
                 entryFlow={wizardEntry}
                 onSelectReceipt={() => setTimeout(() => receiptToolbarInputRef.current?.click(), 0)}
                 items={items}
@@ -8349,7 +8357,7 @@ function TransactionsView({
                   searchAriaLabel="Поиск транзакций"
                   onAdd={() => {
                     setWizardEntry(null);
-                    setMobileWizardOpen(true);
+                    setTxWizardOpen(true);
                   }}
                   addAriaLabel="Добавить транзакцию"
                 />

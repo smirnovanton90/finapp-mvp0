@@ -9,6 +9,7 @@ import { useStableSafeAreaBottom } from "@/hooks/use-stable-safe-area-bottom";
 import { cn } from "@/lib/utils";
 import { ACCENT, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
 import { APP_NAV_BY_HREF } from "@/lib/app-nav";
+import { requestAssistantHome } from "@/lib/assistant-home";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { triggerHaptic } from "@/lib/haptic";
 
@@ -152,6 +153,12 @@ export function MobileFloatingBar() {
                 aria-current={isAssistant ? "page" : undefined}
                 className={centerButtonClass}
                 onPointerDown={() => triggerHaptic()}
+                onClick={(e) => {
+                  // Уже на ИИ (открыт чат) — сброс на главный экран, а не no-op того же роута.
+                  if (!isAssistant) return;
+                  e.preventDefault();
+                  requestAssistantHome();
+                }}
               >
                 {isAssistant ? (
                   <span

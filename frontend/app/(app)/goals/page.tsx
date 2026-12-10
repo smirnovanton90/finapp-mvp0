@@ -17,6 +17,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { buildCategoryPaths, CategorySelector } from "@/components/category-selector";
 import { FormModal } from "@/components/form-modal";
+import { MobileAddGoalWizard } from "@/components/mobile-add-goal-wizard";
 import { TextField, DateField, SelectField } from "@/components/ui/form-field";
 import { Label } from "@/components/ui/label";
 import { EmptyState } from "@/components/empty-state";
@@ -173,6 +174,7 @@ export default function GoalsPage() {
   const { data: session } = useSession();
   const { accountingStartDate } = useAccountingStart();
   const { activeStep, isWizardOpen } = useOnboarding();
+  const { isCollapsed, filtersSlotId, isDesktop, setMobileFiltersOpen } = useSidebar();
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -455,17 +457,19 @@ export default function GoalsPage() {
     onboardingAppliedRef.current = "limits";
     setEditingGoal(null);
     setIsDialogOpen(true);
-    setGoalName("Цель на расходы");
-    setPeriod("MONTHLY");
-    setAmountStr("10 000");
-    const l1 = categoryMaps.l1[0];
-    const l2 = (categoryMaps.l2[l1] ?? [CATEGORY_PLACEHOLDER])[0];
-    const l3 =
-      l2 && l2 !== CATEGORY_PLACEHOLDER
-        ? (categoryMaps.l3[l2] ?? [CATEGORY_PLACEHOLDER])[0]
-        : CATEGORY_PLACEHOLDER;
-    applyCategorySelection(l1, l2 ?? CATEGORY_PLACEHOLDER, l3 ?? CATEGORY_PLACEHOLDER);
-  }, [activeStep?.key, categoryMaps, isWizardOpen]);
+    if (isDesktop) {
+      setGoalName("Цель на расходы");
+      setPeriod("MONTHLY");
+      setAmountStr("10 000");
+      const l1 = categoryMaps.l1[0];
+      const l2 = (categoryMaps.l2[l1] ?? [CATEGORY_PLACEHOLDER])[0];
+      const l3 =
+        l2 && l2 !== CATEGORY_PLACEHOLDER
+          ? (categoryMaps.l3[l2] ?? [CATEGORY_PLACEHOLDER])[0]
+          : CATEGORY_PLACEHOLDER;
+      applyCategorySelection(l1, l2 ?? CATEGORY_PLACEHOLDER, l3 ?? CATEGORY_PLACEHOLDER);
+    }
+  }, [activeStep?.key, categoryMaps, isWizardOpen, isDesktop]);
 
   const openCreateDialog = () => {
     setEditingGoal(null);
@@ -473,6 +477,10 @@ export default function GoalsPage() {
   };
 
   const openEditDialog = (goal: GoalOut) => {
+    if (!isDesktop) {
+      router.push(`/goals/${goal.id}`);
+      return;
+    }
     setEditingGoal(goal);
     setIsDialogOpen(true);
   };
@@ -484,12 +492,16 @@ export default function GoalsPage() {
     if (!Number.isFinite(id)) return;
     const target = goals.find((goal) => goal.id === id && !goal.deleted_at);
     if (!target) return;
-    openEditDialog(target);
     const params = new URLSearchParams(searchParams.toString());
     params.delete("edit");
+    if (!isDesktop) {
+      router.replace(`/goals/${target.id}`);
+      return;
+    }
+    openEditDialog(target);
     const next = params.toString() ? `/goals?${params}` : "/goals";
     router.replace(next);
-  }, [goals, loading, router, searchParams]);
+  }, [goals, loading, router, searchParams, isDesktop]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -577,7 +589,6 @@ export default function GoalsPage() {
     }
   };
 
-  const { isCollapsed, filtersSlotId, isDesktop, setMobileFiltersOpen } = useSidebar();
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
 
   const [filtersHydrated, setFiltersHydrated] = useState(false);
@@ -665,8 +676,25 @@ export default function GoalsPage() {
 
   return (
     <main className={cn("min-h-0 pb-2 md:min-h-screen md:pb-8", isCollapsed ? "pl-0" : "pl-0")}>
+      <MobileAddGoalWizard
+        open={isDialogOpen && !isDesktop && editingGoal === null}
+        onClose={() => {
+          setIsDialogOpen(false);
+          setFormError(null);
+        }}
+        onSuccess={async () => {
+          await loadAll();
+        }}
+        categoryNodes={categoryNodes}
+        accountingStartDate={accountingStartDate}
+        onCategoriesChanged={async () => {
+          const cats = await fetchCategories();
+          setCategoryNodes(cats);
+        }}
+      />
+
       <FormModal
-        open={isDialogOpen}
+        open={isDialogOpen && (isDesktop || editingGoal !== null)}
         onOpenChange={(open) => {
           setIsDialogOpen(open);
           if (!open) {

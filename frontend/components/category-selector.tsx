@@ -11,6 +11,9 @@ import {
   useState,
   type CSSProperties,
   type ComponentType,
+  type FocusEvent,
+  type KeyboardEvent,
+  type MouseEvent,
 } from "react";
 
 import { CirclePlus } from "lucide-react";
@@ -22,9 +25,11 @@ import {
 } from "@/lib/category-icons";
 import { ACCENT_FILL_MEDIUM, ACTIVE_TEXT_DARK, DROPDOWN_BG, PLACEHOLDER_COLOR_DARK, SIDEBAR_TEXT_ACTIVE, SIDEBAR_TEXT_INACTIVE } from "@/lib/colors";
 import { AuthInput } from "@/components/ui/auth-input";
+import { MobileSearchField } from "@/components/mobile-search-field";
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { SelectionChip } from "@/components/selection-chip";
 import { useSelectorDropdownPortalContainer } from "@/components/selector-dropdown-portal-context";
+import { useIsDesktop } from "@/hooks/use-media-query";
 
 export type CategoryPathOption = {
   l1: string;
@@ -198,6 +203,7 @@ export function CategorySelector({
   onAddCategory,
   apiBase = API_BASE,
 }: CategorySelectorProps) {
+  const isDesktop = useIsDesktop();
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLDivElement | null>(null);
@@ -348,79 +354,112 @@ export function CategorySelector({
   const showPrefix = selectionMode === "single" && selectedPath && !query && selectedCategoryId != null;
   const inputId = useId();
 
+  const categoryLeading =
+    showPrefix && selectedCategoryId != null ? (
+      <CategoryIconImage
+        categoryId={selectedCategoryId}
+        categoryLookup={categoryLookup}
+        apiBase={apiBase}
+        size={24}
+        className="h-6 w-6 rounded object-contain"
+        fallbackIconColor={SIDEBAR_TEXT_ACTIVE}
+      />
+    ) : undefined;
+
+  const handleQueryChange = (value: string) => {
+    if (disabled) return;
+    setQuery(value);
+    if (selectionMode === "single" && value.trim() === "" && onChange) {
+      onChange(null);
+    }
+    setOpen(true);
+  };
+
+  const handleInputFocus = (event: FocusEvent<HTMLInputElement>) => {
+    if (disabled) return;
+    if (selectionMode === "single" && selectedLabel && !query) {
+      event.currentTarget.select();
+    }
+    setOpen(true);
+  };
+
+  const handleInputClick = (event: MouseEvent<HTMLInputElement>) => {
+    if (disabled) return;
+    if (selectionMode === "single" && selectedLabel && !query) {
+      event.currentTarget.select();
+    }
+    setOpen(true);
+  };
+
+  const handleInputBlur = (e: FocusEvent<HTMLInputElement>) => {
+    const container = dropdownRef.current;
+    const related = e.relatedTarget as Node | null;
+    if (related && container?.contains(related)) return;
+    setTimeout(() => {
+      setOpen((prev) => {
+        if (!prev) return prev;
+        if (container && document.activeElement && container.contains(document.activeElement)) return prev;
+        return false;
+      });
+    }, 250);
+  };
+
+  const handleInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (
+      event.key === "Enter" &&
+      open &&
+      query.trim() &&
+      filteredPaths.length > 0
+    ) {
+      event.preventDefault();
+      applySelection(filteredPaths[0]);
+    }
+  };
+
   return (
     <div className="space-y-3" ref={anchorRef}>
       <label
         htmlFor={inputId}
-        className="relative block cursor-text [&_div.relative.flex.items-center]:h-10 [&_div.relative.flex.items-center]:min-h-[40px] [&_input]:text-sm [&_input]:font-normal"
+        className={
+          isDesktop
+            ? "relative block cursor-text [&_div.relative.flex.items-center]:h-10 [&_div.relative.flex.items-center]:min-h-[40px] [&_input]:text-sm [&_input]:font-normal"
+            : "relative block w-full cursor-text"
+        }
       >
-        <AuthInput
-          id={inputId}
-          type="text"
-          aria-label={ariaLabel}
-          placeholder={placeholder}
-          value={inputValue}
-          disabled={disabled}
-          prefixPlClass="pl-12"
-          prefix={
-            showPrefix && selectedCategoryId != null ? (
-              <CategoryIconImage
-                categoryId={selectedCategoryId}
-                categoryLookup={categoryLookup}
-                apiBase={apiBase}
-                size={24}
-                className="h-6 w-6 rounded object-contain"
-                fallbackIconColor={SIDEBAR_TEXT_ACTIVE}
-              />
-            ) : undefined
-          }
-          onChange={(event) => {
-            if (disabled) return;
-            const value = event.target.value;
-            setQuery(value);
-            if (selectionMode === "single" && value.trim() === "" && onChange) {
-              onChange(null);
-            }
-            setOpen(true);
-          }}
-          onFocus={(event) => {
-            if (disabled) return;
-            if (selectionMode === "single" && selectedLabel && !query) {
-              event.currentTarget.select();
-            }
-            setOpen(true);
-          }}
-          onClick={(event) => {
-            if (disabled) return;
-            if (selectionMode === "single" && selectedLabel && !query) {
-              event.currentTarget.select();
-            }
-            setOpen(true);
-          }}
-          onBlur={(e) => {
-            const container = dropdownRef.current;
-            const related = e.relatedTarget as Node | null;
-            if (related && container?.contains(related)) return;
-            setTimeout(() => {
-              setOpen((prev) => {
-                if (!prev) return prev;
-                if (container && document.activeElement && container.contains(document.activeElement)) return prev;
-                return false;
-              });
-            }, 250);
-          }}
-          onKeyDown={(event) => {
-            if (
-              event.key === "Enter" &&
-              open &&
-              query.trim() &&
-              filteredPaths.length > 0
-            ) {
-              event.preventDefault();
-              applySelection(filteredPaths[0]);
-            }
-          }}
-        />
+        {isDesktop ? (
+          <AuthInput
+            id={inputId}
+            type="text"
+            aria-label={ariaLabel}
+            placeholder={placeholder}
+            value={inputValue}
+            disabled={disabled}
+            prefixPlClass="pl-12"
+            prefix={categoryLeading}
+            onChange={(event) => handleQueryChange(event.target.value)}
+            onFocus={handleInputFocus}
+            onClick={handleInputClick}
+            onBlur={handleInputBlur}
+            onKeyDown={handleInputKeyDown}
+          />
+        ) : (
+          <MobileSearchField
+            id={inputId}
+            value={inputValue}
+            onChange={handleQueryChange}
+            disabled={disabled}
+            placeholder={placeholder}
+            aria-label={ariaLabel ?? placeholder}
+            clearAriaLabel={clearLabel ?? "Очистить категорию"}
+            showSearchIcon={!categoryLeading}
+            leading={categoryLeading}
+            noTapScale
+            onFocus={handleInputFocus}
+            onClick={handleInputClick}
+            onBlur={handleInputBlur}
+            onKeyDown={handleInputKeyDown}
+          />
+        )}
         {open &&
           createPortal(
             <div

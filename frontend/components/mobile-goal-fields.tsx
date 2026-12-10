@@ -1,0 +1,295 @@
+"use client";
+
+import { MobileFieldChoiceButton } from "@/components/mobile-field-flow-shell";
+import { MobileCategorySearchField } from "@/components/mobile-category-search-field";
+import { MobileSearchField } from "@/components/mobile-search-field";
+import { GoalCard } from "@/components/goal-card";
+import { CurrencyChip } from "@/components/currency-chip";
+import { DateInput } from "@/components/ui/date-input";
+import { API_BASE, type GoalOut, type GoalPeriod } from "@/lib/api";
+import type { CategoryLookup, CategoryNode } from "@/lib/categories";
+import { GOAL_PERIOD_LABELS } from "@/lib/goal-period";
+import { PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
+import { formatRubInput } from "@/lib/format-rub";
+import { goalsIconPath } from "@/lib/image-paths";
+
+export { TappableField } from "@/components/mobile-tappable-field";
+
+export type GoalFieldId = "name" | "period" | "dates" | "category" | "amount";
+
+export type GoalWizardStepId = GoalFieldId | "confirm";
+
+export const GOAL_FIELD_META: Record<
+  GoalFieldId,
+  { title: string; description: string; editLabel: string }
+> = {
+  name: {
+    title: "Как назвать цель?",
+    description: "Короткое имя, по которому вы её узнаете.",
+    editLabel: "Название",
+  },
+  period: {
+    title: "Какой период?",
+    description: "Как часто обновляется лимит цели.",
+    editLabel: "Период",
+  },
+  dates: {
+    title: "Укажите даты",
+    description: "Начало и конец произвольного периода.",
+    editLabel: "Даты периода",
+  },
+  category: {
+    title: "Какая категория?",
+    description: "Доходы или расходы, которые учитываются в цели.",
+    editLabel: "Категория",
+  },
+  amount: {
+    title: "Какая сумма?",
+    description: "Целевой лимит за период.",
+    editLabel: "Сумма",
+  },
+};
+
+export const GOAL_CONFIRM_META = {
+  title: "Проверьте цель",
+  description: "Так она появится в списке",
+  editLabel: "Подтверждение",
+};
+
+const PERIOD_OPTIONS: { value: GoalPeriod; description: string }[] = [
+  { value: "MONTHLY", description: "Лимит обновляется каждый месяц" },
+  { value: "WEEKLY", description: "Лимит обновляется каждую неделю" },
+  { value: "YEARLY", description: "Лимит на календарный год" },
+  { value: "CUSTOM", description: "Свои даты начала и окончания" },
+];
+
+export function GoalNameField({
+  value,
+  onChange,
+  onSubmit,
+  autoFocus = true,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onSubmit?: () => void;
+  autoFocus?: boolean;
+}) {
+  return (
+    <MobileSearchField
+      value={value}
+      onChange={onChange}
+      autoFocus={autoFocus}
+      showSearchIcon={false}
+      leading={
+        <img
+          src={goalsIconPath()}
+          alt=""
+          width={20}
+          height={20}
+          className="size-5 object-contain"
+        />
+      }
+      placeholder="Например, Рестораны"
+      aria-label="Название цели"
+      clearAriaLabel="Очистить название"
+      onKeyDown={(e) => {
+        if (e.key === "Enter") onSubmit?.();
+      }}
+    />
+  );
+}
+
+export function GoalPeriodField({
+  value,
+  onChange,
+}: {
+  value: GoalPeriod;
+  onChange: (value: GoalPeriod) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      {PERIOD_OPTIONS.map((option) => (
+        <MobileFieldChoiceButton
+          key={option.value}
+          selected={value === option.value}
+          onClick={() => onChange(option.value)}
+          title={GOAL_PERIOD_LABELS[option.value]}
+          description={option.description}
+        />
+      ))}
+    </div>
+  );
+}
+
+export function GoalDatesField({
+  startDate,
+  endDate,
+  onStartChange,
+  onEndChange,
+  onEndComplete,
+  minDate,
+}: {
+  startDate: string;
+  endDate: string;
+  onStartChange: (value: string) => void;
+  onEndChange: (value: string) => void;
+  /** Полная дата окончания зафиксирована (год / календарь / вставка). */
+  onEndComplete?: (value: string) => void;
+  minDate?: string | null;
+}) {
+  const guardMin = (next: string) => {
+    if (minDate && next && next < minDate) return false;
+    return true;
+  };
+
+  return (
+    <div className="flex flex-col gap-3">
+      <label className="flex flex-col gap-1.5">
+        <span className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+          Дата начала
+        </span>
+        <DateInput
+          className="w-full"
+          value={startDate}
+          onChange={(next) => {
+            if (!guardMin(next)) return;
+            onStartChange(next);
+          }}
+        />
+      </label>
+      <label className="flex flex-col gap-1.5">
+        <span className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+          Дата окончания
+        </span>
+        <DateInput
+          className="w-full"
+          value={endDate}
+          onChange={(next) => {
+            if (!guardMin(next)) return;
+            onEndChange(next);
+          }}
+          onComplete={(next) => {
+            if (!guardMin(next)) return;
+            onEndChange(next);
+            onEndComplete?.(next);
+          }}
+        />
+      </label>
+    </div>
+  );
+}
+
+export function GoalCategoryField({
+  categoryNodes,
+  selectedPath,
+  onChange,
+  onAddCategory,
+  disabled,
+}: {
+  categoryNodes: CategoryNode[];
+  selectedPath: { l1: string; l2: string; l3: string } | null;
+  onChange: (path: { l1: string; l2: string; l3: string } | null) => void;
+  onAddCategory?: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <MobileCategorySearchField
+      categoryNodes={categoryNodes}
+      selectedPath={selectedPath}
+      onChange={onChange}
+      onAddCategory={onAddCategory}
+      disabled={disabled}
+      ariaLabel="Категория цели"
+    />
+  );
+}
+
+export function GoalAmountField({
+  value,
+  onChange,
+  onSubmit,
+  autoFocus = true,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onSubmit?: () => void;
+  autoFocus?: boolean;
+}) {
+  return (
+    <MobileSearchField
+      value={value}
+      onChange={(next) => onChange(formatRubInput(next))}
+      autoFocus={autoFocus}
+      showSearchIcon={false}
+      leading={<CurrencyChip code="RUB" />}
+      inputClassName="!pl-16"
+      inputMode="decimal"
+      placeholder="0"
+      aria-label="Сумма цели"
+      clearAriaLabel="Очистить сумму"
+      onKeyDown={(e) => {
+        if (e.key === "Enter") onSubmit?.();
+      }}
+    />
+  );
+}
+
+export function GoalConfirmPreview({
+  goal,
+  categoryLookup,
+  categoryPathLabel,
+  isIncomeGoal,
+}: {
+  goal: GoalOut;
+  categoryLookup: CategoryLookup;
+  categoryPathLabel: string;
+  isIncomeGoal: boolean;
+}) {
+  const categoryDescendants = new Map<number, Set<number>>([
+    [goal.category_id, new Set([goal.category_id])],
+  ]);
+
+  return (
+    <GoalCard
+      goal={goal}
+      isIncomeGoal={isIncomeGoal}
+      categoryLookup={categoryLookup}
+      apiBase={API_BASE}
+      categoryPathLabel={categoryPathLabel}
+      categoryDescendants={categoryDescendants}
+      txs={[]}
+      currentAmount={0}
+      currentProgress={0}
+      variant="mobile"
+    />
+  );
+}
+
+export function goalFieldValueLabel(
+  field: GoalFieldId,
+  values: {
+    name: string;
+    period: GoalPeriod;
+    customStartDate: string;
+    customEndDate: string;
+    categoryLabel: string;
+    amountLabel: string;
+  }
+): string {
+  switch (field) {
+    case "name":
+      return values.name || "Не задано";
+    case "period":
+      return GOAL_PERIOD_LABELS[values.period];
+    case "dates":
+      return values.customStartDate && values.customEndDate
+        ? `${values.customStartDate} — ${values.customEndDate}`
+        : "Не задано";
+    case "category":
+      return values.categoryLabel || "Не выбрана";
+    case "amount":
+      return values.amountLabel || "Не задана";
+    default:
+      return "";
+  }
+}

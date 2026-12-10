@@ -3531,6 +3531,7 @@ export default function Page() {
         open={isCreateOpen && !isDesktop && editingItem === null}
         currencies={currencies}
         items={items}
+        itemTxCounts={itemTxCounts}
         onClose={() => setIsCreateOpen(false)}
         onSuccess={async () => {
           await loadItems();
@@ -4076,7 +4077,9 @@ export default function Page() {
                                         accountingStartDate={accountingStartDate}
                                         rate={rate}
                                         rubEquivalent={rubEquivalent}
-                                        showRubEquivalent={isDesktop}
+                                        showRubEquivalent={
+                                          isDesktop || item.currency_code !== "RUB"
+                                        }
                                         primaryValueLabel={getPrimaryValueLabel(item.primary_value_kind)}
                                         counterparty={counterparty}
                                         counterpartiesById={counterpartiesById}

@@ -59,6 +59,7 @@ import {
   UserMeOut,
 } from "@/lib/api";
 import { CategoryIconImage } from "@/components/category-icon-image";
+import { GoalProgressBar } from "@/components/goal-progress-bar";
 import { MobileWidgetStack, WidgetDragHandle } from "@/components/mobile-widget-stack";
 import { MobileProfileHeader } from "@/components/mobile-profile-header";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
@@ -70,7 +71,7 @@ import {
   AI_ASSISTANT_CLOSED_PATH,
   AI_ASSISTANT_ICON_PATH,
 } from "@/lib/image-paths";
-import { ACCENT, ACCENT_FILL_LIGHT_SOLID, GREEN, GREEN_FILL, MODAL_BG, ORANGE, ORANGE_FILL, RED, RED_FILL, TX_HEADER_EXPENSE_BG, TX_HEADER_INCOME_BG } from "@/lib/colors";
+import { ACCENT, ACCENT_FILL_LIGHT_SOLID, GREEN, MODAL_BG, ORANGE, RED, TX_HEADER_EXPENSE_BG, TX_HEADER_INCOME_BG } from "@/lib/colors";
 import { cn } from "@/lib/utils";
 import {
   CASHFLOW_BUCKET_ORDER,
@@ -160,12 +161,6 @@ function MobileCardPress({
       {children}
     </div>
   );
-}
-
-function goalTrackColor(color: string) {
-  if (color === RED) return RED_FILL;
-  if (color === ORANGE) return ORANGE_FILL;
-  return GREEN_FILL;
 }
 
 function MobileNumberSkeleton({ className }: { className?: string }) {
@@ -2915,8 +2910,18 @@ export default function DashboardPage() {
                     style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
                   >
                     <span className="flex items-center gap-3">
-                      <span className="min-w-0 flex-1 truncate text-sm leading-4 text-white/85">
-                        {goal.name}
+                      <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <CategoryIconImage
+                          categoryId={goal.category_id}
+                          categoryLookup={categoryLookup}
+                          apiBase={API_BASE}
+                          size={28}
+                          className="size-7 shrink-0 rounded-[6px] object-contain"
+                          fallbackIconColor={ACCENT}
+                        />
+                        <span className="min-w-0 truncate text-sm leading-4 text-white/85">
+                          {goal.name}
+                        </span>
                       </span>
                       {goalsProgressLoading ? (
                         <MobileNumberSkeleton className="h-[18px] w-28" />
@@ -2927,24 +2932,13 @@ export default function DashboardPage() {
                       )}
                     </span>
                     {goalsProgressLoading ? (
-                      <MobileNumberSkeleton className="h-6 w-full" />
+                      <MobileNumberSkeleton className="h-5 w-full" />
                     ) : (
-                      <span
-                        className="flex h-6 overflow-hidden rounded-[4px]"
-                        style={{ backgroundColor: goalTrackColor(progressColor) }}
-                      >
-                        <span
-                          className="flex h-full items-center overflow-hidden px-3"
-                          style={{
-                            width: `${Math.min(ratio, 1) * 100}%`,
-                            backgroundColor: progressColor,
-                          }}
-                        >
-                          <span className="whitespace-nowrap text-[11px] font-medium leading-none text-[#191732]">
-                            {Math.round(ratio * 100)}%
-                          </span>
-                        </span>
-                      </span>
+                      <GoalProgressBar
+                        progress={summary.progress}
+                        color={progressColor}
+                        percentPlacement="end"
+                      />
                     )}
                   </Link>
                   </MobileCardPress>

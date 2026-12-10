@@ -51,13 +51,22 @@ import { Label } from "@/components/ui/label";
 import { buildCategoryPaths, CategorySelector } from "@/components/category-selector";
 import { ItemSelector } from "@/components/item-selector";
 import { CounterpartySelector } from "@/components/counterparty-selector";
-import { FilterSection } from "@/components/filter-panel";
+import { PlanningMobileFiltersForm } from "@/components/planning-mobile-filters-form";
+import { FilterResetButton } from "@/components/filter-reset-button";
+import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
+import { MobileProfileHeader } from "@/components/mobile-profile-header";
+import { QuickFilterChip } from "@/components/quick-filter-chip";
+import { DIRECTION_CHIP_ACTIVE_COLORS } from "@/components/mobile-filter-chips";
+import { usePageFiltersReset } from "@/hooks/use-page-filters-reset";
+import {
+  clearPageFilters,
+  loadPageFilters,
+  savePageFilters,
+} from "@/lib/page-filters-persistence";
 import { SegmentedSelector } from "@/components/ui/segmented-selector";
 import { IconButton } from "@/components/ui/icon-button";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
-import { AuthInput } from "@/components/ui/auth-input";
-import { Switch } from "@/components/ui/switch";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -102,8 +111,6 @@ import {
   ACCENT,
   ACCENT_FILL_LIGHT,
   ACCENT_FILL_MEDIUM,
-  SIDEBAR_TEXT_ACTIVE,
-  SIDEBAR_TEXT_INACTIVE,
   MODAL_BG,
   BACKGROUND_DT,
   GREEN_TRANSACTION,
@@ -286,7 +293,9 @@ export default function FinancialPlanningPage() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { activeStep, isWizardOpen } = useOnboarding();
-  const { isCollapsed, filtersSlotId } = useSidebar();
+  const { isCollapsed, filtersSlotId, isDesktop, setMobileFiltersOpen } = useSidebar();
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [mobileSearch, setMobileSearch] = useState("");
 
   const [createCategoryOpen, setCreateCategoryOpen] = useState(false);
   const [createCounterpartyOpen, setCreateCounterpartyOpen] = useState(false);
@@ -933,6 +942,114 @@ export default function FinancialPlanningPage() {
     useState<Set<number>>(() => new Set());
   const [commentFilter, setCommentFilter] = useState("");
   const [onlyWithOverdue, setOnlyWithOverdue] = useState(false);
+  const [filtersReady, setFiltersReady] = useState(false);
+  const planningFiltersStorageKey = "finatik.planning.filters";
+
+  useEffect(() => {
+    const saved = loadPageFilters<{
+      v: number;
+      selectedDirections?: TransactionChainOut["direction"][];
+      showActiveChains?: boolean;
+      showDeletedChains?: boolean;
+      filterAmountFrom?: string;
+      filterAmountTo?: string;
+      selectedItemFilterIds?: number[];
+      selectedCategoryFilterKeys?: string[];
+      selectedCounterpartyFilterIds?: number[];
+      commentFilter?: string;
+      onlyWithOverdue?: boolean;
+    }>(planningFiltersStorageKey, 1);
+    if (saved) {
+      if (Array.isArray(saved.selectedDirections)) {
+        setSelectedDirections(new Set(saved.selectedDirections));
+      }
+      if (typeof saved.showActiveChains === "boolean") {
+        setShowActiveChains(saved.showActiveChains);
+      }
+      if (typeof saved.showDeletedChains === "boolean") {
+        setShowDeletedChains(saved.showDeletedChains);
+      }
+      if (typeof saved.filterAmountFrom === "string") {
+        setFilterAmountFrom(saved.filterAmountFrom);
+      }
+      if (typeof saved.filterAmountTo === "string") {
+        setFilterAmountTo(saved.filterAmountTo);
+      }
+      if (Array.isArray(saved.selectedItemFilterIds)) {
+        setSelectedItemFilterIds(new Set(saved.selectedItemFilterIds));
+      }
+      if (Array.isArray(saved.selectedCategoryFilterKeys)) {
+        setSelectedCategoryFilterKeys(new Set(saved.selectedCategoryFilterKeys));
+      }
+      if (Array.isArray(saved.selectedCounterpartyFilterIds)) {
+        setSelectedCounterpartyFilterIds(new Set(saved.selectedCounterpartyFilterIds));
+      }
+      if (typeof saved.commentFilter === "string") {
+        setCommentFilter(saved.commentFilter);
+      }
+      if (typeof saved.onlyWithOverdue === "boolean") {
+        setOnlyWithOverdue(saved.onlyWithOverdue);
+      }
+    }
+    setFiltersReady(true);
+  }, []);
+
+  const hasAnyPlanningFilter =
+    selectedDirections.size > 0 ||
+    !showActiveChains ||
+    showDeletedChains ||
+    !!filterAmountFrom ||
+    !!filterAmountTo ||
+    selectedItemFilterIds.size > 0 ||
+    selectedCategoryFilterKeys.size > 0 ||
+    selectedCounterpartyFilterIds.size > 0 ||
+    !!commentFilter ||
+    onlyWithOverdue;
+
+  const resetAllPlanningFilters = useCallback(() => {
+    setSelectedDirections(new Set());
+    setShowActiveChains(true);
+    setShowDeletedChains(false);
+    setFilterAmountFrom("");
+    setFilterAmountTo("");
+    setSelectedItemFilterIds(new Set());
+    setSelectedCategoryFilterKeys(new Set());
+    setSelectedCounterpartyFilterIds(new Set());
+    setCommentFilter("");
+    setOnlyWithOverdue(false);
+    clearPageFilters(planningFiltersStorageKey);
+  }, []);
+
+  usePageFiltersReset(hasAnyPlanningFilter ? resetAllPlanningFilters : null);
+
+  useEffect(() => {
+    if (!filtersReady) return;
+    savePageFilters(planningFiltersStorageKey, {
+      v: 1,
+      selectedDirections: Array.from(selectedDirections),
+      showActiveChains,
+      showDeletedChains,
+      filterAmountFrom,
+      filterAmountTo,
+      selectedItemFilterIds: Array.from(selectedItemFilterIds),
+      selectedCategoryFilterKeys: Array.from(selectedCategoryFilterKeys),
+      selectedCounterpartyFilterIds: Array.from(selectedCounterpartyFilterIds),
+      commentFilter,
+      onlyWithOverdue,
+    });
+  }, [
+    filtersReady,
+    selectedDirections,
+    showActiveChains,
+    showDeletedChains,
+    filterAmountFrom,
+    filterAmountTo,
+    selectedItemFilterIds,
+    selectedCategoryFilterKeys,
+    selectedCounterpartyFilterIds,
+    commentFilter,
+    onlyWithOverdue,
+  ]);
 
   const commentQuery = useMemo(
     () => commentFilter.trim().toLocaleLowerCase("ru"),
@@ -1002,6 +1119,13 @@ export default function FinancialPlanningPage() {
         return text.includes(commentQuery);
       })
       .filter((chain) => {
+        const q = mobileSearch.trim().toLocaleLowerCase("ru");
+        if (!q) return true;
+        const name = (chain.name ?? "").toLocaleLowerCase("ru");
+        const comment = (chain.comment ?? "").toLocaleLowerCase("ru");
+        return name.includes(q) || comment.includes(q);
+      })
+      .filter((chain) => {
         if (!onlyWithOverdue) return true;
         const stats = chainStatsById.get(chain.id);
         return !!stats && stats.overdue > 0;
@@ -1018,6 +1142,7 @@ export default function FinancialPlanningPage() {
     categoryFilterIds,
     selectedCounterpartyFilterIds,
     commentQuery,
+    mobileSearch,
     onlyWithOverdue,
     chainStatsById,
   ]);
@@ -1356,213 +1481,99 @@ export default function FinancialPlanningPage() {
       {mounted && typeof document !== "undefined" && (() => {
         const el = document.getElementById(filtersSlotId);
         return el ? createPortal(
-          <div className="space-y-4 py-2">
-          <FilterSection
-            label="Вид цепочки"
-            onReset={() => setSelectedDirections(new Set())}
-            showReset={selectedDirections.size > 0}
-          >
-            <SegmentedSelector
-              options={[
-                { value: "INCOME", label: "Доход", colorScheme: "green" },
-                { value: "EXPENSE", label: "Расход", colorScheme: "red" },
-                { value: "TRANSFER", label: "Перевод", colorScheme: "purple" },
-              ]}
-              value={selectedDirections}
-              onChange={(value) => {
-                if (value instanceof Set) {
-                  setSelectedDirections(value as Set<TransactionChainOut["direction"]>);
-                } else if (Array.isArray(value)) {
-                  setSelectedDirections(
-                    new Set(value as TransactionChainOut["direction"][])
-                  );
-                }
-              }}
-              multiple={true}
+          <div className="flex min-h-0 flex-col gap-3">
+            {isDesktop && hasAnyPlanningFilter ? (
+              <FilterResetButton onClick={resetAllPlanningFilters} />
+            ) : null}
+            <PlanningMobileFiltersForm
+              selectedDirections={selectedDirections}
+              setSelectedDirections={setSelectedDirections}
+              filterAmountFrom={filterAmountFrom}
+              setFilterAmountFrom={setFilterAmountFrom}
+              filterAmountTo={filterAmountTo}
+              setFilterAmountTo={setFilterAmountTo}
+              items={items}
+              selectedItemFilterIds={selectedItemFilterIds}
+              setSelectedItemFilterIds={setSelectedItemFilterIds}
+              itemTxCounts={itemTxCounts}
+              getCounterpartyForItemId={getCounterpartyForItemId}
+              apiBase={API_BASE}
+              categoryNodes={categoryNodes}
+              selectedCategoryFilterKeys={selectedCategoryFilterKeys}
+              setSelectedCategoryFilterKeys={setSelectedCategoryFilterKeys}
+              normalizeCategoryValue={normalizeCategoryValue}
+              counterparties={selectableCounterparties}
+              selectedCounterpartyFilterIds={selectedCounterpartyFilterIds}
+              setSelectedCounterpartyFilterIds={setSelectedCounterpartyFilterIds}
+              counterpartyTxCounts={counterpartyTxCounts}
+              commentFilter={commentFilter}
+              setCommentFilter={setCommentFilter}
+              onlyWithOverdue={onlyWithOverdue}
+              setOnlyWithOverdue={setOnlyWithOverdue}
+              showActiveChains={showActiveChains}
+              setShowActiveChains={setShowActiveChains}
+              showDeletedChains={showDeletedChains}
+              setShowDeletedChains={setShowDeletedChains}
             />
-          </FilterSection>
-
-          <FilterSection
-            label="Сумма цепочки"
-            onReset={() => {
-              setFilterAmountFrom("");
-              setFilterAmountTo("");
-            }}
-            showReset={!!filterAmountFrom || !!filterAmountTo}
-          >
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-2 min-w-0">
-                <div className="flex-1 min-w-0 basis-0">
-                  <div className="[&_div.relative.flex.items-center]:h-10 [&_input]:text-sm [&_input]:font-normal [&_input:not(:placeholder-shown)]:text-white min-w-0">
-                    <AuthInput
-                      type="text"
-                      inputMode="decimal"
-                      placeholder="От"
-                      value={filterAmountFrom}
-                      onChange={(e) =>
-                        setFilterAmountFrom(formatRubInput(e.target.value))
-                      }
-                      onBlur={() =>
-                        setFilterAmountFrom((prev) => normalizeRubOnBlur(prev))
-                      }
-                    />
-                  </div>
-                </div>
-                <span className="text-sm shrink-0" style={{ color: SIDEBAR_TEXT_INACTIVE }}>
-                  —
-                </span>
-                <div className="flex-1 min-w-0 basis-0">
-                  <div className="[&_div.relative.flex.items-center]:h-10 [&_input]:text-sm [&_input]:font-normal [&_input:not(:placeholder-shown)]:text-white min-w-0">
-                    <AuthInput
-                      type="text"
-                      inputMode="decimal"
-                      placeholder="До"
-                      value={filterAmountTo}
-                      onChange={(e) => setFilterAmountTo(formatRubInput(e.target.value))}
-                      onBlur={() =>
-                        setFilterAmountTo((prev) => normalizeRubOnBlur(prev))
-                      }
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-          </FilterSection>
-
-          <FilterSection
-            label="Активы/обязательства"
-            onReset={() => setSelectedItemFilterIds(new Set())}
-            showReset={selectedItemFilterIds.size > 0}
-          >
-            <div className="space-y-3">
-              <ItemSelector
-                items={items}
-                selectedIds={Array.from(selectedItemFilterIds)}
-                onChange={(ids) => setSelectedItemFilterIds(new Set(ids))}
-                selectionMode="multi"
-                placeholder="Начните вводить название"
-                getItemTypeLabel={getItemTypeLabel}
-                getItemKind={resolveItemEffectiveKind}
-                getCounterpartyForItemId={getCounterpartyForItemId}
-                apiBase={API_BASE}
-                getBankLogoUrl={itemBankLogoUrl}
-                getBankName={itemBankName}
-                getItemBalance={getItemDisplayBalanceCents}
-                itemCounts={itemTxCounts}
-              />
-            </div>
-          </FilterSection>
-
-          <FilterSection
-            label="Категории"
-            onReset={() => setSelectedCategoryFilterKeys(new Set())}
-            showReset={selectedCategoryFilterKeys.size > 0}
-          >
-            <div className="space-y-3">
-              <CategorySelector
-                categoryNodes={categoryNodes}
-                selectedPathKeys={selectedCategoryFilterKeys}
-                onTogglePath={(path) => {
-                  const key = makeCategoryPathKey(
-                    normalizeCategoryValue(path.l1),
-                    normalizeCategoryValue(path.l2),
-                    normalizeCategoryValue(path.l3)
-                  );
-                  setSelectedCategoryFilterKeys((prev) => {
-                    const next = new Set(prev);
-                    if (next.has(key)) {
-                      next.delete(key);
-                    } else {
-                      next.add(key);
-                    }
-                    return next;
-                  });
-                }}
-                selectionMode="multi"
-                placeholder="Поиск категории"
-                showChips={true}
-              />
-            </div>
-          </FilterSection>
-
-          <FilterSection
-            label="Контрагенты"
-            onReset={() => setSelectedCounterpartyFilterIds(new Set())}
-            showReset={selectedCounterpartyFilterIds.size > 0}
-          >
-            <div className="space-y-3">
-              <CounterpartySelector
-                counterparties={selectableCounterparties}
-                selectedIds={Array.from(selectedCounterpartyFilterIds)}
-                onChange={(ids) => setSelectedCounterpartyFilterIds(new Set(ids))}
-                selectionMode="multi"
-                placeholder="Начните вводить название"
-                industries={industries}
-                counterpartyCounts={counterpartyTxCounts}
-                showChips={true}
-                apiBase={API_BASE}
-              />
-            </div>
-          </FilterSection>
-
-          <FilterSection
-            label="Комментарий"
-            onReset={() => setCommentFilter("")}
-            showReset={!!commentFilter}
-          >
-            <div className="space-y-3">
-              <div className="[&_div.relative.flex.items-center]:h-10 [&_input]:text-sm [&_input]:font-normal [&_input:not(:placeholder-shown)]:text-white">
-                <AuthInput
-                  type="text"
-                  placeholder="Начните вводить текст"
-                  value={commentFilter}
-                  onChange={(e) => setCommentFilter(e.target.value)}
-                />
-              </div>
-            </div>
-          </FilterSection>
-
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-4">
-              <span className="text-sm font-medium" style={{ color: SIDEBAR_TEXT_ACTIVE }}>
-                Только цепочки с просроченными транзакциями
-              </span>
-              <Switch checked={onlyWithOverdue} onCheckedChange={setOnlyWithOverdue} />
-            </div>
-          </div>
-
-          <FilterSection
-            label="Статус"
-            onReset={() => {
-              setShowActiveChains(true);
-              setShowDeletedChains(false);
-            }}
-            showReset={!showActiveChains || !showDeletedChains}
-          >
-            <SegmentedSelector
-              options={[
-                { value: "active", label: "Активный", colorScheme: "green" },
-                { value: "deleted", label: "Удалено", colorScheme: "red" },
-              ]}
-              value={[
-                ...(showActiveChains ? ["active"] : []),
-                ...(showDeletedChains ? ["deleted"] : []),
-              ]}
-              onChange={(value) => {
-                const values = Array.isArray(value) ? value : [];
-                setShowActiveChains(values.includes("active"));
-                setShowDeletedChains(values.includes("deleted"));
-              }}
-              multiple={true}
-            />
-          </FilterSection>
           </div>,
           el
         ) : null;
       })()}
 
-        <div className="flex-1 min-w-0 pt-[30px]">
+        <div className="flex-1 min-w-0" style={{ paddingTop: isDesktop ? "30px" : 0 }}>
           <div className={CONTENT_WIDTH_CLASS}>
+            {!isDesktop ? (
+              <MobileProfileHeader
+                searchOpen={mobileSearchOpen}
+                onToggleSearch={() => {
+                  setMobileSearchOpen((open) => {
+                    if (open) setMobileSearch("");
+                    return !open;
+                  });
+                }}
+                searchValue={mobileSearch}
+                onSearchChange={setMobileSearch}
+                searchAriaLabel="Поиск планов"
+                onAdd={() => setIsDialogOpen(true)}
+                addAriaLabel="Добавить цепочку"
+              />
+            ) : null}
+            <SimpleMobileFilterBar
+              filtersActive={hasAnyPlanningFilter}
+              onOpenFilters={() => setMobileFiltersOpen(true)}
+            >
+              <QuickFilterChip
+                label="Доход"
+                active={selectedDirections.has("INCOME")}
+                activeColor={DIRECTION_CHIP_ACTIVE_COLORS.INCOME}
+                onClick={() =>
+                  setSelectedDirections((prev) => {
+                    const next = new Set(prev);
+                    if (next.has("INCOME")) next.delete("INCOME");
+                    else next.add("INCOME");
+                    return next;
+                  })
+                }
+              />
+              <QuickFilterChip
+                label="Расход"
+                active={selectedDirections.has("EXPENSE")}
+                activeColor={DIRECTION_CHIP_ACTIVE_COLORS.EXPENSE}
+                onClick={() =>
+                  setSelectedDirections((prev) => {
+                    const next = new Set(prev);
+                    if (next.has("EXPENSE")) next.delete("EXPENSE");
+                    else next.add("EXPENSE");
+                    return next;
+                  })
+                }
+              />
+              <QuickFilterChip
+                label="Просроченные"
+                active={onlyWithOverdue}
+                onClick={() => setOnlyWithOverdue((prev) => !prev)}
+              />
+            </SimpleMobileFilterBar>
             <FormModal
               open={isDialogOpen}
               modal
@@ -1823,16 +1834,18 @@ export default function FinancialPlanningPage() {
                 placeholder="Комментарий"
               />
             </FormModal>
-            <div className="flex flex-wrap items-center gap-2 mb-4">
-              <Button
-                className="rounded-[9px] border-0 flex items-center justify-center transition-colors hover:opacity-90 text-sm font-normal"
-                style={{ backgroundColor: ACCENT }}
-                onClick={() => setIsDialogOpen(true)}
-              >
-                <Plus className="h-5 w-5 mr-2" style={{ color: "white", opacity: 0.85 }} />
-                <span style={{ color: "white", opacity: 0.85 }}>Добавить цепочку</span>
-              </Button>
-            </div>
+            {isDesktop ? (
+              <div className="mb-4 flex flex-wrap items-center gap-2">
+                <Button
+                  className="rounded-[9px] border-0 flex items-center justify-center transition-colors hover:opacity-90 text-sm font-normal"
+                  style={{ backgroundColor: ACCENT }}
+                  onClick={() => setIsDialogOpen(true)}
+                >
+                  <Plus className="h-5 w-5 mr-2" style={{ color: "white", opacity: 0.85 }} />
+                  <span style={{ color: "white", opacity: 0.85 }}>Добавить цепочку</span>
+                </Button>
+              </div>
+            ) : null}
             {visibleChains.length === 0 && !loading ? (
               <EmptyState />
             ) : (

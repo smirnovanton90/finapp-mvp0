@@ -373,6 +373,44 @@ function facetMapsFromResponse(data: TransactionFilterFacetsOut): FilterFacetMap
   };
 }
 
+function bumpCount(map: Map<number, number>, id: number | null | undefined) {
+  if (id == null) return;
+  map.set(id, (map.get(id) ?? 0) + 1);
+}
+
+/** Запасной подсчёт, если /transactions/filter-facets недоступен (старый бэкенд на проде). */
+function buildClientFilterFacetFallback(
+  txs: TransactionOut[],
+  itemTxCounts: Map<number, number>
+): FilterFacetMaps {
+  const items = new Map(itemTxCounts);
+  const related = new Map<number, number>();
+  const transfer = new Map<number, number>();
+  const categories = new Map<number, number>();
+  const chains = new Map<number, number>();
+  const counterparties = new Map<number, number>();
+
+  txs.forEach((tx) => {
+    bumpCount(items, tx.primary_item_id);
+    bumpCount(items, tx.counterparty_item_id);
+    bumpCount(items, tx.primary_card_item_id);
+    bumpCount(items, tx.counterparty_card_item_id);
+    bumpCount(related, tx.related_item_id);
+    bumpCount(categories, tx.category_id);
+    bumpCount(chains, tx.chain_id);
+    bumpCount(counterparties, tx.counterparty_id);
+    if (tx.direction === "TRANSFER") {
+      bumpCount(transfer, tx.counterparty_item_id);
+    }
+  });
+
+  return { items, related, transfer, categories, chains, counterparties };
+}
+
+function filterFacetsHaveData(facets: FilterFacetMaps) {
+  return ALL_FILTER_FACETS.some((key) => facets[key].size > 0);
+}
+
 function stableTransactionFilterKey(
   params: Omit<FetchTransactionsPageParams, "limit" | "cursor">
 ) {
@@ -3139,9 +3177,19 @@ function TransactionsView({
     [categoryNodes]
   );
 
+  const facetsLoadingAny = useMemo(
+    () => ALL_FILTER_FACETS.some((key) => facetLoading[key]),
+    [facetLoading]
+  );
+
+  const effectiveFilterFacets = useMemo(() => {
+    if (filterFacetsHaveData(filterFacets) || facetsLoadingAny) return filterFacets;
+    return buildClientFilterFacetFallback(txs, itemTxCounts);
+  }, [filterFacets, facetsLoadingAny, txs, itemTxCounts]);
+
   const categoryTxCounts = useMemo(() => {
     const counts = new Map<string, number>();
-    filterFacets.categories.forEach((count, id) => {
+    effectiveFilterFacets.categories.forEach((count, id) => {
       const path = categoryLookup.idToPath.get(id);
       if (!path) return;
       const key = makeCategoryPathKey(
@@ -3152,11 +3200,11 @@ function TransactionsView({
       counts.set(key, (counts.get(key) ?? 0) + count);
     });
     return counts;
-  }, [filterFacets.categories, categoryLookup, normalizeCategoryValue]);
+  }, [effectiveFilterFacets.categories, categoryLookup, normalizeCategoryValue]);
 
-  const chainTxCounts = filterFacets.chains;
-  const relatedItemTxCounts = filterFacets.related;
-  const transferDestinationTxCounts = filterFacets.transfer;
+  const chainTxCounts = effectiveFilterFacets.chains;
+  const relatedItemTxCounts = effectiveFilterFacets.related;
+  const transferDestinationTxCounts = effectiveFilterFacets.transfer;
 
   const getCategoryParts = useCallback(
     (categoryId: number | null): [string, string, string] => {
@@ -5931,8 +5979,9 @@ function TransactionsView({
           if (requestId !== facetRequestIdRef.current) return;
           setFilterFacets(facetMapsFromResponse(data));
         })
-        .catch(() => {
-          // Оставляем предыдущие варианты, чтобы разделы не схлопывались из-за ошибки сети.
+        .catch((err) => {
+          // Старый бэкенд без /filter-facets (или сеть) — дальше сработает client fallback.
+          console.warn("[transactions] filter-facets unavailable", err);
         })
         .finally(() => {
           if (requestId !== facetRequestIdRef.current) return;
@@ -6085,13 +6134,13 @@ function TransactionsView({
   ]);
 
   useEffect(() => {
-    if (isDesktop) {
+    if (isDesktop || !hasAnyFilter) {
       setMobileFiltersOnReset(null);
       return;
     }
     setMobileFiltersOnReset(resetAllFilters);
     return () => setMobileFiltersOnReset(null);
-  }, [isDesktop, resetAllFilters, setMobileFiltersOnReset]);
+  }, [isDesktop, hasAnyFilter, resetAllFilters, setMobileFiltersOnReset]);
   const toggleCurrencySelection = (value: string) => {
     setSelectedCurrencyCodes((prev) => {
       const next = new Set(prev);
@@ -6249,7 +6298,7 @@ function TransactionsView({
                   itemBankLogoUrl={itemBankLogoUrl}
                   itemBankName={itemBankName}
                   getItemDisplayBalanceCents={getItemDisplayBalanceCents}
-                  itemTxCounts={filterFacets.items}
+                  itemTxCounts={effectiveFilterFacets.items}
                   relatedItemTxCounts={relatedItemTxCounts}
                   transferDestinationTxCounts={transferDestinationTxCounts}
                   categoryNodes={categoryNodes}
@@ -6273,7 +6322,7 @@ function TransactionsView({
                   setCounterpartyMissing={setCounterpartyMissing}
                   resetCounterpartyFilters={resetCounterpartyFilters}
                   industries={industries}
-                  counterpartyTxCounts={filterFacets.counterparties}
+                  counterpartyTxCounts={effectiveFilterFacets.counterparties}
                   facetLoading={facetLoading}
                   commentFilter={commentFilter}
                   setCommentFilter={setCommentFilter}
@@ -8298,6 +8347,11 @@ function TransactionsView({
                   searchValue={mobileTxSearch}
                   onSearchChange={setMobileTxSearch}
                   searchAriaLabel="Поиск транзакций"
+                  onAdd={() => {
+                    setWizardEntry(null);
+                    setMobileWizardOpen(true);
+                  }}
+                  addAriaLabel="Добавить транзакцию"
                 />
                 <TransactionsMobileFilterBar
                   filtersActive={hasAnyFilter}
@@ -8328,11 +8382,7 @@ function TransactionsView({
                   selectedCategoryFilterKeys={selectedCategoryFilterKeys}
                   onToggleCategoryPath={toggleCategoryFilterSelection}
                   normalizeCategoryValue={normalizeCategoryValue}
-                  itemTxCounts={
-                    facetLoading.items && filterFacets.items.size === 0
-                      ? itemTxCounts
-                      : filterFacets.items
-                  }
+                  itemTxCounts={effectiveFilterFacets.items}
                   categoryTxCounts={categoryTxCounts}
                 />
               </>

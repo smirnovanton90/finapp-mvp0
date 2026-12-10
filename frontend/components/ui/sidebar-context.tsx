@@ -17,8 +17,6 @@ type SidebarContextType = {
   isFilterPanelCollapsed: boolean;
   toggleFilterPanel: () => void;
   isDesktop: boolean;
-  mobileOpen: boolean;
-  setMobileOpen: (open: boolean) => void;
   mobileFiltersOpen: boolean;
   setMobileFiltersOpen: (open: boolean) => void;
   /** Сброс всех фильтров текущей страницы (мобильная шторка). */
@@ -34,7 +32,6 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
   const isDesktop = useIsDesktop();
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isFilterPanelCollapsed, setIsFilterPanelCollapsed] = useState(true);
-  const [mobileOpen, setMobileOpen] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [mobileFiltersOnReset, setMobileFiltersOnResetState] = useState<(() => void) | null>(
     null
@@ -64,10 +61,9 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
     localStorage.setItem("filter-panel-collapsed", String(isFilterPanelCollapsed));
   }, [isFilterPanelCollapsed]);
 
-  // На мобильном при переходе на десктоп закрываем drawer
+  // На мобильном при переходе на десктоп закрываем шторку фильтров
   useEffect(() => {
     if (isDesktop) {
-      setMobileOpen(false);
       setMobileFiltersOpen(false);
     }
   }, [isDesktop]);
@@ -90,8 +86,6 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
         isFilterPanelCollapsed,
         toggleFilterPanel,
         isDesktop,
-        mobileOpen,
-        setMobileOpen,
         mobileFiltersOpen,
         setMobileFiltersOpen,
         mobileFiltersOnReset,

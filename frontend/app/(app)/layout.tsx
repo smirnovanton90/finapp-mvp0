@@ -14,7 +14,7 @@ import { useTheme } from "@/components/theme-provider";
 import { APP_BG_GRADIENT, AUTH_BG_GRADIENT_LIGHT } from "@/lib/gradients";
 import { PwaInstallPrompt } from "@/components/pwa-install-prompt";
 import { MobileFloatingBar } from "@/components/mobile-floating-bar";
-import { MobileLeftEdgeSwipe } from "@/components/mobile-left-edge-swipe";
+import { MobileSectionsTray } from "@/components/mobile-sections-tray";
 import {
   MobilePullToRefreshProvider,
   MobilePullToRefreshScroll,
@@ -35,8 +35,6 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
     isCollapsed,
     isFilterPanelCollapsed,
     isDesktop,
-    mobileOpen,
-    setMobileOpen,
     mobileFiltersOpen,
   } = useSidebar();
   const mobileWizardOpen = useMobileWizardOpen()?.mobileWizardOpen ?? false;
@@ -53,11 +51,14 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
   const isAssetsPageWithFilters = isAssetsPage && !isAssetDetailPage;
   const isFinancialPlanningPage = pathname === "/financial-planning" || pathname?.startsWith("/financial-planning/");
   const isGoalsPage = pathname === "/goals" || pathname?.startsWith("/goals/");
+  const isGoalDetailPage =
+    pathname?.startsWith("/goals/") && (pathname.split("/").filter(Boolean).length === 2);
+  const isGoalsPageWithFilters = isGoalsPage && !isGoalDetailPage;
   const isCategoriesPage = pathname === "/categories" || pathname?.startsWith("/categories/");
   const isCounterpartiesPage = pathname === "/counterparties" || pathname?.startsWith("/counterparties/");
   const isAssistantPage = pathname === "/assistant" || pathname?.startsWith("/assistant/");
   const isCabinetPage = pathname === "/cabinet" || pathname?.startsWith("/cabinet/");
-  const isSpecialPage = isTransactionsPage || isAssetsPageWithFilters || isFinancialPlanningPage || isGoalsPage || isCategoriesPage || isCounterpartiesPage || isAssistantPage;
+  const isSpecialPage = isTransactionsPage || isAssetsPageWithFilters || isFinancialPlanningPage || isGoalsPageWithFilters || isCategoriesPage || isCounterpartiesPage || isAssistantPage;
   const filtersOpen = isSpecialPage && !isFilterPanelCollapsed;
   const showFiltersStrip = isSpecialPage && !isCollapsed;
   const asidePadding = 20;
@@ -191,9 +192,10 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
                 height: "100%",
                 maxHeight: "100%",
                 "--app-bg": mobileCanvasBg,
-                // На странице актива, дашборде и AI отступ safe-area задаёт сама шапка.
+                // На карточке актива / цели / транзакции отступ safe-area задаёт сама шапка.
+                // Дэшборд / AI теперь используют MobileProfileHeader — safe-area на оболочке.
                 paddingTop:
-                  isAssetDetailPage || isDashboardPage || isAssistantPage
+                  isAssetDetailPage || isGoalDetailPage
                     ? 0
                     : "env(safe-area-inset-top, 0px)",
                 paddingLeft: "env(safe-area-inset-left, 0px)",
@@ -222,22 +224,11 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
 
         <AppHeader />
         <MobileFiltersDrawer />
+        {!mobileWizardOpen && <MobileSectionsTray />}
         {!mobileWizardOpen && <MobileFloatingBar />}
-        {/* На AI-чате свайп слева открывает список чатов (там свой обработчик). */}
-        <MobileLeftEdgeSwipe
-          enabled={
-            !isDesktop &&
-            !isAssistantPage &&
-            !mobileWizardOpen &&
-            !mobileFiltersOpen
-          }
-          open={mobileOpen}
-          onOpen={() => setMobileOpen(true)}
-          onClose={() => setMobileOpen(false)}
-        />
         <PwaInstallPrompt />
         <MobilePullToRefreshProvider
-          enabled={!isDesktop && !mobileWizardOpen && !mobileOpen && !mobileFiltersOpen && !isAssistantPage}
+          enabled={!isDesktop && !mobileWizardOpen && !mobileFiltersOpen && !isAssistantPage}
         >
         <div
           className={cn(
@@ -264,7 +255,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
                 !isCabinetPage &&
                 !isDashboardPage &&
                 "flex min-h-full flex-col justify-center",
-              !isDesktop && isAssistantPage && "flex min-h-0 flex-col overflow-hidden px-3",
+              !isDesktop && isAssistantPage && "flex min-h-0 flex-col overflow-hidden px-4",
               !isDesktop &&
                 !isAssistantPage &&
                 "scrollbar-app min-h-0 overflow-y-auto overscroll-y-none px-4"

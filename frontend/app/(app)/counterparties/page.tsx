@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import * as React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -33,10 +33,15 @@ import {
 } from "@/lib/api";
 import { resolveApiImageUrlToBase } from "@/lib/api-image-url";
 import { useOnboarding } from "@/components/onboarding-context";
-import { FilterSection } from "@/components/filter-panel";
 import { SegmentedSelector } from "@/components/ui/segmented-selector";
-import { AuthInput } from "@/components/ui/auth-input";
 import { CounterpartyCard } from "@/components/counterparty-card";
+import { CounterpartiesMobileFiltersForm } from "@/components/counterparties-mobile-filters-form";
+import { FilterResetButton } from "@/components/filter-reset-button";
+import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
+import { MobileProfileHeader } from "@/components/mobile-profile-header";
+import { QuickFilterChip } from "@/components/quick-filter-chip";
+import { usePageFiltersReset } from "@/hooks/use-page-filters-reset";
+import { loadPageFilters, savePageFilters } from "@/lib/page-filters-persistence";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { cn } from "@/lib/utils";
@@ -45,9 +50,23 @@ import {
   ACCENT2,
   ACTIVE_TEXT_DARK,
   PLACEHOLDER_COLOR_DARK,
-  SIDEBAR_TEXT_ACTIVE,
 } from "@/lib/colors";
 import { EmptyState } from "@/components/empty-state";
+
+const COUNTERPARTIES_FILTERS_KEY = "finatik.counterparties.filters";
+const COUNTERPARTIES_FILTERS_VERSION = 1;
+const DEFAULT_SOURCE_FILTER = ["added"];
+
+type PersistedCounterpartiesFilters = {
+  v: number;
+  name: string;
+  source: string[];
+  active: boolean;
+  deleted: boolean;
+  legal: boolean;
+  person: boolean;
+  industries: number[];
+};
 
 const MAX_LOGO_BYTES = 2 * 1024 * 1024;
 const MAX_LOGO_DIM = 1024;
@@ -130,12 +149,12 @@ export default function CounterpartiesPage() {
   const [selectedIndustryIds, setSelectedIndustryIds] = useState<Set<number>>(
     () => new Set()
   );
-  const [sourceFilter, setSourceFilter] = useState<Set<string>>(() => new Set(["added", "default"]));
+  const [sourceFilter, setSourceFilter] = useState<Set<string>>(() => new Set(DEFAULT_SOURCE_FILTER));
   const [showLegalEntities, setShowLegalEntities] = useState(true);
   const [showPersonEntities, setShowPersonEntities] = useState(true);
   const [showActiveStatus, setShowActiveStatus] = useState(true);
   const [showDeletedStatus, setShowDeletedStatus] = useState(false);
-  const [isIndustryFilterOpen, setIsIndustryFilterOpen] = useState(false);
+  const [filtersHydrated, setFiltersHydrated] = useState(false);
   const onboardingAppliedRef = useRef<string | null>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -320,9 +339,9 @@ export default function CounterpartiesPage() {
   }, [counterpartyQueryParams, nextCursor, loadingMore]);
 
   useEffect(() => {
-    if (!session) return;
+    if (!session || !filtersHydrated) return;
     loadAll();
-  }, [session, loadAll]);
+  }, [session, filtersHydrated, loadAll]);
 
   usePullToRefresh(() => loadAll(true));
 
@@ -681,58 +700,101 @@ export default function CounterpartiesPage() {
     }
   };
 
-  const toggleIndustrySelection = (value: number) => {
-    setSelectedIndustryIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(value)) {
-        next.delete(value);
-      } else {
-        next.add(value);
-      }
-      return next;
-    });
-  };
-
-  // Convert boolean states to Set for SegmentedSelector
-  const statusFilter = useMemo(() => {
-    const set = new Set<string>();
-    if (showActiveStatus) set.add("ACTIVE");
-    if (showDeletedStatus) set.add("DELETED");
-    return set;
-  }, [showActiveStatus, showDeletedStatus]);
-
-  const handleStatusFilterChange = (value: string | string[] | Set<string>) => {
-    const valueSet =
-      value instanceof Set
-        ? value
-        : new Set(Array.isArray(value) ? value : [value]);
-
-    setShowActiveStatus(valueSet.has("ACTIVE"));
-    setShowDeletedStatus(valueSet.has("DELETED"));
-  };
-
-  const entityTypeFilter = useMemo(() => {
-    const set = new Set<string>();
-    if (showLegalEntities) set.add("LEGAL");
-    if (showPersonEntities) set.add("PERSON");
-    return set;
-  }, [showLegalEntities, showPersonEntities]);
-
-  const handleEntityTypeFilterChange = (value: string | string[] | Set<string>) => {
-    const valueSet =
-      value instanceof Set
-        ? value
-        : new Set(Array.isArray(value) ? value : [value]);
-    setShowLegalEntities(valueSet.has("LEGAL"));
-    setShowPersonEntities(valueSet.has("PERSON"));
-  };
-
   const openCreateDialog = () => {
     setEditing(null);
     setIsDialogOpen(true);
   };
 
-  const { isCollapsed, filtersSlotId } = useSidebar();
+  const { isCollapsed, filtersSlotId, isDesktop, setMobileFiltersOpen } = useSidebar();
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+
+  // Восстановление фильтров из sessionStorage (после монтирования — без рассинхрона SSR)
+  useEffect(() => {
+    const saved = loadPageFilters<PersistedCounterpartiesFilters>(
+      COUNTERPARTIES_FILTERS_KEY,
+      COUNTERPARTIES_FILTERS_VERSION
+    );
+    if (saved) {
+      setNameFilter(saved.name ?? "");
+      setSourceFilter(new Set(saved.source ?? DEFAULT_SOURCE_FILTER));
+      setShowActiveStatus(saved.active ?? true);
+      setShowDeletedStatus(saved.deleted ?? false);
+      setShowLegalEntities(saved.legal ?? true);
+      setShowPersonEntities(saved.person ?? true);
+      setSelectedIndustryIds(new Set(saved.industries ?? []));
+    }
+    setFiltersHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!filtersHydrated) return;
+    const data: PersistedCounterpartiesFilters = {
+      v: COUNTERPARTIES_FILTERS_VERSION,
+      name: nameFilter,
+      source: Array.from(sourceFilter),
+      active: showActiveStatus,
+      deleted: showDeletedStatus,
+      legal: showLegalEntities,
+      person: showPersonEntities,
+      industries: Array.from(selectedIndustryIds),
+    };
+    savePageFilters(COUNTERPARTIES_FILTERS_KEY, data);
+  }, [
+    filtersHydrated,
+    nameFilter,
+    sourceFilter,
+    showActiveStatus,
+    showDeletedStatus,
+    showLegalEntities,
+    showPersonEntities,
+    selectedIndustryIds,
+  ]);
+
+  const hasAnyFilter = useMemo(
+    () =>
+      nameFilter.trim().length > 0 ||
+      sourceFilter.size !== 1 ||
+      !sourceFilter.has("added") ||
+      !showActiveStatus ||
+      showDeletedStatus ||
+      !showLegalEntities ||
+      !showPersonEntities ||
+      selectedIndustryIds.size > 0,
+    [
+      nameFilter,
+      sourceFilter,
+      showActiveStatus,
+      showDeletedStatus,
+      showLegalEntities,
+      showPersonEntities,
+      selectedIndustryIds,
+    ]
+  );
+
+  const resetAllFilters = useCallback(() => {
+    setNameFilter("");
+    setSourceFilter(new Set(DEFAULT_SOURCE_FILTER));
+    setShowActiveStatus(true);
+    setShowDeletedStatus(false);
+    setShowLegalEntities(true);
+    setShowPersonEntities(true);
+    setSelectedIndustryIds(new Set());
+  }, []);
+
+  usePageFiltersReset(hasAnyFilter ? resetAllFilters : null);
+
+  const onlyLegalActive = showLegalEntities && !showPersonEntities;
+  const onlyPersonActive = showPersonEntities && !showLegalEntities;
+
+  // Быстрый чип: включает только выбранный тип; повторное нажатие возвращает оба типа
+  const toggleOnlyEntityType = useCallback(
+    (kind: "LEGAL" | "PERSON") => {
+      const isOnly = kind === "LEGAL" ? onlyLegalActive : onlyPersonActive;
+      setShowLegalEntities(isOnly ? true : kind === "LEGAL");
+      setShowPersonEntities(isOnly ? true : kind === "PERSON");
+    },
+    [onlyLegalActive, onlyPersonActive]
+  );
 
   return (
     <main className={cn("min-h-0 pb-2 md:min-h-screen md:pb-8", isCollapsed ? "pl-0" : "pl-0")}>
@@ -1018,154 +1080,80 @@ export default function CounterpartiesPage() {
       {mounted && typeof document !== "undefined" && (() => {
         const el = document.getElementById(filtersSlotId);
         return el ? createPortal(
-          <div className="space-y-4 py-2">
-              <FilterSection
-                label="Название"
-                onReset={() => setNameFilter("")}
-                showReset={!!nameFilter}
-              >
-                <div className="[&_div.relative.flex.items-center]:h-10 [&_input]:text-sm [&_input]:font-normal [&_input:not(:placeholder-shown)]:text-white">
-                  <AuthInput
-                    type="text"
-                    placeholder="Начните вводить текст"
-                    value={nameFilter}
-                    onChange={(e) => setNameFilter(e.target.value)}
-                  />
-                </div>
-              </FilterSection>
-
-              <FilterSection
-                label="Источник"
-                onReset={() => setSourceFilter(new Set(["added"]))}
-                showReset={sourceFilter.size !== 1 || !sourceFilter.has("added")}
-              >
-                <SegmentedSelector
-                  options={[
-                    { value: "added", label: "Добавленные", colorScheme: "purple" },
-                    { value: "default", label: "По умолчанию", colorScheme: "purple" },
-                  ]}
-                  value={sourceFilter}
-                  onChange={(value) => {
-                    const next = value instanceof Set ? value : new Set(Array.isArray(value) ? value : [value]);
-                    setSourceFilter(next);
-                  }}
-                  multiple={true}
-                />
-              </FilterSection>
-
-              <FilterSection
-                label="Статус"
-                onReset={() => {
-                  setShowActiveStatus(true);
-                  setShowDeletedStatus(false);
-                }}
-                showReset={!showActiveStatus || showDeletedStatus}
-              >
-                <SegmentedSelector
-                  options={[
-                    { value: "ACTIVE", label: "Активный", colorScheme: "green" },
-                    { value: "DELETED", label: "Удалено", colorScheme: "red" },
-                  ]}
-                  value={statusFilter}
-                  onChange={handleStatusFilterChange}
-                  multiple={true}
-                />
-              </FilterSection>
-
-              <FilterSection
-                label="Тип контрагента"
-                onReset={() => {
-                  setShowLegalEntities(true);
-                  setShowPersonEntities(true);
-                }}
-                showReset={!(showLegalEntities && showPersonEntities)}
-              >
-                <SegmentedSelector
-                  options={[
-                    { value: "LEGAL", label: "ЮЛ/ИП", colorScheme: "purple" },
-                    { value: "PERSON", label: "ФЛ", colorScheme: "purple" },
-                  ]}
-                  value={entityTypeFilter}
-                  onChange={handleEntityTypeFilterChange}
-                  multiple={true}
-                />
-              </FilterSection>
-
-              <div className="space-y-3">
-                <div className="flex items-center justify-between gap-4">
-                  <div className="flex items-center gap-1">
-                    <div className="text-sm font-medium" style={{ color: SIDEBAR_TEXT_ACTIVE }}>
-                      Отрасль
-                    </div>
-                    <button
-                      type="button"
-                      aria-label="Свернуть/развернуть"
-                      className="rounded-md p-1 hover:bg-[rgba(108,93,215,0.22)] transition-colors"
-                      onClick={() => setIsIndustryFilterOpen((prev) => !prev)}
-                    >
-                      <ChevronDown
-                        className={`h-4 w-4 transition-transform ${
-                          isIndustryFilterOpen ? "rotate-0" : "-rotate-90"
-                        }`}
-                        style={{ color: PLACEHOLDER_COLOR_DARK }}
-                      />
-                    </button>
-                  </div>
-                  {selectedIndustryIds.size > 0 && (
-                    <button
-                      type="button"
-                      className="text-sm font-medium hover:underline disabled:opacity-50"
-                      style={{ color: ACCENT }}
-                      onClick={() => setSelectedIndustryIds(new Set())}
-                    >
-                      Сбросить
-                    </button>
-                  )}
-                </div>
-                {isIndustryFilterOpen && (
-                  industries.length === 0 ? (
-                    <div className="text-xs" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                      Список отраслей пока пуст.
-                    </div>
-                  ) : (
-                    <div className="space-y-2 max-h-[300px] overflow-y-auto">
-                      {industries.map((industry) => (
-                        <label
-                          key={industry.id}
-                          className="flex items-center gap-2 cursor-pointer text-sm"
-                          style={{ color: SIDEBAR_TEXT_ACTIVE }}
-                        >
-                          <input
-                            type="checkbox"
-                            className="h-4 w-4"
-                            style={{ accentColor: ACCENT }}
-                            checked={selectedIndustryIds.has(industry.id)}
-                            onChange={() => toggleIndustrySelection(industry.id)}
-                          />
-                          {industry.name}
-                        </label>
-                      ))}
-                    </div>
-                  )
-                )}
-              </div>
+          <div className="flex min-h-0 flex-col gap-3">
+            {isDesktop && hasAnyFilter ? (
+              <FilterResetButton onClick={resetAllFilters} />
+            ) : null}
+            <CounterpartiesMobileFiltersForm
+              nameFilter={nameFilter}
+              setNameFilter={setNameFilter}
+              sourceFilter={sourceFilter}
+              setSourceFilter={setSourceFilter}
+              showActiveStatus={showActiveStatus}
+              setShowActiveStatus={setShowActiveStatus}
+              showDeletedStatus={showDeletedStatus}
+              setShowDeletedStatus={setShowDeletedStatus}
+              showLegalEntities={showLegalEntities}
+              setShowLegalEntities={setShowLegalEntities}
+              showPersonEntities={showPersonEntities}
+              setShowPersonEntities={setShowPersonEntities}
+              industries={industries}
+              selectedIndustryIds={selectedIndustryIds}
+              setSelectedIndustryIds={setSelectedIndustryIds}
+            />
           </div>,
           el
         ) : null;
       })()}
 
       <div className="flex-1 min-w-0">
-        <div className="w-full max-w-[900px] xl:max-w-[1350px] mx-auto" style={{ paddingTop: "30px" }}>
-          <div className="flex flex-wrap items-center gap-2 mb-4">
-            <Button
-              className="rounded-[9px] border-0 flex items-center justify-center transition-colors hover:opacity-90 text-sm font-normal"
-              style={{ backgroundColor: ACCENT }}
-              onClick={openCreateDialog}
-            >
-              <Plus className="h-5 w-5 mr-2" style={{ color: "white", opacity: 0.85 }} />
-              <span style={{ color: "white", opacity: 0.85 }}>Добавить</span>
-            </Button>
-          </div>
+        <div
+          className="mx-auto w-full max-w-[900px] xl:max-w-[1350px]"
+          style={{ paddingTop: isDesktop ? "30px" : 0 }}
+        >
+          {!isDesktop ? (
+            <MobileProfileHeader
+              searchOpen={mobileSearchOpen}
+              onToggleSearch={() => {
+                setMobileSearchOpen((open) => {
+                  if (open) setNameFilter("");
+                  return !open;
+                });
+              }}
+              searchValue={nameFilter}
+              onSearchChange={setNameFilter}
+              searchAriaLabel="Поиск контрагентов"
+              onAdd={openCreateDialog}
+              addAriaLabel="Добавить контрагента"
+            />
+          ) : null}
+          <SimpleMobileFilterBar
+            filtersActive={hasAnyFilter}
+            onOpenFilters={() => setMobileFiltersOpen(true)}
+          >
+            <QuickFilterChip
+              label="ЮЛ/ИП"
+              active={onlyLegalActive}
+              onClick={() => toggleOnlyEntityType("LEGAL")}
+            />
+            <QuickFilterChip
+              label="ФЛ"
+              active={onlyPersonActive}
+              onClick={() => toggleOnlyEntityType("PERSON")}
+            />
+          </SimpleMobileFilterBar>
+          {isDesktop ? (
+            <div className="mb-4 flex flex-wrap items-center gap-2">
+              <Button
+                className="rounded-[9px] border-0 flex items-center justify-center transition-colors hover:opacity-90 text-sm font-normal"
+                style={{ backgroundColor: ACCENT }}
+                onClick={openCreateDialog}
+              >
+                <Plus className="h-5 w-5 mr-2" style={{ color: "white", opacity: 0.85 }} />
+                <span style={{ color: "white", opacity: 0.85 }}>Добавить</span>
+              </Button>
+            </div>
+          ) : null}
             {filteredCounterparties.length === 0 && !loading ? (
               <EmptyState />
             ) : (

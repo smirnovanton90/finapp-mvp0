@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { User } from "lucide-react";
@@ -8,19 +9,31 @@ import { fetchUserMe, fetchUserPhotoAsBlob } from "@/lib/api";
 import { MobileSearchField } from "@/components/mobile-search-field";
 import { SearchIcon } from "@/components/search-icon";
 import { ACCENT, MODAL_BG } from "@/lib/colors";
+import { addIconPath } from "@/lib/image-paths";
 
 export function MobileProfileHeader({
-  searchOpen,
+  searchOpen = false,
   onToggleSearch,
-  searchValue,
+  searchValue = "",
   onSearchChange,
   searchAriaLabel = "Поиск",
+  showSearch = true,
+  onAdd,
+  addAriaLabel = "Добавить",
+  trailing,
 }: {
-  searchOpen: boolean;
-  onToggleSearch: () => void;
-  searchValue: string;
-  onSearchChange: (value: string) => void;
+  searchOpen?: boolean;
+  onToggleSearch?: () => void;
+  searchValue?: string;
+  onSearchChange?: (value: string) => void;
   searchAriaLabel?: string;
+  /** Показывать кнопку и поле поиска (по умолчанию да). */
+  showSearch?: boolean;
+  /** Кнопка добавления сущности справа (фиолетовая, 3D-плюс). */
+  onAdd?: () => void;
+  addAriaLabel?: string;
+  /** Доп. действия справа от имени (например список чатов). */
+  trailing?: ReactNode;
 }) {
   const { data: session } = useSession();
   const [userPhotoUrl, setUserPhotoUrl] = useState<string | null>(null);
@@ -61,10 +74,10 @@ export function MobileProfileHeader({
   }, [session]);
 
   useEffect(() => {
-    if (!searchOpen) return;
+    if (!showSearch || !searchOpen) return;
     const t = window.setTimeout(() => searchInputRef.current?.focus(), 50);
     return () => window.clearTimeout(t);
-  }, [searchOpen]);
+  }, [searchOpen, showSearch]);
 
   const sessionName =
     (session?.user as { name?: string } | undefined)?.name?.trim().split(/\s+/)[0] || "";
@@ -73,7 +86,7 @@ export function MobileProfileHeader({
   const searchActive = searchOpen || searchValue.trim().length > 0;
 
   return (
-    <header data-screen-header className="sticky top-0 z-40 -mx-4 bg-black px-4 pb-2 pt-4">
+    <header data-screen-header className="sticky top-0 z-30 -mx-4 bg-black px-4 pb-2 pt-4">
       <div className="flex items-center gap-3">
         <Link
           href="/cabinet"
@@ -91,23 +104,44 @@ export function MobileProfileHeader({
         <p className="min-w-0 flex-1 truncate text-[22px] font-semibold leading-[26px] tracking-[-0.4px] text-white">
           {displayName || "Профиль"}
         </p>
-        <button
-          type="button"
-          aria-label={searchOpen ? "Скрыть поиск" : searchAriaLabel}
-          aria-pressed={searchOpen}
-          onClick={onToggleSearch}
-          className="inline-flex size-9 shrink-0 items-center justify-center rounded-[9px] text-white/85 active:scale-95"
-          style={{ backgroundColor: searchActive ? ACCENT : MODAL_BG }}
-        >
-          <SearchIcon size={20} />
-        </button>
+        {trailing}
+        {showSearch && onToggleSearch && onSearchChange ? (
+          <button
+            type="button"
+            aria-label={searchOpen ? "Скрыть поиск" : searchAriaLabel}
+            aria-pressed={searchOpen}
+            onClick={onToggleSearch}
+            className="inline-flex size-9 shrink-0 items-center justify-center rounded-[9px] text-white/85 active:scale-95"
+            style={{ backgroundColor: searchActive ? ACCENT : MODAL_BG }}
+          >
+            <SearchIcon size={20} />
+          </button>
+        ) : null}
+        {onAdd ? (
+          <button
+            type="button"
+            aria-label={addAriaLabel}
+            onClick={onAdd}
+            className="inline-flex size-9 shrink-0 items-center justify-center rounded-[9px] active:scale-95"
+            style={{ backgroundColor: ACCENT }}
+          >
+            <Image
+              src={addIconPath()}
+              width={22}
+              height={22}
+              alt=""
+              unoptimized
+              className="size-[22px] object-contain"
+            />
+          </button>
+        ) : null}
       </div>
-      {searchOpen ? (
+      {showSearch && searchOpen ? (
         <div className="pt-3">
           <MobileSearchField
             ref={searchInputRef}
             value={searchValue}
-            onChange={onSearchChange}
+            onChange={onSearchChange ?? (() => {})}
             placeholder="Поиск"
             aria-label={searchAriaLabel}
             className="w-full"

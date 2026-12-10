@@ -19,9 +19,14 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { FilterSection } from "@/components/filter-panel";
 import { SegmentedSelector } from "@/components/ui/segmented-selector";
-import { AuthInput } from "@/components/ui/auth-input";
+import { FilterResetButton } from "@/components/filter-reset-button";
+import { CategoriesMobileFiltersForm } from "@/components/categories-mobile-filters-form";
+import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
+import { MobileProfileHeader } from "@/components/mobile-profile-header";
+import { QuickFilterChip } from "@/components/quick-filter-chip";
+import { usePageFiltersReset } from "@/hooks/use-page-filters-reset";
+import { clearPageFilters, loadPageFilters, savePageFilters } from "@/lib/page-filters-persistence";
 import { IconButton } from "@/components/ui/icon-button";
 import { CategoryNode, CategoryScope, buildCategoryLookup, getCategoryPhotoUrl } from "@/lib/categories";
 import { CATEGORY_ICON_OPTIONS } from "@/lib/category-icons";
@@ -59,6 +64,17 @@ import { ChipsInput } from "@/components/ui/chips-input";
 
 const ALLOWED_ICON_TYPES = ["image/png", "image/jpeg", "image/webp"];
 const MAX_ICON_BYTES = 2 * 1024 * 1024;
+const CATEGORIES_FILTERS_KEY = "finatik.categories.filters";
+const CATEGORIES_FILTERS_VERSION = 1;
+
+type PersistedCategoriesFilters = {
+  v: number;
+  name: string;
+  scope: string[];
+  source: string[];
+  statusActive: boolean;
+  statusDeleted: boolean;
+};
 import { Camera, ChevronDown, ChevronRight, Folder, Pencil, Plus, MoreVertical, Trash2, Upload, User } from "lucide-react";
 
 type DeleteTarget = {
@@ -392,7 +408,8 @@ function CategoryCardList({
 
 export default function CategoriesPage() {
   const { activeStep, isWizardOpen } = useOnboarding();
-  const { filtersSlotId } = useSidebar();
+  const { filtersSlotId, isDesktop, setMobileFiltersOpen } = useSidebar();
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [categories, setCategories] = useState<CategoryNode[]>([]);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
@@ -503,6 +520,58 @@ export default function CategoriesPage() {
     sourceFilter.size > 0 ||
     !showActiveStatus ||
     showDeletedStatus;
+  const hasAnyFilter = isFilterActive;
+
+  const resetAllFilters = useCallback(() => {
+    setNameFilter("");
+    setScopeFilter(new Set());
+    setSourceFilter(new Set());
+    setShowActiveStatus(true);
+    setShowDeletedStatus(false);
+    clearPageFilters(CATEGORIES_FILTERS_KEY);
+  }, []);
+
+  usePageFiltersReset(hasAnyFilter ? resetAllFilters : null);
+
+  const [filtersHydrated, setFiltersHydrated] = useState(false);
+  useEffect(() => {
+    const saved = loadPageFilters<PersistedCategoriesFilters>(
+      CATEGORIES_FILTERS_KEY,
+      CATEGORIES_FILTERS_VERSION
+    );
+    if (saved) {
+      setNameFilter(typeof saved.name === "string" ? saved.name : "");
+      setScopeFilter(new Set(Array.isArray(saved.scope) ? saved.scope : []));
+      setSourceFilter(new Set(Array.isArray(saved.source) ? saved.source : []));
+      setShowActiveStatus(saved.statusActive !== false);
+      setShowDeletedStatus(saved.statusDeleted === true);
+    }
+    setFiltersHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!filtersHydrated) return;
+    if (!hasAnyFilter) {
+      clearPageFilters(CATEGORIES_FILTERS_KEY);
+      return;
+    }
+    savePageFilters(CATEGORIES_FILTERS_KEY, {
+      v: CATEGORIES_FILTERS_VERSION,
+      name: nameFilter,
+      scope: Array.from(scopeFilter),
+      source: Array.from(sourceFilter),
+      statusActive: showActiveStatus,
+      statusDeleted: showDeletedStatus,
+    } satisfies PersistedCategoriesFilters);
+  }, [
+    filtersHydrated,
+    hasAnyFilter,
+    nameFilter,
+    scopeFilter,
+    sourceFilter,
+    showActiveStatus,
+    showDeletedStatus,
+  ]);
 
   const toggleExpand = useCallback((id: number) => {
     setExpandedIds((prev) => {
@@ -734,23 +803,14 @@ export default function CategoriesPage() {
     }
   };
 
-  const handleScopeFilterChange = useCallback((value: string | string[] | Set<string>) => {
-    const arr = value instanceof Set ? Array.from(value) : Array.isArray(value) ? value : [value];
-    setScopeFilter(new Set(arr));
+  const toggleScopeFilter = useCallback((value: "INCOME" | "EXPENSE") => {
+    setScopeFilter((prev) => {
+      const next = new Set(prev);
+      if (next.has(value)) next.delete(value);
+      else next.add(value);
+      return next;
+    });
   }, []);
-
-  const handleSourceFilterChange = useCallback((value: string | string[] | Set<string>) => {
-    const arr = value instanceof Set ? Array.from(value) : Array.isArray(value) ? value : [value];
-    setSourceFilter(new Set(arr));
-  }, []);
-
-  const statusFilterValue = useMemo(
-    () => [
-      ...(showActiveStatus ? ["active"] : []),
-      ...(showDeletedStatus ? ["deleted"] : []),
-    ],
-    [showActiveStatus, showDeletedStatus]
-  );
 
   return (
     <main className="min-h-0 pb-2 md:min-h-screen md:pb-8">
@@ -1090,92 +1150,73 @@ export default function CategoriesPage() {
       {mounted && typeof document !== "undefined" &&
         document.getElementById(filtersSlotId) &&
         createPortal(
-          <div className="space-y-4 py-2">
-            <FilterSection
-              label="Название"
-              onReset={() => setNameFilter("")}
-              showReset={!!nameFilter}
-            >
-              <div className="[&_div.relative.flex.items-center]:h-10 [&_input]:text-sm [&_input]:font-normal [&_input:not(:placeholder-shown)]:text-white">
-                <AuthInput
-                  type="text"
-                  placeholder="Начните вводить текст"
-                  value={nameFilter}
-                  onChange={(e) => setNameFilter(e.target.value)}
-                />
-              </div>
-            </FilterSection>
-
-            <FilterSection
-              label="Вид"
-              onReset={() => setScopeFilter(new Set())}
-              showReset={scopeFilter.size > 0}
-            >
-              <SegmentedSelector
-                options={[
-                  { value: "INCOME", label: "Доход", colorScheme: "green" },
-                  { value: "EXPENSE", label: "Расход", colorScheme: "red" },
-                ]}
-                value={scopeFilter}
-                onChange={handleScopeFilterChange}
-                multiple={true}
-              />
-            </FilterSection>
-
-            <FilterSection
-              label="Источник"
-              onReset={() => setSourceFilter(new Set())}
-              showReset={sourceFilter.size > 0}
-            >
-              <SegmentedSelector
-                options={[
-                  { value: "default", label: "По умолчанию", colorScheme: "purple" },
-                  { value: "added", label: "Добавленные", colorScheme: "purple" },
-                ]}
-                value={sourceFilter}
-                onChange={handleSourceFilterChange}
-                multiple={true}
-              />
-            </FilterSection>
-
-            <FilterSection
-              label="Статус"
-              onReset={() => {
-                setShowActiveStatus(true);
-                setShowDeletedStatus(false);
-              }}
-              showReset={!showActiveStatus || showDeletedStatus}
-            >
-              <SegmentedSelector
-                options={[
-                  { value: "active", label: "Действующий", colorScheme: "green" },
-                  { value: "deleted", label: "Удаленный", colorScheme: "red" },
-                ]}
-                value={statusFilterValue}
-                onChange={(value) => {
-                  const values = Array.isArray(value) ? value : value instanceof Set ? Array.from(value) : [value];
-                  setShowActiveStatus(values.includes("active"));
-                  setShowDeletedStatus(values.includes("deleted"));
-                }}
-                multiple={true}
-              />
-            </FilterSection>
+          <div className="flex min-h-0 flex-col gap-3">
+            {isDesktop && hasAnyFilter ? (
+              <FilterResetButton onClick={resetAllFilters} />
+            ) : null}
+            <CategoriesMobileFiltersForm
+              nameFilter={nameFilter}
+              setNameFilter={setNameFilter}
+              scopeFilter={scopeFilter}
+              setScopeFilter={setScopeFilter}
+              sourceFilter={sourceFilter}
+              setSourceFilter={setSourceFilter}
+              showActiveStatus={showActiveStatus}
+              setShowActiveStatus={setShowActiveStatus}
+              showDeletedStatus={showDeletedStatus}
+              setShowDeletedStatus={setShowDeletedStatus}
+            />
           </div>,
           document.getElementById(filtersSlotId)!
         )}
 
-      <div className="flex-1 min-w-0 pt-[30px]">
+      <div className="flex-1 min-w-0" style={{ paddingTop: isDesktop ? "30px" : 0 }}>
         <div className={cn(CONTENT_WIDTH_CLASS, "px-4")}>
-          <div className="flex flex-wrap gap-2 mb-4">
-            <Button
-              className="rounded-[9px] border-0 flex items-center justify-center gap-2 transition-colors hover:opacity-90 text-sm font-normal"
-              style={{ backgroundColor: ACCENT }}
-              onClick={() => openAddDialog(null, null, 0)}
-            >
-              <Plus className="h-5 w-5" style={{ color: "white", opacity: 0.85 }} />
-              <span style={{ color: "white", opacity: 0.85 }}>Добавить</span>
-            </Button>
-          </div>
+          {!isDesktop ? (
+            <MobileProfileHeader
+              searchOpen={mobileSearchOpen}
+              onToggleSearch={() => {
+                setMobileSearchOpen((open) => {
+                  if (open) setNameFilter("");
+                  return !open;
+                });
+              }}
+              searchValue={nameFilter}
+              onSearchChange={setNameFilter}
+              searchAriaLabel="Поиск категорий"
+              onAdd={() => openAddDialog(null, null, 0)}
+              addAriaLabel="Добавить категорию"
+            />
+          ) : null}
+          <SimpleMobileFilterBar
+            filtersActive={hasAnyFilter}
+            onOpenFilters={() => setMobileFiltersOpen(true)}
+          >
+            <QuickFilterChip
+              label="Доход"
+              active={scopeFilter.has("INCOME")}
+              activeColor={GREEN}
+              onClick={() => toggleScopeFilter("INCOME")}
+            />
+            <QuickFilterChip
+              label="Расход"
+              active={scopeFilter.has("EXPENSE")}
+              activeColor={RED}
+              onClick={() => toggleScopeFilter("EXPENSE")}
+            />
+          </SimpleMobileFilterBar>
+          {isDesktop ? (
+            <div className="mb-4 flex flex-wrap gap-2">
+              <Button
+                className="rounded-[9px] border-0 flex items-center justify-center gap-2 transition-colors hover:opacity-90 text-sm font-normal"
+                style={{ backgroundColor: ACCENT }}
+                onClick={() => openAddDialog(null, null, 0)}
+              >
+                <Plus className="h-5 w-5" style={{ color: "white", opacity: 0.85 }} />
+                <span style={{ color: "white", opacity: 0.85 }}>Добавить</span>
+              </Button>
+            </div>
+          ) : null}
           {error && (
             <div className="mb-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-600">
               {error}

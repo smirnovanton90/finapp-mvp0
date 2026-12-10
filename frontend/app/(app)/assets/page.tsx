@@ -3338,13 +3338,13 @@ export default function Page() {
   } = useSidebar();
 
   useEffect(() => {
-    if (isDesktop) {
+    if (isDesktop || !hasAnyFilter) {
       setMobileFiltersOnReset(null);
       return;
     }
     setMobileFiltersOnReset(resetAllFilters);
     return () => setMobileFiltersOnReset(null);
-  }, [isDesktop, resetAllFilters, setMobileFiltersOnReset]);
+  }, [isDesktop, hasAnyFilter, resetAllFilters, setMobileFiltersOnReset]);
 
   const toggleFilterTypeKind = useCallback((kind: "ASSET" | "LIABILITY") => {
     setFilterType((prev) => {
@@ -3707,7 +3707,7 @@ export default function Page() {
             {loading || !countsLoaded ? (
               <>
                 {/* На мобильной при загрузке сразу показываем шапку и скелетоны (без экрана «Загрузка…»). На десктопе этот блок скрыт через CSS. */}
-                <div className="relative flex flex-col gap-4 md:hidden">
+                <div className="relative md:hidden">
                   <MobileProfileHeader
                     searchOpen={mobileAssetsSearchOpen}
                     onToggleSearch={() => {
@@ -3719,9 +3719,11 @@ export default function Page() {
                     searchValue={mobileAssetsSearch}
                     onSearchChange={setMobileAssetsSearch}
                     searchAriaLabel="Поиск активов и обязательств"
+                    onAdd={() => openCreateModal("ASSET", ALL_TYPE_CODES, { general: true })}
+                    addAriaLabel="Добавить актив"
                   />
                   {assetsMobileFilterBar}
-                  <div className="space-y-8">
+                  <div className="mt-8 space-y-8">
                     {[1, 2].map((i) => (
                       <div key={i}>
                         <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2">
@@ -3832,7 +3834,26 @@ export default function Page() {
                   <EmptyState />
                 </div>
               ) : (
-                <EmptyState />
+                <div className="relative">
+                  <MobileProfileHeader
+                    searchOpen={mobileAssetsSearchOpen}
+                    onToggleSearch={() => {
+                      setMobileAssetsSearchOpen((open) => {
+                        if (open) setMobileAssetsSearch("");
+                        return !open;
+                      });
+                    }}
+                    searchValue={mobileAssetsSearch}
+                    onSearchChange={setMobileAssetsSearch}
+                    searchAriaLabel="Поиск активов и обязательств"
+                    onAdd={() => openCreateModal("ASSET", ALL_TYPE_CODES, { general: true })}
+                    addAriaLabel="Добавить актив"
+                  />
+                  {assetsMobileFilterBar}
+                  <div className="mt-8">
+                    <EmptyState />
+                  </div>
+                </div>
               )
             ) : isDesktop ? (
               /* Десктоп: кнопка «Добавить», переключатель вида, карточки и список */
@@ -3987,7 +4008,7 @@ export default function Page() {
               </div>
             ) : (
               /* Мобильная: шапка профиля + поиск по кнопке + карточки активов */
-              <div className="relative flex flex-col gap-4">
+              <div className="relative">
                 <MobileProfileHeader
                   searchOpen={mobileAssetsSearchOpen}
                   onToggleSearch={() => {
@@ -3999,9 +4020,11 @@ export default function Page() {
                   searchValue={mobileAssetsSearch}
                   onSearchChange={setMobileAssetsSearch}
                   searchAriaLabel="Поиск активов и обязательств"
+                  onAdd={() => openCreateModal("ASSET", ALL_TYPE_CODES, { general: true })}
+                  addAriaLabel="Добавить актив"
                 />
                 {assetsMobileFilterBar}
-                <div className="space-y-8">
+                <div className="mt-8 space-y-8">
                   {mobileOrderedSectionsWithItems.map(({ section, items, totalRubCents }) => {
                     const sectionCollapsed = collapsedSectionIds.has(section.id);
                     return (

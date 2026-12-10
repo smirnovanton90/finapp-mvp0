@@ -2,23 +2,25 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useRef } from "react";
 import Image from "next/image";
 import { useSidebar } from "@/components/ui/sidebar-context";
-import { useMobileWizardOpen } from "@/components/mobile-wizard-open-context";
 import { useMobileKeyboardOpen } from "@/hooks/use-mobile-keyboard-open";
 import { useStableSafeAreaBottom } from "@/hooks/use-stable-safe-area-bottom";
 import { cn } from "@/lib/utils";
 import { ACCENT, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
+import { APP_NAV_BY_HREF } from "@/lib/app-nav";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { triggerHaptic } from "@/lib/haptic";
 
-const ASSETS_HREF = "/assets";
-const TRANSACTIONS_HREF = "/transactions";
-const DASHBOARD_HREF = "/dashboard";
-const ASSISTANT_HREF = "/assistant";
-const ADD_ASSET_HREF = "/assets?openCreate=1";
-const ADD_TRANSACTION_HREF = "/transactions?openCreate=1";
+const DASHBOARD = APP_NAV_BY_HREF["/dashboard"];
+const ASSETS = APP_NAV_BY_HREF["/assets"];
+const TRANSACTIONS = APP_NAV_BY_HREF["/transactions"];
+const GOALS = APP_NAV_BY_HREF["/goals"];
+const ASSISTANT = APP_NAV_BY_HREF["/assistant"];
+
+function isPathActive(pathname: string | null, href: string) {
+  return pathname === href || (pathname?.startsWith(href + "/") ?? false);
+}
 
 function NavButton({
   href,
@@ -77,14 +79,14 @@ function NavButton({
  * Нижняя навигация как в ПОРАКУПИТЬ (gap + safe-area).
  * absolute внутри fixed-оболочки; safe-area — стабильный кэш (не живой env после клавиатуры).
  * При клавиатуре скрывается.
+ *
+ * Порядок: Дэшборд · Активы · ИИ (центр) · Транзакции · Цели
  */
 export function MobileFloatingBar() {
   const pathname = usePathname();
   const { isDesktop } = useSidebar();
-  const mobileWizard = useMobileWizardOpen();
   const keyboardOpen = useMobileKeyboardOpen();
   const safeBottom = useStableSafeAreaBottom();
-  const addButtonRef = useRef<HTMLAnchorElement | HTMLButtonElement>(null);
   const bottomInset = `calc(0.875rem + ${safeBottom}px)`;
   // Поиск в шапке (MobileSearchField) не должен прятать нижнюю навигацию.
   const keepBarForSearch =
@@ -94,38 +96,15 @@ export function MobileFloatingBar() {
 
   if (isDesktop || (keyboardOpen && !keepBarForSearch)) return null;
 
-  const isAssets =
-    pathname === ASSETS_HREF || (pathname?.startsWith(ASSETS_HREF + "/") ?? false);
-  const isDashboard =
-    pathname === DASHBOARD_HREF || (pathname?.startsWith(DASHBOARD_HREF + "/") ?? false);
-  const isAssistant =
-    pathname === ASSISTANT_HREF || (pathname?.startsWith(ASSISTANT_HREF + "/") ?? false);
-  const isTransactions =
-    pathname === TRANSACTIONS_HREF ||
-    (pathname?.startsWith(TRANSACTIONS_HREF + "/") ?? false);
-  /** На экране Активы "+" добавляет актив, иначе — транзакцию. На экране Транзакции — анимация расширения кнопки. */
-  const addHref = pathname === ASSETS_HREF ? ADD_ASSET_HREF : ADD_TRANSACTION_HREF;
-  const addLabel = pathname === ASSETS_HREF ? "Добавить актив" : "Добавить транзакцию";
-  const useExpandAnimation = isTransactions && mobileWizard?.setExpandOrigin;
+  const isAssets = isPathActive(pathname, ASSETS.href);
+  const isDashboard = isPathActive(pathname, DASHBOARD.href);
+  const isAssistant = isPathActive(pathname, ASSISTANT.href);
+  const isTransactions = isPathActive(pathname, TRANSACTIONS.href);
+  const isGoals = isPathActive(pathname, GOALS.href);
 
-  const handleAddClick = (e: React.MouseEvent) => {
-    if (!useExpandAnimation || !mobileWizard?.setExpandOrigin) return;
-    e.preventDefault();
-    const target = addButtonRef.current;
-    if (!target) return;
-    const rect = target.getBoundingClientRect();
-    mobileWizard.setExpandOrigin({
-      x: rect.left,
-      y: rect.top,
-      width: rect.width,
-      height: rect.height,
-    });
-  };
-
-  const addButtonClass = cn(
-    "flex h-14 w-14 shrink-0 items-center justify-center rounded-full mx-1",
-    "border border-white/20 bg-[#7F5CFF]/70 text-white/90 shadow-[0_6px_18px_rgba(127,92,255,0.4),inset_0_1px_0_rgba(255,255,255,0.2)] backdrop-blur-xl",
-    "transition-[transform,background-color,box-shadow] duration-150 ease-out hover:bg-[#7F5CFF]/85 hover:shadow-[0_8px_22px_rgba(127,92,255,0.52),inset_0_1px_0_rgba(255,255,255,0.28)] active:scale-90 motion-reduce:transition-none"
+  const centerButtonClass = cn(
+    "relative flex h-14 w-14 shrink-0 items-center justify-center mx-1 rounded-xl",
+    "transition-transform duration-150 ease-out active:scale-90 motion-reduce:transition-none"
   );
 
   return (
@@ -154,55 +133,66 @@ export function MobileFloatingBar() {
       >
         <div className="relative grid grid-cols-5 items-stretch rounded-xl">
           <NavButton
-            href={DASHBOARD_HREF}
-            icon="/images/navigation/dashboard.png"
-            label="Дэшборд"
+            href={DASHBOARD.href}
+            icon={DASHBOARD.iconSrc}
+            label={DASHBOARD.shortLabel}
             active={!!isDashboard}
           />
           <NavButton
-            href={ASSETS_HREF}
-            icon="/images/navigation/assets.png"
-            label="Активы"
+            href={ASSETS.href}
+            icon={ASSETS.iconSrc}
+            label={ASSETS.shortLabel}
             active={!!isAssets}
           />
           <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
             <MobileTapScale>
-              {useExpandAnimation ? (
-                <button
-                  ref={addButtonRef as React.RefObject<HTMLButtonElement>}
-                  type="button"
-                  aria-label={addLabel}
-                  className={addButtonClass}
-                  onPointerDown={() => triggerHaptic()}
-                  onClick={handleAddClick}
-                >
-                  <Image src="/images/navigation/add.png" width={30} height={30} alt="" unoptimized className="size-[30px]" />
-                </button>
-              ) : (
-                <Link
-                  ref={addButtonRef as React.RefObject<HTMLAnchorElement>}
-                  href={addHref}
-                  aria-label={addLabel}
-                  className={addButtonClass}
-                  onPointerDown={() => triggerHaptic()}
-                >
-                  <Image src="/images/navigation/add.png" width={30} height={30} alt="" unoptimized className="size-[30px]" />
-                </Link>
-              )}
+              <Link
+                href={ASSISTANT.href}
+                aria-label={ASSISTANT.shortLabel}
+                aria-current={isAssistant ? "page" : undefined}
+                className={centerButtonClass}
+                onPointerDown={() => triggerHaptic()}
+              >
+                {isAssistant ? (
+                  <span
+                    aria-hidden
+                    className="pointer-events-none absolute inset-1 rounded-xl"
+                    style={{
+                      background:
+                        "radial-gradient(ellipse 70% 65% at 50% 40%, rgba(127, 92, 255, 0.55) 0%, rgba(127, 92, 255, 0.18) 55%, transparent 75%)",
+                      filter: "blur(6px)",
+                    }}
+                  />
+                ) : null}
+                <picture className="relative z-[1] flex">
+                  <source
+                    media="(prefers-reduced-motion: no-preference)"
+                    srcSet="/images/navigation/assistant-blink.webp"
+                  />
+                  <Image
+                    src={ASSISTANT.iconSrc}
+                    width={44}
+                    height={44}
+                    alt=""
+                    unoptimized
+                    className="size-11"
+                  />
+                </picture>
+              </Link>
             </MobileTapScale>
           </div>
           <NavButton
-            href={TRANSACTIONS_HREF}
-            icon="/images/navigation/transactions.png"
-            label="Транзакции"
+            href={TRANSACTIONS.href}
+            icon={TRANSACTIONS.iconSrc}
+            label={TRANSACTIONS.shortLabel}
             active={!!isTransactions}
             className="col-start-4"
           />
           <NavButton
-            href={ASSISTANT_HREF}
-            icon="/images/navigation/assistant.png"
-            label="ИИ"
-            active={!!isAssistant}
+            href={GOALS.href}
+            icon={GOALS.iconSrc}
+            label={GOALS.shortLabel}
+            active={!!isGoals}
           />
         </div>
       </nav>

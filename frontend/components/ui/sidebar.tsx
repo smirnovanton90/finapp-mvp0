@@ -5,22 +5,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { cn } from "@/lib/utils";
-import {
-  Wallet,
-  ArrowLeftRight,
-  LineChart,
-  BarChart3,
-  ArrowRight,
-  LayoutDashboard,
-  Folder,
-  Gauge,
-  Users,
-  User,
-  Clock,
-  Bot,
-} from "lucide-react";
+import { User, Clock, LogOut } from "lucide-react";
 import { signOut } from "next-auth/react";
-import { LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -30,65 +16,14 @@ import { ACTIVE_TEXT_DARK, MODAL_BG, SIDEBAR_BG, SIDEBAR_TEXT_ACTIVE, SIDEBAR_TE
 import { useDisplayTimezone } from "@/components/timezone-context";
 import { timeInTimezone, timezoneCityName, timezoneUtcOffset } from "@/lib/timezone";
 import { SIDEBAR_FILTERS_SLOT_ID } from "@/lib/sidebar-filters-slot";
+import { APP_NAV } from "@/lib/app-nav";
 
 const SIDEBAR_BASE_WIDTH = 300;
 const FILTER_PANEL_WIDTH = 400;
 /** Padding aside: 10px left + 10px right. Учитываем в width, чтобы контент подложки не выезжал за край (box-sizing: border-box). */
 const ASIDE_PADDING_H = 20;
 
-const nav = [
-  { href: "/dashboard", label: "\u0414\u044d\u0448\u0431\u043e\u0440\u0434", icon: LayoutDashboard, iconSrc: "/images/navigation/dashboard.png" },
-  {
-    href: "/assets",
-    label: "\u0410\u043a\u0442\u0438\u0432\u044b \u0438 \u043e\u0431\u044f\u0437\u0430\u0442\u0435\u043b\u044c\u0441\u0442\u0432\u0430",
-    icon: Wallet, iconSrc: "/images/navigation/assets.png",
-  },
-  {
-    href: "/transactions",
-    label: "\u0422\u0440\u0430\u043d\u0437\u0430\u043a\u0446\u0438\u0438",
-    icon: ArrowLeftRight, iconSrc: "/images/navigation/transactions.png",
-  },
-  {
-    href: "/financial-planning",
-    label: "\u041f\u043b\u0430\u043d\u0438\u0440\u043e\u0432\u0430\u043d\u0438\u0435",
-    icon: LineChart, iconSrc: "/images/assistant-prompts/scheduled.png",
-  },
-  {
-    href: "/goals",
-    label: "Цели",
-    icon: Gauge, iconSrc: "/images/dashboard-widgets/goals.png",
-  },
-  {
-    href: "/categories",
-    label: "\u041a\u0430\u0442\u0435\u0433\u043e\u0440\u0438\u0438",
-    icon: Folder, iconSrc: "/images/navigation/categories.png",
-  },
-  {
-    href: "/counterparties",
-    label: "\u041a\u043e\u043d\u0442\u0440\u0430\u0433\u0435\u043d\u0442\u044b",
-    icon: Users, iconSrc: "/images/navigation/contacts.png",
-  },
-  {
-    href: "/assistant",
-    label: "AI-\u0447\u0430\u0442",
-    icon: Bot, iconSrc: "/images/navigation/assistant.png",
-  },
-  {
-    href: "/reports",
-    label: "\u041e\u0442\u0447\u0435\u0442\u044b",
-    icon: BarChart3, iconSrc: "/images/assistant-prompts/monthly-report.png",
-    children: [
-      {
-        href: "/reports/assets-dynamics",
-        label: "\u0414\u0438\u043d\u0430\u043c\u0438\u043a\u0430 \u0441\u0442\u043e\u0438\u043c\u043e\u0441\u0442\u0438 \u0430\u043a\u0442\u0438\u0432\u043e\u0432",
-      },
-      {
-        href: "/reports/income-expense-by-period",
-        label: "Доходы/расходы по периодам",
-      },
-    ],
-  },
-];
+const nav = APP_NAV;
 
 function useMinuteNow() {
   const [now, setNow] = useState(() => new Date());
@@ -201,8 +136,6 @@ export function Sidebar() {
     isFilterPanelCollapsed,
     toggleFilterPanel,
     isDesktop,
-    mobileOpen,
-    setMobileOpen,
   } = useSidebar();
   const [userPhotoUrl, setUserPhotoUrl] = useState<string | null>(null);
   const userPhotoBlobRef = useRef<string | null>(null);
@@ -277,157 +210,9 @@ export function Sidebar() {
       : SIDEBAR_BASE_WIDTH;
   const asideWidth = contentWidth + ASIDE_PADDING_H;
 
-  // Мобильный drawer: оверлей + панель слева (только нав + футер, без фильтров)
+  // На мобилке сайдбара нет: навигация через нижнюю панель и верхнюю шторку разделов.
   if (isMobile) {
-    return (
-      <>
-        <div
-          className={cn(
-            "fixed inset-0 z-40 bg-black/50 transition-opacity md:hidden",
-            mobileOpen ? "opacity-100" : "opacity-0 pointer-events-none"
-          )}
-          aria-hidden
-          onClick={() => setMobileOpen(false)}
-        />
-        <aside
-          className={cn(
-            "fixed left-0 top-0 z-50 h-screen w-[min(300px,100vw)] max-w-[85vw] p-[10px]",
-            "transition-transform duration-300 ease-out md:hidden",
-            "flex flex-col rounded-r-[9px] bg-sidebar shadow-xl",
-            mobileOpen ? "translate-x-0" : "-translate-x-full"
-          )}
-          style={{
-            paddingTop: "calc(0.5rem + env(safe-area-inset-top, 0px))",
-            paddingBottom: "calc(0.5rem + env(safe-area-inset-bottom, 0px))",
-          }}
-        >
-          <div className="flex h-[55px] items-center justify-end pr-[10px]">
-            <IconButton
-              onClick={() => setMobileOpen(false)}
-              aria-label="Закрыть меню"
-              appearance="default"
-            >
-              <ArrowRight className="size-4" strokeWidth={1.5} style={{ color: SIDEBAR_TEXT_INACTIVE }} />
-            </IconButton>
-          </div>
-          <nav className="scrollbar-dropdown mt-[10px] flex flex-1 flex-col gap-[10px] overflow-y-auto pb-[10px] min-h-0">
-            {nav.map((item) => {
-              const active = pathname === item.href || pathname.startsWith(item.href + "/");
-              const itemColor = active ? ACTIVE_TEXT_DARK : SIDEBAR_TEXT_INACTIVE;
-              const variant = active ? "authPrimary" : "glass";
-              const buttonStyle = (active
-                ? ({
-                    "--auth-primary-bg":
-                      "linear-gradient(135deg, #483BA6 0%, #6C5DD7 57%, #6C5DD7 79%, #9487F3 100%)",
-                    "--auth-primary-bg-hover":
-                      "linear-gradient(315deg, #9487F3 0%, #6C5DD7 57%, #6C5DD7 79%, #483BA6 100%)",
-                  } as CSSProperties)
-                : ({
-                    "--glass-bg": "rgba(108, 93, 215, 0)",
-                    "--glass-bg-hover": "rgba(108, 93, 215, 0.22)",
-                  } as CSSProperties));
-              return (
-                <Button
-                  key={item.href}
-                  asChild
-                  variant={variant as "glass" | "authPrimary"}
-                  className="mx-[10px] h-[50px] w-[calc(100%-20px)] justify-start pl-[15px] pr-[15px] rounded-[9px] text-base font-normal min-w-0"
-                  style={buttonStyle}
-                >
-                  <Link href={item.href} onClick={() => setMobileOpen(false)}>
-                    <IconFrame>
-                      <picture className="flex">
-                        {item.href === "/assistant" && (
-                          <source
-                            media="(prefers-reduced-motion: no-preference)"
-                            srcSet="/images/navigation/assistant-blink.webp"
-                          />
-                        )}
-                        <Image src={item.iconSrc} width={30} height={30} alt="" unoptimized />
-                      </picture>
-                    </IconFrame>
-                    <span className="ml-[10px] flex-1 truncate" style={{ color: itemColor }}>
-                      {item.label}
-                    </span>
-                  </Link>
-                </Button>
-              );
-            })}
-          </nav>
-          <div className="pb-[10px] flex flex-col gap-[10px]">
-            <TimezoneStatusButton
-              onOpen={() => {
-                setMobileOpen(false);
-                router.push("/cabinet");
-              }}
-            />
-            <Button
-              variant={isCabinetActive ? "authPrimary" : "glass"}
-              className="mx-[10px] h-[50px] w-[calc(100%-20px)] justify-start rounded-[9px] pl-[15px] pr-[15px]"
-              style={
-                (isCabinetActive
-                  ? ({
-                      "--auth-primary-bg":
-                        "linear-gradient(135deg, #483BA6 0%, #6C5DD7 57%, #6C5DD7 79%, #9487F3 100%)",
-                      "--auth-primary-bg-hover":
-                        "linear-gradient(315deg, #9487F3 0%, #6C5DD7 57%, #6C5DD7 79%, #483BA6 100%)",
-                    } as CSSProperties)
-                  : ({
-                      "--glass-bg": "rgba(108, 93, 215, 0.22)",
-                      "--glass-bg-hover": "rgba(108, 93, 215, 0.32)",
-                    } as CSSProperties))
-              }
-              onClick={() => {
-                setMobileOpen(false);
-                router.push("/cabinet");
-              }}
-            >
-              <div className="flex w-full items-center gap-[10px] min-w-0">
-                {userPhotoUrl ? (
-                  <IconFrame>
-                    <img
-                      src={userPhotoUrl}
-                      alt="Фото профиля"
-                      className="h-[30px] w-[30px] shrink-0 rounded-full object-cover"
-                    />
-                  </IconFrame>
-                ) : (
-                  <IconFrame>
-                    <User className="size-[30px]" strokeWidth={1.5} style={{ color: ACTIVE_TEXT_DARK }} />
-                  </IconFrame>
-                )}
-                <span className="flex-1 truncate text-base font-normal" style={{ color: ACTIVE_TEXT_DARK }}>
-                  Личный кабинет
-                </span>
-              </div>
-            </Button>
-            <Button
-              variant="glass"
-              className="mx-[10px] h-[50px] w-[calc(100%-20px)] justify-start rounded-[9px] pl-[15px] pr-[15px]"
-              style={
-                {
-                  "--glass-bg": "rgba(215, 93, 172, 0.22)",
-                  "--glass-bg-hover": "rgba(215, 93, 172, 0.32)",
-                } as CSSProperties
-              }
-              onClick={() => {
-                setMobileOpen(false);
-                signOut();
-              }}
-            >
-              <div className="flex w-full items-center gap-[10px] min-w-0">
-                <IconFrame>
-                  <LogOut className="size-[30px]" strokeWidth={1.5} style={{ color: ACTIVE_TEXT_DARK }} />
-                </IconFrame>
-                <span className="flex-1 truncate text-base font-normal" style={{ color: ACTIVE_TEXT_DARK }}>
-                  Выйти
-                </span>
-              </div>
-            </Button>
-          </div>
-        </aside>
-      </>
-    );
+    return null;
   }
 
   return (

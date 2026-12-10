@@ -31,6 +31,7 @@ import {
 import { AiChatComposerInput } from "@/components/ai-chat-composer-input";
 import { AiChatMarkdown } from "@/components/ai-chat-markdown";
 import { MobileLeftEdgeSwipe } from "@/components/mobile-left-edge-swipe";
+import { MobileProfileHeader } from "@/components/mobile-profile-header";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -1118,24 +1119,20 @@ function AssistantPageInner() {
   const chatPane = (
     <section className="flex min-h-0 flex-1 flex-col rounded-[9px] md:h-full">
       {!isDesktop ? (
-        <div
-          data-screen-header
-          className="relative z-[2] flex shrink-0 items-center gap-[8px] px-1 pb-[10px]"
-          style={{
-            paddingTop: "calc(0.5rem + env(safe-area-inset-top, 0px))",
-            backgroundColor: "#000000",
-          }}
-        >
-          <IconButton
-            type="button"
-            appearance="default"
-            aria-label="Список чатов"
-            aria-expanded={mobileDrawerOpen}
-            onClick={openMobileDrawer}
-          >
-            <PanelLeft className="size-4" strokeWidth={1.5} style={{ color: SIDEBAR_TEXT_INACTIVE }} />
-          </IconButton>
-        </div>
+        <MobileProfileHeader
+          showSearch={false}
+          trailing={
+            <IconButton
+              type="button"
+              appearance="default"
+              aria-label="Список чатов"
+              aria-expanded={mobileDrawerOpen}
+              onClick={openMobileDrawer}
+            >
+              <PanelLeft className="size-4" strokeWidth={1.5} style={{ color: SIDEBAR_TEXT_INACTIVE }} />
+            </IconButton>
+          }
+        />
       ) : null}
 
       <div className="relative min-h-0 flex-1">

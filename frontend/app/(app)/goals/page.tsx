@@ -5,6 +5,7 @@ import { todayDateKey } from "@/lib/timezone";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { useSession } from "next-auth/react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useAccountingStart } from "@/components/accounting-start-context";
 import { Gauge, Plus } from "lucide-react";
 
@@ -15,7 +16,6 @@ import { CreateCounterpartyModal } from "@/components/create-counterparty-modal"
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { buildCategoryPaths, CategorySelector } from "@/components/category-selector";
-import { CounterpartySelector } from "@/components/counterparty-selector";
 import { FormModal } from "@/components/form-modal";
 import { TextField, DateField, SelectField } from "@/components/ui/form-field";
 import { Label } from "@/components/ui/label";
@@ -45,17 +45,35 @@ import {
   updateGoal,
 } from "@/lib/api";
 import { useOnboarding } from "@/components/onboarding-context";
-import { FilterSection } from "@/components/filter-panel";
-import { GoalCard } from "@/components/goal-card";
+import { FilterResetButton } from "@/components/filter-reset-button";
+import { GoalsMobileFiltersForm } from "@/components/goals-mobile-filters-form";
+import { QuickFilterChip } from "@/components/quick-filter-chip";
+import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
+import { MobileProfileHeader } from "@/components/mobile-profile-header";
+import { usePageFiltersReset } from "@/hooks/use-page-filters-reset";
+import { loadPageFilters, savePageFilters } from "@/lib/page-filters-persistence";
+import { GoalCard, GoalDesktopCardSkeleton, GoalMobileCardSkeleton } from "@/components/goal-card";
 import { useSidebar } from "@/components/ui/sidebar-context";
-import { AuthInput } from "@/components/ui/auth-input";
-import { SegmentedSelector } from "@/components/ui/segmented-selector";
 import { formatRubInput, normalizeRubOnBlur, parseRubToCents, formatCentsForInput } from "@/lib/format-rub";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
-import { PLACEHOLDER_COLOR_DARK, ACTIVE_TEXT_DARK, SIDEBAR_TEXT_ACTIVE, ACCENT } from "@/lib/colors";
+import { PLACEHOLDER_COLOR_DARK, ACTIVE_TEXT_DARK, ACCENT, GREEN } from "@/lib/colors";
 import { cn } from "@/lib/utils";
 
 const CATEGORY_PLACEHOLDER = "-";
+const GOALS_FILTERS_STORAGE_KEY = "finatik.goals.filters";
+const GOALS_FILTERS_VERSION = 1;
+
+type PersistedGoalsFilters = {
+  v: number;
+  name: string;
+  amountFrom: string;
+  amountTo: string;
+  period: GoalPeriod[];
+  categoryIds: number[];
+  counterpartyIds: number[];
+  comment: string;
+  status: string[];
+};
 const CATEGORY_PATH_SEPARATOR = " / ";
 
 const PERIOD_LABELS: Record<GoalPeriod, string> = {
@@ -155,6 +173,8 @@ export default function GoalsPage() {
   const { data: session } = useSession();
   const { accountingStartDate } = useAccountingStart();
   const { activeStep, isWizardOpen } = useOnboarding();
+  const router = useRouter();
+  const searchParams = useSearchParams();
 
   const [createCategoryOpen, setCreateCategoryOpen] = useState(false);
   const [createCounterpartyOpen, setCreateCounterpartyOpen] = useState(false);
@@ -242,6 +262,7 @@ export default function GoalsPage() {
 
     return goals.filter((goal) => {
       if (nameNorm && !goal.name.toLowerCase().includes(nameNorm)) return false;
+      // GoalOut не содержит комментария/описания: filterComment пока не влияет на выдачу.
       if (Number.isFinite(amountFromCents) && goal.amount < amountFromCents) return false;
       if (Number.isFinite(amountToCents) && goal.amount > amountToCents) return false;
       if (filterPeriod.size > 0 && !filterPeriod.has(goal.period)) return false;
@@ -456,6 +477,20 @@ export default function GoalsPage() {
     setIsDialogOpen(true);
   };
 
+  useEffect(() => {
+    const editId = searchParams.get("edit");
+    if (!editId || loading || goals.length === 0) return;
+    const id = Number(editId);
+    if (!Number.isFinite(id)) return;
+    const target = goals.find((goal) => goal.id === id && !goal.deleted_at);
+    if (!target) return;
+    openEditDialog(target);
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete("edit");
+    const next = params.toString() ? `/goals?${params}` : "/goals";
+    router.replace(next);
+  }, [goals, loading, router, searchParams]);
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setFormError(null);
@@ -542,7 +577,91 @@ export default function GoalsPage() {
     }
   };
 
-  const { isCollapsed, filtersSlotId } = useSidebar();
+  const { isCollapsed, filtersSlotId, isDesktop, setMobileFiltersOpen } = useSidebar();
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+
+  const [filtersHydrated, setFiltersHydrated] = useState(false);
+
+  useEffect(() => {
+    const saved = loadPageFilters<PersistedGoalsFilters>(
+      GOALS_FILTERS_STORAGE_KEY,
+      GOALS_FILTERS_VERSION
+    );
+    if (saved) {
+      setFilterName(saved.name ?? "");
+      setFilterAmountFrom(saved.amountFrom ?? "");
+      setFilterAmountTo(saved.amountTo ?? "");
+      setFilterPeriod(new Set(saved.period ?? []));
+      setFilterCategoryIds(saved.categoryIds ?? []);
+      setFilterCounterpartyIds(saved.counterpartyIds ?? []);
+      setFilterComment(saved.comment ?? "");
+      setFilterStatus(new Set(saved.status?.length ? saved.status : ["active"]));
+    }
+    setFiltersHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!filtersHydrated) return;
+    const payload: PersistedGoalsFilters = {
+      v: GOALS_FILTERS_VERSION,
+      name: filterName,
+      amountFrom: filterAmountFrom,
+      amountTo: filterAmountTo,
+      period: Array.from(filterPeriod),
+      categoryIds: filterCategoryIds,
+      counterpartyIds: filterCounterpartyIds,
+      comment: filterComment,
+      status: Array.from(filterStatus),
+    };
+    savePageFilters(GOALS_FILTERS_STORAGE_KEY, payload);
+  }, [
+    filtersHydrated,
+    filterName,
+    filterAmountFrom,
+    filterAmountTo,
+    filterPeriod,
+    filterCategoryIds,
+    filterCounterpartyIds,
+    filterComment,
+    filterStatus,
+  ]);
+
+  const hasAnyGoalsFilter =
+    Boolean(filterName.trim()) ||
+    Boolean(filterAmountFrom.trim()) ||
+    Boolean(filterAmountTo.trim()) ||
+    filterPeriod.size > 0 ||
+    filterCategoryIds.length > 0 ||
+    filterCounterpartyIds.length > 0 ||
+    Boolean(filterComment.trim()) ||
+    !(filterStatus.size === 1 && filterStatus.has("active"));
+
+  const resetAllGoalsFilters = useCallback(() => {
+    setFilterName("");
+    setFilterAmountFrom("");
+    setFilterAmountTo("");
+    setFilterPeriod(new Set());
+    setFilterCategoryIds([]);
+    setFilterCounterpartyIds([]);
+    setFilterComment("");
+    setFilterStatus(new Set(["active"]));
+  }, []);
+
+  usePageFiltersReset(hasAnyGoalsFilter ? resetAllGoalsFilters : null);
+
+  const toggleQuickPeriod = (value: GoalPeriod) => {
+    const next = new Set(filterPeriod);
+    if (next.has(value)) next.delete(value);
+    else next.add(value);
+    setFilterPeriod(next);
+  };
+
+  const toggleQuickStatus = (value: string) => {
+    const next = new Set(filterStatus);
+    if (next.has(value)) next.delete(value);
+    else next.add(value);
+    setFilterStatus(next);
+  };
 
   return (
     <main className={cn("min-h-0 pb-2 md:min-h-screen md:pb-8", isCollapsed ? "pl-0" : "pl-0")}>
@@ -686,201 +805,123 @@ export default function GoalsPage() {
         const el = document.getElementById(filtersSlotId);
         return el ? createPortal(
           <div className="space-y-4 py-2">
-            <FilterSection
-            label="Название"
-            onReset={() => setFilterName("")}
-            showReset={!!filterName}
-          >
-            <div className="[&_div.relative.flex.items-center]:h-10 [&_input]:text-sm [&_input]:font-normal [&_input:not(:placeholder-shown)]:text-white">
-              <AuthInput
-                type="text"
-                placeholder="Начните вводить текст"
-                value={filterName}
-                onChange={(e) => setFilterName(e.target.value)}
-              />
-            </div>
-          </FilterSection>
-
-          <FilterSection
-            label="Сумма цели"
-            onReset={() => {
-              setFilterAmountFrom("");
-              setFilterAmountTo("");
-            }}
-            showReset={!!filterAmountFrom || !!filterAmountTo}
-          >
-            <div className="flex flex-wrap items-center gap-2 min-w-0">
-              <div className="flex-1 min-w-0 basis-0">
-                <div className="[&_div.relative.flex.items-center]:h-10 [&_input]:text-sm [&_input]:font-normal [&_input:not(:placeholder-shown)]:text-white min-w-0">
-                  <AuthInput
-                    type="text"
-                    inputMode="decimal"
-                    placeholder="От"
-                    value={filterAmountFrom}
-                    onChange={(e) => setFilterAmountFrom(formatRubInput(e.target.value))}
-                    onBlur={() => setFilterAmountFrom((prev) => normalizeRubOnBlur(prev))}
-                  />
-                </div>
-              </div>
-              <span className="text-sm shrink-0" style={{ color: SIDEBAR_TEXT_ACTIVE }}>—</span>
-              <div className="flex-1 min-w-0 basis-0">
-                <div className="[&_div.relative.flex.items-center]:h-10 [&_input]:text-sm [&_input]:font-normal [&_input:not(:placeholder-shown)]:text-white min-w-0">
-                  <AuthInput
-                    type="text"
-                    inputMode="decimal"
-                    placeholder="До"
-                    value={filterAmountTo}
-                    onChange={(e) => setFilterAmountTo(formatRubInput(e.target.value))}
-                    onBlur={() => setFilterAmountTo((prev) => normalizeRubOnBlur(prev))}
-                  />
-                </div>
-              </div>
-            </div>
-          </FilterSection>
-
-          <FilterSection
-            label="Период"
-            onReset={() => setFilterPeriod(new Set())}
-            showReset={filterPeriod.size > 0}
-          >
-            <div className="space-y-2">
-              {(["MONTHLY", "WEEKLY", "YEARLY", "CUSTOM"] as const).map((p) => (
-                <label
-                  key={p}
-                  className="flex items-center gap-2 cursor-pointer text-sm"
-                  style={{ color: SIDEBAR_TEXT_ACTIVE }}
-                >
-                  <input
-                    type="checkbox"
-                    className="h-4 w-4"
-                    style={{ accentColor: ACCENT }}
-                    checked={filterPeriod.has(p)}
-                    onChange={() => {
-                      const next = new Set(filterPeriod);
-                      if (filterPeriod.has(p)) next.delete(p);
-                      else next.add(p);
-                      setFilterPeriod(next);
-                    }}
-                  />
-                  {PERIOD_LABELS[p]}
-                </label>
-              ))}
-            </div>
-          </FilterSection>
-
-          <FilterSection
-            label="Категории"
-            onReset={() => setFilterCategoryIds([])}
-            showReset={filterCategoryIds.length > 0}
-          >
-            <CategorySelector
+            {hasAnyGoalsFilter ? <FilterResetButton onClick={resetAllGoalsFilters} /> : null}
+            <GoalsMobileFiltersForm
+              filterName={filterName}
+              setFilterName={setFilterName}
+              filterAmountFrom={filterAmountFrom}
+              setFilterAmountFrom={setFilterAmountFrom}
+              filterAmountTo={filterAmountTo}
+              setFilterAmountTo={setFilterAmountTo}
+              filterPeriod={filterPeriod}
+              setFilterPeriod={setFilterPeriod}
               categoryNodes={categoryNodes}
-              selectedPath={filterCategoryIds.length > 0 ? null : null}
-              onChange={(path) => {
-                if (path) {
-                  const id = categoryLookup.pathToId.get(
-                    makeCategoryPathKey(
-                      path.l1?.trim() ?? "",
-                      path.l2?.trim() ?? "",
-                      path.l3?.trim() ?? ""
-                    )
-                  );
-                  setFilterCategoryIds(id != null ? [id] : []);
-                } else {
-                  setFilterCategoryIds([]);
-                }
-              }}
-              placeholder="Начните вводить название"
-            />
-          </FilterSection>
-
-          <FilterSection
-            label="Контрагенты"
-            onReset={() => setFilterCounterpartyIds([])}
-            showReset={filterCounterpartyIds.length > 0}
-          >
-            <CounterpartySelector
+              filterCategoryIds={filterCategoryIds}
+              setFilterCategoryIds={setFilterCategoryIds}
               counterparties={counterparties}
-              selectedIds={filterCounterpartyIds}
-              onChange={setFilterCounterpartyIds}
-              selectionMode="multi"
-              placeholder="Начните вводить название"
-              emptyMessage="Нет контрагентов"
-              noResultsMessage="Ничего не найдено"
+              filterCounterpartyIds={filterCounterpartyIds}
+              setFilterCounterpartyIds={setFilterCounterpartyIds}
+              filterComment={filterComment}
+              setFilterComment={setFilterComment}
+              filterStatus={filterStatus}
+              setFilterStatus={setFilterStatus}
               apiBase={API_BASE}
-              onAddCounterparty={(draft) => {
-                setCreateCounterpartyDraftName(draft);
-                setCreateCounterpartyOpen(true);
-              }}
             />
-          </FilterSection>
-
-          <FilterSection
-            label="Комментарий"
-            onReset={() => setFilterComment("")}
-            showReset={!!filterComment}
-          >
-            <div className="[&_div.relative.flex.items-center]:h-10 [&_input]:text-sm [&_input]:font-normal [&_input:not(:placeholder-shown)]:text-white">
-              <AuthInput
-                type="text"
-                placeholder="Начните вводить текст"
-                value={filterComment}
-                onChange={(e) => setFilterComment(e.target.value)}
-              />
-            </div>
-          </FilterSection>
-
-          <FilterSection
-            label="Статус"
-            onReset={() => setFilterStatus(new Set(["active"]))}
-            showReset={!filterStatus.has("active") || filterStatus.size > 1}
-          >
-            <SegmentedSelector
-              options={[
-                { value: "active", label: "Активный", colorScheme: "green" },
-                { value: "deleted", label: "Удалено", colorScheme: "red" },
-              ]}
-              value={Array.from(filterStatus)}
-              onChange={(value) => {
-                const values = Array.isArray(value) ? value : [];
-                setFilterStatus(new Set(values));
-              }}
-              multiple={true}
-            />
-          </FilterSection>
           </div>,
           el
         ) : null;
       })()}
 
       <div className="flex-1 min-w-0">
-        <div className={`${CONTENT_WIDTH_CLASS} pt-[30px]`}>
-          <div className="flex flex-wrap items-center gap-2 mb-4">
-            <Button
-              className="rounded-[9px] border-0 flex items-center justify-center transition-colors hover:opacity-90 text-sm font-normal"
-              style={{ backgroundColor: ACCENT }}
-              onClick={openCreateDialog}
+        <div
+          className={CONTENT_WIDTH_CLASS}
+          style={{ paddingTop: isDesktop ? "30px" : 0 }}
+        >
+          {!isDesktop ? (
+            <MobileProfileHeader
+              searchOpen={mobileSearchOpen}
+              onToggleSearch={() => {
+                setMobileSearchOpen((open) => {
+                  if (open) setFilterName("");
+                  return !open;
+                });
+              }}
+              searchValue={filterName}
+              onSearchChange={setFilterName}
+              searchAriaLabel="Поиск целей"
+              onAdd={openCreateDialog}
+              addAriaLabel="Добавить цель"
+            />
+          ) : null}
+          {isDesktop ? (
+            <div className="mb-4 flex flex-wrap items-center gap-2">
+              <Button
+                className="rounded-[9px] border-0 flex items-center justify-center transition-colors hover:opacity-90 text-sm font-normal"
+                style={{ backgroundColor: ACCENT }}
+                onClick={openCreateDialog}
+              >
+                <Plus className="h-5 w-5 mr-2" style={{ color: "white", opacity: 0.85 }} />
+                <span style={{ color: "white", opacity: 0.85 }}>Добавить</span>
+              </Button>
+            </div>
+          ) : null}
+          {!isDesktop ? (
+            <SimpleMobileFilterBar
+              filtersActive={hasAnyGoalsFilter}
+              onOpenFilters={() => setMobileFiltersOpen(true)}
             >
-              <Plus className="h-5 w-5 mr-2" style={{ color: "white", opacity: 0.85 }} />
-              <span style={{ color: "white", opacity: 0.85 }}>Добавить</span>
-            </Button>
-          </div>
+              <QuickFilterChip
+                label={PERIOD_LABELS.MONTHLY}
+                active={filterPeriod.has("MONTHLY")}
+                onClick={() => toggleQuickPeriod("MONTHLY")}
+              />
+              <QuickFilterChip
+                label="Активный"
+                active={filterStatus.has("active")}
+                activeColor={GREEN}
+                onClick={() => toggleQuickStatus("active")}
+              />
+            </SimpleMobileFilterBar>
+          ) : null}
             {error && (
               <div className="mb-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-600">
                 {error}
               </div>
             )}
 
-            {visibleGoals.length === 0 && !loading ? (
-              <EmptyState />
+            {loading ? (
+              <div
+                className={cn(
+                  isDesktop
+                    ? "columns-1 gap-4 md:columns-2 xl:columns-3"
+                    : "mt-8 flex flex-col gap-3"
+                )}
+                aria-busy
+                aria-label="Загрузка целей"
+              >
+                {(isDesktop ? [1, 2, 3, 4, 5, 6] : [1, 2, 3]).map((idx) => (
+                  <div
+                    key={idx}
+                    style={isDesktop ? { breakInside: "avoid", marginBottom: "1rem" } : undefined}
+                  >
+                    {isDesktop ? <GoalDesktopCardSkeleton /> : <GoalMobileCardSkeleton />}
+                  </div>
+                ))}
+              </div>
+            ) : visibleGoals.length === 0 ? (
+              <div className={cn(!isDesktop && "mt-8")}>
+                <EmptyState />
+              </div>
             ) : (
               <div
-                className="columns-1 md:columns-2 xl:columns-3 gap-4"
+                className={cn(
+                  isDesktop
+                    ? "columns-1 gap-4 md:columns-2 xl:columns-3"
+                    : "mt-8 flex flex-col gap-3"
+                )}
                 style={{
                   position: "relative",
                   zIndex: 2,
-                  opacity: loading ? 0 : 1,
-                  transition: "opacity 0.3s ease-in-out",
                 }}
               >
                 {visibleGoals.map((goal) => {
@@ -894,7 +935,7 @@ export default function GoalsPage() {
                   return (
                     <div
                       key={goal.id}
-                      style={{ breakInside: "avoid", marginBottom: "1rem" }}
+                      style={isDesktop ? { breakInside: "avoid", marginBottom: "1rem" } : undefined}
                     >
                       <GoalCard
                         goal={goal}
@@ -909,6 +950,8 @@ export default function GoalsPage() {
                         currentProgress={summary.progress}
                         onEdit={goal.deleted_at ? undefined : openEditDialog}
                         onDelete={(g) => setDeleteTarget(g)}
+                        onOpen={(g) => router.push(`/goals/${g.id}`)}
+                        variant={isDesktop ? "desktop" : "mobile"}
                       />
                     </div>
                   );

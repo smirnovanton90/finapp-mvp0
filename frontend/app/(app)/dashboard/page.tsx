@@ -60,7 +60,9 @@ import {
 } from "@/lib/api";
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { MobileWidgetStack, WidgetDragHandle } from "@/components/mobile-widget-stack";
+import { MobileProfileHeader } from "@/components/mobile-profile-header";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
+import { useSidebar } from "@/components/ui/sidebar-context";
 import { ITEM_TYPE_LABELS } from "@/lib/item-types";
 import { getEffectiveItemKind, formatAmount, getItemPrimaryValueCents } from "@/lib/item-utils";
 import { getGoalProgressColor } from "@/lib/goal-progress-color";
@@ -1260,6 +1262,7 @@ function sumDeltaRange(
 }
 
 export default function DashboardPage() {
+  const { isDesktop } = useSidebar();
   const { data: session } = useSession();
   const { accountingStartDate } = useAccountingStart();
   const [items, setItems] = useState<ItemOut[]>([]);
@@ -2626,30 +2629,34 @@ export default function DashboardPage() {
   return (
     <>
       <main className="min-h-0 text-white/85 md:mx-auto md:max-w-[560px] md:px-2 md:pb-10">
-        <header
-          data-screen-header
-          className="flex flex-col items-center gap-2.5 px-1 pb-2 pt-4 max-md:[padding-top:calc(env(safe-area-inset-top,0px)+16px)] md:pt-8"
-        >
-          <Link
-            href="/cabinet"
-            aria-label="Открыть личный кабинет"
-            className="grid size-20 shrink-0 place-items-center overflow-hidden rounded-full bg-[rgba(93,95,215,0.22)] text-2xl font-semibold text-white"
+        {!isDesktop ? (
+          <MobileProfileHeader showSearch={false} />
+        ) : (
+          <header
+            data-screen-header
+            className="flex flex-col items-center gap-2.5 px-1 pb-2 pt-8"
           >
-            {userPhotoUrl ? (
-              <img src={userPhotoUrl} alt="" className="h-full w-full object-cover" />
-            ) : avatarLetter ? (
-              avatarLetter
-            ) : (
-              <User className="size-8" />
-            )}
-          </Link>
-          <h1 className="text-center text-2xl font-semibold leading-none text-white/95">
-            {greetingName ? `Привет, ${greetingName}!` : "Привет!"}{" "}
-            <span aria-hidden>👋</span>
-          </h1>
-        </header>
+            <Link
+              href="/cabinet"
+              aria-label="Открыть личный кабинет"
+              className="grid size-20 shrink-0 place-items-center overflow-hidden rounded-full bg-[rgba(93,95,215,0.22)] text-2xl font-semibold text-white"
+            >
+              {userPhotoUrl ? (
+                <img src={userPhotoUrl} alt="" className="h-full w-full object-cover" />
+              ) : avatarLetter ? (
+                avatarLetter
+              ) : (
+                <User className="size-8" />
+              )}
+            </Link>
+            <h1 className="text-center text-2xl font-semibold leading-none text-white/95">
+              {greetingName ? `Привет, ${greetingName}!` : "Привет!"}{" "}
+              <span aria-hidden>👋</span>
+            </h1>
+          </header>
+        )}
 
-        <div className="flex flex-col gap-8 pt-6">
+        <div className={cn("flex flex-col gap-8", isDesktop ? "pt-6" : "pt-4")}>
           <MobileWidgetStack
             storageKey="finapp.dashboard.mobileWidgets"
             items={{

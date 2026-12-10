@@ -1,9 +1,34 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { ACTIVE_TEXT_DARK, MODAL_BG, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
+import { MobileProfileHeader } from "@/components/mobile-profile-header";
+import { useSidebar } from "@/components/ui/sidebar-context";
+
+const REPORTS = [
+  {
+    href: "/reports/assets-dynamics",
+    title: "Динамика стоимости активов",
+    description:
+      "Отчет, в котором можно отследить стоимость одного или нескольких активов / обязательств",
+    imageSrc: "/reports/assets-dynamics.png",
+  },
+  {
+    href: "/reports/income-expense-by-period",
+    title: "Доходы/расходы по периодам",
+    description:
+      "Динамика доходов и расходов за выбранный период с детализацией по категориям, контрагентам и счетам",
+    imageSrc: "/reports/income-expense-by-period.png",
+  },
+  {
+    href: "/reports/counterparty-settlements",
+    title: "Расчёты с контрагентом",
+    description: "Отчет о задолженностях и расчётах с контрагентами",
+    imageSrc: "/reports/counterparty-settlements.png",
+  },
+] as const;
 
 function ReportChartPreview({ id }: { id: string }) {
   const width = 280;
@@ -163,28 +188,50 @@ function ReportCard({
 }
 
 export default function ReportsPage() {
+  const { isDesktop } = useSidebar();
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [mobileSearch, setMobileSearch] = useState("");
+
+  const visibleReports = useMemo(() => {
+    const q = mobileSearch.trim().toLocaleLowerCase("ru");
+    if (!q) return REPORTS;
+    return REPORTS.filter(
+      (report) =>
+        report.title.toLocaleLowerCase("ru").includes(q) ||
+        report.description.toLocaleLowerCase("ru").includes(q)
+    );
+  }, [mobileSearch]);
+
   return (
-    <main className="min-h-screen px-4 sm:px-8 py-8 flex flex-col items-center">
-      <div className="w-full space-y-6">
-        <section className="flex flex-col gap-6">
-          <ReportCard
-            href="/reports/assets-dynamics"
-            title="Динамика стоимости активов"
-            description="Отчет, в котором можно отследить стоимость одного или нескольких активов / обязательств"
-            imageSrc="/reports/assets-dynamics.png"
+    <main
+      className="flex min-h-screen flex-col items-center px-0 sm:px-8"
+      style={{ paddingTop: isDesktop ? undefined : 0, paddingBottom: isDesktop ? undefined : 0 }}
+    >
+      <div className={cn("w-full space-y-6", isDesktop ? "py-8" : "pt-0")}>
+        {!isDesktop ? (
+          <MobileProfileHeader
+            searchOpen={mobileSearchOpen}
+            onToggleSearch={() => {
+              setMobileSearchOpen((open) => {
+                if (open) setMobileSearch("");
+                return !open;
+              });
+            }}
+            searchValue={mobileSearch}
+            onSearchChange={setMobileSearch}
+            searchAriaLabel="Поиск отчётов"
           />
-          <ReportCard
-            href="/reports/income-expense-by-period"
-            title="Доходы/расходы по периодам"
-            description="Динамика доходов и расходов за выбранный период с детализацией по категориям, контрагентам и счетам"
-            imageSrc="/reports/income-expense-by-period.png"
-          />
-          <ReportCard
-            href="/reports/counterparty-settlements"
-            title="Расчёты с контрагентом"
-            description="Отчет о задолженностях и расчётах с контрагентами"
-            imageSrc="/reports/counterparty-settlements.png"
-          />
+        ) : null}
+        <section className={cn("flex flex-col gap-6", !isDesktop && "pt-3")}>
+          {visibleReports.map((report) => (
+            <ReportCard
+              key={report.href}
+              href={report.href}
+              title={report.title}
+              description={report.description}
+              imageSrc={report.imageSrc}
+            />
+          ))}
         </section>
       </div>
     </main>

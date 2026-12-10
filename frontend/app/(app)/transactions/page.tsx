@@ -124,6 +124,7 @@ import {
   PDF_DATE_TIME_REGEX,
 } from "@/lib/import";
 
+import NextImage from "next/image";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
@@ -196,8 +197,11 @@ import {
   fetchItemTransactionCounts,
   fetchFxRatesBatch,
   fetchTransaction,
+  type FetchTransactionsPageParams,
+  type TransactionFilterFacetsOut,
   fetchTransactionsPage,
   fetchTransactionCounts,
+  fetchTransactionFilterFacets,
   fetchTransactionChains,
   fetchBalanceCheckpointsForItems,
   recognizeReceipt,
@@ -296,6 +300,124 @@ type CategoryPathOption = {
 const PAGE_SIZE = 50;
 const EMPTY_NUMBER_ARRAY: number[] = [];
 const EMPTY_DIRECTION_ARRAY: TransactionOut["direction"][] = [];
+
+type FilterFacetKey =
+  | "items"
+  | "related"
+  | "transfer"
+  | "categories"
+  | "chains"
+  | "counterparties";
+
+const ALL_FILTER_FACETS: FilterFacetKey[] = [
+  "items",
+  "related",
+  "transfer",
+  "categories",
+  "chains",
+  "counterparties",
+];
+
+const FACET_OWN_PARAM_KEYS: Record<FilterFacetKey, string[]> = {
+  items: ["item_ids", "card_item_ids"],
+  related: ["related_item_ids"],
+  transfer: ["transfer_destination_item_ids"],
+  categories: ["category_ids"],
+  chains: ["chain_ids", "chain_missing"],
+  counterparties: ["counterparty_ids", "counterparty_missing"],
+};
+
+type FilterFacetMaps = {
+  items: Map<number, number>;
+  related: Map<number, number>;
+  transfer: Map<number, number>;
+  categories: Map<number, number>;
+  chains: Map<number, number>;
+  counterparties: Map<number, number>;
+};
+
+const EMPTY_FILTER_FACETS: FilterFacetMaps = {
+  items: new Map(),
+  related: new Map(),
+  transfer: new Map(),
+  categories: new Map(),
+  chains: new Map(),
+  counterparties: new Map(),
+};
+
+const FILTER_FACETS_IDLE: Record<FilterFacetKey, boolean> = {
+  items: false,
+  related: false,
+  transfer: false,
+  categories: false,
+  chains: false,
+  counterparties: false,
+};
+
+function countMapFromRows(rows: { id: number; count: number }[] | undefined) {
+  const map = new Map<number, number>();
+  rows?.forEach((row) => {
+    if (row.count > 0) map.set(row.id, row.count);
+  });
+  return map;
+}
+
+function facetMapsFromResponse(data: TransactionFilterFacetsOut): FilterFacetMaps {
+  return {
+    items: countMapFromRows(data.items),
+    related: countMapFromRows(data.related_items),
+    transfer: countMapFromRows(data.transfer_destinations),
+    categories: countMapFromRows(data.categories),
+    chains: countMapFromRows(data.chains),
+    counterparties: countMapFromRows(data.counterparties),
+  };
+}
+
+function stableTransactionFilterKey(
+  params: Omit<FetchTransactionsPageParams, "limit" | "cursor">
+) {
+  const ids = (values?: number[]) => (values ? [...values].sort((a, b) => a - b) : []);
+  const texts = (values?: string[]) => (values ? [...values].sort() : []);
+  return JSON.stringify({
+    include_deleted: Boolean(params.include_deleted),
+    deleted_only: Boolean(params.deleted_only),
+    date_from: params.date_from ?? "",
+    date_to: params.date_to ?? "",
+    status: texts(params.status),
+    direction: texts(params.direction),
+    transaction_type: texts(params.transaction_type),
+    ids: ids(params.ids),
+    item_ids: ids(params.item_ids),
+    card_item_ids: ids(params.card_item_ids),
+    currency_item_ids: ids(params.currency_item_ids),
+    category_ids: ids(params.category_ids),
+    counterparty_ids: ids(params.counterparty_ids),
+    counterparty_missing: Boolean(params.counterparty_missing),
+    chain_ids: ids(params.chain_ids),
+    chain_missing: Boolean(params.chain_missing),
+    comment_query: params.comment_query ?? "",
+    search_query: params.search_query ?? "",
+    related_item_ids: ids(params.related_item_ids),
+    transfer_destination_item_ids: ids(params.transfer_destination_item_ids),
+    min_amount: params.min_amount ?? null,
+    max_amount: params.max_amount ?? null,
+  });
+}
+
+/** Разделы, чьи списки зависят от изменившихся фильтров. Свой фильтр раздела список не сужает. */
+function facetsToReload(prevKey: string | null, nextKey: string): FilterFacetKey[] {
+  if (!prevKey) return ALL_FILTER_FACETS;
+  const prev = JSON.parse(prevKey) as Record<string, unknown>;
+  const next = JSON.parse(nextKey) as Record<string, unknown>;
+  const changedKeys = Object.keys(next).filter(
+    (key) => JSON.stringify(prev[key]) !== JSON.stringify(next[key])
+  );
+  if (changedKeys.length === 0) return [];
+  return ALL_FILTER_FACETS.filter((facet) => {
+    const own = new Set(FACET_OWN_PARAM_KEYS[facet]);
+    return changedKeys.some((key) => !own.has(key));
+  });
+}
 const MOEX_TYPE_CODES = new Set([
   "securities",
   "bonds",
@@ -2788,9 +2910,21 @@ function TransactionsView({
     isIdsPreset ? idsFromQuery : []
   );
   // preset=chain: дополнительный фильтр по chain_id + подтип (total/realized/overdue/upcoming/deleted)
-  const [chainIdFilter, setChainIdFilter] = useState<number | null>(() =>
-    isChainPreset ? chainIdParam : null
+  const [selectedChainIds, setSelectedChainIds] = useState<Set<number>>(() =>
+    isChainPreset ? new Set([chainIdParam]) : new Set()
   );
+  const [filterFacets, setFilterFacets] = useState<FilterFacetMaps>(EMPTY_FILTER_FACETS);
+  const [facetLoading, setFacetLoading] = useState<Record<FilterFacetKey, boolean>>(() =>
+    ALL_FILTER_FACETS.reduce(
+      (acc, key) => {
+        acc[key] = true;
+        return acc;
+      },
+      { ...FILTER_FACETS_IDLE }
+    )
+  );
+  const facetParamsKeyRef = useRef<string | null>(null);
+  const facetRequestIdRef = useRef(0);
   const [chainPresetFilter, setChainPresetFilter] = useState<
     "total" | "realized" | "overdue" | "upcoming" | "deleted" | null
   >(() => chainFilterPreset);
@@ -3007,50 +3141,22 @@ function TransactionsView({
 
   const categoryTxCounts = useMemo(() => {
     const counts = new Map<string, number>();
-    txs.forEach((tx) => {
-      if (!tx.category_id) return;
-      const path = categoryLookup.idToPath.get(tx.category_id);
+    filterFacets.categories.forEach((count, id) => {
+      const path = categoryLookup.idToPath.get(id);
       if (!path) return;
       const key = makeCategoryPathKey(
         normalizeCategoryValue(path[0] ?? ""),
         normalizeCategoryValue(path[1] ?? ""),
         normalizeCategoryValue(path[2] ?? "")
       );
-      counts.set(key, (counts.get(key) ?? 0) + 1);
+      counts.set(key, (counts.get(key) ?? 0) + count);
     });
     return counts;
-  }, [txs, categoryLookup, normalizeCategoryValue]);
+  }, [filterFacets.categories, categoryLookup, normalizeCategoryValue]);
 
-  const chainTxCounts = useMemo(() => {
-    const counts = new Map<number, number>();
-    txs.forEach((tx) => {
-      if (tx.chain_id == null) return;
-      counts.set(tx.chain_id, (counts.get(tx.chain_id) ?? 0) + 1);
-    });
-    return counts;
-  }, [txs]);
-
-  const relatedItemTxCounts = useMemo(() => {
-    const counts = new Map<number, number>();
-    txs.forEach((tx) => {
-      if (tx.related_item_id == null) return;
-      counts.set(tx.related_item_id, (counts.get(tx.related_item_id) ?? 0) + 1);
-    });
-    return counts;
-  }, [txs]);
-
-  const transferDestinationTxCounts = useMemo(() => {
-    const counts = new Map<number, number>();
-    txs.forEach((tx) => {
-      if (tx.direction !== "TRANSFER") return;
-      if (tx.counterparty_item_id == null) return;
-      counts.set(
-        tx.counterparty_item_id,
-        (counts.get(tx.counterparty_item_id) ?? 0) + 1
-      );
-    });
-    return counts;
-  }, [txs]);
+  const chainTxCounts = filterFacets.chains;
+  const relatedItemTxCounts = filterFacets.related;
+  const transferDestinationTxCounts = filterFacets.transfer;
 
   const getCategoryParts = useCallback(
     (categoryId: number | null): [string, string, string] => {
@@ -4773,6 +4879,10 @@ function TransactionsView({
     if (selectedTransferDestinationItemIds.size === 0) return undefined;
     return Array.from(selectedTransferDestinationItemIds);
   }, [selectedTransferDestinationItemIds]);
+  const chainFilterIds = useMemo(() => {
+    if (selectedChainIds.size === 0) return EMPTY_NUMBER_ARRAY;
+    return Array.from(selectedChainIds);
+  }, [selectedChainIds]);
   const commentQuery = useMemo(() => commentFilter.trim(), [commentFilter]);
   const minAmount = useMemo(() => parseAmountFilter(amountFrom), [amountFrom]);
   const maxAmount = useMemo(() => parseAmountFilter(amountTo), [amountTo]);
@@ -4801,6 +4911,8 @@ function TransactionsView({
         category_ids: categoryFilterIds,
         counterparty_ids: counterpartyMissing ? undefined : counterpartyFilterIds,
         counterparty_missing: counterpartyMissing || undefined,
+        chain_ids:
+          chainMissing || chainFilterIds.length === 0 ? undefined : chainFilterIds,
         chain_missing: chainMissing || undefined,
         comment_query: commentQuery || undefined,
         search_query: searchQuery || undefined,
@@ -4813,6 +4925,7 @@ function TransactionsView({
   }, [
     cardItemFilterIds,
     categoryFilterIds,
+    chainFilterIds,
     chainMissing,
     commentQuery,
     searchQuery,
@@ -4842,7 +4955,7 @@ function TransactionsView({
     if (itemFilterIds.length > 0 || cardItemFilterIds.length > 0) return true;
     if (currencyItemIds.length > 0) return true;
     if (categoryFilterIds.length > 0) return true;
-    if (chainIdFilter != null) return true;
+    if (selectedChainIds.size > 0) return true;
     if (transactionIdsFilter.length > 0) return true;
     if (selectedCounterpartyIds.size > 0 || counterpartyMissing) return true;
     if (selectedRelatedItemIds.size > 0 || selectedTransferDestinationItemIds.size > 0)
@@ -4879,7 +4992,7 @@ function TransactionsView({
     cardItemFilterIds.length,
     currencyItemIds.length,
     categoryFilterIds.length,
-    chainIdFilter,
+    selectedChainIds,
     transactionIdsFilter.length,
     selectedCounterpartyIds.size,
     counterpartyMissing,
@@ -5234,14 +5347,14 @@ function TransactionsView({
       });
     }
 
-    if (chainMissing || !chainIdFilter) return enriched;
+    if (chainMissing || selectedChainIds.size === 0) return enriched;
 
     const mode = chainPresetFilter ?? "total";
 
     return enriched
       // Для цепочек показываем только плановые транзакции, привязанные к цепочке
       .filter((tx) => tx.transaction_type === "PLANNED")
-      .filter((tx) => tx.chain_id === chainIdFilter)
+      .filter((tx) => tx.chain_id != null && selectedChainIds.has(tx.chain_id))
       .filter((tx) => {
         if (mode === "deleted") return tx.isDeleted;
         if (tx.isDeleted) return false;
@@ -5258,7 +5371,7 @@ function TransactionsView({
       });
   }, [
     txs,
-    chainIdFilter,
+    selectedChainIds,
     chainPresetFilter,
     chainMissing,
     isTodayPlannedPreset,
@@ -5568,7 +5681,7 @@ function TransactionsView({
       selectedRelatedItemIds.size > 0 ||
       selectedTransferDestinationItemIds.size > 0 ||
       selectedCategoryFilterKeys.size > 0 ||
-      chainIdFilter != null ||
+      selectedChainIds.size > 0 ||
       chainMissing ||
       selectedCounterpartyIds.size > 0 ||
       counterpartyMissing ||
@@ -5591,7 +5704,7 @@ function TransactionsView({
     selectedRelatedItemIds.size,
     selectedTransferDestinationItemIds.size,
     selectedCategoryFilterKeys.size,
-    chainIdFilter,
+    selectedChainIds,
     chainMissing,
     selectedCounterpartyIds.size,
     counterpartyMissing,
@@ -5758,7 +5871,15 @@ function TransactionsView({
           new Set(saved.selectedTransferDestinationItemIds)
         );
         setSelectedCategoryFilterKeys(new Set(saved.selectedCategoryFilterKeys));
-        setChainIdFilter(saved.chainIdFilter);
+        setSelectedChainIds(
+          new Set(
+            Array.isArray(saved.selectedChainIds)
+              ? saved.selectedChainIds
+              : saved.chainIdFilter != null
+                ? [saved.chainIdFilter]
+                : []
+          )
+        );
         setChainPresetFilter(saved.chainPresetFilter);
         setChainMissing(saved.chainMissing);
         setChainFilterResetKey((prev) => prev + 1);
@@ -5781,6 +5902,50 @@ function TransactionsView({
   }, [filtersReady, filtersStorageKey, urlLocksFilters]);
 
   useEffect(() => {
+    if (!session || !filtersReady) return;
+    if (txQuery.disabled) {
+      facetParamsKeyRef.current = null;
+      facetRequestIdRef.current += 1;
+      setFilterFacets(EMPTY_FILTER_FACETS);
+      setFacetLoading(FILTER_FACETS_IDLE);
+      return;
+    }
+
+    const nextKey = stableTransactionFilterKey(txQuery.params);
+    const reload = facetsToReload(facetParamsKeyRef.current, nextKey);
+    if (reload.length === 0) return;
+
+    let requestId = 0;
+    const handle = window.setTimeout(() => {
+      requestId = facetRequestIdRef.current += 1;
+      facetParamsKeyRef.current = nextKey;
+      setFacetLoading((prev) => {
+        const next = { ...prev };
+        reload.forEach((key) => {
+          next[key] = true;
+        });
+        return next;
+      });
+      fetchTransactionFilterFacets(txQuery.params)
+        .then((data) => {
+          if (requestId !== facetRequestIdRef.current) return;
+          setFilterFacets(facetMapsFromResponse(data));
+        })
+        .catch(() => {
+          // Оставляем предыдущие варианты, чтобы разделы не схлопывались из-за ошибки сети.
+        })
+        .finally(() => {
+          if (requestId !== facetRequestIdRef.current) return;
+          setFacetLoading(FILTER_FACETS_IDLE);
+        });
+    }, 300);
+
+    return () => {
+      window.clearTimeout(handle);
+    };
+  }, [session, filtersReady, txQuery]);
+
+  useEffect(() => {
     if (!filtersReady) return;
     const payload: PersistedTxFilters = {
       v: 1,
@@ -5796,7 +5961,9 @@ function TransactionsView({
         selectedTransferDestinationItemIds
       ),
       selectedCategoryFilterKeys: Array.from(selectedCategoryFilterKeys),
-      chainIdFilter,
+      chainIdFilter:
+        selectedChainIds.size === 1 ? Array.from(selectedChainIds)[0] : null,
+      selectedChainIds: Array.from(selectedChainIds),
       chainMissing,
       chainPresetFilter,
       selectedCounterpartyIds: Array.from(selectedCounterpartyIds),
@@ -5827,7 +5994,7 @@ function TransactionsView({
     selectedRelatedItemIds,
     selectedTransferDestinationItemIds,
     selectedCategoryFilterKeys,
-    chainIdFilter,
+    selectedChainIds,
     chainMissing,
     chainPresetFilter,
     selectedCounterpartyIds,
@@ -5857,7 +6024,7 @@ function TransactionsView({
     setSelectedRelatedItemIds(new Set());
     setSelectedTransferDestinationItemIds(new Set());
     setSelectedCategoryFilterKeys(new Set());
-    setChainIdFilter(null);
+    setSelectedChainIds(new Set());
     setChainPresetFilter(null);
     setChainMissing(false);
     setChainFilterResetKey((prev) => prev + 1);
@@ -6023,17 +6190,32 @@ function TransactionsView({
         return el
           ? createPortal(
               <div className="flex min-h-0 flex-col gap-3">
-                {isDesktop ? (
-                  <button
+                {isDesktop && hasAnyFilter ? (
+                  <Button
                     type="button"
+                    variant="authPrimary"
                     onClick={resetAllFilters}
-                    className="min-h-11 w-full rounded-lg border-0 text-base font-medium text-foreground transition-colors duration-200"
-                    style={{
-                      backgroundColor: "rgba(108, 93, 215, 0.22)",
-                    }}
+                    className="min-h-11 w-full rounded-lg border-0 text-base font-medium"
+                    style={
+                      {
+                        "--auth-primary-bg":
+                          "linear-gradient(135deg, #483BA6 0%, #6C5DD7 57%, #6C5DD7 79%, #9487F3 100%)",
+                        "--auth-primary-bg-hover":
+                          "linear-gradient(315deg, #9487F3 0%, #6C5DD7 57%, #6C5DD7 79%, #483BA6 100%)",
+                      } as CSSProperties
+                    }
                   >
+                    <NextImage
+                      src="/images/chat-controls/close.png"
+                      alt=""
+                      width={20}
+                      height={20}
+                      unoptimized
+                      className="size-5 shrink-0"
+                      aria-hidden
+                    />
                     Сбросить
-                  </button>
+                  </Button>
                 ) : null}
                 <TransactionsMobileFiltersForm
                   displayTimezone={displayTimezone}
@@ -6067,7 +6249,7 @@ function TransactionsView({
                   itemBankLogoUrl={itemBankLogoUrl}
                   itemBankName={itemBankName}
                   getItemDisplayBalanceCents={getItemDisplayBalanceCents}
-                  itemTxCounts={itemTxCounts}
+                  itemTxCounts={filterFacets.items}
                   relatedItemTxCounts={relatedItemTxCounts}
                   transferDestinationTxCounts={transferDestinationTxCounts}
                   categoryNodes={categoryNodes}
@@ -6076,8 +6258,8 @@ function TransactionsView({
                   resetCategoryFilters={resetCategoryFilters}
                   categoryTxCounts={categoryTxCounts}
                   chains={chains}
-                  chainIdFilter={chainIdFilter}
-                  setChainIdFilter={setChainIdFilter}
+                  selectedChainIds={selectedChainIds}
+                  setSelectedChainIds={setSelectedChainIds}
                   setChainPresetFilter={setChainPresetFilter}
                   chainMissing={chainMissing}
                   setChainMissing={setChainMissing}
@@ -6091,7 +6273,8 @@ function TransactionsView({
                   setCounterpartyMissing={setCounterpartyMissing}
                   resetCounterpartyFilters={resetCounterpartyFilters}
                   industries={industries}
-                  counterpartyTxCounts={counterpartyTxCounts}
+                  counterpartyTxCounts={filterFacets.counterparties}
+                  facetLoading={facetLoading}
                   commentFilter={commentFilter}
                   setCommentFilter={setCommentFilter}
                   showConfirmed={showConfirmed}
@@ -8145,7 +8328,11 @@ function TransactionsView({
                   selectedCategoryFilterKeys={selectedCategoryFilterKeys}
                   onToggleCategoryPath={toggleCategoryFilterSelection}
                   normalizeCategoryValue={normalizeCategoryValue}
-                  itemTxCounts={itemTxCounts}
+                  itemTxCounts={
+                    facetLoading.items && filterFacets.items.size === 0
+                      ? itemTxCounts
+                      : filterFacets.items
+                  }
                   categoryTxCounts={categoryTxCounts}
                 />
               </>

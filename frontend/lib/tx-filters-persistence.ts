@@ -13,6 +13,8 @@ export type PersistedTxFilters = {
   selectedTransferDestinationItemIds: number[];
   selectedCategoryFilterKeys: string[];
   chainIdFilter: number | null;
+  /** Несколько цепочек. В старых сохранениях поля нет — тогда используется chainIdFilter. */
+  selectedChainIds?: number[];
   chainMissing: boolean;
   chainPresetFilter: "total" | "realized" | "overdue" | "upcoming" | "deleted" | null;
   selectedCounterpartyIds: number[];

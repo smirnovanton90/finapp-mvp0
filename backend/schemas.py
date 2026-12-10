@@ -918,6 +918,22 @@ class TransactionCountsByDirectionOut(BaseModel):
     expense: int = 0
     transfer: int = 0
 
+
+class IdCountOut(BaseModel):
+    id: int
+    count: int
+
+
+class TransactionFilterFacetsOut(BaseModel):
+    """Счётчики значений фильтров. Каждый список посчитан без собственного фильтра раздела."""
+
+    categories: list[IdCountOut] = []
+    items: list[IdCountOut] = []
+    counterparties: list[IdCountOut] = []
+    chains: list[IdCountOut] = []
+    related_items: list[IdCountOut] = []
+    transfer_destinations: list[IdCountOut] = []
+
 class TransactionStatusUpdate(BaseModel):
     status: TransactionStatus
 

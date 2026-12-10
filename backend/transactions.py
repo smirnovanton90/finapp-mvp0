@@ -15,6 +15,8 @@ from schemas import (
     TransactionStatusUpdate,
     TransactionPageOut,
     TransactionCountsByDirectionOut,
+    TransactionFilterFacetsOut,
+    IdCountOut,
     TransactionSplitCreate,
     TransactionSplitOut,
     TransactionDirection,
@@ -206,6 +208,139 @@ def _apply_search_query(stmt, *, user_id: int, search_query: str | None):
         )
 
     return stmt.where(or_(*clauses))
+
+
+def _apply_transaction_list_filters(
+    stmt,
+    *,
+    db: Session,
+    user: User,
+    deleted_only: bool = False,
+    include_deleted: bool = False,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    status: list[TransactionStatus] | None = None,
+    direction: list[TransactionDirection] | None = None,
+    transaction_type: list[TransactionType] | None = None,
+    ids: list[int] | None = None,
+    item_ids: list[int] | None = None,
+    card_item_ids: list[int] | None = None,
+    currency_item_ids: list[int] | None = None,
+    category_ids: list[int] | None = None,
+    counterparty_ids: list[int] | None = None,
+    counterparty_missing: bool = False,
+    chain_ids: list[int] | None = None,
+    chain_missing: bool = False,
+    comment_query: str | None = None,
+    search_query: str | None = None,
+    related_item_ids: list[int] | None = None,
+    transfer_destination_item_ids: list[int] | None = None,
+    min_amount: int | None = None,
+    max_amount: int | None = None,
+    omit: frozenset[str] = frozenset(),
+):
+    """Общие фильтры списка транзакций. omit — разделы, чей собственный фильтр не применяется."""
+    if deleted_only:
+        stmt = stmt.where(Transaction.deleted_at.isnot(None))
+    elif not include_deleted:
+        stmt = stmt.where(Transaction.deleted_at.is_(None))
+
+    if ids:
+        stmt = stmt.where(Transaction.id.in_(ids))
+    if date_from:
+        stmt = stmt.where(
+            Transaction.transaction_date >= datetime.combine(date_from, time.min)
+        )
+    if date_to:
+        stmt = stmt.where(
+            Transaction.transaction_date <= datetime.combine(date_to, time.max)
+        )
+    if status:
+        stmt = stmt.where(Transaction.status.in_(status))
+    if direction:
+        stmt = stmt.where(Transaction.direction.in_(direction))
+    if transaction_type:
+        stmt = stmt.where(Transaction.transaction_type.in_(transaction_type))
+    if category_ids and "category" not in omit:
+        expanded = _expand_category_ids_with_descendants(db, user.id, category_ids)
+        if expanded:
+            stmt = stmt.where(Transaction.category_id.in_(expanded))
+    if "counterparty" not in omit:
+        if counterparty_missing:
+            stmt = stmt.where(Transaction.counterparty_id.is_(None))
+        elif counterparty_ids:
+            stmt = stmt.where(Transaction.counterparty_id.in_(counterparty_ids))
+    if "chain" not in omit:
+        if chain_ids:
+            stmt = stmt.where(Transaction.chain_id.in_(chain_ids))
+        if chain_missing:
+            stmt = stmt.where(Transaction.chain_id.is_(None))
+    if "items" not in omit:
+        item_filters = []
+        if item_ids:
+            item_filters.append(
+                or_(
+                    Transaction.primary_item_id.in_(item_ids),
+                    Transaction.counterparty_item_id.in_(item_ids),
+                )
+            )
+        if card_item_ids:
+            item_filters.append(
+                or_(
+                    Transaction.primary_card_item_id.in_(card_item_ids),
+                    Transaction.counterparty_card_item_id.in_(card_item_ids),
+                )
+            )
+        if item_filters:
+            stmt = stmt.where(or_(*item_filters))
+    if currency_item_ids:
+        stmt = stmt.where(
+            or_(
+                Transaction.primary_item_id.in_(currency_item_ids),
+                Transaction.counterparty_item_id.in_(currency_item_ids),
+            )
+        )
+    if comment_query:
+        trimmed = comment_query.strip()
+        if trimmed:
+            stmt = stmt.where(Transaction.comment.ilike(f"%{trimmed}%"))
+    stmt = _apply_search_query(stmt, user_id=user.id, search_query=search_query)
+    if related_item_ids and "related" not in omit:
+        stmt = stmt.where(Transaction.related_item_id.in_(related_item_ids))
+    if transfer_destination_item_ids and "transfer" not in omit:
+        stmt = stmt.where(
+            Transaction.direction == "TRANSFER",
+            Transaction.counterparty_item_id.in_(transfer_destination_item_ids),
+        )
+    if min_amount is not None or max_amount is not None:
+        abs_amount = func.abs(Transaction.amount_primary_minor)
+        if min_amount is not None:
+            stmt = stmt.where(abs_amount >= min_amount)
+        if max_amount is not None:
+            stmt = stmt.where(abs_amount <= max_amount)
+    return stmt
+
+
+def _grouped_id_counts(db: Session, stmt, column) -> dict[int, int]:
+    grouped = (
+        stmt.with_only_columns(column, func.count(Transaction.id))
+        .where(column.isnot(None))
+        .group_by(column)
+    )
+    counts: dict[int, int] = {}
+    for raw_id, cnt in db.execute(grouped).all():
+        if raw_id is None:
+            continue
+        counts[int(raw_id)] = counts.get(int(raw_id), 0) + int(cnt)
+    return counts
+
+
+def _id_counts_out(counts: dict[int, int]) -> list[IdCountOut]:
+    return [
+        IdCountOut(id=item_id, count=count)
+        for item_id, count in counts.items()
+        if count > 0
+    ]
 
 
 def _parse_cursor(value: str) -> tuple[datetime, datetime | None, int]:
@@ -523,6 +658,7 @@ def list_transactions_page(
     category_ids: list[int] | None = Query(default=None),
     counterparty_ids: list[int] | None = Query(default=None),
     counterparty_missing: bool = False,
+    chain_ids: list[int] | None = Query(default=None),
     chain_missing: bool = False,
     comment_query: str | None = None,
     search_query: str | None = None,
@@ -533,81 +669,33 @@ def list_transactions_page(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    stmt = select(Transaction).where(Transaction.user_id == user.id)
-
-    if deleted_only:
-        stmt = stmt.where(Transaction.deleted_at.isnot(None))
-    elif not include_deleted:
-        stmt = stmt.where(Transaction.deleted_at.is_(None))
-
-    if ids:
-        stmt = stmt.where(Transaction.id.in_(ids))
-    if date_from:
-        stmt = stmt.where(
-            Transaction.transaction_date >= datetime.combine(date_from, time.min)
-        )
-    if date_to:
-        stmt = stmt.where(
-            Transaction.transaction_date <= datetime.combine(date_to, time.max)
-        )
-    if status:
-        stmt = stmt.where(Transaction.status.in_(status))
-    if direction:
-        stmt = stmt.where(Transaction.direction.in_(direction))
-    if transaction_type:
-        stmt = stmt.where(Transaction.transaction_type.in_(transaction_type))
-    if category_ids:
-        expanded = _expand_category_ids_with_descendants(db, user.id, category_ids)
-        if expanded:
-            stmt = stmt.where(Transaction.category_id.in_(expanded))
-    if counterparty_missing:
-        stmt = stmt.where(Transaction.counterparty_id.is_(None))
-    elif counterparty_ids:
-        stmt = stmt.where(Transaction.counterparty_id.in_(counterparty_ids))
-    if chain_missing:
-        stmt = stmt.where(Transaction.chain_id.is_(None))
-    item_filters = []
-    if item_ids:
-        item_filters.append(
-            or_(
-                Transaction.primary_item_id.in_(item_ids),
-                Transaction.counterparty_item_id.in_(item_ids),
-            )
-        )
-    if card_item_ids:
-        item_filters.append(
-            or_(
-                Transaction.primary_card_item_id.in_(card_item_ids),
-                Transaction.counterparty_card_item_id.in_(card_item_ids),
-            )
-        )
-    if item_filters:
-        stmt = stmt.where(or_(*item_filters))
-    if currency_item_ids:
-        stmt = stmt.where(
-            or_(
-                Transaction.primary_item_id.in_(currency_item_ids),
-                Transaction.counterparty_item_id.in_(currency_item_ids),
-            )
-        )
-    if comment_query:
-        trimmed = comment_query.strip()
-        if trimmed:
-            stmt = stmt.where(Transaction.comment.ilike(f"%{trimmed}%"))
-    stmt = _apply_search_query(stmt, user_id=user.id, search_query=search_query)
-    if related_item_ids:
-        stmt = stmt.where(Transaction.related_item_id.in_(related_item_ids))
-    if transfer_destination_item_ids:
-        stmt = stmt.where(
-            Transaction.direction == "TRANSFER",
-            Transaction.counterparty_item_id.in_(transfer_destination_item_ids),
-        )
-    if min_amount is not None or max_amount is not None:
-        abs_amount = func.abs(Transaction.amount_primary_minor)
-        if min_amount is not None:
-            stmt = stmt.where(abs_amount >= min_amount)
-        if max_amount is not None:
-            stmt = stmt.where(abs_amount <= max_amount)
+    stmt = _apply_transaction_list_filters(
+        select(Transaction).where(Transaction.user_id == user.id),
+        db=db,
+        user=user,
+        deleted_only=deleted_only,
+        include_deleted=include_deleted,
+        date_from=date_from,
+        date_to=date_to,
+        status=status,
+        direction=direction,
+        transaction_type=transaction_type,
+        ids=ids,
+        item_ids=item_ids,
+        card_item_ids=card_item_ids,
+        currency_item_ids=currency_item_ids,
+        category_ids=category_ids,
+        counterparty_ids=counterparty_ids,
+        counterparty_missing=counterparty_missing,
+        chain_ids=chain_ids,
+        chain_missing=chain_missing,
+        comment_query=comment_query,
+        search_query=search_query,
+        related_item_ids=related_item_ids,
+        transfer_destination_item_ids=transfer_destination_item_ids,
+        min_amount=min_amount,
+        max_amount=max_amount,
+    )
     if cursor:
         cursor_dt, cursor_created_at, cursor_id = _parse_cursor(cursor)
         if cursor_created_at is not None:
@@ -675,6 +763,7 @@ def list_transactions_counts(
     category_ids: list[int] | None = Query(default=None),
     counterparty_ids: list[int] | None = Query(default=None),
     counterparty_missing: bool = False,
+    chain_ids: list[int] | None = Query(default=None),
     chain_missing: bool = False,
     comment_query: str | None = None,
     search_query: str | None = None,
@@ -686,82 +775,35 @@ def list_transactions_counts(
     user: User = Depends(get_current_user),
 ):
     """Count transactions by direction (INCOME, EXPENSE, TRANSFER) with same filters as /page."""
-    stmt = select(Transaction.direction, func.count(Transaction.id)).where(
-        Transaction.user_id == user.id
+    stmt = _apply_transaction_list_filters(
+        select(Transaction.direction, func.count(Transaction.id)).where(
+            Transaction.user_id == user.id
+        ),
+        db=db,
+        user=user,
+        deleted_only=deleted_only,
+        include_deleted=include_deleted,
+        date_from=date_from,
+        date_to=date_to,
+        status=status,
+        direction=direction,
+        transaction_type=transaction_type,
+        ids=ids,
+        item_ids=item_ids,
+        card_item_ids=card_item_ids,
+        currency_item_ids=currency_item_ids,
+        category_ids=category_ids,
+        counterparty_ids=counterparty_ids,
+        counterparty_missing=counterparty_missing,
+        chain_ids=chain_ids,
+        chain_missing=chain_missing,
+        comment_query=comment_query,
+        search_query=search_query,
+        related_item_ids=related_item_ids,
+        transfer_destination_item_ids=transfer_destination_item_ids,
+        min_amount=min_amount,
+        max_amount=max_amount,
     )
-
-    if deleted_only:
-        stmt = stmt.where(Transaction.deleted_at.isnot(None))
-    elif not include_deleted:
-        stmt = stmt.where(Transaction.deleted_at.is_(None))
-    if ids:
-        stmt = stmt.where(Transaction.id.in_(ids))
-    if date_from:
-        stmt = stmt.where(
-            Transaction.transaction_date >= datetime.combine(date_from, time.min)
-        )
-    if date_to:
-        stmt = stmt.where(
-            Transaction.transaction_date <= datetime.combine(date_to, time.max)
-        )
-    if status:
-        stmt = stmt.where(Transaction.status.in_(status))
-    if direction:
-        stmt = stmt.where(Transaction.direction.in_(direction))
-    if transaction_type:
-        stmt = stmt.where(Transaction.transaction_type.in_(transaction_type))
-    if category_ids:
-        expanded = _expand_category_ids_with_descendants(db, user.id, category_ids)
-        if expanded:
-            stmt = stmt.where(Transaction.category_id.in_(expanded))
-    if counterparty_missing:
-        stmt = stmt.where(Transaction.counterparty_id.is_(None))
-    elif counterparty_ids:
-        stmt = stmt.where(Transaction.counterparty_id.in_(counterparty_ids))
-    if chain_missing:
-        stmt = stmt.where(Transaction.chain_id.is_(None))
-    item_filters = []
-    if item_ids:
-        item_filters.append(
-            or_(
-                Transaction.primary_item_id.in_(item_ids),
-                Transaction.counterparty_item_id.in_(item_ids),
-            )
-        )
-    if card_item_ids:
-        item_filters.append(
-            or_(
-                Transaction.primary_card_item_id.in_(card_item_ids),
-                Transaction.counterparty_card_item_id.in_(card_item_ids),
-            )
-        )
-    if item_filters:
-        stmt = stmt.where(or_(*item_filters))
-    if currency_item_ids:
-        stmt = stmt.where(
-            or_(
-                Transaction.primary_item_id.in_(currency_item_ids),
-                Transaction.counterparty_item_id.in_(currency_item_ids),
-            )
-        )
-    if comment_query:
-        trimmed = comment_query.strip()
-        if trimmed:
-            stmt = stmt.where(Transaction.comment.ilike(f"%{trimmed}%"))
-    stmt = _apply_search_query(stmt, user_id=user.id, search_query=search_query)
-    if related_item_ids:
-        stmt = stmt.where(Transaction.related_item_id.in_(related_item_ids))
-    if transfer_destination_item_ids:
-        stmt = stmt.where(
-            Transaction.direction == "TRANSFER",
-            Transaction.counterparty_item_id.in_(transfer_destination_item_ids),
-        )
-    if min_amount is not None or max_amount is not None:
-        abs_amount = func.abs(Transaction.amount_primary_minor)
-        if min_amount is not None:
-            stmt = stmt.where(abs_amount >= min_amount)
-        if max_amount is not None:
-            stmt = stmt.where(abs_amount <= max_amount)
 
     stmt = stmt.group_by(Transaction.direction)
     rows = db.execute(stmt).all()
@@ -774,6 +816,99 @@ def list_transactions_counts(
         elif direction_val == "TRANSFER":
             counts["transfer"] = cnt
     return TransactionCountsByDirectionOut(**counts)
+
+
+@router.get("/filter-facets", response_model=TransactionFilterFacetsOut)
+def list_transaction_filter_facets(
+    include_deleted: bool = False,
+    deleted_only: bool = False,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    status: list[TransactionStatus] | None = Query(default=None),
+    direction: list[TransactionDirection] | None = Query(default=None),
+    transaction_type: list[TransactionType] | None = Query(default=None),
+    ids: list[int] | None = Query(default=None),
+    item_ids: list[int] | None = Query(default=None),
+    card_item_ids: list[int] | None = Query(default=None),
+    currency_item_ids: list[int] | None = Query(default=None),
+    category_ids: list[int] | None = Query(default=None),
+    counterparty_ids: list[int] | None = Query(default=None),
+    counterparty_missing: bool = False,
+    chain_ids: list[int] | None = Query(default=None),
+    chain_missing: bool = False,
+    comment_query: str | None = None,
+    search_query: str | None = None,
+    related_item_ids: list[int] | None = Query(default=None),
+    transfer_destination_item_ids: list[int] | None = Query(default=None),
+    min_amount: int | None = Query(default=None, ge=0),
+    max_amount: int | None = Query(default=None, ge=0),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Счётчики вариантов фильтров. В каждом разделе собственный фильтр не учитывается, чтобы мультивыбор не скрывал остальные значения."""
+
+    def base(omit: frozenset[str]):
+        return _apply_transaction_list_filters(
+            select(Transaction).where(Transaction.user_id == user.id),
+            db=db,
+            user=user,
+            deleted_only=deleted_only,
+            include_deleted=include_deleted,
+            date_from=date_from,
+            date_to=date_to,
+            status=status,
+            direction=direction,
+            transaction_type=transaction_type,
+            ids=ids,
+            item_ids=item_ids,
+            card_item_ids=card_item_ids,
+            currency_item_ids=currency_item_ids,
+            category_ids=category_ids,
+            counterparty_ids=counterparty_ids,
+            counterparty_missing=counterparty_missing,
+            chain_ids=chain_ids,
+            chain_missing=chain_missing,
+            comment_query=comment_query,
+            search_query=search_query,
+            related_item_ids=related_item_ids,
+            transfer_destination_item_ids=transfer_destination_item_ids,
+            min_amount=min_amount,
+            max_amount=max_amount,
+            omit=omit,
+        )
+
+    item_counts: dict[int, int] = {}
+    for column in (
+        Transaction.primary_item_id,
+        Transaction.counterparty_item_id,
+        Transaction.primary_card_item_id,
+        Transaction.counterparty_card_item_id,
+    ):
+        for item_id, count in _grouped_id_counts(db, base(frozenset({"items"})), column).items():
+            item_counts[item_id] = item_counts.get(item_id, 0) + count
+
+    transfer_stmt = base(frozenset({"transfer"})).where(Transaction.direction == "TRANSFER")
+
+    return TransactionFilterFacetsOut(
+        categories=_id_counts_out(
+            _grouped_id_counts(db, base(frozenset({"category"})), Transaction.category_id)
+        ),
+        items=_id_counts_out(item_counts),
+        counterparties=_id_counts_out(
+            _grouped_id_counts(
+                db, base(frozenset({"counterparty"})), Transaction.counterparty_id
+            )
+        ),
+        chains=_id_counts_out(
+            _grouped_id_counts(db, base(frozenset({"chain"})), Transaction.chain_id)
+        ),
+        related_items=_id_counts_out(
+            _grouped_id_counts(db, base(frozenset({"related"})), Transaction.related_item_id)
+        ),
+        transfer_destinations=_id_counts_out(
+            _grouped_id_counts(db, transfer_stmt, Transaction.counterparty_item_id)
+        ),
+    )
 
 
 @router.get("/deleted", response_model=list[TransactionOut])

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Image from "next/image";
 import {
   DIRECTION_CHIP_ACTIVE_COLORS,
@@ -13,9 +13,11 @@ import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { CounterpartyIconImage } from "@/components/counterparty-icon-image";
 import { buildCategoryPaths } from "@/components/category-selector";
+import { FilterSectionTitle } from "@/components/filter-section-title";
 import { AuthInput } from "@/components/ui/auth-input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import { ACCENT, ACTIVE_TEXT_DARK, SIDEBAR_TEXT_INACTIVE } from "@/lib/colors";
+import { ACTIVE_TEXT_DARK, SIDEBAR_TEXT_INACTIVE } from "@/lib/colors";
 import { addDays, parseDateKey, toDateKey } from "@/lib/asset-item-form-constants";
 import { todayDateKey } from "@/lib/timezone";
 import { formatRubInput, normalizeRubOnBlur } from "@/lib/format-rub";
@@ -69,35 +71,49 @@ function countFromMap(
   return map[id] ?? 0;
 }
 
-function Section({
-  title,
-  onReset,
-  showReset,
-  children,
-}: {
-  title: string;
-  onReset?: () => void;
-  showReset?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <section className="space-y-3">
-      <div className="flex items-center justify-between gap-3">
-        <h3 className="text-[17px] font-semibold leading-5 text-white">{title}</h3>
-        {showReset && onReset ? (
-          <button
-            type="button"
-            onClick={onReset}
-            className="text-sm font-medium active:opacity-80"
-            style={{ color: ACCENT }}
-          >
-            Сбросить
-          </button>
-        ) : null}
+const FACET_SKELETON_WIDTHS = [96, 132, 78, 154, 108, 88, 140, 74];
+const FACET_SKELETON_FALLBACK_HEIGHT = 84;
+
+export type FilterFacetLoading = {
+  items: boolean;
+  related: boolean;
+  transfer: boolean;
+  categories: boolean;
+  chains: boolean;
+  counterparties: boolean;
+};
+
+/** Держит высоту блока чипов и показывает скелетоны, пока раздел пересчитывается. */
+function FacetChipSlot({ loading, children }: { loading: boolean; children: ReactNode }) {
+  const contentRef = useRef<HTMLDivElement>(null);
+  const heightRef = useRef(0);
+
+  useLayoutEffect(() => {
+    if (loading) return;
+    const next = contentRef.current?.offsetHeight ?? 0;
+    if (next > 0) heightRef.current = next;
+  }, [loading, children]);
+
+  if (loading) {
+    const height = heightRef.current || FACET_SKELETON_FALLBACK_HEIGHT;
+    return (
+      <div
+        className="flex flex-wrap content-start gap-2 overflow-hidden"
+        style={{ height }}
+        aria-busy="true"
+        aria-live="polite"
+        aria-label="Обновление фильтра"
+      >
+        {FACET_SKELETON_WIDTHS.map((width, index) => (
+          <div key={index} className="h-9 shrink-0" style={{ width }}>
+            <Skeleton className="h-full w-full" />
+          </div>
+        ))}
       </div>
-      {children}
-    </section>
-  );
+    );
+  }
+
+  return <div ref={contentRef}>{children}</div>;
 }
 
 type CategoryFilterOption = {
@@ -162,8 +178,8 @@ export type TransactionsMobileFiltersFormProps = {
   resetCategoryFilters: () => void;
   categoryTxCounts?: Map<string, number>;
   chains: TransactionChainOut[];
-  chainIdFilter: number | null;
-  setChainIdFilter: (id: number | null) => void;
+  selectedChainIds: Set<number>;
+  setSelectedChainIds: (next: Set<number>) => void;
   setChainPresetFilter: (
     preset: "total" | "realized" | "overdue" | "upcoming" | "deleted" | null
   ) => void;
@@ -204,6 +220,8 @@ export type TransactionsMobileFiltersFormProps = {
   showCheckpoints: boolean;
   setShowCheckpoints: (value: boolean) => void;
   normalizeCategoryValue: (value: string) => string;
+  /** Какие разделы сейчас пересчитываются и должны показать скелетон. */
+  facetLoading: FilterFacetLoading;
 };
 
 function toggleIdInSet(prev: Set<number>, id: number) {
@@ -223,6 +241,13 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
     () => buildCategoryLookup(props.categoryNodes),
     [props.categoryNodes]
   );
+
+  const accountOptions = useMemo(() => {
+    return props.itemsForSelector.filter((item) => {
+      const count = countFromMap(props.itemTxCounts, item.id);
+      return count > 0 || props.selectedItemIds.has(item.id);
+    });
+  }, [props.itemsForSelector, props.itemTxCounts, props.selectedItemIds]);
 
   const categoryOptions = useMemo(() => {
     const list = buildCategoryPaths(props.categoryNodes).map((path) => {
@@ -267,7 +292,7 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
     props.chains.forEach((chain) => {
       if (chain.deleted_at) return;
       const count = props.chainTxCounts?.get(chain.id) ?? 0;
-      if (count <= 0 && props.chainIdFilter !== chain.id) return;
+      if (count <= 0 && !props.selectedChainIds.has(chain.id)) return;
       list.push({
         id: chain.id,
         name: chain.name.trim() || `Цепочка #${chain.id}`,
@@ -278,7 +303,7 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
       if (b.count !== a.count) return b.count - a.count;
       return a.name.localeCompare(b.name, "ru", { sensitivity: "base" });
     });
-  }, [props.chains, props.chainTxCounts, props.chainIdFilter]);
+  }, [props.chains, props.chainTxCounts, props.selectedChainIds]);
 
   const counterpartyOptions = useMemo(() => {
     return props.selectableCounterparties
@@ -375,8 +400,9 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
 
   return (
     <div className="space-y-7 pb-4">
-      <Section
+      <FilterSectionTitle
         title="Период"
+        iconSrc="/images/assistant-prompts/scheduled.png"
         showReset={Boolean(props.dateFrom || props.dateTo)}
         onReset={() => applyPeriod("", "")}
       >
@@ -398,10 +424,11 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
             onClick={() => setCalendarOpen(true)}
           />
         </div>
-      </Section>
+      </FilterSectionTitle>
 
-      <Section
+      <FilterSectionTitle
         title="Вид транзакции"
+        iconSrc="/images/dashboard-widgets/cashflow.png"
         showReset={props.selectedDirections.size > 0}
         onReset={() => props.setSelectedDirections(new Set())}
       >
@@ -433,10 +460,11 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
             )
           }
         />
-      </Section>
+      </FilterSectionTitle>
 
-      <Section
+      <FilterSectionTitle
         title="Сумма"
+        iconSrc="/images/assets/deposit.png"
         showReset={Boolean(props.amountFrom || props.amountTo)}
         onReset={() => {
           props.setAmountFrom("");
@@ -468,10 +496,11 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
             />
           </div>
         </div>
-      </Section>
+      </FilterSectionTitle>
 
-      <Section
+      <FilterSectionTitle
         title="Валюта"
+        iconSrc="/images/assets/precious_metals.png"
         showReset={props.selectedCurrencyCodes.size > 0}
         onReset={() => props.setSelectedCurrencyCodes(new Set())}
       >
@@ -491,35 +520,40 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
             }
           />
         )}
-      </Section>
+      </FilterSectionTitle>
 
-      <Section
-        title="Счёт"
+      <FilterSectionTitle
+        title="Актив / пассив"
+        iconSrc="/images/dashboard-widgets/net-worth.png"
         showReset={props.selectedItemIds.size > 0}
         onReset={props.resetItemFilters}
       >
-        <PopularFilterChips
-          options={props.itemsForSelector}
-          getOptionKey={(item) => item.id}
-          getOptionLabel={(item) => item.name}
-          getOptionCount={(item) => countFromMap(props.itemTxCounts, item.id)}
-          selectedKeys={props.selectedItemIds}
-          onToggleKey={(key) =>
-            props.setSelectedItemIds(toggleIdInSet(props.selectedItemIds, Number(key)))
-          }
-          otherLabel="Другие счета"
-          searchPlaceholder="Счёт"
-          emptyMessage="Нет активов или обязательств"
-          renderChipIcon={renderItemChipIcon}
-          renderSearchOption={renderItemSearchOption}
-        />
-      </Section>
+        <FacetChipSlot loading={props.facetLoading.items}>
+          <PopularFilterChips
+            options={accountOptions}
+            getOptionKey={(item) => item.id}
+            getOptionLabel={(item) => item.name}
+            getOptionCount={(item) => countFromMap(props.itemTxCounts, item.id)}
+            selectedKeys={props.selectedItemIds}
+            onToggleKey={(key) =>
+              props.setSelectedItemIds(toggleIdInSet(props.selectedItemIds, Number(key)))
+            }
+            otherLabel="Другие"
+            searchPlaceholder="Актив / пассив"
+            emptyMessage="Нет активов или обязательств"
+            renderChipIcon={renderItemChipIcon}
+            renderSearchOption={renderItemSearchOption}
+          />
+        </FacetChipSlot>
+      </FilterSectionTitle>
 
-      <Section
+      <FilterSectionTitle
         title="Связанные активы"
+        iconSrc="/images/navigation/assets.png"
         showReset={props.selectedRelatedItemIds.size > 0}
         onReset={() => props.setSelectedRelatedItemIds(new Set())}
       >
+        <FacetChipSlot loading={props.facetLoading.related}>
         <PopularFilterChips
           options={relatedItemOptions}
           getOptionKey={(item) => item.id}
@@ -537,13 +571,16 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
           renderChipIcon={renderItemChipIcon}
           renderSearchOption={renderItemSearchOption}
         />
-      </Section>
+        </FacetChipSlot>
+      </FilterSectionTitle>
 
-      <Section
+      <FilterSectionTitle
         title="Куда переводится"
+        iconSrc="/images/assets/transfer-arrow.png"
         showReset={props.selectedTransferDestinationItemIds.size > 0}
         onReset={() => props.setSelectedTransferDestinationItemIds(new Set())}
       >
+        <FacetChipSlot loading={props.facetLoading.transfer}>
         <PopularFilterChips
           options={transferDestinationOptions}
           getOptionKey={(item) => item.id}
@@ -563,13 +600,16 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
           renderChipIcon={renderItemChipIcon}
           renderSearchOption={renderItemSearchOption}
         />
-      </Section>
+        </FacetChipSlot>
+      </FilterSectionTitle>
 
-      <Section
+      <FilterSectionTitle
         title="Категории"
+        iconSrc="/images/navigation/categories.png"
         showReset={props.selectedCategoryFilterKeys.size > 0}
         onReset={props.resetCategoryFilters}
       >
+        <FacetChipSlot loading={props.facetLoading.categories}>
         <PopularFilterChips
           options={categoryOptions}
           getOptionKey={(opt) => opt.key}
@@ -617,13 +657,15 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
             </span>
           )}
         />
-      </Section>
+        </FacetChipSlot>
+      </FilterSectionTitle>
 
-      <Section
+      <FilterSectionTitle
         title="Цепочка транзакций"
-        showReset={props.chainIdFilter != null || props.chainMissing}
+        iconSrc="/images/transaction-type/planned.png"
+        showReset={props.selectedChainIds.size > 0 || props.chainMissing}
         onReset={() => {
-          props.setChainIdFilter(null);
+          props.setSelectedChainIds(new Set());
           props.setChainPresetFilter(null);
           props.setChainMissing(false);
           props.setChainFilterResetKey((k) => k + 1);
@@ -638,40 +680,41 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
                 const next = !props.chainMissing;
                 props.setChainMissing(next);
                 if (next) {
-                  props.setChainIdFilter(null);
+                  props.setSelectedChainIds(new Set());
                   props.setChainPresetFilter(null);
                 }
               }}
             />
           </div>
+          <FacetChipSlot loading={props.facetLoading.chains}>
           <PopularFilterChips
             options={chainOptions}
             getOptionKey={(opt) => opt.id}
             getOptionLabel={(opt) => opt.name}
             getOptionCount={(opt) => opt.count}
-            selectedKeys={
-              props.chainIdFilter != null ? new Set([props.chainIdFilter]) : new Set()
-            }
+            selectedKeys={props.selectedChainIds}
             onToggleKey={(key) => {
               const id = Number(key);
-              if (props.chainIdFilter === id) {
-                props.setChainIdFilter(null);
-                props.setChainPresetFilter(null);
-              } else {
-                props.setChainIdFilter(id);
+              const next = toggleIdInSet(props.selectedChainIds, id);
+              props.setSelectedChainIds(next);
+              if (next.size > 0) {
                 props.setChainPresetFilter("total");
                 props.setChainMissing(false);
+              } else {
+                props.setChainPresetFilter(null);
               }
             }}
             otherLabel="Другие цепочки"
             searchPlaceholder="Цепочка транзакций"
             emptyMessage="Нет цепочек транзакций"
           />
+          </FacetChipSlot>
         </div>
-      </Section>
+      </FilterSectionTitle>
 
-      <Section
+      <FilterSectionTitle
         title="Контрагенты"
+        iconSrc="/images/navigation/contacts.png"
         showReset={props.selectedCounterpartyIds.size > 0 || props.counterpartyMissing}
         onReset={props.resetCounterpartyFilters}
       >
@@ -687,6 +730,7 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
               }}
             />
           </div>
+          <FacetChipSlot loading={props.facetLoading.counterparties}>
           <PopularFilterChips
             options={counterpartyOptions}
             getOptionKey={(cp) => cp.id}
@@ -724,11 +768,13 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
               </span>
             )}
           />
+          </FacetChipSlot>
         </div>
-      </Section>
+      </FilterSectionTitle>
 
-      <Section
+      <FilterSectionTitle
         title="Комментарий"
+        iconSrc="/images/ui/comment.png"
         showReset={Boolean(props.commentFilter)}
         onReset={() => props.setCommentFilter("")}
       >
@@ -738,10 +784,11 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
           value={props.commentFilter}
           onChange={(e) => props.setCommentFilter(e.target.value)}
         />
-      </Section>
+      </FilterSectionTitle>
 
-      <Section
+      <FilterSectionTitle
         title="Статус подтверждения"
+        iconSrc="/images/transaction-status/confirmed.png"
         showReset={!(props.showConfirmed && props.showUnconfirmed)}
         onReset={() => {
           props.setShowConfirmed(true);
@@ -788,10 +835,11 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
             props.setShowUnconfirmed(values.includes("unconfirmed"));
           }}
         />
-      </Section>
+      </FilterSectionTitle>
 
-      <Section
+      <FilterSectionTitle
         title="Тип транзакции"
+        iconSrc="/images/transaction-type/actual.png"
         showReset={
           props.showActual !== props.defaultShowActual ||
           props.showPlanned !==
@@ -850,10 +898,11 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
             props.setShowPlannedUnrealized(planned);
           }}
         />
-      </Section>
+      </FilterSectionTitle>
 
-      <Section
+      <FilterSectionTitle
         title="Статус"
+        iconSrc="/images/ui/delete.png"
         showReset={!props.showActive || props.showDeleted}
         onReset={() => {
           props.setShowActive(true);
@@ -876,10 +925,20 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
             props.setShowDeleted(values.includes("deleted"));
           }}
         />
-      </Section>
+      </FilterSectionTitle>
 
       <div className="flex items-center justify-between gap-4 pb-2">
-        <span className="text-[17px] font-semibold text-white">Контрольные точки</span>
+        <span className="flex min-w-0 items-center gap-2 text-[17px] font-semibold leading-5 text-white">
+          <Image
+            src="/images/dashboard-widgets/goals.png"
+            alt=""
+            width={24}
+            height={24}
+            unoptimized
+            className="size-6 shrink-0 object-contain"
+          />
+          Контрольные точки
+        </span>
         <Switch
           checked={props.showCheckpoints}
           onCheckedChange={props.setShowCheckpoints}

@@ -20,7 +20,6 @@ import { useImagePreloader } from "@/hooks/use-image-preloader";
 import {
   MODAL_BG,
   BACKGROUND_DT,
-  GREEN,
   GREEN_TRANSACTION,
   RED,
   PLACEHOLDER_COLOR_DARK,
@@ -260,7 +259,7 @@ export function AssetCard({
   const kind = getEffectiveItemKind(item, item.current_value_rub);
   const isAsset = kind === "ASSET";
   const stripeColor = isAsset ? GREEN_TRANSACTION : RED;
-  const amountColor = isDeleted ? PLACEHOLDER_COLOR_DARK : isAsset ? GREEN : RED;
+  const amountColor = isDeleted ? PLACEHOLDER_COLOR_DARK : isAsset ? ACTIVE_TEXT_DARK : RED;
   const typeLabel = getItemTypeLabel(item);
   const currencyCode = item.currency_code || "";
   const TypeIcon = TYPE_ICON_BY_CODE[item.type_code];

@@ -187,11 +187,11 @@ export function TransactionsMobileFilterBar({
               ariaLabel="Фильтр по датам"
             />
             <QuickFilterChip
-              label="Счёт"
+              label="Актив / пассив"
               active={accountActive}
               showChevron
               onClick={() => setAccountOpen(true)}
-              ariaLabel="Фильтр по счёту"
+              ariaLabel="Фильтр по активу или пассиву"
             />
             <QuickFilterChip
               label="Категория"
@@ -223,7 +223,7 @@ export function TransactionsMobileFilterBar({
         selectedKeys={selectedItemKeys}
         onToggleKey={(key) => onToggleItemId(Number(key))}
         getOptionCount={(item) => countFromMap(itemTxCounts, item.id)}
-        searchPlaceholder="Счёт"
+        searchPlaceholder="Актив / пассив"
         emptyMessage="Нет активов или обязательств"
         renderOption={(item) => (
           <span className="flex min-h-12 w-full items-center gap-3 px-1 py-2">

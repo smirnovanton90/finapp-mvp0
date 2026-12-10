@@ -535,6 +535,7 @@ export type FetchTransactionsPageParams = {
   category_ids?: number[];
   counterparty_ids?: number[];
   counterparty_missing?: boolean;
+  chain_ids?: number[];
   chain_missing?: boolean;
   comment_query?: string;
   /** Full search across comment, counterparties, items, categories, amounts. */
@@ -1961,12 +1962,24 @@ export async function fetchTransaction(id: number): Promise<TransactionOut> {
   return mapTransactionFromApi(await res.json() as unknown);
 }
 
-export async function fetchTransactionsPage(
-  options: FetchTransactionsPageParams
-): Promise<TransactionPageOut> {
-  const params = new URLSearchParams();
-  if (options.limit) params.set("limit", String(options.limit));
-  if (options.cursor) params.set("cursor", options.cursor);
+export type IdCountOut = {
+  id: number;
+  count: number;
+};
+
+export type TransactionFilterFacetsOut = {
+  categories: IdCountOut[];
+  items: IdCountOut[];
+  counterparties: IdCountOut[];
+  chains: IdCountOut[];
+  related_items: IdCountOut[];
+  transfer_destinations: IdCountOut[];
+};
+
+function appendTransactionListFilters(
+  params: URLSearchParams,
+  options: Omit<FetchTransactionsPageParams, "limit" | "cursor">
+) {
   if (options.include_deleted) params.set("include_deleted", "true");
   if (options.deleted_only) params.set("deleted_only", "true");
   if (options.date_from) params.set("date_from", options.date_from);
@@ -1977,24 +1990,19 @@ export async function fetchTransactionsPage(
   if (options.max_amount != null) params.set("max_amount", String(options.max_amount));
   options.status?.forEach((value) => params.append("status", value));
   options.direction?.forEach((value) => params.append("direction", value));
-  options.transaction_type?.forEach((value) =>
-    params.append("transaction_type", value)
-  );
+  options.transaction_type?.forEach((value) => params.append("transaction_type", value));
   options.ids?.forEach((value) => params.append("ids", String(value)));
   options.item_ids?.forEach((value) => params.append("item_ids", String(value)));
-  options.card_item_ids?.forEach((value) =>
-    params.append("card_item_ids", String(value))
-  );
+  options.card_item_ids?.forEach((value) => params.append("card_item_ids", String(value)));
   options.currency_item_ids?.forEach((value) =>
     params.append("currency_item_ids", String(value))
   );
-  options.category_ids?.forEach((value) =>
-    params.append("category_ids", String(value))
-  );
+  options.category_ids?.forEach((value) => params.append("category_ids", String(value)));
   options.counterparty_ids?.forEach((value) =>
     params.append("counterparty_ids", String(value))
   );
   if (options.counterparty_missing) params.set("counterparty_missing", "true");
+  options.chain_ids?.forEach((value) => params.append("chain_ids", String(value)));
   if (options.chain_missing) params.set("chain_missing", "true");
   options.related_item_ids?.forEach((value) =>
     params.append("related_item_ids", String(value))
@@ -2002,6 +2010,15 @@ export async function fetchTransactionsPage(
   options.transfer_destination_item_ids?.forEach((value) =>
     params.append("transfer_destination_item_ids", String(value))
   );
+}
+
+export async function fetchTransactionsPage(
+  options: FetchTransactionsPageParams
+): Promise<TransactionPageOut> {
+  const params = new URLSearchParams();
+  if (options.limit) params.set("limit", String(options.limit));
+  if (options.cursor) params.set("cursor", options.cursor);
+  appendTransactionListFilters(params, options);
   const qs = params.toString();
   const res = await authFetch(`${API_BASE}/transactions/page${qs ? `?${qs}` : ""}`);
   if (!res.ok) throw new Error(await readError(res));
@@ -2013,33 +2030,22 @@ export async function fetchTransactionCounts(
   params: Omit<FetchTransactionsPageParams, "limit" | "cursor">
 ): Promise<TransactionCountsByDirectionOut> {
   const searchParams = new URLSearchParams();
-  if (params.include_deleted) searchParams.set("include_deleted", "true");
-  if (params.deleted_only) searchParams.set("deleted_only", "true");
-  if (params.date_from) searchParams.set("date_from", params.date_from);
-  if (params.date_to) searchParams.set("date_to", params.date_to);
-  params.status?.forEach((v) => searchParams.append("status", v));
-  params.direction?.forEach((v) => searchParams.append("direction", v));
-  params.transaction_type?.forEach((v) => searchParams.append("transaction_type", v));
-  params.ids?.forEach((v) => searchParams.append("ids", String(v)));
-  params.item_ids?.forEach((v) => searchParams.append("item_ids", String(v)));
-  params.card_item_ids?.forEach((v) => searchParams.append("card_item_ids", String(v)));
-  params.currency_item_ids?.forEach((v) => searchParams.append("currency_item_ids", String(v)));
-  params.category_ids?.forEach((v) => searchParams.append("category_ids", String(v)));
-  params.counterparty_ids?.forEach((v) => searchParams.append("counterparty_ids", String(v)));
-  if (params.counterparty_missing) searchParams.set("counterparty_missing", "true");
-  if (params.chain_missing) searchParams.set("chain_missing", "true");
-  if (params.comment_query) searchParams.set("comment_query", params.comment_query);
-  if (params.search_query) searchParams.set("search_query", params.search_query);
-  params.related_item_ids?.forEach((v) => searchParams.append("related_item_ids", String(v)));
-  params.transfer_destination_item_ids?.forEach((v) =>
-    searchParams.append("transfer_destination_item_ids", String(v))
-  );
-  if (params.min_amount != null) searchParams.set("min_amount", String(params.min_amount));
-  if (params.max_amount != null) searchParams.set("max_amount", String(params.max_amount));
+  appendTransactionListFilters(searchParams, params);
   const qs = searchParams.toString();
   const res = await authFetch(`${API_BASE}/transactions/counts${qs ? `?${qs}` : ""}`);
   if (!res.ok) throw new Error(await readError(res));
   return res.json() as Promise<TransactionCountsByDirectionOut>;
+}
+
+export async function fetchTransactionFilterFacets(
+  params: Omit<FetchTransactionsPageParams, "limit" | "cursor">
+): Promise<TransactionFilterFacetsOut> {
+  const searchParams = new URLSearchParams();
+  appendTransactionListFilters(searchParams, params);
+  const qs = searchParams.toString();
+  const res = await authFetch(`${API_BASE}/transactions/filter-facets${qs ? `?${qs}` : ""}`);
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json() as Promise<TransactionFilterFacetsOut>;
 }
 
 export async function fetchDeletedTransactions(): Promise<TransactionOut[]> {

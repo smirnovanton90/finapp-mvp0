@@ -1,6 +1,7 @@
 "use client";
 
 import { createPortal } from "react-dom";
+import NextImage from "next/image";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import {
   AlertCircle,
@@ -8,7 +9,6 @@ import {
   Banknote,
   BarChart3,
   Car,
-  ChevronDown,
   Coins,
   CreditCard,
   Home,
@@ -40,19 +40,18 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { CurrencyChip } from "@/components/currency-chip";
 import { ItemSelector } from "@/components/item-selector";
-import { CounterpartySelector } from "@/components/counterparty-selector";
 import { CreateCounterpartyModal } from "@/components/create-counterparty-modal";
 import { useAccountingStart } from "@/components/accounting-start-context";
 import { useOnboarding } from "@/components/onboarding-context";
-import { FilterSection } from "@/components/filter-panel";
 import { AssetSectionHeading } from "@/components/asset-section-heading";
 import { AssetCard } from "@/components/asset-card";
+import { AssetsMobileFiltersForm } from "@/components/assets-mobile-filters-form";
+import { AssetsMobileFilterBar } from "@/components/assets-mobile-filter-bar";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { MobileProfileHeader } from "@/components/mobile-profile-header";
 import { MobileAddAssetWizard } from "@/components/mobile-add-asset-wizard";
 import { Skeleton } from "@/components/ui/skeleton";
 import { BuySellAssetModal } from "@/components/buy-sell-asset-modal";
-import { AuthInput } from "@/components/ui/auth-input";
 import { SegmentedSelector } from "@/components/ui/segmented-selector";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
@@ -61,7 +60,13 @@ import { TextField, DateField, SelectField, FormField } from "@/components/ui/fo
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
 import { buildItemDailyPrimaryValueRubCents } from "@/lib/item-daily-value";
-import { ACCENT, ACCENT2, PLACEHOLDER_COLOR_DARK, ACTIVE_TEXT_DARK, SIDEBAR_TEXT_ACTIVE, SIDEBAR_TEXT_INACTIVE, DROPDOWN_BG, BACKGROUND_DT, ACCENT_FILL_LIGHT, ACCENT_FILL_MEDIUM, GREEN, RED } from "@/lib/colors";
+import {
+  assetsFiltersStorageKey,
+  clearAssetsFilters,
+  loadAssetsFilters,
+  saveAssetsFilters,
+} from "@/lib/assets-filters-persistence";
+import { ACCENT, ACCENT2, PLACEHOLDER_COLOR_DARK, ACTIVE_TEXT_DARK, SIDEBAR_TEXT_ACTIVE, SIDEBAR_TEXT_INACTIVE, DROPDOWN_BG, BACKGROUND_DT, ACCENT_FILL_LIGHT, ACCENT_FILL_MEDIUM, RED } from "@/lib/colors";
 import { PINK_GRADIENT } from "@/lib/gradients";
 import { cn } from "@/lib/utils";
 
@@ -664,12 +669,14 @@ export default function Page() {
   const [filterAmountTo, setFilterAmountTo] = useState("");
   const [filterDateFrom, setFilterDateFrom] = useState("");
   const [filterDateTo, setFilterDateTo] = useState("");
-  const [filterCounterpartyIds, setFilterCounterpartyIds] = useState<number[]>([]);
+  const [filterCounterpartyIds, setFilterCounterpartyIds] = useState<Set<number>>(
+    () => new Set()
+  );
   const [filterTypeCodes, setFilterTypeCodes] = useState<Set<string>>(new Set());
   const [filterCurrencyCodes, setFilterCurrencyCodes] = useState<Set<string>>(new Set());
-  const [isCurrencyFilterOpen, setIsCurrencyFilterOpen] = useState(false);
-  const [isTypeCodeFilterOpen, setIsTypeCodeFilterOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const [filtersReady, setFiltersReady] = useState(false);
+  const filtersStorageKey = assetsFiltersStorageKey();
   /** Вид карточек на десктопе: grid — колонки карточек, list — полная ширина, блоки по горизонтали. Восстанавливается из localStorage. */
   const [cardsViewMode, setCardsViewMode] = useState<"grid" | "list">("grid");
   /** Свернутые разделы активов/обязательств (по id секции). */
@@ -693,7 +700,27 @@ export default function Page() {
         /* ignore */
       }
     }
-  }, []);
+    const savedFilters = loadAssetsFilters(filtersStorageKey);
+    if (savedFilters) {
+      setFilterType(new Set(savedFilters.filterType ?? []));
+      setFilterStatus(
+        new Set(
+          savedFilters.filterStatus?.length
+            ? savedFilters.filterStatus
+            : ["active"]
+        )
+      );
+      setFilterName(savedFilters.filterName ?? "");
+      setFilterAmountFrom(savedFilters.filterAmountFrom ?? "");
+      setFilterAmountTo(savedFilters.filterAmountTo ?? "");
+      setFilterDateFrom(savedFilters.filterDateFrom ?? "");
+      setFilterDateTo(savedFilters.filterDateTo ?? "");
+      setFilterCounterpartyIds(new Set(savedFilters.filterCounterpartyIds ?? []));
+      setFilterTypeCodes(new Set(savedFilters.filterTypeCodes ?? []));
+      setFilterCurrencyCodes(new Set(savedFilters.filterCurrencyCodes ?? []));
+    }
+    setFiltersReady(true);
+  }, [filtersStorageKey]);
 
   useEffect(() => {
     if (!mounted || typeof window === "undefined") return;
@@ -1270,18 +1297,6 @@ export default function Page() {
     });
     return Array.from(values).sort((a, b) => a.localeCompare(b, "ru"));
   }, [items]);
-
-  const toggleCurrencySelection = (value: string) => {
-    setFilterCurrencyCodes((prev) => {
-      const next = new Set(prev);
-      if (next.has(value)) {
-        next.delete(value);
-      } else {
-        next.add(value);
-      }
-      return next;
-    });
-  };
   const itemCounterpartyLogoUrl = (id: number | null | undefined) => {
     if (!id) return null;
     const cpId = itemsById.get(id)?.counterparty_id;
@@ -1455,75 +1470,153 @@ export default function Page() {
       ),
     [activeItems]
   );
-  // Apply filters
-  const filteredItems = useMemo(() => {
-    return items.filter((item) => {
-      // Type filter
-      if (filterType.size > 0) {
+  type AssetFilterOmit =
+    | "type"
+    | "status"
+    | "name"
+    | "amount"
+    | "date"
+    | "counterparty"
+    | "typeCode"
+    | "currency";
+
+  const itemMatchesAssetFilters = useCallback(
+    (item: ItemOut, omit: ReadonlySet<AssetFilterOmit> = new Set()) => {
+      if (!omit.has("type") && filterType.size > 0) {
         const kind = getEffectiveItemKind(item, item.current_value_rub);
         if (!filterType.has(kind)) return false;
       }
 
-      // Status filter
-      const isArchived = Boolean(item.archived_at);
-      const isClosed = Boolean(item.closed_at);
-      const statusSet = new Set<string>();
-      if (!isArchived && !isClosed) statusSet.add("active");
-      if (isClosed) statusSet.add("closed");
-      if (isArchived) statusSet.add("deleted");
-      
-      const hasMatchingStatus = Array.from(filterStatus).some((status) => statusSet.has(status));
-      if (!hasMatchingStatus) return false;
+      if (!omit.has("status")) {
+        const isArchived = Boolean(item.archived_at);
+        const isClosed = Boolean(item.closed_at);
+        const statusSet = new Set<string>();
+        if (!isArchived && !isClosed) statusSet.add("active");
+        if (isClosed) statusSet.add("closed");
+        if (isArchived) statusSet.add("deleted");
+        const hasMatchingStatus = Array.from(filterStatus).some((status) =>
+          statusSet.has(status)
+        );
+        if (!hasMatchingStatus) return false;
+      }
 
-      // Name filter
-      if (filterName.trim()) {
+      if (!omit.has("name") && filterName.trim()) {
         const searchTerm = filterName.trim().toLowerCase();
         if (!item.name.toLowerCase().includes(searchTerm)) return false;
       }
 
-      // Amount filter
-      const displayBalanceCents = getItemDisplayBalanceCents(item);
-      const balanceRub = displayBalanceCents / 100;
-      if (filterAmountFrom) {
-        const fromValue = parseFloat(filterAmountFrom.replace(/\s/g, "").replace(",", "."));
-        if (!isNaN(fromValue) && balanceRub < fromValue) return false;
-      }
-      if (filterAmountTo) {
-        const toValue = parseFloat(filterAmountTo.replace(/\s/g, "").replace(",", "."));
-        if (!isNaN(toValue) && balanceRub > toValue) return false;
-      }
-
-      // Date filter
-      if (filterDateFrom && item.open_date) {
-        if (item.open_date < filterDateFrom) return false;
-      }
-      if (filterDateTo && item.open_date) {
-        if (item.open_date > filterDateTo) return false;
+      if (!omit.has("amount")) {
+        const displayBalanceCents = getItemDisplayBalanceCents(item);
+        const balanceRub = displayBalanceCents / 100;
+        if (filterAmountFrom) {
+          const fromValue = parseFloat(
+            filterAmountFrom.replace(/\s/g, "").replace(",", ".")
+          );
+          if (!isNaN(fromValue) && balanceRub < fromValue) return false;
+        }
+        if (filterAmountTo) {
+          const toValue = parseFloat(
+            filterAmountTo.replace(/\s/g, "").replace(",", ".")
+          );
+          if (!isNaN(toValue) && balanceRub > toValue) return false;
+        }
       }
 
-      // Counterparty filter
-      if (filterCounterpartyIds.length > 0) {
-        if (!item.counterparty_id || !filterCounterpartyIds.includes(item.counterparty_id)) {
+      if (!omit.has("date")) {
+        if (filterDateFrom && item.open_date && item.open_date < filterDateFrom) {
+          return false;
+        }
+        if (filterDateTo && item.open_date && item.open_date > filterDateTo) {
           return false;
         }
       }
 
-      // Type code filter (вид актива/обязательства)
-      if (filterTypeCodes.size > 0) {
+      if (!omit.has("counterparty") && filterCounterpartyIds.size > 0) {
+        if (!item.counterparty_id || !filterCounterpartyIds.has(item.counterparty_id)) {
+          return false;
+        }
+      }
+
+      if (!omit.has("typeCode") && filterTypeCodes.size > 0) {
         if (!filterTypeCodes.has(item.type_code)) return false;
       }
 
-      // Currency filter
-      if (filterCurrencyCodes.size > 0) {
+      if (!omit.has("currency") && filterCurrencyCodes.size > 0) {
         if (!item.currency_code || !filterCurrencyCodes.has(item.currency_code)) {
           return false;
         }
       }
 
       return true;
-    });
+    },
+    [
+      filterType,
+      filterStatus,
+      filterName,
+      filterAmountFrom,
+      filterAmountTo,
+      filterDateFrom,
+      filterDateTo,
+      filterCounterpartyIds,
+      filterTypeCodes,
+      filterCurrencyCodes,
+      getItemDisplayBalanceCents,
+      getEffectiveItemKind,
+    ]
+  );
+
+  // Apply filters
+  const filteredItems = useMemo(
+    () => items.filter((item) => itemMatchesAssetFilters(item)),
+    [items, itemMatchesAssetFilters]
+  );
+
+  const typeCodeCounts = useMemo(() => {
+    const omit = new Set<AssetFilterOmit>(["typeCode"]);
+    const map = new Map<string, number>();
+    for (const item of items) {
+      if (!itemMatchesAssetFilters(item, omit)) continue;
+      map.set(item.type_code, (map.get(item.type_code) ?? 0) + 1);
+    }
+    return map;
+  }, [items, itemMatchesAssetFilters]);
+
+  const currencyFacetCounts = useMemo(() => {
+    const omit = new Set<AssetFilterOmit>(["currency"]);
+    const map = new Map<string, number>();
+    for (const item of items) {
+      if (!item.currency_code) continue;
+      if (!itemMatchesAssetFilters(item, omit)) continue;
+      map.set(item.currency_code, (map.get(item.currency_code) ?? 0) + 1);
+    }
+    return map;
+  }, [items, itemMatchesAssetFilters]);
+
+  const counterpartyFacetCounts = useMemo(() => {
+    const omit = new Set<AssetFilterOmit>(["counterparty"]);
+    const map = new Map<number, number>();
+    for (const item of items) {
+      if (!item.counterparty_id) continue;
+      if (!itemMatchesAssetFilters(item, omit)) continue;
+      map.set(
+        item.counterparty_id,
+        (map.get(item.counterparty_id) ?? 0) + 1
+      );
+    }
+    return map;
+  }, [items, itemMatchesAssetFilters]);
+
+  const hasAnyFilter = useMemo(() => {
+    if (filterType.size > 0) return true;
+    if (!(filterStatus.size === 1 && filterStatus.has("active"))) return true;
+    if (filterName.trim()) return true;
+    if (filterAmountFrom || filterAmountTo) return true;
+    if (filterDateFrom || filterDateTo) return true;
+    if (filterCounterpartyIds.size > 0) return true;
+    if (filterTypeCodes.size > 0) return true;
+    if (filterCurrencyCodes.size > 0) return true;
+    return false;
   }, [
-    items,
     filterType,
     filterStatus,
     filterName,
@@ -1534,8 +1627,50 @@ export default function Page() {
     filterCounterpartyIds,
     filterTypeCodes,
     filterCurrencyCodes,
-    getItemDisplayBalanceCents,
-    getEffectiveItemKind,
+  ]);
+
+  const resetAllFilters = useCallback(() => {
+    setFilterType(new Set());
+    setFilterStatus(new Set(["active"]));
+    setFilterName("");
+    setFilterAmountFrom("");
+    setFilterAmountTo("");
+    setFilterDateFrom("");
+    setFilterDateTo("");
+    setFilterCounterpartyIds(new Set());
+    setFilterTypeCodes(new Set());
+    setFilterCurrencyCodes(new Set());
+    clearAssetsFilters(filtersStorageKey);
+  }, [filtersStorageKey]);
+
+  useEffect(() => {
+    if (!filtersReady) return;
+    saveAssetsFilters(filtersStorageKey, {
+      v: 1,
+      filterType: Array.from(filterType),
+      filterStatus: Array.from(filterStatus),
+      filterName,
+      filterAmountFrom,
+      filterAmountTo,
+      filterDateFrom,
+      filterDateTo,
+      filterCounterpartyIds: Array.from(filterCounterpartyIds),
+      filterTypeCodes: Array.from(filterTypeCodes),
+      filterCurrencyCodes: Array.from(filterCurrencyCodes),
+    });
+  }, [
+    filtersReady,
+    filtersStorageKey,
+    filterType,
+    filterStatus,
+    filterName,
+    filterAmountFrom,
+    filterAmountTo,
+    filterDateFrom,
+    filterDateTo,
+    filterCounterpartyIds,
+    filterTypeCodes,
+    filterCurrencyCodes,
   ]);
 
   const visibleItems = useMemo(
@@ -3194,7 +3329,75 @@ export default function Page() {
 
   /* ------------------ основной UI ------------------ */
 
-  const { isCollapsed, filtersSlotId, isDesktop } = useSidebar();
+  const {
+    isCollapsed,
+    filtersSlotId,
+    isDesktop,
+    setMobileFiltersOpen,
+    setMobileFiltersOnReset,
+  } = useSidebar();
+
+  useEffect(() => {
+    if (isDesktop) {
+      setMobileFiltersOnReset(null);
+      return;
+    }
+    setMobileFiltersOnReset(resetAllFilters);
+    return () => setMobileFiltersOnReset(null);
+  }, [isDesktop, resetAllFilters, setMobileFiltersOnReset]);
+
+  const toggleFilterTypeKind = useCallback((kind: "ASSET" | "LIABILITY") => {
+    setFilterType((prev) => {
+      const next = new Set(prev);
+      if (next.has(kind)) next.delete(kind);
+      else next.add(kind);
+      return next;
+    });
+  }, []);
+
+  const toggleFilterTypeCode = useCallback((code: string) => {
+    setFilterTypeCodes((prev) => {
+      const next = new Set(prev);
+      if (next.has(code)) next.delete(code);
+      else next.add(code);
+      return next;
+    });
+  }, []);
+
+  const toggleFilterCounterpartyId = useCallback((id: number) => {
+    setFilterCounterpartyIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const assetsMobileFilterBar = (
+    <AssetsMobileFilterBar
+      filtersActive={hasAnyFilter}
+      filterType={filterType}
+      onToggleType={toggleFilterTypeKind}
+      filterDateFrom={filterDateFrom}
+      filterDateTo={filterDateTo}
+      onChangeDates={(from, to) => {
+        setFilterDateFrom(from);
+        setFilterDateTo(to);
+      }}
+      typeActive={filterTypeCodes.size > 0}
+      counterpartyActive={filterCounterpartyIds.size > 0}
+      onOpenFilters={() => setMobileFiltersOpen(true)}
+      availableTypeCodes={availableTypeCodes}
+      selectedTypeCodes={filterTypeCodes}
+      onToggleTypeCode={toggleFilterTypeCode}
+      typeCodeCounts={typeCodeCounts}
+      counterparties={counterparties}
+      selectedCounterpartyIds={filterCounterpartyIds}
+      onToggleCounterpartyId={toggleFilterCounterpartyId}
+      counterpartyCounts={counterpartyFacetCounts}
+      apiBase={API_BASE}
+    />
+  );
 
   // Мини-график основной стоимости за 30 дней (только для мобильной версии)
   const itemDailyPrimaryValueByItemId = useMemo(() => {
@@ -3431,295 +3634,69 @@ export default function Page() {
 
       {mounted && typeof document !== "undefined" && (() => {
         const el = document.getElementById(filtersSlotId);
-        return el ? createPortal(
-          <div className="space-y-4 py-2">
-            <FilterSection
-            label="Тип"
-            onReset={() => setFilterType(new Set())}
-            showReset={filterType.size > 0}
-          >
-            <SegmentedSelector
-              options={[
-                { value: "ASSET", label: "Активы", colorScheme: "green" },
-                { value: "LIABILITY", label: "Обязательства", colorScheme: "red" },
-              ]}
-              value={filterType}
-              onChange={(value) => {
-                if (value instanceof Set) {
-                  setFilterType(value);
-                } else if (Array.isArray(value)) {
-                  setFilterType(new Set(value));
-                } else {
-                  setFilterType(new Set([value]));
-                }
-              }}
-              multiple={true}
-            />
-          </FilterSection>
-
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-4">
-              <div className="flex items-center gap-1">
-                <div className="text-sm font-medium" style={{ color: SIDEBAR_TEXT_ACTIVE }}>
-                  Вид актива/обязательства
-                </div>
-                <button
-                  type="button"
-                  aria-label="Свернуть/развернуть"
-                  className="rounded-md p-1 hover:bg-[rgba(108,93,215,0.22)] transition-colors"
-                  onClick={() => setIsTypeCodeFilterOpen((prev) => !prev)}
-                >
-                  <ChevronDown
-                    className={`h-4 w-4 transition-transform ${
-                      isTypeCodeFilterOpen ? "rotate-0" : "-rotate-90"
-                    }`}
-                    style={{ color: PLACEHOLDER_COLOR_DARK }}
-                  />
-                </button>
-              </div>
-              {filterTypeCodes.size > 0 && (
-                <button
-                  type="button"
-                  className="text-sm font-medium hover:underline disabled:opacity-50"
-                  style={{ color: ACCENT }}
-                  onClick={() => setFilterTypeCodes(new Set())}
-                >
-                  Сбросить
-                </button>
-              )}
-            </div>
-
-            {isTypeCodeFilterOpen && (
-              <div className="space-y-2">
-                {availableTypeCodes.length === 0 ? (
-                  <div className="text-xs" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                    Список видов пока пуст.
-                  </div>
-                ) : (
-                  <div className="space-y-2 max-h-[300px] overflow-y-auto">
-                    {availableTypeCodes.map((typeCode) => {
-                      const label = ITEM_TYPE_LABELS[typeCode] || typeCode;
-                      const isChecked = filterTypeCodes.has(typeCode);
-                      return (
-                        <label
-                          key={typeCode}
-                          className="flex items-center gap-2 cursor-pointer text-sm"
-                          style={{ color: SIDEBAR_TEXT_ACTIVE }}
-                        >
-                          <input
-                            type="checkbox"
-                            className="h-4 w-4"
-                            style={{ accentColor: ACCENT }}
-                            checked={isChecked}
-                            onChange={() => {
-                              const next = new Set(filterTypeCodes);
-                              if (isChecked) {
-                                next.delete(typeCode);
-                              } else {
-                                next.add(typeCode);
-                              }
-                              setFilterTypeCodes(next);
-                            }}
-                          />
-                          {label}
-                        </label>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          <FilterSection
-            label="Статус"
-            onReset={() => setFilterStatus(new Set(["active"]))}
-            showReset={!filterStatus.has("active") || filterStatus.size > 1}
-          >
-            <SegmentedSelector
-              options={[
-                { value: "active", label: "Активный", colorScheme: "green" },
-                { value: "closed", label: "Закрытый" },
-                { value: "deleted", label: "Удалено", colorScheme: "red" },
-              ]}
-              value={Array.from(filterStatus)}
-              onChange={(value) => {
-                const values = Array.isArray(value) ? value : [];
-                setFilterStatus(new Set(values));
-              }}
-              multiple={true}
-            />
-          </FilterSection>
-
-          <FilterSection
-            label="Название"
-            onReset={() => setFilterName("")}
-            showReset={!!filterName}
-          >
-            <div className="[&_div.relative.flex.items-center]:h-10 [&_input]:text-sm [&_input]:font-normal [&_input:not(:placeholder-shown)]:text-white">
-              <AuthInput
-                type="text"
-                placeholder="Начните вводить название"
-                value={filterName}
-                onChange={(e) => setFilterName(e.target.value)}
-              />
-            </div>
-          </FilterSection>
-
-          <FilterSection
-            label="Сумма"
-            onReset={() => {
-              setFilterAmountFrom("");
-              setFilterAmountTo("");
-            }}
-            showReset={!!filterAmountFrom || !!filterAmountTo}
-          >
-            <div className="flex flex-wrap items-center gap-2 min-w-0">
-              <div className="flex-1 min-w-0 basis-0">
-                <div className="[&_div.relative.flex.items-center]:h-10 [&_input]:text-sm [&_input]:font-normal [&_input:not(:placeholder-shown)]:text-white min-w-0">
-                  <AuthInput
-                    type="text"
-                    inputMode="decimal"
-                    placeholder="От"
-                    value={filterAmountFrom}
-                    onChange={(e) => setFilterAmountFrom(formatRubInput(e.target.value))}
-                    onBlur={() => setFilterAmountFrom((prev) => normalizeRubOnBlur(prev))}
-                  />
-                </div>
-              </div>
-              <span className="text-sm shrink-0" style={{ color: SIDEBAR_TEXT_ACTIVE }}>—</span>
-              <div className="flex-1 min-w-0 basis-0">
-                <div className="[&_div.relative.flex.items-center]:h-10 [&_input]:text-sm [&_input]:font-normal [&_input:not(:placeholder-shown)]:text-white min-w-0">
-                  <AuthInput
-                    type="text"
-                    inputMode="decimal"
-                    placeholder="До"
-                    value={filterAmountTo}
-                    onChange={(e) => setFilterAmountTo(formatRubInput(e.target.value))}
-                    onBlur={() => setFilterAmountTo((prev) => normalizeRubOnBlur(prev))}
-                  />
-                </div>
-              </div>
-            </div>
-          </FilterSection>
-
-          <FilterSection
-            label="Дата появления"
-            onReset={() => {
-              setFilterDateFrom("");
-              setFilterDateTo("");
-            }}
-            showReset={!!filterDateFrom || !!filterDateTo}
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex-1 min-w-0">
-                <div className="[&_div.relative.flex.items-center]:h-10 [&_input]:text-sm [&_input]:font-normal">
-                  <AuthInput
-                    type="date"
-                    value={filterDateFrom}
-                    onChange={(e) => setFilterDateFrom(e.target.value)}
-                    style={{
-                      color: !filterDateFrom ? PLACEHOLDER_COLOR_DARK : ACTIVE_TEXT_DARK,
-                    }}
-                  />
-                </div>
-              </div>
-              <span className="text-sm" style={{ color: SIDEBAR_TEXT_ACTIVE }}>—</span>
-              <div className="flex-1 min-w-0">
-                <div className="[&_div.relative.flex.items-center]:h-10 [&_input]:text-sm [&_input]:font-normal">
-                  <AuthInput
-                    type="date"
-                    value={filterDateTo}
-                    onChange={(e) => setFilterDateTo(e.target.value)}
-                    style={{
-                      color: !filterDateTo ? PLACEHOLDER_COLOR_DARK : ACTIVE_TEXT_DARK,
-                    }}
-                  />
-                </div>
-              </div>
-            </div>
-          </FilterSection>
-
-          <FilterSection
-            label="Контрагент"
-            onReset={() => setFilterCounterpartyIds([])}
-            showReset={filterCounterpartyIds.length > 0}
-          >
-            <CounterpartySelector
-              counterparties={counterparties}
-              selectedIds={filterCounterpartyIds}
-              onChange={setFilterCounterpartyIds}
-              selectionMode="multi"
-              placeholder="Начните вводить название"
-              emptyMessage="Нет контрагентов"
-              noResultsMessage="Ничего не найдено"
-              counterpartyCounts={counterpartyTxCounts}
-              apiBase={API_BASE}
-            />
-          </FilterSection>
-
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-4">
-              <div className="flex items-center gap-1">
-                <div className="text-sm font-medium" style={{ color: SIDEBAR_TEXT_ACTIVE }}>
-                  Валюта
-                </div>
-                <button
-                  type="button"
-                  aria-label="Свернуть/развернуть"
-                  className="rounded-md p-1 hover:bg-[rgba(108,93,215,0.22)] transition-colors"
-                  onClick={() => setIsCurrencyFilterOpen((prev) => !prev)}
-                >
-                  <ChevronDown
-                    className={`h-4 w-4 transition-transform ${
-                      isCurrencyFilterOpen ? "rotate-0" : "-rotate-90"
-                    }`}
-                    style={{ color: PLACEHOLDER_COLOR_DARK }}
-                  />
-                </button>
-              </div>
-              {filterCurrencyCodes.size > 0 && (
-                <button
-                  type="button"
-                  className="text-sm font-medium hover:underline disabled:opacity-50"
-                  style={{ color: ACCENT }}
-                  onClick={() => setFilterCurrencyCodes(new Set<string>())}
-                >
-                  Сбросить
-                </button>
-              )}
-            </div>
-
-            {isCurrencyFilterOpen && (
-              <div className="space-y-2">
-                {currencyOptions.length === 0 ? (
-                  <div className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                    Нет валют.
-                  </div>
-                ) : (
-                  currencyOptions.map((value) => (
-                    <label
-                      key={value}
-                      className="flex items-center gap-3 text-sm cursor-pointer"
-                      style={{ color: SIDEBAR_TEXT_ACTIVE }}
-                    >
-                      <input
-                        type="checkbox"
-                        className="h-5 w-5"
-                        style={{ accentColor: ACCENT }}
-                        checked={filterCurrencyCodes.has(value)}
-                        onChange={() => toggleCurrencySelection(value)}
-                      />
-                      <span>{value}</span>
-                    </label>
-                  ))
-                )}
-              </div>
-            )}
-          </div>
-          </div>,
-          el
-        ) : null;
+        return el
+          ? createPortal(
+              <div className="flex min-h-0 flex-col gap-3">
+                {isDesktop && hasAnyFilter ? (
+                  <Button
+                    type="button"
+                    variant="authPrimary"
+                    onClick={resetAllFilters}
+                    className="min-h-11 w-full rounded-lg border-0 text-base font-medium"
+                    style={
+                      {
+                        "--auth-primary-bg":
+                          "linear-gradient(135deg, #483BA6 0%, #6C5DD7 57%, #6C5DD7 79%, #9487F3 100%)",
+                        "--auth-primary-bg-hover":
+                          "linear-gradient(315deg, #9487F3 0%, #6C5DD7 57%, #6C5DD7 79%, #483BA6 100%)",
+                      } as CSSProperties
+                    }
+                  >
+                    <NextImage
+                      src="/images/chat-controls/close.png"
+                      alt=""
+                      width={20}
+                      height={20}
+                      unoptimized
+                      className="size-5 shrink-0"
+                      aria-hidden
+                    />
+                    Сбросить
+                  </Button>
+                ) : null}
+                <AssetsMobileFiltersForm
+                  filterType={filterType}
+                  setFilterType={setFilterType}
+                  filterStatus={filterStatus}
+                  setFilterStatus={setFilterStatus}
+                  filterName={filterName}
+                  setFilterName={setFilterName}
+                  filterAmountFrom={filterAmountFrom}
+                  setFilterAmountFrom={setFilterAmountFrom}
+                  filterAmountTo={filterAmountTo}
+                  setFilterAmountTo={setFilterAmountTo}
+                  filterDateFrom={filterDateFrom}
+                  filterDateTo={filterDateTo}
+                  setFilterDateFrom={setFilterDateFrom}
+                  setFilterDateTo={setFilterDateTo}
+                  filterTypeCodes={filterTypeCodes}
+                  setFilterTypeCodes={setFilterTypeCodes}
+                  availableTypeCodes={availableTypeCodes}
+                  typeCodeCounts={typeCodeCounts}
+                  filterCurrencyCodes={filterCurrencyCodes}
+                  setFilterCurrencyCodes={setFilterCurrencyCodes}
+                  currencyOptions={currencyOptions}
+                  currencyCounts={currencyFacetCounts}
+                  counterparties={counterparties}
+                  selectedCounterpartyIds={filterCounterpartyIds}
+                  setSelectedCounterpartyIds={setFilterCounterpartyIds}
+                  counterpartyCounts={counterpartyFacetCounts}
+                  apiBase={API_BASE}
+                />
+              </div>,
+              el
+            )
+          : null;
       })()}
 
       <div className="flex-1 min-w-0">
@@ -3743,6 +3720,7 @@ export default function Page() {
                     onSearchChange={setMobileAssetsSearch}
                     searchAriaLabel="Поиск активов и обязательств"
                   />
+                  {assetsMobileFilterBar}
                   <div className="space-y-8">
                     {[1, 2].map((i) => (
                       <div key={i}>
@@ -3916,7 +3894,7 @@ export default function Page() {
                             <span
                               className="text-2xl font-medium tabular-nums"
                               style={{
-                                color: section.kind === "LIABILITY" ? RED : GREEN,
+                                color: section.kind === "LIABILITY" ? RED : ACTIVE_TEXT_DARK,
                                 textShadow: "0 1px 2px rgba(0, 0, 0, 0.55)",
                               }}
                             >
@@ -4022,6 +4000,7 @@ export default function Page() {
                   onSearchChange={setMobileAssetsSearch}
                   searchAriaLabel="Поиск активов и обязательств"
                 />
+                {assetsMobileFilterBar}
                 <div className="space-y-8">
                   {mobileOrderedSectionsWithItems.map(({ section, items, totalRubCents }) => {
                     const sectionCollapsed = collapsedSectionIds.has(section.id);
@@ -4039,7 +4018,7 @@ export default function Page() {
                             <span
                               className="text-2xl font-semibold tabular-nums"
                               style={{
-                                color: section.kind === "LIABILITY" ? RED : GREEN,
+                                color: section.kind === "LIABILITY" ? RED : ACTIVE_TEXT_DARK,
                                 textShadow: "0 1px 2px rgba(0, 0, 0, 0.55)",
                               }}
                             >

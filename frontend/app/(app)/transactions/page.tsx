@@ -8197,11 +8197,9 @@ function TransactionsView({
                                         className="flex items-center gap-3 px-6 py-3"
                                         style={{
                                           backgroundColor:
-                                            direction === "TRANSFER"
-                                              ? TX_HEADER_TRANSFER_BG
-                                              : direction === "INCOME"
-                                                ? TX_HEADER_INCOME_BG
-                                                : TX_HEADER_EXPENSE_BG,
+                                            direction === "INCOME"
+                                              ? TX_HEADER_INCOME_BG
+                                              : TX_HEADER_EXPENSE_BG,
                                         }}
                                       >
                                         <img

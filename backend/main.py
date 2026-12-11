@@ -4,7 +4,7 @@ import logging
 import httpx
 from telegram.error import TimedOut
 
-from fastapi import FastAPI, Depends, HTTPException, Request, UploadFile, File
+from fastapi import FastAPI, Depends, HTTPException, Request, UploadFile, File, Query
 from fastapi.responses import Response, JSONResponse
 from fastapi.staticfiles import StaticFiles
 import xml.etree.ElementTree as ET
@@ -65,6 +65,7 @@ from schemas import (
     ItemMarketValueCreate,
     ItemMarketValueOut,
     ItemCostsOut,
+    ItemCostsBatchOut,
     ItemCostHistoryPoint,
     ItemCostHistoryOut,
     BalanceCheckpointCreate,
@@ -3152,26 +3153,17 @@ def _compute_acquisition_cost_basis(
     return max(0, cost_basis)
 
 
-@app.get("/items/{item_id}/costs", response_model=ItemCostsOut)
-def get_item_costs(
-    item_id: int,
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-):
-    apply_due_transaction_balances(db, user)
-    ensure_user_balances_reconciled(db, user.id)
-    item = db.get(Item, item_id)
-    if not item or item.user_id != user.id:
-        raise HTTPException(status_code=404, detail="Item not found")
+def _compute_item_costs_out(db: Session, user_id: int, item: Item) -> ItemCostsOut:
+    """Costs for one item. Caller must already reconcile balances if needed."""
+    item_id = item.id
     balance_currency_cents, balance_rub_cents = _item_balance_currency_and_rub_consistent(
-        db, user.id, item, date_type.today()
+        db, user_id, item, date_type.today()
     )
-    acquisition_rub = _compute_acquisition_cost_basis(db, user.id, item_id, item)
-    # Investment: ASSET_INVESTMENT, приведённые к валюте актива
+    acquisition_rub = _compute_acquisition_cost_basis(db, user_id, item_id, item)
     inv_q = (
         db.query(Transaction)
         .filter(
-            Transaction.user_id == user.id,
+            Transaction.user_id == user_id,
             Transaction.related_item_id == item_id,
             Transaction.asset_link_type == "ASSET_INVESTMENT",
             Transaction.transaction_type == "ACTUAL",
@@ -3237,7 +3229,7 @@ def get_item_costs(
             db.query(ItemMarketValue)
             .filter(
                 ItemMarketValue.item_id == item_id,
-                ItemMarketValue.user_id == user.id,
+                ItemMarketValue.user_id == user_id,
                 ItemMarketValue.value_date <= date_type.today(),
             )
             .order_by(ItemMarketValue.value_date.desc())
@@ -3257,7 +3249,6 @@ def get_item_costs(
                         market_rub = int(round(latest.value_rub / rate * 100))
                     else:
                         market_rub = latest.value_rub
-    # Эквивалент рыночной стоимости в рублях: для валюты != RUB пересчитываем по курсу
     market_value_rub: int | None = None
     if market_rub is not None:
         item_currency = (item.currency_code or "RUB").upper()
@@ -3266,16 +3257,15 @@ def get_item_costs(
         else:
             rate = _get_fx_rate_for_date(date_type.today(), item_currency, db)
             if rate is not None:
-                # market_rub в наименьших единицах валюты (центы USD и т.д.)
                 market_value_rub = int(round((market_rub / 100) * rate * 100))
             else:
-                market_value_rub = market_rub  # fallback: показываем как есть
-    # Доходы/расходы по активу в рублях (эквивалент суммы транзакций)
+                market_value_rub = market_rub
+
     def _sum_asset_link(asset_link_type: str) -> int:
         q = (
             db.query(Transaction)
             .filter(
-                Transaction.user_id == user.id,
+                Transaction.user_id == user_id,
                 Transaction.related_item_id == item_id,
                 Transaction.asset_link_type == asset_link_type,
                 Transaction.transaction_type == "ACTUAL",
@@ -3321,6 +3311,43 @@ def get_item_costs(
         income_rub=income_rub,
         expense_rub=expense_rub,
     )
+
+
+@app.get("/items/costs", response_model=ItemCostsBatchOut)
+def get_items_costs_batch(
+    ids: list[int] = Query(default=[]),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Пакетный costs: один reconcile на все ids (вместо N× /items/{id}/costs)."""
+    unique_ids = sorted({int(i) for i in ids if i is not None})[:200]
+    if not unique_ids:
+        return ItemCostsBatchOut(items={})
+    apply_due_transaction_balances(db, user)
+    ensure_user_balances_reconciled(db, user.id)
+    rows = (
+        db.query(Item)
+        .filter(Item.user_id == user.id, Item.id.in_(unique_ids))
+        .all()
+    )
+    out: dict[str, ItemCostsOut] = {}
+    for item in rows:
+        out[str(item.id)] = _compute_item_costs_out(db, user.id, item)
+    return ItemCostsBatchOut(items=out)
+
+
+@app.get("/items/{item_id}/costs", response_model=ItemCostsOut)
+def get_item_costs(
+    item_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    apply_due_transaction_balances(db, user)
+    ensure_user_balances_reconciled(db, user.id)
+    item = db.get(Item, item_id)
+    if not item or item.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Item not found")
+    return _compute_item_costs_out(db, user.id, item)
 
 
 def _item_balance_currency_and_rub(
@@ -3806,11 +3833,27 @@ def _build_item_cost_history(
     return result
 
 
+def _downsample_cost_history_points(
+    points: list[ItemCostHistoryPoint], max_points: int
+) -> list[ItemCostHistoryPoint]:
+    """Равномерно прореживает дневной ряд (первая/последняя точки сохраняются)."""
+    if max_points < 2 or len(points) <= max_points:
+        return points
+    last = len(points) - 1
+    picked = {0, last}
+    inner = max_points - 2
+    for i in range(1, inner + 1):
+        idx = int(round(i * last / (inner + 1)))
+        picked.add(min(last, max(0, idx)))
+    return [points[i] for i in sorted(picked)]
+
+
 @app.get("/items/{item_id}/cost-history", response_model=ItemCostHistoryOut)
 def get_item_cost_history(
     item_id: int,
     date_from: str | None = None,
     date_to: str | None = None,
+    max_points: int = Query(200, ge=2, le=5000),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -3836,6 +3879,7 @@ def get_item_cost_history(
     if start > end:
         return ItemCostHistoryOut(points=[])
     points = _build_item_cost_history(db, user.id, item, start, end, zone_name)
+    points = _downsample_cost_history_points(points, max_points)
     return ItemCostHistoryOut(points=points)
 
 

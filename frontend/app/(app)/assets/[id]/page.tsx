@@ -23,8 +23,6 @@ import {
   MessageSquare,
   ExternalLink,
   Target,
-  MapPinCheck,
-  MapPinX,
   Calendar,
   CalendarCheck,
   type LucideProps,
@@ -100,7 +98,7 @@ import {
 } from "@/lib/gradients";
 import { TYPE_ICON_BY_CODE } from "@/lib/asset-icons";
 import { addIconPath, assetIconPath, checkpointIconPath, checkpointsSectionIconPath, closeIconPath, deleteIconPath, editIconPath, refreshIconPath, transactionsNavIconPath } from "@/lib/image-paths";
-import { CurrencyChip, getCurrencyChartColor } from "@/components/currency-chip";
+import { CurrencyChip } from "@/components/currency-chip";
 import { SynonymChipsRow } from "@/components/synonym-chip";
 import { LinkedBrokerageAccountsMeta } from "@/components/linked-brokerage-accounts-meta";
 import { CategoryIconImage } from "@/components/category-icon-image";
@@ -134,6 +132,8 @@ import { FormField, TextField, DateField } from "@/components/ui/form-field";
 import { formatRubInput, normalizeRubOnBlur, parseRubToCents, formatCentsForInput } from "@/lib/format-rub";
 import { CardIcon } from "@/components/card-icon";
 import { Tooltip } from "@/components/ui/tooltip";
+import { downsamplePoints } from "@/lib/downsample";
+import { AssetCostChartCanvas } from "@/components/asset-cost-chart-canvas";
 import { useCounterpartyImage } from "@/hooks/use-counterparty-image";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -159,49 +159,6 @@ function buildAreaPath(points: ChartPoint[], baselineY: number) {
   const line = buildLinePath(points);
   if (!line) return "";
   return `${line} L ${points[points.length - 1].x} ${baselineY} L ${points[0].x} ${baselineY} Z`;
-}
-
-/** Вставляет точки пересечения нуля между парами точек для разбиения графика на положительную и отрицательную части */
-function insertZeroCrossings(points: ChartPoint[], baselineY: number): ChartPoint[] {
-  if (points.length === 0) return [];
-  const result: ChartPoint[] = [points[0]!];
-  for (let i = 1; i < points.length; i++) {
-    const prev = points[i - 1]!;
-    const curr = points[i]!;
-    if ((prev.value >= 0) !== (curr.value >= 0) && prev.value !== curr.value) {
-      const t = (0 - prev.value) / (curr.value - prev.value);
-      const x = prev.x + t * (curr.x - prev.x);
-      result.push({ x, y: baselineY, value: 0 });
-    }
-    result.push(curr);
-  }
-  return result;
-}
-
-/** Разбивает точки на сегменты с одинаковым знаком (положительные и отрицательные) */
-function splitSegmentsBySign(points: ChartPoint[]): { positive: ChartPoint[][]; negative: ChartPoint[][] } {
-  const positive: ChartPoint[][] = [];
-  const negative: ChartPoint[][] = [];
-  let posSeg: ChartPoint[] = [];
-  let negSeg: ChartPoint[] = [];
-  for (const p of points) {
-    if (p.value >= 0) {
-      posSeg.push(p);
-      if (negSeg.length > 0) {
-        negative.push(negSeg);
-        negSeg = [];
-      }
-    } else {
-      negSeg.push(p);
-      if (posSeg.length > 0) {
-        positive.push(posSeg);
-        posSeg = [];
-      }
-    }
-  }
-  if (posSeg.length > 0) positive.push(posSeg);
-  if (negSeg.length > 0) negative.push(negSeg);
-  return { positive, negative };
 }
 
 function niceStep(range: number, targetTicks: number) {
@@ -315,7 +272,6 @@ export default function AssetDetailPage() {
   const [mobileCostOverlayKey, setMobileCostOverlayKey] = useState<"balance" | "acquisition" | "invested" | "market" | null>(null);
   /** Период для графика стоимости на мобильной: Н (неделя), М (месяц), Г (год), all (за весь период). */
   const [mobileCostPeriod, setMobileCostPeriod] = useState<"week" | "month" | "year" | "all">("month");
-  const overlayChartContainerRef = useRef<HTMLDivElement | null>(null);
   const costHistoryInitializedForItemIdRef = useRef<number | null>(null);
   useEffect(() => {
     if (!item) return;
@@ -351,14 +307,7 @@ export default function AssetDetailPage() {
   const [editScreenOpen, setEditScreenOpen] = useState(false);
   const [editingField, setEditingField] = useState<AssetFieldId | null>(null);
   const [currencies, setCurrencies] = useState<CurrencyOut[]>([]);
-  const costChartContainerRef = useRef<HTMLDivElement | null>(null);
-  const costChartSvgRef = useRef<SVGSVGElement | null>(null);
-  const costChartTooltipRef = useRef<HTMLDivElement | null>(null);
   const itemPhotoInputRef = useRef<HTMLInputElement | null>(null);
-  const [costChartSize, setCostChartSize] = useState({ width: 720, height: 280 });
-  const [costChartHoverIndex, setCostChartHoverIndex] = useState<number | null>(null);
-  const [costChartTooltipLeft, setCostChartTooltipLeft] = useState<number | null>(null);
-  const [costChartContainerReady, setCostChartContainerReady] = useState(false);
   const [costChartCurrency, setCostChartCurrency] = useState<"RUB" | "CURRENCY">("RUB");
   // Для инвалютного актива по умолчанию показываем график в валюте счёта (стабильная сумма), RUB пересчитывается по курсу на дату.
   const [quantityBlockOpen, setQuantityBlockOpen] = useState(false);
@@ -401,7 +350,6 @@ export default function AssetDetailPage() {
   const [checkpointBalanceAtLoading, setCheckpointBalanceAtLoading] = useState(false);
   const [checkpointSaving, setCheckpointSaving] = useState(false);
   const [checkpointModalError, setCheckpointModalError] = useState<string | null>(null);
-  const [checkpointChartHoverDate, setCheckpointChartHoverDate] = useState<string | null>(null);
   const [closeDialogOpen, setCloseDialogOpen] = useState(false);
   const [closeDate, setCloseDate] = useState(() => getTodayDateKey());
   const [closeDialogError, setCloseDialogError] = useState<string | null>(null);
@@ -528,7 +476,11 @@ export default function AssetDetailPage() {
     try {
       const dateFrom = item.open_date ?? undefined;
       const dateTo = item.closed_at ? item.closed_at.slice(0, 10) : todayDateKey(displayTimezone);
-      const data = await fetchItemCostHistory(item.id, { date_from: dateFrom, date_to: dateTo });
+      const data = await fetchItemCostHistory(item.id, {
+        date_from: dateFrom,
+        date_to: dateTo,
+        max_points: 200,
+      });
       setCostHistoryData(data);
     } catch {
       setCostHistoryData(null);
@@ -690,7 +642,11 @@ export default function AssetDetailPage() {
     setLoadingCostHistory(true);
     const dateFrom = item.open_date ?? undefined;
     const dateTo = item.closed_at ? item.closed_at.slice(0, 10) : todayDateKey(displayTimezone);
-    fetchItemCostHistory(item.id, { date_from: dateFrom, date_to: dateTo })
+    fetchItemCostHistory(item.id, {
+      date_from: dateFrom,
+      date_to: dateTo,
+      max_points: 200,
+    })
       .then((data) => {
         if (!cancelled) setCostHistoryData(data);
       })
@@ -713,88 +669,122 @@ export default function AssetDetailPage() {
       return;
     }
     let cancelled = false;
+    const itemId = item.id;
+    const openDate = item.open_date;
     const silent = silentDynamicsRefreshRef.current;
-    if (!silent) setLoadingDynamics(true);
-    const dateEnd = todayDateKey();
-    const dateStart = item.open_date ?? dateEnd;
-    const txFilters = {
-      include_deleted: true as const,
-      date_from: dateStart,
-      date_to: dateEnd,
-    };
-    Promise.all([
-      // Операции, где актив участвует как счёт / related / назначение перевода.
+
+    const loadDynamics = () => {
+      if (cancelled) return;
+      if (!silent) setLoadingDynamics(true);
+      const dateEnd = todayDateKey();
+      const dateStart = openDate ?? dateEnd;
+      const txFilters = {
+        include_deleted: true as const,
+        date_from: dateStart,
+        date_to: dateEnd,
+      };
       Promise.all([
-        fetchAllTransactionsPaged({ ...txFilters, item_ids: [item.id] }),
-        fetchAllTransactionsPaged({ ...txFilters, related_item_ids: [item.id] }),
-        fetchAllTransactionsPaged({
-          ...txFilters,
-          transfer_destination_item_ids: [item.id],
+        // Операции, где актив участвует как счёт / related / назначение перевода.
+        Promise.all([
+          fetchAllTransactionsPaged({ ...txFilters, item_ids: [itemId] }),
+          fetchAllTransactionsPaged({ ...txFilters, related_item_ids: [itemId] }),
+          fetchAllTransactionsPaged({
+            ...txFilters,
+            transfer_destination_item_ids: [itemId],
+          }),
+        ]).then((chunks) => {
+          const byId = new Map<number, (typeof chunks)[0][number]>();
+          chunks.flat().forEach((tx) => byId.set(tx.id, tx));
+          return Array.from(byId.values());
         }),
-      ]).then((chunks) => {
-        const byId = new Map<number, (typeof chunks)[0][number]>();
-        chunks.flat().forEach((tx) => byId.set(tx.id, tx));
-        return Array.from(byId.values());
-      }),
-      fetchCategories(),
-      fetchItems(),
-      fetchCounterparties(),
-    ])
-      .then(([txs, cats, itemsRes, cpRes]) => {
-        if (cancelled) return;
-        setDynamicsTxs(txs);
-        setCategories(cats ?? []);
-        setAllItems(itemsRes ?? []);
-        setCounterparties(cpRes ?? []);
-        const dateSet = new Set<string>([dateStart, dateEnd]);
-        txs.forEach((tx) => {
-          const d = toTxDateKey(tx.transaction_date, tx.timezone);
-          if (d && d > dateStart && d <= dateEnd) dateSet.add(d);
+        fetchCategories(),
+        fetchItems(),
+        fetchCounterparties(),
+      ])
+        .then(([txs, cats, itemsRes, cpRes]) => {
+          if (cancelled) return;
+          setDynamicsTxs(txs);
+          setCategories(cats ?? []);
+          setAllItems(itemsRes ?? []);
+          setCounterparties(cpRes ?? []);
+          const dateSet = new Set<string>([dateStart, dateEnd]);
+          txs.forEach((tx) => {
+            const d = toTxDateKey(tx.transaction_date, tx.timezone);
+            if (d && d > dateStart && d <= dateEnd) dateSet.add(d);
+          });
+          const dates = Array.from(dateSet).sort();
+          if (dates.length === 0) return Promise.resolve(undefined);
+          return fetchFxRatesBatch(dates).then((rates) => {
+            if (!cancelled) setFxRatesByDate(rates ?? {});
+          });
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setDynamicsTxs([]);
+            setFxRatesByDate({});
+          }
+        })
+        .finally(() => {
+          if (!cancelled) {
+            silentDynamicsRefreshRef.current = false;
+            setLoadingDynamics(false);
+          }
         });
-        const dates = Array.from(dateSet).sort();
-        if (dates.length === 0) return Promise.resolve(undefined);
-        return fetchFxRatesBatch(dates).then((rates) => {
-          if (!cancelled) setFxRatesByDate(rates ?? {});
-        });
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setDynamicsTxs([]);
-          setFxRatesByDate({});
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          silentDynamicsRefreshRef.current = false;
-          setLoadingDynamics(false);
-        }
-      });
+    };
+
+    // Не стартуем тяжёлые memos/fetch в тот же тик, что первый скролл.
+    const ric = window.requestIdleCallback?.bind(window);
+    let idleId: number | undefined;
+    let timeoutId: number | undefined;
+    if (silent) {
+      loadDynamics();
+    } else if (ric) {
+      idleId = ric(() => loadDynamics(), { timeout: 2000 });
+    } else {
+      timeoutId = window.setTimeout(loadDynamics, 400);
+    }
+
     return () => {
       cancelled = true;
+      if (idleId != null) window.cancelIdleCallback?.(idleId);
+      if (timeoutId != null) window.clearTimeout(timeoutId);
     };
   }, [item?.id, item?.open_date, dynamicsRefreshKey]);
 
-  // Догружаем курсы на каждую дату из истории стоимости, чтобы рублёвый эквивалент в графике считался по курсу на дату, а не по ближайшей известной.
+  // Курсы на даты cost-history. fxRatesByDate НЕ в deps — иначе каждый setState
+  // перезапускает эффект и каскадом пересчитывает всю страницу (фриз при скролле).
+  const fxRatesByDateRef = useRef(fxRatesByDate);
+  fxRatesByDateRef.current = fxRatesByDate;
+  const fxRequestedDatesRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    fxRequestedDatesRef.current.clear();
+  }, [item?.id]);
+
   useEffect(() => {
     if (!item?.id || !costHistoryData?.points?.length) return;
     const currencyCode = (item.currency_code ?? "RUB").toUpperCase();
     if (currencyCode === "RUB") return;
 
-    const pointDates = new Set(costHistoryData.points.map((p) => p.date));
-    const existingSet = new Set(Object.keys(fxRatesByDate));
-    const missingDates = Array.from(pointDates).filter((d) => !existingSet.has(d)).sort();
+    const existing = new Set([
+      ...Object.keys(fxRatesByDateRef.current),
+      ...fxRequestedDatesRef.current,
+    ]);
+    const missingDates = costHistoryData.points
+      .map((p) => p.date)
+      .filter((d) => d && !existing.has(d));
     if (missingDates.length === 0) return;
 
+    missingDates.forEach((d) => fxRequestedDatesRef.current.add(d));
     let cancelled = false;
     fetchFxRatesBatch(missingDates).then((rates) => {
-      if (!cancelled && rates && Object.keys(rates).length > 0) {
-        setFxRatesByDate((prev) => ({ ...prev, ...rates }));
-      }
+      if (cancelled || !rates || Object.keys(rates).length === 0) return;
+      setFxRatesByDate((prev) => ({ ...prev, ...rates }));
     });
     return () => {
       cancelled = true;
     };
-  }, [item?.id, item?.currency_code, costHistoryData?.points, fxRatesByDate]);
+  }, [item?.id, item?.currency_code, costHistoryData?.points]);
 
   const todayKey = todayDateKey(displayTimezone);
   /** Конечная дата периода: для закрытого актива — дата закрытия, иначе сегодня (для графика, рентабельности, доходности). */
@@ -1826,12 +1816,16 @@ export default function AssetDetailPage() {
       .map((p) => ({ date: p.date, value: p.market_quantity_units! }));
   }, [costHistoryData]);
 
-  /** На мобильной — точки в выбранном периоде (Н/М/Г), на десктопе — все точки. */
+  /** На мобильной — точки в выбранном периоде (Н/М/Г), на десктопе — все точки; сверху — downsample. */
   const costHistoryPointsForChart = useMemo(() => {
     const points = costHistoryData?.points ?? [];
-    if (isDesktop) return points;
-    const [start, end] = mobileCostPeriodBounds;
-    return points.filter((p) => p.date >= start && p.date <= end);
+    const ranged = isDesktop
+      ? points
+      : (() => {
+          const [start, end] = mobileCostPeriodBounds;
+          return points.filter((p) => p.date >= start && p.date <= end);
+        })();
+    return downsamplePoints(ranged, 180);
   }, [costHistoryData?.points, isDesktop, mobileCostPeriodBounds]);
 
   const costChartSeries = useMemo(() => {
@@ -1884,189 +1878,9 @@ export default function AssetDetailPage() {
   }, [costChartSeries, costChartCurrency, item?.currency_code, getRateForDateKey, latestRatesByCurrency]);
 
   useEffect(() => {
-    if (!costHistoryOpen || costChartSeries.length === 0) setCostChartContainerReady(false);
-  }, [costHistoryOpen, costChartSeries.length]);
-
-  useEffect(() => {
-    setCostChartHoverIndex(null);
-    setCostChartTooltipLeft(null);
-    // Для инвалютного актива по умолчанию — валюта счёта (источник истины); в RUB — пересчёт по курсу на дату.
     setCostChartCurrency(item?.currency_code && item.currency_code !== "RUB" ? "CURRENCY" : "RUB");
   }, [costHistoryOpen, item?.currency_code]);
 
-  const [overlayChartContainerReady, setOverlayChartContainerReady] = useState(false);
-  useEffect(() => {
-    const isOverlay = !isDesktop && !!mobileCostOverlayKey;
-    const element = isOverlay ? overlayChartContainerRef.current : costChartContainerRef.current;
-    const ready = isOverlay ? overlayChartContainerReady : costChartContainerReady;
-    if (!ready || !element) return;
-    const updateSize = () => {
-      const rect = element.getBoundingClientRect();
-      const nextWidth = Math.max(1, Math.round(rect.width));
-      const nextHeight = Math.max(1, Math.round(rect.height));
-      setCostChartSize((prev) => {
-        if (prev.width === nextWidth && prev.height === nextHeight) return prev;
-        return { width: nextWidth, height: nextHeight };
-      });
-    };
-    updateSize();
-    const observer = new ResizeObserver(updateSize);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [costChartContainerReady, overlayChartContainerReady, costHistoryOpen, isDesktop, mobileCostOverlayKey]);
-
-  const costChartPadding = useMemo(() => {
-    const isMobileOverlay = !isDesktop && !!mobileCostOverlayKey;
-    if (isMobileOverlay) return { top: 24, right: 0, bottom: 44, left: 0 };
-    return { top: 24, right: 120, bottom: 44, left: 0 };
-  }, [isDesktop, mobileCostOverlayKey]);
-  const costChartGeometry = useMemo(() => {
-    if (costChartDisplaySeries.length === 0) return null;
-    const width = costChartSize.width;
-    const height = costChartSize.height;
-    const padding = costChartPadding;
-    const innerWidth = width - padding.left - padding.right;
-    const innerHeight = height - padding.top - padding.bottom;
-    const values = costChartDisplaySeries.map((p) => p.valueRub);
-    const minVal = values.length ? Math.min(...values) : 0;
-    const maxVal = values.length ? Math.max(...values) : 0;
-    const rangePadding = Math.max(Math.max(maxVal, Math.abs(minVal)) * 0.12, 1);
-    const paddedMin = minVal < 0 ? minVal - rangePadding : 0;
-    const paddedMax = maxVal + rangePadding;
-    const ticks = buildTicks(paddedMin, paddedMax);
-    const chartMin = ticks[0] ?? 0;
-    const chartMax = ticks[ticks.length - 1] ?? 1;
-    const valueToRatio = (v: number) => (v - chartMin) / (chartMax - chartMin || 1);
-    const zeroRatio = Math.max(0, Math.min(1, valueToRatio(0)));
-    const baselineY = padding.top + innerHeight - innerHeight * zeroRatio;
-    const averageValue = values.length > 0 ? values.reduce((a, b) => a + b, 0) / values.length : 0;
-    const averageLineY = padding.top + innerHeight - innerHeight * Math.max(0, Math.min(1, valueToRatio(averageValue)));
-    const points: ChartPoint[] = costChartDisplaySeries.map((p, i) => {
-      const progress = costChartDisplaySeries.length <= 1 ? 0 : i / (costChartDisplaySeries.length - 1);
-      const x = padding.left + innerWidth * progress;
-      const y = padding.top + innerHeight - innerHeight * valueToRatio(p.valueRub);
-      return { x, y, value: p.valueRub };
-    });
-    const pointsWithZero = insertZeroCrossings(points, baselineY);
-    const { positive: posSegments, negative: negSegments } = splitSegmentsBySign(pointsWithZero);
-    const linePathPositiveSegments = posSegments.map((seg) => buildLinePath(seg)).filter(Boolean);
-    const areaPathPositiveSegments = posSegments.map((seg) => buildAreaPath(seg, baselineY)).filter(Boolean);
-    const linePathNegativeSegments = negSegments.map((seg) => buildLinePath(seg)).filter(Boolean);
-    const areaPathNegativeSegments = negSegments.map((seg) => buildAreaPath(seg, baselineY)).filter(Boolean);
-    const dayMarks: { label: string; x: number }[] = [];
-    const step = Math.max(1, Math.ceil(costChartDisplaySeries.length / 7));
-    for (let i = 0; i < costChartDisplaySeries.length; i += step) {
-      const p = costChartDisplaySeries[i];
-      if (!p) continue;
-      const progress = costChartDisplaySeries.length <= 1 ? 0 : i / (costChartDisplaySeries.length - 1);
-      dayMarks.push({ label: formatChartDate(new Date(p.date)), x: padding.left + innerWidth * progress });
-    }
-    if (costChartDisplaySeries.length > 0 && dayMarks.length > 0) {
-      const lastX = padding.left + innerWidth;
-      if (Math.abs((dayMarks[dayMarks.length - 1]?.x ?? 0) - lastX) > 2) {
-        const last = costChartDisplaySeries[costChartDisplaySeries.length - 1]!;
-        dayMarks.push({ label: formatChartDate(new Date(last.date)), x: lastX });
-      }
-    }
-    return {
-      width,
-      height,
-      padding,
-      innerWidth,
-      innerHeight,
-      points,
-      linePath: buildLinePath(points),
-      areaPath: buildAreaPath(points, baselineY),
-      baselineY,
-      ticks,
-      dayMarks,
-      valueToRatio,
-      chartMin,
-      chartMax,
-      linePathPositiveSegments,
-      areaPathPositiveSegments,
-      linePathNegativeSegments,
-      areaPathNegativeSegments,
-      averageValue,
-      averageLineY,
-    };
-  }, [costChartDisplaySeries, costChartSize, costChartPadding]);
-
-  const overlayDayMarks = useMemo(() => {
-    if (!costChartGeometry || costChartDisplaySeries.length === 0) return null;
-    const step = Math.max(1, Math.ceil(costChartDisplaySeries.length / 4));
-    const padding = costChartGeometry.padding;
-    const innerWidth = costChartGeometry.innerWidth;
-    const dayMarks: { label: string; x: number }[] = [];
-    for (let i = 0; i < costChartDisplaySeries.length; i += step) {
-      const p = costChartDisplaySeries[i];
-      if (!p) continue;
-      const progress = costChartDisplaySeries.length <= 1 ? 0 : i / (costChartDisplaySeries.length - 1);
-      dayMarks.push({ label: formatChartDate(new Date(p.date)), x: padding.left + innerWidth * progress });
-    }
-    if (costChartDisplaySeries.length > 0 && dayMarks.length > 0) {
-      const lastX = padding.left + innerWidth;
-      if (Math.abs((dayMarks[dayMarks.length - 1]?.x ?? 0) - lastX) > 2) {
-        const last = costChartDisplaySeries[costChartDisplaySeries.length - 1]!;
-        dayMarks.push({ label: formatChartDate(new Date(last.date)), x: lastX });
-      }
-    }
-    return dayMarks;
-  }, [costChartGeometry, costChartDisplaySeries]);
-
-  const costChartDividers = useMemo(() => {
-    if (!costChartGeometry || costChartSeries.length <= 1) return [];
-    const divs: { x: number; type: "month" | "year" }[] = [];
-    const n = costChartSeries.length;
-    const { padding, innerWidth } = costChartGeometry;
-    for (let i = 1; i < n; i++) {
-      const prevDate = costChartSeries[i - 1]!.date;
-      const currDate = costChartSeries[i]!.date;
-      const prevYear = parseInt(prevDate.slice(0, 4), 10);
-      const prevMonth = parseInt(prevDate.slice(5, 7), 10);
-      const currYear = parseInt(currDate.slice(0, 4), 10);
-      const currMonth = parseInt(currDate.slice(5, 7), 10);
-      const progress = (n - 1) > 0 ? i / (n - 1) : 0;
-      const x = padding.left + innerWidth * progress;
-      if (currYear !== prevYear) divs.push({ x, type: "year" });
-      else if (currMonth !== prevMonth) divs.push({ x, type: "month" });
-    }
-    return divs;
-  }, [costChartGeometry, costChartSeries]);
-
-  const costChartHoverPoint = useMemo(() => {
-    if (costChartHoverIndex == null || !costChartGeometry || costChartDisplaySeries.length === 0) return null;
-    const progress = costChartDisplaySeries.length <= 1 ? 0 : costChartHoverIndex / (costChartDisplaySeries.length - 1);
-    const x = costChartGeometry.padding.left + costChartGeometry.innerWidth * progress;
-    const value = costChartDisplaySeries[costChartHoverIndex]!.valueRub;
-    const y =
-      costChartGeometry.padding.top +
-      costChartGeometry.innerHeight -
-      costChartGeometry.innerHeight * costChartGeometry.valueToRatio(value);
-    return { x, y, value };
-  }, [costChartHoverIndex, costChartDisplaySeries, costChartGeometry]);
-
-  const costChartCheckpointLines = useMemo(() => {
-    if (costHistoryOpen !== "balance" || checkpoints.length === 0 || !costChartGeometry || costChartDisplaySeries.length === 0) return [];
-    const series = costChartDisplaySeries;
-    const n = series.length;
-    const { padding, innerWidth } = costChartGeometry;
-    const byDate = new Map<string, BalanceCheckpointOut[]>();
-    for (const cp of checkpoints) {
-      const dateKey = dateKeyInTimezone(new Date(cp.checkpoint_at), displayTimezone);
-      if (!byDate.has(dateKey)) byDate.set(dateKey, []);
-      byDate.get(dateKey)!.push(cp);
-    }
-    const result: { dateKey: string; x: number; checkpoints: BalanceCheckpointOut[] }[] = [];
-    for (const [dateKey, cps] of byDate) {
-      const idx = series.findIndex((p) => p.date >= dateKey);
-      const i = idx >= 0 ? idx : n - 1;
-      const progress = n <= 1 ? 0 : i / (n - 1);
-      const x = padding.left + innerWidth * progress;
-      result.push({ dateKey, x, checkpoints: cps });
-    }
-    return result;
-  }, [costHistoryOpen, checkpoints, costChartGeometry, costChartDisplaySeries, displayTimezone]);
 
   /** График количества без правой колонки значений — не наследуем right:120 от графика стоимости. */
   const qtyChartPadding = useMemo(
@@ -2470,52 +2284,6 @@ export default function AssetDetailPage() {
   }, [costs, profitability, item]);
 
   useEffect(() => {
-    if (!costChartHoverPoint || !costChartContainerRef.current || !costChartTooltipRef.current) {
-      setCostChartTooltipLeft(null);
-      return;
-    }
-    const containerWidth = costChartContainerRef.current.clientWidth;
-    const tooltipWidth = costChartTooltipRef.current.offsetWidth;
-    const paddingEdge = 12;
-    const scaleX = containerWidth / costChartSize.width;
-    const xPixel = costChartHoverPoint.x * scaleX;
-    const clamped = Math.min(
-      Math.max(xPixel, tooltipWidth / 2 + paddingEdge),
-      containerWidth - tooltipWidth / 2 - paddingEdge
-    );
-    setCostChartTooltipLeft(clamped);
-  }, [costChartHoverPoint?.x, costChartHoverIndex, costChartSize.width]);
-
-  const handleCostChartPointerMove = useCallback(
-    (event: React.MouseEvent<SVGSVGElement>) => {
-      if (!costChartSvgRef.current || costChartSeries.length === 0) return;
-      if (costChartSeries.length === 1) {
-        setCostChartHoverIndex(0);
-        return;
-      }
-      const ctm = costChartSvgRef.current.getScreenCTM();
-      if (!ctm) return;
-      let svgX = 0;
-      if (typeof DOMPoint !== "undefined") {
-        const point = new DOMPoint(event.clientX, event.clientY);
-        svgX = point.matrixTransform(ctm.inverse()).x;
-      } else {
-        const point = costChartSvgRef.current.createSVGPoint();
-        point.x = event.clientX;
-        point.y = event.clientY;
-        svgX = point.matrixTransform(ctm.inverse()).x;
-      }
-      const padding = costChartPadding;
-      const innerWidth = costChartSize.width - padding.left - padding.right;
-      const clampedX = Math.min(Math.max(svgX, padding.left), costChartSize.width - padding.right);
-      const progress = (clampedX - padding.left) / innerWidth;
-      const index = Math.round(progress * (costChartSeries.length - 1));
-      setCostChartHoverIndex(Math.min(Math.max(index, 0), costChartSeries.length - 1));
-    },
-    [costChartSeries.length, costChartSize, costChartPadding]
-  );
-
-  useEffect(() => {
     if (!qtyChartContainerReady || !qtyChartContainerRef.current) return;
     const element = qtyChartContainerRef.current;
     const updateSize = () => {
@@ -2910,15 +2678,28 @@ export default function AssetDetailPage() {
       </div>
     ) : null;
 
+  const costChartCheckpointsByDate = useMemo(() => {
+    const map = new Map<string, Array<{ id: number; checkpoint_at: string; status: "OK" | "MISMATCH"; stated_balance_cents: number; computed_balance_cents: number }>>();
+    for (const cp of checkpoints) {
+      const dateKey = dateKeyInTimezone(new Date(cp.checkpoint_at), displayTimezone);
+      if (!map.has(dateKey)) map.set(dateKey, []);
+      map.get(dateKey)!.push({
+        id: cp.id,
+        checkpoint_at: cp.checkpoint_at,
+        status: cp.status === "OK" ? "OK" : "MISMATCH",
+        stated_balance_cents: cp.stated_balance_cents,
+        computed_balance_cents: cp.computed_balance_cents,
+      });
+    }
+    return map;
+  }, [checkpoints, displayTimezone]);
+
   type CostSectionRowKey = "balance" | "market" | "acquisition" | "invested";
   const renderCostSectionExpandedContent = (opts: {
     rowKey: CostSectionRowKey;
     isMobileOverlay: boolean;
-    chartContainerRef: React.RefObject<HTMLDivElement | null>;
-    dayMarksOverride: { label: string; x: number }[] | null;
   }) => {
-    const { rowKey, isMobileOverlay, chartContainerRef, dayMarksOverride } = opts;
-    const dayMarks = dayMarksOverride ?? costChartGeometry?.dayMarks ?? [];
+    const { rowKey, isMobileOverlay } = opts;
     return (
       <div className={`${isMobileOverlay ? "px-4 pt-0 pb-4" : "p-4 pt-0"} ${!isDesktop && !isMobileOverlay ? "min-w-0 overflow-x-auto" : ""}`} style={{ backgroundColor: "transparent" }}>
         {item.currency_code && item.currency_code !== "RUB" ? (
@@ -2942,160 +2723,19 @@ export default function AssetDetailPage() {
           )
         ) : costChartSeries.length === 0 ? (
           <p className={`text-sm ${isMobileOverlay ? "px-4" : ""}`} style={{ color: PLACEHOLDER_COLOR_DARK }}>Нет данных за период.</p>
-        ) : costChartGeometry ? (
-          (() => {
-            const costChartColor = costChartCurrency === "CURRENCY" && item?.currency_code ? (getCurrencyChartColor(item.currency_code) ?? ACCENT) : ACCENT;
-            return (
-              <>
-                <div
-                  ref={(el) => {
-                    (chartContainerRef as React.MutableRefObject<HTMLDivElement | null>).current = el;
-                    if (isMobileOverlay) setOverlayChartContainerReady(!!el);
-                    else setCostChartContainerReady(!!el);
-                  }}
-                  className="relative w-full min-w-0"
-                  style={
-                    isMobileOverlay
-                      ? { height: 260 }
-                      : rowKey === "balance"
-                        ? { height: 400 }
-                        : { aspectRatio: `${costChartSize.width}/${costChartSize.height}` }
-                  }
-                >
-                  {rowKey === "balance" && checkpointChartHoverDate != null && costChartGeometry && (() => {
-                    const lineData = costChartCheckpointLines.find((l) => l.dateKey === checkpointChartHoverDate);
-                    if (!lineData) return null;
-                    const scaleX = costChartSize.width / costChartGeometry.width;
-                    const leftPx = lineData.x * scaleX;
-                    return (
-                      <div className="pointer-events-none absolute z-20 rounded-[9px] px-4 py-3 text-[14px] font-normal max-w-[280px]" style={{ left: `${leftPx}px`, top: 0, transform: "translate(-50%, 0)", backgroundColor: MODAL_BG }}>
-                        <div className="whitespace-nowrap" style={{ color: PLACEHOLDER_COLOR_DARK }}>{formatChartDate(new Date(lineData.dateKey))}</div>
-                        {lineData.checkpoints.map((cp) => (
-                          <div key={cp.id} className="mt-2 pt-2 border-t border-white/10 space-y-1">
-                            <div className="flex items-center justify-between gap-2" style={{ color: ACTIVE_TEXT_DARK }}>
-                              <span>{timeInTimezone(new Date(cp.checkpoint_at), displayTimezone)}</span>
-                              <span className="text-xs" style={{ color: cp.status === "OK" ? GREEN : RED }}>{cp.status === "OK" ? "ОК" : "Расхождение"}</span>
-                            </div>
-                            <div className="flex justify-between gap-2 text-xs" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                              <span>Расчётное:</span>
-                              <AmountWithCurrency valueCents={cp.computed_balance_cents} currencyCode={item.currency_code ?? "RUB"} className="justify-end" />
-                            </div>
-                            <div className="flex justify-between gap-2 text-xs" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                              <span>Указанное:</span>
-                              <AmountWithCurrency valueCents={cp.stated_balance_cents} currencyCode={item.currency_code ?? "RUB"} className="justify-end" />
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    );
-                  })()}
-                  {costChartHoverPoint != null && costChartHoverIndex != null && costChartDisplaySeries[costChartHoverIndex] && (
-                    <div ref={costChartTooltipRef} className="pointer-events-none absolute z-20 whitespace-nowrap rounded-[9px] px-4 py-3 text-[14px] font-normal text-right" style={{ left: costChartTooltipLeft != null ? `${costChartTooltipLeft}px` : `${costChartHoverPoint.x}px`, top: 0, transform: "translate(-50%, 0)", backgroundColor: MODAL_BG }}>
-                      <div className="whitespace-nowrap" style={{ color: PLACEHOLDER_COLOR_DARK }}>{formatChartDate(new Date(costChartDisplaySeries[costChartHoverIndex]!.date))}</div>
-                      {rowKey === "market" ? (() => {
-                        const pt = costChartSeries[costChartHoverIndex!] as { marketQuantityUnits?: number; marketPriceRub?: number; valueRub: number; date: string };
-                        const isCurrencyAsset = item.currency_code && item.currency_code !== "RUB";
-                        const valueCurrencyCents = Math.round(pt.valueRub * 100);
-                        const rate = isCurrencyAsset ? getRateForDateKey(pt.date) : null;
-                        const valueRubCents = isCurrencyAsset && rate != null && rate > 0 ? Math.round(pt.valueRub * rate * 100) : valueCurrencyCents;
-                        return (
-                          <>
-                            {pt.marketQuantityUnits != null && (
-                              <div className="mt-2 flex items-center justify-between gap-3" style={{ color: ACTIVE_TEXT_DARK }}>
-                                <span>Количество</span>
-                                <span className="tabular-nums">{pt.marketQuantityUnits.toLocaleString("ru-RU")}</span>
-                              </div>
-                            )}
-                            <div className="mt-2 flex items-center justify-between gap-3" style={{ color: ACTIVE_TEXT_DARK }}>
-                              <span>Рыночная стоимость</span>
-                              <div className="flex flex-col items-end gap-0.5">
-                                <AmountWithCurrency valueCents={valueRubCents} currencyCode="RUB" className="justify-end" />
-                                {isCurrencyAsset && <AmountWithCurrency valueCents={valueCurrencyCents} currencyCode={item.currency_code!} className="justify-end" />}
-                              </div>
-                            </div>
-                          </>
-                        );
-                      })() : (
-                        <div className="mt-2 flex items-center justify-between gap-3" style={{ color: ACTIVE_TEXT_DARK }}>
-                          <span>
-                            {rowKey === "balance" && "Балансовая стоимость"}
-                            {rowKey === "acquisition" && "Стоимость приобретения"}
-                            {rowKey === "invested" && "Стоимость вложенных средств"}
-                          </span>
-                          <div className="flex items-center justify-end gap-2">
-                            <AmountWithCurrency valueCents={Math.round(costChartDisplaySeries[costChartHoverIndex]!.valueRub * 100)} currencyCode={costChartCurrency === "RUB" ? "RUB" : item.currency_code ?? "RUB"} className="justify-end" />
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                  <svg ref={costChartSvgRef} viewBox={`0 0 ${costChartGeometry.width} ${costChartGeometry.height}`} className="h-full w-full cursor-pointer" style={{ overflow: "visible" }} onMouseMove={handleCostChartPointerMove} onMouseLeave={() => setCostChartHoverIndex(null)}>
-                    <defs>
-                      <linearGradient id="asset-detail-chart-area" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor={costChartColor} stopOpacity={0.35} />
-                        <stop offset="100%" stopColor={costChartColor} stopOpacity={0} />
-                      </linearGradient>
-                      <linearGradient id="asset-detail-chart-area-negative" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor={RED} stopOpacity={0.35} />
-                        <stop offset="100%" stopColor={RED} stopOpacity={0} />
-                      </linearGradient>
-                    </defs>
-                    {costChartGeometry.areaPathNegativeSegments.map((d, idx) => (
-                      <path key={`neg-area-${idx}`} d={d} fill="url(#asset-detail-chart-area-negative)" />
-                    ))}
-                    {costChartGeometry.areaPathPositiveSegments.map((d, idx) => (
-                      <path key={`pos-area-${idx}`} d={d} fill="url(#asset-detail-chart-area)" />
-                    ))}
-                    {costChartGeometry.linePathNegativeSegments.map((d, idx) => (
-                      <path key={`neg-line-${idx}`} d={d} fill="none" stroke={RED} strokeWidth={isMobileOverlay ? 1.5 : 3} strokeLinecap="round" strokeLinejoin="round" />
-                    ))}
-                    {costChartGeometry.linePathPositiveSegments.map((d, idx) => (
-                      <path key={`pos-line-${idx}`} d={d} fill="none" stroke={costChartColor} strokeWidth={isMobileOverlay ? 1.5 : 3} strokeLinecap="round" strokeLinejoin="round" />
-                    ))}
-                    {costChartDividers.map((div, idx) => (
-                      <line key={`div-${idx}-${div.x}`} x1={div.x} x2={div.x} y1={costChartGeometry.padding.top} y2={costChartGeometry.padding.top + costChartGeometry.innerHeight} stroke={PLACEHOLDER_COLOR_DARK} strokeWidth={isMobileOverlay ? (div.type === "year" ? 1 : 0.5) : (div.type === "year" ? 1.5 : 1)} strokeOpacity={div.type === "year" ? 0.9 : 0.5} />
-                    ))}
-                    <line x1={costChartGeometry.padding.left} x2={costChartGeometry.width - costChartGeometry.padding.right} y1={costChartGeometry.baselineY} y2={costChartGeometry.baselineY} stroke={PLACEHOLDER_COLOR_DARK} strokeWidth={isMobileOverlay ? 0.5 : 1} strokeDasharray="4 4" strokeOpacity={0.7} />
-                    {!isMobileOverlay && (
-                      <line x1={costChartGeometry.padding.left} x2={costChartGeometry.width - costChartGeometry.padding.right} y1={costChartGeometry.averageLineY} y2={costChartGeometry.averageLineY} stroke={PLACEHOLDER_COLOR_DARK} strokeWidth={1.5} strokeDasharray="6 4" strokeOpacity={0.9} />
-                    )}
-                    {rowKey === "balance" && costChartCheckpointLines.map(({ dateKey, x, checkpoints: cps }) => {
-                      const hasMismatch = cps.some((c) => c.status === "MISMATCH");
-                      const strokeColor = hasMismatch ? RED : GREEN;
-                      const iconSize = 24;
-                      const iconY = Math.max(0, costChartGeometry.padding.top - iconSize);
-                      return (
-                        <g key={dateKey} onMouseEnter={() => setCheckpointChartHoverDate(dateKey)} onMouseLeave={() => setCheckpointChartHoverDate(null)}>
-                          <foreignObject x={x - iconSize / 2} y={iconY} width={iconSize} height={iconSize} style={{ overflow: "visible" }}>
-                            <div {...({ xmlns: "http://www.w3.org/1999/xhtml" } as Record<string, unknown>)} className="flex items-center justify-center" style={{ width: iconSize, height: iconSize, color: hasMismatch ? RED : GREEN }}>
-                              {hasMismatch ? <MapPinX size={20} /> : <MapPinCheck size={20} />}
-                            </div>
-                          </foreignObject>
-                          <line x1={x} x2={x} y1={costChartGeometry.padding.top} y2={costChartGeometry.padding.top + costChartGeometry.innerHeight} stroke={strokeColor} strokeWidth={isMobileOverlay ? 1 : 2} strokeOpacity={0.9} />
-                          <line x1={x} x2={x} y1={costChartGeometry.padding.top} y2={costChartGeometry.padding.top + costChartGeometry.innerHeight} stroke="transparent" strokeWidth={16} style={{ cursor: "pointer" }} />
-                        </g>
-                      );
-                    })}
-                    {costChartHoverPoint && (
-                      <>
-                        <line x1={costChartHoverPoint.x} x2={costChartHoverPoint.x} y1={costChartGeometry.padding.top} y2={costChartGeometry.padding.top + costChartGeometry.innerHeight} stroke={PLACEHOLDER_COLOR_DARK} strokeDasharray="4 6" strokeWidth={isMobileOverlay ? 1 : undefined} />
-                        <circle cx={costChartHoverPoint.x} cy={costChartHoverPoint.y} r={isMobileOverlay ? 4 : 6} fill={costChartHoverPoint.value < 0 ? RED : costChartColor} stroke="#fff" strokeWidth={isMobileOverlay ? 1 : 2} />
-                      </>
-                    )}
-                    {dayMarks.map((mark, idx) => (
-                      <text key={idx} x={mark.x} y={costChartGeometry.height - 12} textAnchor={idx === 0 ? "start" : idx === dayMarks.length - 1 ? "end" : "middle"} fontSize={14} fill={ACTIVE_TEXT_DARK}>{mark.label}</text>
-                    ))}
-                  </svg>
-                  {!isMobileOverlay && (
-                    <div className="absolute right-0 pointer-events-none flex items-center gap-2 rounded-md px-2 py-1 text-sm tabular-nums shrink-0" style={{ top: `${(costChartGeometry.averageLineY / costChartGeometry.height) * 100}%`, transform: "translateY(-50%)", backgroundColor: MODAL_BG, color: ACTIVE_TEXT_DARK }} aria-label="Средняя величина по дням">
-                      <AmountWithCurrency valueCents={Math.round(costChartGeometry.averageValue * 100)} currencyCode={costChartCurrency === "RUB" ? "RUB" : item.currency_code ?? "RUB"} amountStyle={{ color: ACTIVE_TEXT_DARK }} />
-                    </div>
-                  )}
-                </div>
-              </>
-            );
-          })()
-        ) : null}
+        ) : (
+          <AssetCostChartCanvas
+            series={costChartSeries}
+            displaySeries={costChartDisplaySeries}
+            rowKey={rowKey}
+            currencyMode={costChartCurrency}
+            currencyCode={item.currency_code ?? "RUB"}
+            isMobileOverlay={isMobileOverlay}
+            checkpointsByDate={rowKey === "balance" ? costChartCheckpointsByDate : undefined}
+            getRateForDateKey={getRateForDateKey}
+            timeLabel={(iso) => timeInTimezone(new Date(iso), displayTimezone)}
+          />
+        )}
         {rowKey === "balance" && (
           <div className={`mt-3 flex justify-center ${isMobileOverlay ? "px-4" : ""}`}>
             <Button type="button" className="rounded-[9px] border-0 flex justify-center transition-colors hover:opacity-90 text-sm font-normal" style={{ backgroundColor: ACCENT }} onClick={() => router.push(`/transactions?item_id=${item.id}&openFilters=1`)}>
@@ -4530,7 +4170,7 @@ export default function AssetDetailPage() {
                             )}
                           </div>
                         </div>
-                        {isExpanded && costHistoryOpen === key && (isDesktop || !mobileCostOverlayKey) && renderCostSectionExpandedContent({ rowKey: key, isMobileOverlay: false, chartContainerRef: costChartContainerRef, dayMarksOverride: null })}
+                        {isExpanded && costHistoryOpen === key && (isDesktop || !mobileCostOverlayKey) && renderCostSectionExpandedContent({ rowKey: key, isMobileOverlay: false })}
                     </div>
                   </div>
                 </div>
@@ -5116,7 +4756,7 @@ export default function AssetDetailPage() {
             </div>
           }
         >
-          {renderCostSectionExpandedContent({ rowKey: mobileCostOverlayKey, isMobileOverlay: true, chartContainerRef: overlayChartContainerRef, dayMarksOverride: overlayDayMarks })}
+          {renderCostSectionExpandedContent({ rowKey: mobileCostOverlayKey, isMobileOverlay: true })}
         </MobileBottomSheet>,
         document.body
       )}

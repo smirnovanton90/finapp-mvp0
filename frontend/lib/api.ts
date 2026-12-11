@@ -1862,13 +1862,32 @@ export async function fetchItemCosts(itemId: number): Promise<ItemCostsOut> {
   return mapItemCostsFromApi(raw);
 }
 
+/** Пакетный costs: один reconcile на бэке вместо N× /items/{id}/costs. */
+export async function fetchItemsCostsBatch(
+  itemIds: number[]
+): Promise<Map<number, ItemCostsOut>> {
+  const unique = [...new Set(itemIds.filter((id) => Number.isFinite(id)))];
+  const map = new Map<number, ItemCostsOut>();
+  if (unique.length === 0) return map;
+  const params = new URLSearchParams();
+  unique.forEach((id) => params.append("ids", String(id)));
+  const res = await authFetch(`${API_BASE}/items/costs?${params.toString()}`);
+  if (!res.ok) throw new Error(await readError(res));
+  const raw = (await res.json()) as { items?: Record<string, unknown> };
+  Object.entries(raw.items ?? {}).forEach(([id, costs]) => {
+    map.set(Number(id), mapItemCostsFromApi(costs));
+  });
+  return map;
+}
+
 export async function fetchItemCostHistory(
   itemId: number,
-  params?: { date_from?: string; date_to?: string }
+  params?: { date_from?: string; date_to?: string; max_points?: number }
 ): Promise<ItemCostHistoryOut> {
   const q = new URLSearchParams();
   if (params?.date_from) q.set("date_from", params.date_from);
   if (params?.date_to) q.set("date_to", params.date_to);
+  if (params?.max_points != null) q.set("max_points", String(params.max_points));
   const res = await authFetch(`${API_BASE}/items/${itemId}/cost-history${q.toString() ? `?${q}` : ""}`);
   if (!res.ok) throw new Error(await readError(res));
   const raw = await res.json() as { points?: unknown[] };

@@ -681,6 +681,12 @@ class ItemCostsOut(BaseModel):
     expense_rub: int = 0  # ASSET_EXPENSE
 
 
+class ItemCostsBatchOut(BaseModel):
+    """Пакетный ответ costs: ключ — id актива строкой."""
+
+    items: dict[str, ItemCostsOut]
+
+
 class ItemCostHistoryPoint(BaseModel):
     """Один день в истории стоимости. Для RUB-активов — в копейках; для инвалютных — в минорных единицах валюты актива (balance/acquisition/invested)."""
 

@@ -121,7 +121,7 @@ import {
   fetchMarketInstrumentPrices,
   fetchTransactionsPage,
   fetchTransactionChains,
-  fetchItemCosts,
+  fetchItemsCostsBatch,
   fetchBalanceCheckpointsForItems,
   createItem,
   createItemMarketValue,
@@ -3450,33 +3450,55 @@ export default function Page() {
     />
   );
 
-  // Данные costs по активу (как на странице актива [id]) — только для мобильной версии, по активам с небалансовой основной стоимостью
+  // Данные costs по активу (мобильные карточки) — один batch /items/costs вместо N× /costs.
   const [itemCostsByItemId, setItemCostsByItemId] = useState<Map<number, ItemCostsOut>>(new Map());
+  const costsIdsKey = useMemo(
+    () =>
+      isDesktop
+        ? ""
+        : visibleItems
+            .map((item) => item.id)
+            .sort((a, b) => a - b)
+            .join(","),
+    [isDesktop, visibleItems]
+  );
 
   useEffect(() => {
-    if (isDesktop) return;
-    const nonBalanceIds = visibleItems
-      .filter((item) => (item.primary_value_kind ?? "BALANCE") !== "BALANCE")
-      .map((item) => item.id);
-    if (nonBalanceIds.length === 0) {
-      setItemCostsByItemId(new Map());
+    if (isDesktop || !costsIdsKey) {
+      if (isDesktop) setItemCostsByItemId(new Map());
       return;
     }
+    const ids = costsIdsKey.split(",").map(Number).filter((id) => Number.isFinite(id));
     let cancelled = false;
-    Promise.all(nonBalanceIds.map((id) => fetchItemCosts(id)))
-      .then((results) => {
-        if (cancelled) return;
-        const map = new Map<number, ItemCostsOut>();
-        nonBalanceIds.forEach((id, i) => map.set(id, results[i]));
-        setItemCostsByItemId(map);
-      })
-      .catch(() => {
+
+    const run = async () => {
+      try {
+        const map = await fetchItemsCostsBatch(ids);
+        if (!cancelled) setItemCostsByItemId(map);
+      } catch {
         if (!cancelled) setItemCostsByItemId(new Map());
-      });
+      }
+    };
+
+    const ric = window.requestIdleCallback?.bind(window);
+    let idleId: number | undefined;
+    let timeoutId: number | undefined;
+    if (ric) {
+      idleId = ric(() => {
+        void run();
+      }, { timeout: 2500 });
+    } else {
+      timeoutId = window.setTimeout(() => {
+        void run();
+      }, 600);
+    }
+
     return () => {
       cancelled = true;
+      if (idleId != null) window.cancelIdleCallback?.(idleId);
+      if (timeoutId != null) window.clearTimeout(timeoutId);
     };
-  }, [isDesktop, visibleItems]);
+  }, [isDesktop, costsIdsKey]);
 
   // Доходы и расходы в валюте актива из costs (как на странице [id]: income_rub/expense_rub, для валютного — делим на курс)
   const itemIncomeExpenseCentsByItemId = useMemo(() => {

@@ -238,11 +238,10 @@ export function MobileAssetEditScreen({
     return map;
   }, [counterparties]);
 
-  const getItemCounterparty = (itemId: number) => {
-    const it = items.find((i) => i.id === itemId);
-    if (!it?.counterparty_id) return null;
-    return counterpartiesById.get(it.counterparty_id) ?? null;
-  };
+  const getItemCounterparty = (it: ItemOut) =>
+    it.counterparty_id != null
+      ? counterpartiesById.get(it.counterparty_id) ?? null
+      : null;
 
   const cardAccountItems = useMemo(
     () =>

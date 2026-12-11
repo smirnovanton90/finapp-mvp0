@@ -1087,7 +1087,7 @@ def register_tools(mcp: FastMCP) -> None:
             "initial_balance_minor (minor units of currency_code; default currency RUB). "
             "Common type_code: bank_account, bank_card, deposit, cash, e_wallet, brokerage, "
             "consumer_loan, mortgage, car_loan, counterparty_settlements, etc. "
-            "Optional: counterparty_id (bank/broker), card_last4, account_last7, interest_rate, "
+            "Optional: counterparty_id (bank/broker), account_last7, interest_rate, "
             "credit_limit, synonyms, instrument fields for MOEX/crypto. "
             "For counterparty_settlements: counterparty_id required. "
             "Optional photo_base64 (PNG/JPEG/WebP base64 or data URL, max 2MB/1024px). "

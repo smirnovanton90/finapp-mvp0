@@ -921,7 +921,7 @@ type TransactionMobileSplitShared = {
   counterpartyFor: (tx: TransactionMobileCardTx) => CounterpartyOut | null;
 };
 
-/** Свёрнутая разделённая транзакция: полная карточка и узкая подложка. Тап раскрывает дочерние вплотную, с отступом по бокам. */
+/** Разделённая транзакция: тап по карточке — экран транзакции; тап по подложке — раскрыть/свернуть части. */
 export function TransactionMobileSplitGroup({
   parent,
   childrenTxs,
@@ -933,6 +933,7 @@ export function TransactionMobileSplitGroup({
   childrenTxs: TransactionMobileCardTx[];
 }) {
   const [expanded, setExpanded] = useState(false);
+  const toggle = () => setExpanded((open) => !open);
   const cardProps = (tx: TransactionMobileCardTx) => ({
     ...shared,
     tx,
@@ -942,18 +943,26 @@ export function TransactionMobileSplitGroup({
 
   return (
     <div>
-      <TransactionMobileCard
-        {...cardProps(parent)}
-        onActivate={() => setExpanded((open) => !open)}
-        expanded={expanded}
+      <TransactionMobileCard {...cardProps(parent)} />
+      <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={expanded}
+        aria-label={expanded ? "Скрыть части транзакции" : "Показать части транзакции"}
+        className={cn(
+          "mx-4 h-3 cursor-pointer touch-manipulation",
+          !expanded && "rounded-b-[10px]",
+          parent.isDeleted && "opacity-60"
+        )}
+        style={{ backgroundColor: MODAL_BG }}
+        onClick={toggle}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            toggle();
+          }
+        }}
       />
-      {!expanded ? (
-        <div
-          aria-hidden
-          className={cn("mx-4 h-3 rounded-b-[10px]", parent.isDeleted && "opacity-60")}
-          style={{ backgroundColor: MODAL_BG }}
-        />
-      ) : null}
       <div
         className={cn(
           "mx-4 grid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none",

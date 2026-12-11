@@ -1,35 +1,51 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Image from "next/image";
 import { AssetCard } from "@/components/asset-card";
+import { CounterpartyIconImage } from "@/components/counterparty-icon-image";
 import { MobileFieldChoiceButton } from "@/components/mobile-field-flow-shell";
 import { MobileSearchField } from "@/components/mobile-search-field";
 import { MobileSearchSelectOverlay } from "@/components/mobile-search-select-overlay";
+import { MobileTapScale } from "@/components/mobile-tap-scale";
+import { ChipsInput } from "@/components/ui/chips-input";
 import { TransactionMobileCard } from "@/components/transaction-mobile-card";
 import { CurrencyChip } from "@/components/currency-chip";
 import { DateInput } from "@/components/ui/date-input";
 import { Table, TableBody } from "@/components/ui/table";
 import {
   ASSET_TYPES,
+  ALLOWED_PHOTO_TYPES,
   ITEM_SECTIONS,
   LIABILITY_TYPES,
-  MOEX_TYPE_CODES,
+  MAX_PHOTO_BYTES,
+  MAX_PHOTO_DIM,
   getDefaultPrimaryValueKind,
   getPrimaryValueLabel,
+  getTodayDateKey,
 } from "@/lib/asset-item-form-constants";
 import {
   API_BASE,
+  fetchMarketInstrumentDetails,
+  fetchMarketInstruments,
+  type CardKind,
+  type CounterpartyOut,
   type CurrencyOut,
   type ItemKind,
   type ItemOut,
+  type MarketBoardOut,
+  type MarketInstrumentOut,
+  type PaymentAmountKind,
+  type RepaymentType,
   type TransactionOut,
 } from "@/lib/api";
 import { ACCENT_FILL_LIGHT, ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
-import { assetIconPath, assetSectionIconPath } from "@/lib/image-paths";
+import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
+import { assetIconPath, assetSectionIconPath, contactsIconPath } from "@/lib/image-paths";
 import { formatRubInput } from "@/lib/format-rub";
 import { buildCategoryLookup } from "@/lib/categories";
 import { getItemTypeLabel } from "@/lib/item-types";
+import { cn } from "@/lib/utils";
 
 export type AssetFieldId = "name" | "openDate" | "currency";
 
@@ -51,9 +67,8 @@ export const ASSET_FIELD_META: Record<AssetFieldId, { title: string; description
   },
 };
 
-export const MOBILE_ASSET_TYPES = ASSET_TYPES.filter(
-  (type) => !MOEX_TYPE_CODES.includes(type.code) && type.code !== "crypto"
-);
+/** Все виды активов, включая MOEX и крипту (мобильный визард). */
+export const MOBILE_ASSET_TYPES = ASSET_TYPES;
 
 export function AssetKindField({
   value,
@@ -359,6 +374,23 @@ export function buildAssetPreviewItem({
   balanceCents,
   fundingSourceItemId,
   balanceRubCents,
+  counterpartyId = null,
+  cardKind = null,
+  cardAccountId = null,
+  creditLimit = null,
+  accountLast7 = null,
+  contractNumber = null,
+  depositTermDays = null,
+  interestRate = null,
+  interestPayoutOrder = null,
+  interestCapitalization = null,
+  interestPayoutAccountId = null,
+  instrumentId = null,
+  instrumentBoardId = null,
+  positionLots = null,
+  quantityUnits = null,
+  synonyms = [],
+  historyStatus = "NEW",
 }: {
   kind: ItemKind;
   typeCode: string;
@@ -367,51 +399,69 @@ export function buildAssetPreviewItem({
   openDate: string;
   balanceCents: number;
   fundingSourceItemId: number | null;
-  /** Рублёвый эквивалент начального баланса (если известен курс). */
   balanceRubCents?: number | null;
+  counterpartyId?: number | null;
+  cardKind?: CardKind | null;
+  cardAccountId?: number | null;
+  creditLimit?: number | null;
+  accountLast7?: string | null;
+  contractNumber?: string | null;
+  depositTermDays?: number | null;
+  interestRate?: number | null;
+  interestPayoutOrder?: "END_OF_TERM" | "MONTHLY" | null;
+  interestCapitalization?: boolean | null;
+  interestPayoutAccountId?: number | null;
+  instrumentId?: string | null;
+  instrumentBoardId?: string | null;
+  positionLots?: number | null;
+  quantityUnits?: number | null;
+  synonyms?: string[];
+  historyStatus?: "NEW" | "HISTORICAL";
 }): ItemOut {
+  const apiTypeCode =
+    typeCode === "bank_card_debit" || typeCode === "bank_card_credit" ? "bank_card" : typeCode;
   const primaryValueKind = getDefaultPrimaryValueKind(typeCode, kind);
-  const amount = Number.isFinite(balanceCents) && balanceCents >= 0 ? balanceCents : 0;
+  const amount = Number.isFinite(balanceCents) ? balanceCents : 0;
   const rub =
     balanceRubCents != null && Number.isFinite(balanceRubCents)
-      ? Math.max(0, Math.round(balanceRubCents))
+      ? Math.round(balanceRubCents)
       : currencyCode === "RUB"
         ? amount
         : null;
   return {
     id: -1,
     kind,
-    type_code: typeCode,
+    type_code: apiTypeCode,
     name: name.trim() || (kind === "LIABILITY" ? "Обязательство" : "Актив"),
-    synonyms: [],
+    synonyms,
     currency_code: currencyCode,
-    counterparty_id: null,
+    counterparty_id: counterpartyId,
     open_date: openDate,
     opening_counterparty_item_id: fundingSourceItemId,
-    account_last7: null,
-    contract_number: null,
+    account_last7: accountLast7,
+    contract_number: contractNumber,
     card_last4: null,
-    card_account_id: null,
-    card_kind: null,
-    credit_limit: null,
-    deposit_term_days: null,
+    card_account_id: cardAccountId,
+    card_kind: cardKind,
+    credit_limit: creditLimit,
+    deposit_term_days: depositTermDays,
     deposit_end_date: null,
-    interest_rate: null,
-    interest_payout_order: null,
-    interest_capitalization: null,
-    interest_payout_account_id: null,
-    instrument_id: null,
-    instrument_board_id: null,
-    position_lots: null,
+    interest_rate: interestRate,
+    interest_payout_order: interestPayoutOrder,
+    interest_capitalization: interestCapitalization,
+    interest_payout_account_id: interestPayoutAccountId,
+    instrument_id: instrumentId,
+    instrument_board_id: instrumentBoardId,
+    position_lots: positionLots,
     lot_size: null,
     face_value_cents: null,
-    quantity_units: null,
+    quantity_units: quantityUnits,
     initial_balance_minor: amount,
     current_value_rub: rub ?? 0,
     balance_currency_cents: amount,
     balance_rub_cents: rub,
     start_date: openDate,
-    history_status: "NEW",
+    history_status: historyStatus,
     created_at: new Date().toISOString(),
     closed_at: null,
     archived_at: null,
@@ -541,3 +591,695 @@ export function AssetConfirmPreview({
     </div>
   );
 }
+
+function AssetTextField({
+  value,
+  onChange,
+  onSubmit,
+  placeholder,
+  ariaLabel,
+  inputMode,
+  leading,
+  autoFocus = true,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onSubmit?: () => void;
+  placeholder?: string;
+  ariaLabel: string;
+  inputMode?: "text" | "numeric" | "decimal";
+  leading?: ReactNode;
+  autoFocus?: boolean;
+}) {
+  return (
+    <MobileSearchField
+      value={value}
+      onChange={onChange}
+      autoFocus={autoFocus}
+      showSearchIcon={false}
+      leading={leading}
+      inputMode={inputMode}
+      placeholder={placeholder}
+      aria-label={ariaLabel}
+      clearAriaLabel={`Очистить: ${ariaLabel}`}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") onSubmit?.();
+      }}
+    />
+  );
+}
+
+export function AssetCounterpartyField({
+  counterparties,
+  valueId,
+  onChange,
+  onClear,
+  label = "Контрагент",
+}: {
+  counterparties: CounterpartyOut[];
+  valueId: number | null;
+  onChange: (id: number) => void;
+  onClear?: () => void;
+  label?: string;
+}) {
+  const selected = useMemo(
+    () => (valueId != null ? counterparties.find((c) => c.id === valueId) ?? null : null),
+    [counterparties, valueId]
+  );
+  return (
+    <MobileSearchSelectOverlay
+      value={selected}
+      options={counterparties}
+      getOptionLabel={buildCounterpartyDisplayName}
+      getOptionKey={(c) => c.id}
+      onSelect={(c) => onChange(c.id)}
+      onClear={onClear}
+      placeholder={label}
+      searchPlaceholder={label}
+      ariaLabel={label}
+      emptyMessage="Нет контрагентов"
+      noResultsMessage="Ничего не найдено"
+      renderEmptyTriggerContent={() => (
+        <>
+          <img
+            src={contactsIconPath()}
+            alt=""
+            width={20}
+            height={20}
+            className="size-5 shrink-0 object-contain"
+          />
+          <span className="min-w-0 flex-1 truncate font-normal">{label}</span>
+        </>
+      )}
+      renderTriggerContent={(c) => (
+        <>
+          <CounterpartyIconImage
+            counterparty={c}
+            apiBase={API_BASE}
+            size={20}
+            fallbackIconColor={ACTIVE_TEXT_DARK}
+          />
+          <span className="truncate">{buildCounterpartyDisplayName(c)}</span>
+        </>
+      )}
+      renderOption={(c) => (
+        <>
+          <CounterpartyIconImage
+            counterparty={c}
+            apiBase={API_BASE}
+            size={32}
+            fallbackIconColor={ACTIVE_TEXT_DARK}
+          />
+          <span className="min-w-0 flex-1 truncate text-base">
+            {buildCounterpartyDisplayName(c)}
+          </span>
+        </>
+      )}
+    />
+  );
+}
+
+export function AssetCreditLimitField({
+  value,
+  onChange,
+  onSubmit,
+  currencyCode = "RUB",
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onSubmit?: () => void;
+  currencyCode?: string;
+}) {
+  return (
+    <AssetBalanceField
+      value={value}
+      onChange={onChange}
+      onSubmit={onSubmit}
+      currencyCode={currencyCode}
+    />
+  );
+}
+
+export function AssetAccountLast7Field({
+  value,
+  onChange,
+  onSubmit,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onSubmit?: () => void;
+}) {
+  return (
+    <AssetTextField
+      value={value}
+      onChange={(next) => onChange(next.replace(/\D/g, "").slice(0, 7))}
+      onSubmit={onSubmit}
+      placeholder="0000000"
+      ariaLabel="Последние 7 цифр счёта"
+      inputMode="numeric"
+    />
+  );
+}
+
+export function AssetContractNumberField({
+  value,
+  onChange,
+  onSubmit,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onSubmit?: () => void;
+}) {
+  return (
+    <AssetTextField
+      value={value}
+      onChange={onChange}
+      onSubmit={onSubmit}
+      placeholder="Номер договора"
+      ariaLabel="Номер договора"
+    />
+  );
+}
+
+export function AssetInterestRateField({
+  value,
+  onChange,
+  onSubmit,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onSubmit?: () => void;
+}) {
+  return (
+    <AssetTextField
+      value={value}
+      onChange={(next) => {
+        const cleaned = next.replace(/[^\d.,]/g, "");
+        onChange(cleaned);
+      }}
+      onSubmit={onSubmit}
+      placeholder="0"
+      ariaLabel="Процентная ставка"
+      inputMode="decimal"
+      leading={<span className="text-sm text-white/60">%</span>}
+    />
+  );
+}
+
+export function AssetPayoutOrderField({
+  value,
+  onChange,
+}: {
+  value: "END_OF_TERM" | "MONTHLY" | "";
+  onChange: (value: "END_OF_TERM" | "MONTHLY") => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <MobileFieldChoiceButton
+        selected={value === "END_OF_TERM"}
+        onClick={() => onChange("END_OF_TERM")}
+        title="В конце срока"
+      />
+      <MobileFieldChoiceButton
+        selected={value === "MONTHLY"}
+        onClick={() => onChange("MONTHLY")}
+        title="Ежемесячно"
+      />
+    </div>
+  );
+}
+
+export function AssetDepositTermField({
+  value,
+  onChange,
+  onSubmit,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onSubmit?: () => void;
+}) {
+  return (
+    <AssetTextField
+      value={value}
+      onChange={(next) => onChange(next.replace(/\D/g, "").slice(0, 5))}
+      onSubmit={onSubmit}
+      placeholder="365"
+      ariaLabel="Срок вклада в днях"
+      inputMode="numeric"
+      leading={<span className="text-sm text-white/60">дн.</span>}
+    />
+  );
+}
+
+export function AssetYesNoField({
+  value,
+  onChange,
+  yesLabel = "Да",
+  noLabel = "Нет",
+}: {
+  value: boolean | null;
+  onChange: (value: boolean) => void;
+  yesLabel?: string;
+  noLabel?: string;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <MobileFieldChoiceButton
+        selected={value === true}
+        onClick={() => onChange(true)}
+        title={yesLabel}
+      />
+      <MobileFieldChoiceButton
+        selected={value === false}
+        onClick={() => onChange(false)}
+        title={noLabel}
+      />
+    </div>
+  );
+}
+
+export function AssetRepaymentTypeField({
+  value,
+  onChange,
+}: {
+  value: RepaymentType | "";
+  onChange: (value: RepaymentType) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <MobileFieldChoiceButton
+        selected={value === "ANNUITY"}
+        onClick={() => onChange("ANNUITY")}
+        title="Аннуитет"
+        description="Равные платежи каждый период."
+      />
+      <MobileFieldChoiceButton
+        selected={value === "DIFFERENTIATED"}
+        onClick={() => onChange("DIFFERENTIATED")}
+        title="Дифференцированный"
+        description="Основной долг равными частями, проценты убывают."
+      />
+    </div>
+  );
+}
+
+export function AssetPaymentAmountKindField({
+  value,
+  onChange,
+}: {
+  value: PaymentAmountKind | "";
+  onChange: (value: PaymentAmountKind) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <MobileFieldChoiceButton
+        selected={value === "TOTAL"}
+        onClick={() => onChange("TOTAL")}
+        title="Полная сумма платежа"
+      />
+      <MobileFieldChoiceButton
+        selected={value === "PRINCIPAL"}
+        onClick={() => onChange("PRINCIPAL")}
+        title="Только основной долг"
+      />
+    </div>
+  );
+}
+
+export function AssetFrequencyField({
+  value,
+  onChange,
+}: {
+  value: "WEEKLY" | "MONTHLY" | "REGULAR" | "";
+  onChange: (value: "WEEKLY" | "MONTHLY" | "REGULAR") => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <MobileFieldChoiceButton
+        selected={value === "MONTHLY"}
+        onClick={() => onChange("MONTHLY")}
+        title="Ежемесячно"
+      />
+      <MobileFieldChoiceButton
+        selected={value === "WEEKLY"}
+        onClick={() => onChange("WEEKLY")}
+        title="Еженедельно"
+      />
+      <MobileFieldChoiceButton
+        selected={value === "REGULAR"}
+        onClick={() => onChange("REGULAR")}
+        title="Каждые N дней"
+      />
+    </div>
+  );
+}
+
+export function AssetDayNumberField({
+  value,
+  onChange,
+  onSubmit,
+  ariaLabel,
+  placeholder,
+  max,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onSubmit?: () => void;
+  ariaLabel: string;
+  placeholder?: string;
+  max?: number;
+}) {
+  return (
+    <AssetTextField
+      value={value}
+      onChange={(next) => {
+        const digits = next.replace(/\D/g, "");
+        if (!digits) {
+          onChange("");
+          return;
+        }
+        const n = Number(digits);
+        if (max != null && n > max) {
+          onChange(String(max));
+          return;
+        }
+        onChange(digits);
+      }}
+      onSubmit={onSubmit}
+      placeholder={placeholder}
+      ariaLabel={ariaLabel}
+      inputMode="numeric"
+    />
+  );
+}
+
+export function AssetSynonymsField({
+  value,
+  onChange,
+  hint,
+  placeholder = "Синонимы",
+  kindLabel = "актив",
+}: {
+  value: string[];
+  onChange: (value: string[]) => void;
+  hint?: string;
+  placeholder?: string;
+  /** «актив» или «обязательство» — подставляется в подсказку. */
+  kindLabel?: string;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <ChipsInput
+        variant="mobile"
+        value={value}
+        onChange={onChange}
+        placeholder={placeholder}
+        maxItems={50}
+        maxLengthPerItem={300}
+      />
+      <p className="text-xs" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+        {hint ??
+          `Добавьте альтернативные названия, которые могут встречаться в выписках из банков и других источниках транзакций, чтобы легче было идентифицировать ${kindLabel}`}
+      </p>
+    </div>
+  );
+}
+
+export function AssetPhotoField({
+  file,
+  onChange,
+  error,
+}: {
+  file: File | null;
+  onChange: (file: File | null, error?: string | null) => void;
+  error?: string | null;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!file) {
+      setPreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+
+  const handleFile = async (next: File | null) => {
+    if (!next) {
+      onChange(null, null);
+      return;
+    }
+    if (!(ALLOWED_PHOTO_TYPES as readonly string[]).includes(next.type)) {
+      onChange(null, "Допустимы PNG, JPEG или WebP.");
+      return;
+    }
+    if (next.size > MAX_PHOTO_BYTES) {
+      onChange(null, "Файл больше 2 МБ.");
+      return;
+    }
+    try {
+      const bitmap = await createImageBitmap(next);
+      if (bitmap.width > MAX_PHOTO_DIM || bitmap.height > MAX_PHOTO_DIM) {
+        bitmap.close();
+        onChange(null, `Сторона изображения не больше ${MAX_PHOTO_DIM}px.`);
+        return;
+      }
+      bitmap.close();
+      onChange(next, null);
+    } catch {
+      onChange(null, "Не удалось прочитать изображение.");
+    }
+  };
+
+  return (
+    <div className="flex flex-col items-center gap-3">
+      <MobileTapScale>
+        <button
+          type="button"
+          onClick={() => inputRef.current?.click()}
+          className="flex size-[200px] items-center justify-center overflow-hidden rounded-[9px] focus:outline-none focus:ring-0"
+          style={{ backgroundColor: ACCENT_FILL_LIGHT, boxShadow: "none" }}
+          aria-label="Фото"
+        >
+          {previewUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={previewUrl} alt="" className="h-full w-full object-cover" />
+          ) : (
+            <span
+              className="px-4 text-center text-base"
+              style={{ color: PLACEHOLDER_COLOR_DARK }}
+            >
+              Фото
+            </span>
+          )}
+        </button>
+      </MobileTapScale>
+      <input
+        ref={inputRef}
+        type="file"
+        accept={ALLOWED_PHOTO_TYPES.join(",")}
+        className="hidden"
+        onChange={(e) => void handleFile(e.target.files?.[0] ?? null)}
+      />
+      {file ? (
+        <button
+          type="button"
+          className="text-sm underline"
+          style={{ color: PLACEHOLDER_COLOR_DARK }}
+          onClick={() => onChange(null, null)}
+        >
+          Убрать фото
+        </button>
+      ) : null}
+      {error ? <p className="text-sm text-red-400">{error}</p> : null}
+    </div>
+  );
+}
+
+export function AssetInstrumentField({
+  typeCode,
+  value,
+  onChange,
+}: {
+  typeCode: string;
+  value: MarketInstrumentOut | null;
+  onChange: (instrument: MarketInstrumentOut) => void;
+}) {
+  const [options, setOptions] = useState<MarketInstrumentOut[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    fetchMarketInstruments({ type_code: typeCode, limit: 80 })
+      .then((data) => {
+        if (!cancelled) setOptions(data);
+      })
+      .catch(() => {
+        if (!cancelled) setOptions([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [typeCode]);
+
+  const label = (inst: MarketInstrumentOut) =>
+    inst.short_name || inst.name || inst.secid;
+
+  return (
+    <MobileSearchSelectOverlay
+      autoOpen
+      value={value}
+      options={options}
+      getOptionLabel={(inst) => `${label(inst)} ${inst.secid} ${inst.isin ?? ""}`}
+      getOptionKey={(inst) => inst.secid}
+      onSelect={onChange}
+      placeholder="Инструмент"
+      searchPlaceholder="Поиск инструмента"
+      ariaLabel="Инструмент"
+      emptyMessage={loading ? "Загрузка…" : "Нет инструментов"}
+      noResultsMessage="Ничего не найдено"
+      renderTriggerContent={(inst) => (
+        <span className="min-w-0 flex-1 truncate">{label(inst)}</span>
+      )}
+      renderOption={(inst) => (
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-base font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+            {label(inst)}
+          </span>
+          <span className="mt-0.5 block truncate text-xs" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+            {inst.secid}
+            {inst.isin ? ` · ${inst.isin}` : ""}
+          </span>
+        </span>
+      )}
+    />
+  );
+}
+
+export function AssetBoardField({
+  boards,
+  value,
+  onChange,
+}: {
+  boards: MarketBoardOut[];
+  value: string;
+  onChange: (boardId: string) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      {boards.map((board) => (
+        <MobileFieldChoiceButton
+          key={board.board_id}
+          selected={value === board.board_id}
+          onClick={() => onChange(board.board_id)}
+          title={board.title || board.board_id}
+          description={board.currency_code ?? undefined}
+        />
+      ))}
+    </div>
+  );
+}
+
+export function useInstrumentBoards(secid: string | null) {
+  const [boards, setBoards] = useState<MarketBoardOut[]>([]);
+  const [defaultBoardId, setDefaultBoardId] = useState<string | null>(null);
+  const [currencyCode, setCurrencyCode] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!secid) {
+      setBoards([]);
+      setDefaultBoardId(null);
+      setCurrencyCode(null);
+      return;
+    }
+    let cancelled = false;
+    fetchMarketInstrumentDetails(secid)
+      .then((details) => {
+        if (cancelled) return;
+        setBoards(details.boards);
+        const primary =
+          details.boards.find((b) => b.is_primary)?.board_id ||
+          details.instrument.default_board_id ||
+          details.boards[0]?.board_id ||
+          null;
+        setDefaultBoardId(primary);
+        setCurrencyCode(details.instrument.currency_code);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setBoards([]);
+          setDefaultBoardId(null);
+          setCurrencyCode(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [secid]);
+
+  return { boards, defaultBoardId, currencyCode };
+}
+
+export function AssetLotsPriceField({
+  lots,
+  price,
+  onLotsChange,
+  onPriceChange,
+  onSubmit,
+  currencyCode = "RUB",
+}: {
+  lots: string;
+  price: string;
+  onLotsChange: (value: string) => void;
+  onPriceChange: (value: string) => void;
+  onSubmit?: () => void;
+  currencyCode?: string;
+}) {
+  return (
+    <div className="flex flex-col gap-4">
+      <AssetTextField
+        value={lots}
+        onChange={(next) => onLotsChange(next.replace(/\D/g, "").slice(0, 9))}
+        placeholder="Лоты"
+        ariaLabel="Количество лотов"
+        inputMode="numeric"
+      />
+      <AssetBalanceField
+        value={price}
+        onChange={onPriceChange}
+        onSubmit={onSubmit}
+        currencyCode={currencyCode}
+      />
+    </div>
+  );
+}
+
+export function AssetQuantityField({
+  value,
+  onChange,
+  onSubmit,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onSubmit?: () => void;
+}) {
+  return (
+    <AssetTextField
+      value={value}
+      onChange={(next) => onChange(formatRubInput(next).replace(/^-/, ""))}
+      onSubmit={onSubmit}
+      placeholder="0"
+      ariaLabel="Количество"
+      inputMode="decimal"
+    />
+  );
+}
+
+export { getTodayDateKey };

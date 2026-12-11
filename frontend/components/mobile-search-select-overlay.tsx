@@ -8,7 +8,11 @@ import { SearchIcon } from "@/components/search-icon";
 import { cn } from "@/lib/utils";
 import { ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
 import { IconButton } from "@/components/ui/icon-button";
-import { MobileSearchField, getMobileSearchFieldStyle } from "@/components/mobile-search-field";
+import {
+  MobileSearchField,
+  getMobileSearchFieldStyle,
+  MOBILE_FIELD_CONTROL_MIN_HEIGHT_CLASS,
+} from "@/components/mobile-search-field";
 import {
   MOBILE_SEARCH_OPTION_ROW_CLASS,
   mobileSearchOptionRowStyle,
@@ -314,7 +318,8 @@ export function MobileSearchSelectOverlay<T>({
         aria-haspopup="dialog"
         aria-expanded={open}
         className={cn(
-          "relative flex w-full min-h-[44px] items-center gap-2 rounded-[9px] py-2.5 pl-3 text-left text-base font-normal transition-[background-color,box-shadow] duration-200",
+          "relative flex w-full items-center gap-2 rounded-[9px] py-2.5 pl-3 text-left text-base font-normal transition-[background-color,box-shadow] duration-200",
+          MOBILE_FIELD_CONTROL_MIN_HEIGHT_CLASS,
           "focus:outline-none focus:ring-0",
           hasValue && onClear ? "pr-10" : "pr-3",
           disabled && "opacity-50 pointer-events-none",

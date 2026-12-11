@@ -44,7 +44,11 @@ import { CreateCounterpartyModal } from "@/components/create-counterparty-modal"
 import { useAccountingStart } from "@/components/accounting-start-context";
 import { useOnboarding } from "@/components/onboarding-context";
 import { AssetSectionHeading } from "@/components/asset-section-heading";
-import { AssetCard } from "@/components/asset-card";
+import {
+  AssetCard,
+  MobileAssetLinkedCardsStack,
+  linkedCardRadiusClass,
+} from "@/components/asset-card";
 import { AssetsMobileFiltersForm } from "@/components/assets-mobile-filters-form";
 import { AssetsMobileFilterBar } from "@/components/assets-mobile-filter-bar";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
@@ -118,6 +122,7 @@ import {
   fetchTransactionsPage,
   fetchTransactionChains,
   fetchItemCosts,
+  fetchBalanceCheckpointsForItems,
   createItem,
   createItemMarketValue,
   updateItem,
@@ -145,6 +150,7 @@ import {
   RepaymentType,
   PaymentAmountKind,
   PrimaryValueKind,
+  type BalanceCheckpointWithItemOut,
 } from "@/lib/api";
 import { getDefaultPrimaryValueKind, getPrimaryValueLabel } from "@/lib/asset-item-form-constants";
 import { formatRubInput, normalizeRubOnBlur, parseRubToCents } from "@/lib/format-rub";
@@ -152,6 +158,9 @@ import { getEffectiveItemKind, formatAmount, getItemPhotoUrl, getItemPrimaryValu
 import { resolveApiImageUrlToBase } from "@/lib/api-image-url";
 import { getItemTypeLabel, ITEM_TYPE_LABELS } from "@/lib/item-types";
 import { assetIconPath } from "@/lib/image-paths";
+import { daysAgoInTimezone } from "@/lib/timezone";
+import { useDisplayTimezone } from "@/components/timezone-context";
+import type { CheckpointDaysInfo } from "@/components/checkpoint-days-badge";
 
 
 /* ------------------ справочники ------------------ */
@@ -640,6 +649,7 @@ export default function Page() {
   const { data: session, status: sessionStatus } = useSession();
   const { accountingStartDate } = useAccountingStart();
   const { activeStep, isWizardOpen } = useOnboarding();
+  const { timezone: displayTimezone } = useDisplayTimezone();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -648,6 +658,7 @@ export default function Page() {
   const [currencies, setCurrencies] = useState<CurrencyOut[]>([]);
   const [fxRates, setFxRates] = useState<FxRateOut[]>([]);
   const [editTxs, setEditTxs] = useState<TransactionOut[]>([]);
+  const [checkpoints, setCheckpoints] = useState<BalanceCheckpointWithItemOut[]>([]);
   const [itemTxCounts, setItemTxCounts] = useState<Map<number, number>>(new Map());
   const [counterpartyTxCounts, setCounterpartyTxCounts] = useState<Map<number, number>>(new Map());
   const [countsLoaded, setCountsLoaded] = useState(false);
@@ -811,7 +822,6 @@ export default function Page() {
   const [accountLast7, setAccountLast7] = useState("");
   const [contractNumber, setContractNumber] = useState("");
   const [openDate, setOpenDate] = useState(() => getTodayDateKey());
-  const [cardLast4, setCardLast4] = useState("");
   const [cardAccountId, setCardAccountId] = useState("");
   const [creditLimit, setCreditLimit] = useState("");
   const [depositTermDays, setDepositTermDays] = useState("");
@@ -1688,7 +1698,18 @@ export default function Page() {
     }
     const list: { section: (typeof ITEM_SECTIONS)[0]; items: ItemOut[]; totalRubCents: number }[] = [];
     for (const section of ITEM_SECTIONS) {
-      const items = visibleItems.filter((item) => itemInSection(item)(section));
+      const items = visibleItems.filter((item) => {
+        if (!itemInSection(item)(section)) return false;
+        // Привязанные к счёту карты не показываем отдельными карточками — только чипами на счёте.
+        if (
+          isBankCardItem(item) &&
+          item.card_account_id != null &&
+          itemsById.has(item.card_account_id)
+        ) {
+          return false;
+        }
+        return true;
+      });
       if (items.length === 0) continue;
       const sortedItems = sortItemsByTransactionCount(items, itemTxCounts);
       const totalRubCents = sortedItems.reduce((sum, it) => sum + (getPrimaryValueRubCents(it) ?? 0), 0);
@@ -1701,9 +1722,16 @@ export default function Page() {
       return sumB - sumA;
     });
     return list;
-  }, [visibleItems, itemTxCounts, resolveItemEffectiveKind, getRubEquivalentCents, getPrimaryValueRubCents]);
+  }, [
+    visibleItems,
+    itemTxCounts,
+    resolveItemEffectiveKind,
+    getRubEquivalentCents,
+    getPrimaryValueRubCents,
+    itemsById,
+  ]);
 
-  // Мобильная версия: фильтрация по поиску (название, контрагент, валюта)
+  // Мобильная версия: фильтрация по поиску (название, контрагент, валюта, привязанные карты)
   const mobileOrderedSectionsWithItems = useMemo(() => {
     const q = mobileAssetsSearch.trim().toLowerCase();
     if (!q) return orderedSectionsWithItems;
@@ -1714,14 +1742,23 @@ export default function Page() {
           const cp = item.counterparty_id ? counterpartiesById.get(item.counterparty_id) : null;
           const cpMatch = cp ? buildCounterpartyDisplayName(cp).toLowerCase().includes(q) : false;
           const currencyMatch = (item.currency_code ?? "").toLowerCase().includes(q);
-          return nameMatch || cpMatch || currencyMatch;
+          const linkedMatch = (linkedCardsByAccountId.get(item.id) ?? []).some((card) =>
+            card.name?.toLowerCase().includes(q)
+          );
+          return nameMatch || cpMatch || currencyMatch || linkedMatch;
         });
         if (filtered.length === 0) return null;
         const totalRubCentsFiltered = filtered.reduce((sum, it) => sum + (getPrimaryValueRubCents(it) ?? 0), 0);
         return { section, items: filtered, totalRubCents: totalRubCentsFiltered };
       })
       .filter((x): x is NonNullable<typeof x> => x !== null);
-  }, [orderedSectionsWithItems, counterpartiesById, mobileAssetsSearch, getPrimaryValueRubCents]);
+  }, [
+    orderedSectionsWithItems,
+    counterpartiesById,
+    mobileAssetsSearch,
+    getPrimaryValueRubCents,
+    linkedCardsByAccountId,
+  ]);
 
   const activeAssetItems = useMemo(
     () =>
@@ -2299,6 +2336,24 @@ export default function Page() {
   }, [sessionStatus]);
 
   useEffect(() => {
+    if (sessionStatus !== "authenticated") return;
+    let cancelled = false;
+    fetchBalanceCheckpointsForItems(undefined, {
+      includeClosed: true,
+      includeArchived: true,
+    })
+      .then((list) => {
+        if (!cancelled) setCheckpoints(list);
+      })
+      .catch(() => {
+        if (!cancelled) setCheckpoints([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionStatus]);
+
+  useEffect(() => {
     if (!editingItem) {
       setEditTxs([]);
       return;
@@ -2353,10 +2408,9 @@ export default function Page() {
 
   useEffect(() => {
     if (showBankCardFields) return;
-    if (cardLast4) setCardLast4("");
     if (cardAccountId) setCardAccountId("");
     if (creditLimit) setCreditLimit("");
-  }, [showBankCardFields, cardLast4, cardAccountId, creditLimit]);
+  }, [showBankCardFields, cardAccountId, creditLimit]);
 
   useEffect(() => {
     if (!showOpeningCounterparty) {
@@ -3442,6 +3496,24 @@ export default function Page() {
     return map;
   }, [isDesktop, itemCostsByItemId, itemsById, rateByCode]);
 
+  const latestCheckpointByItemId = useMemo(() => {
+    const newest = new Map<number, BalanceCheckpointWithItemOut>();
+    for (const cp of checkpoints) {
+      const prev = newest.get(cp.item_id);
+      if (!prev || prev.checkpoint_at < cp.checkpoint_at) {
+        newest.set(cp.item_id, cp);
+      }
+    }
+    const map = new Map<number, CheckpointDaysInfo>();
+    for (const [itemId, cp] of newest) {
+      map.set(itemId, {
+        status: cp.status,
+        daysAgo: daysAgoInTimezone(cp.checkpoint_at, displayTimezone),
+      });
+    }
+    return map;
+  }, [checkpoints, displayTimezone]);
+
   usePullToRefresh(async () => {
     await Promise.all([
       loadItems(true),
@@ -3449,6 +3521,12 @@ export default function Page() {
       loadCurrencies(),
       loadFxRates(),
       loadCounterparties(),
+      fetchBalanceCheckpointsForItems(undefined, {
+        includeClosed: true,
+        includeArchived: true,
+      })
+        .then((list) => setCheckpoints(list))
+        .catch(() => setCheckpoints([])),
     ]);
   });
 
@@ -3486,6 +3564,7 @@ export default function Page() {
         fxRates={fxRates}
         items={items}
         counterparties={counterparties}
+        industries={industries}
         itemTxCounts={itemTxCounts}
         onClose={() => setIsCreateOpen(false)}
         onSuccess={async () => {
@@ -3898,6 +3977,7 @@ export default function Page() {
                             const counterparty = item.counterparty_id
                               ? counterpartiesById.get(item.counterparty_id) ?? null
                               : null;
+                            const linkedCards = linkedCardsByAccountId.get(item.id) ?? [];
                             return cardsViewMode === "list" ? (
                               <AssetCard
                                 key={item.id}
@@ -3910,6 +3990,7 @@ export default function Page() {
                                 primaryValueLabel={getPrimaryValueLabel(item.primary_value_kind)}
                                 counterparty={counterparty}
                                 counterpartiesById={counterpartiesById}
+                                linkedCards={linkedCards}
                                 moexMarketPrice={
                                   MOEX_TYPE_CODES.includes(item.type_code)
                                     ? moexMarketPrices.get(item.id) ?? null
@@ -3922,6 +4003,9 @@ export default function Page() {
                                 onBuySell={(item) => setBuySellAsset(item)}
                                 getItemDisplayBalanceCents={getItemDisplayBalanceCents}
                                 onNavigate={(it) => router.push(`/assets/${it.id}`)}
+                                latestCheckpoint={
+                                  latestCheckpointByItemId.get(item.id) ?? null
+                                }
                               />
                             ) : (
                               <div
@@ -3940,6 +4024,7 @@ export default function Page() {
                                   primaryValueLabel={getPrimaryValueLabel(item.primary_value_kind)}
                                   counterparty={counterparty}
                                   counterpartiesById={counterpartiesById}
+                                  linkedCards={linkedCards}
                                   moexMarketPrice={
                                     MOEX_TYPE_CODES.includes(item.type_code)
                                       ? moexMarketPrices.get(item.id) ?? null
@@ -3952,6 +4037,9 @@ export default function Page() {
                                   onBuySell={(item) => setBuySellAsset(item)}
                                   getItemDisplayBalanceCents={getItemDisplayBalanceCents}
                                   onNavigate={(it) => router.push(`/assets/${it.id}`)}
+                                  latestCheckpoint={
+                                    latestCheckpointByItemId.get(item.id) ?? null
+                                  }
                                 />
                               </div>
                             );
@@ -4013,50 +4101,83 @@ export default function Page() {
                       >
                         <div className="space-y-3">
                           {items.map((item) => {
-                            const rate = rateByCode[item.currency_code];
-                            const rubEquivalent = getPrimaryValueRubCents(item);
-                            const counterparty = item.counterparty_id
-                              ? counterpartiesById.get(item.counterparty_id) ?? null
-                              : null;
+                            const linkedCards = linkedCardsByAccountId.get(item.id) ?? [];
+                            const renderMobileAssetCard = (asset: ItemOut) => {
+                              const assetRate = rateByCode[asset.currency_code];
+                              const assetRub = getPrimaryValueRubCents(asset);
+                              const assetCp =
+                                asset.counterparty_id != null
+                                  ? counterpartiesById.get(asset.counterparty_id) ?? null
+                                  : null;
+                              return (
+                                <Table className="table-fixed w-full border-separate border-spacing-0 [&_tr]:border-b-0">
+                                  <TableBody className="[&_tr]:bg-transparent [&_tr:hover]:bg-transparent">
+                                    <AssetCard
+                                      item={asset}
+                                      layout="tableRow"
+                                      accountingStartDate={accountingStartDate}
+                                      rate={assetRate}
+                                      rubEquivalent={assetRub}
+                                      showRubEquivalent={
+                                        isDesktop || asset.currency_code !== "RUB"
+                                      }
+                                      primaryValueLabel={getPrimaryValueLabel(
+                                        asset.primary_value_kind
+                                      )}
+                                      counterparty={assetCp}
+                                      counterpartiesById={counterpartiesById}
+                                      moexMarketPrice={
+                                        MOEX_TYPE_CODES.includes(asset.type_code)
+                                          ? moexMarketPrices.get(asset.id) ?? null
+                                          : null
+                                      }
+                                      onEdit={(it) => openEditModal(it)}
+                                      onDelete={(it) => onArchive(it)}
+                                      onArchive={(it) => onArchive(it)}
+                                      onClose={(it) => onClose(it)}
+                                      onBuySell={(it) => setBuySellAsset(it)}
+                                      getItemDisplayBalanceCents={getItemDisplayBalanceCents}
+                                      onNavigate={(it) => router.push(`/assets/${it.id}`)}
+                                      totalIncomeCents={
+                                        itemIncomeExpenseCentsByItemId.get(asset.id)?.incomeCents
+                                      }
+                                      totalExpenseCents={
+                                        itemIncomeExpenseCentsByItemId.get(asset.id)?.expenseCents
+                                      }
+                                      latestCheckpoint={
+                                        latestCheckpointByItemId.get(asset.id) ?? null
+                                      }
+                                    />
+                                  </TableBody>
+                                </Table>
+                              );
+                            };
                             return (
-                              <MobileTapScale key={item.id} className="w-full">
-                                <div
-                                  className="rounded-lg overflow-hidden border-0 outline-none shadow-lg p-4"
-                                  style={{ backgroundColor: ACCENT_FILL_LIGHT }}
-                                >
-                                  <Table className="table-fixed w-full border-separate border-spacing-0 [&_tr]:border-b-0">
-                                    <TableBody className="[&_tr]:bg-transparent [&_tr:hover]:bg-transparent">
-                                      <AssetCard
-                                        item={item}
-                                        layout="tableRow"
-                                        accountingStartDate={accountingStartDate}
-                                        rate={rate}
-                                        rubEquivalent={rubEquivalent}
-                                        showRubEquivalent={
-                                          isDesktop || item.currency_code !== "RUB"
-                                        }
-                                        primaryValueLabel={getPrimaryValueLabel(item.primary_value_kind)}
-                                        counterparty={counterparty}
-                                        counterpartiesById={counterpartiesById}
-                                        moexMarketPrice={
-                                          MOEX_TYPE_CODES.includes(item.type_code)
-                                            ? moexMarketPrices.get(item.id) ?? null
-                                            : null
-                                        }
-                                        onEdit={(item) => openEditModal(item)}
-                                        onDelete={(item) => onArchive(item)}
-                                        onArchive={(item) => onArchive(item)}
-                                        onClose={(item) => onClose(item)}
-                                        onBuySell={(item) => setBuySellAsset(item)}
-                                        getItemDisplayBalanceCents={getItemDisplayBalanceCents}
-                                        onNavigate={(it) => router.push(`/assets/${it.id}`)}
-                                        totalIncomeCents={itemIncomeExpenseCentsByItemId.get(item.id)?.incomeCents}
-                                        totalExpenseCents={itemIncomeExpenseCentsByItemId.get(item.id)?.expenseCents}
-                                      />
-                                    </TableBody>
-                                  </Table>
-                                </div>
-                              </MobileTapScale>
+                              <MobileAssetLinkedCardsStack
+                                key={item.id}
+                                linkedCards={linkedCards}
+                                renderCard={(card, _index, _total, radius) => (
+                                  <div
+                                    key={card.id}
+                                    className={cn(
+                                      "w-full overflow-hidden border-0 outline-none p-4",
+                                      linkedCardRadiusClass[radius]
+                                    )}
+                                    style={{ backgroundColor: ACCENT_FILL_LIGHT }}
+                                  >
+                                    {renderMobileAssetCard(card)}
+                                  </div>
+                                )}
+                              >
+                                <MobileTapScale className="block w-full">
+                                  <div
+                                    className="overflow-hidden rounded-[10px] border-0 outline-none p-4"
+                                    style={{ backgroundColor: ACCENT_FILL_LIGHT }}
+                                  >
+                                    {renderMobileAssetCard(item)}
+                                  </div>
+                                </MobileTapScale>
+                              </MobileAssetLinkedCardsStack>
                             );
                           })}
                         </div>

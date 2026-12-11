@@ -193,7 +193,6 @@ export function AddEditItemFormModal({
   const [fxRatesByDate, setFxRatesByDate] = useState<Record<string, FxRateOut[]>>({});
   const [accountLast7, setAccountLast7] = useState("");
   const [contractNumber, setContractNumber] = useState("");
-  const [cardLast4, setCardLast4] = useState("");
   const [cardAccountId, setCardAccountId] = useState("");
   const [creditLimit, setCreditLimit] = useState("");
   const [depositTermDays, setDepositTermDays] = useState("");
@@ -332,7 +331,6 @@ export function AddEditItemFormModal({
       setQuantityUnitsStr(editingItem.quantity_units != null ? String(editingItem.quantity_units) : "");
       setAccountLast7(editingItem.account_last7 ?? "");
       setContractNumber(editingItem.contract_number ?? "");
-      setCardLast4(editingItem.card_last4 ?? "");
       setCardAccountId(editingItem.card_account_id ? String(editingItem.card_account_id) : "");
       setCreditLimit(editingItem.credit_limit != null ? formatAmount(editingItem.credit_limit) : "");
       const od = editingItem.open_date ?? getTodayDateKey();
@@ -1090,7 +1088,6 @@ export function AddEditItemFormModal({
     setFxRatesByDate({});
     setAccountLast7("");
     setContractNumber("");
-    setCardLast4("");
     setCardAccountId("");
     setCreditLimit("");
     setDepositTermDays("");
@@ -1756,15 +1753,10 @@ export function AddEditItemFormModal({
 
     const trimmedAccountLast7 = accountLast7.trim();
     const trimmedContractNumber = contractNumber.trim();
-    const trimmedCardLast4 = cardLast4.trim();
     const trimmedInterestRate = interestRate.trim();
 
     if (showBankAccountFields && trimmedAccountLast7 && !/^\d{7}$/.test(trimmedAccountLast7)) {
       setFormError("Последние 7 цифр номера счета должны содержать ровно 7 цифр.");
-      return;
-    }
-    if (showBankCardFields && trimmedCardLast4 && !/^\d{4}$/.test(trimmedCardLast4)) {
-      setFormError("Последние 4 цифры номера карты должны содержать ровно 4 цифры.");
       return;
     }
     if (isCounterpartyMandatory && !counterpartyId) {
@@ -2134,7 +2126,8 @@ export function AddEditItemFormModal({
         payload.contract_number = trimmedContractNumber;
       }
       if (showBankCardFields) {
-        if (trimmedCardLast4) payload.card_last4 = trimmedCardLast4;
+        // Preserve legacy card_last4 on edit; new values are collected via synonyms.
+        payload.card_last4 = editingItem?.card_last4 ?? null;
         payload.card_account_id = isCreditCard
           ? null
           : cardAccountId
@@ -2648,7 +2641,17 @@ export function AddEditItemFormModal({
                     <ItemSelector
                       items={items.filter((it) => it.type_code === "bank_account" || it.type_code === "savings_account")}
                       selectedIds={cardAccountId ? [Number(cardAccountId)] : []}
-                      onChange={(ids) => setCardAccountId(ids[0] != null ? String(ids[0]) : "")}
+                      onChange={(ids) => {
+                        const nextId = ids[0] != null ? String(ids[0]) : "";
+                        setCardAccountId(nextId);
+                        if (!nextId) return;
+                        const account = itemsById.get(Number(nextId));
+                        if (!account) return;
+                        if (account.currency_code) setCurrencyCode(account.currency_code);
+                        if (account.counterparty_id != null) {
+                          setCounterpartyId(account.counterparty_id);
+                        }
+                      }}
                       selectionMode="single"
                       placeholder="Не привязывать"
                       clearLabel="Не привязывать"
@@ -2672,13 +2675,15 @@ export function AddEditItemFormModal({
               titleRight={typeCode ? <>По умолчанию используется <span style={{ color: ACCENT }}>{getPrimaryValueLabel(primaryValueKind)}</span></> : undefined}
               defaultOpen
             >
-              {((!showInstrumentBlock) || showOpeningCounterparty || (!hideInitialAmountField && !(primaryValueKind === "MARKET" && !isMoexType))) && (
+              {((!showInstrumentBlock && !hideInitialAmountField) ||
+                showOpeningCounterparty ||
+                (!hideInitialAmountField && !(primaryValueKind === "MARKET" && !isMoexType))) && (
                 <div className={cn(
                   "grid grid-cols-1 gap-4",
                   isCostOneRowType ? (showOpeningCounterparty ? "md:grid-cols-4" : "md:grid-cols-3") : (showOpeningCounterparty ? "md:grid-cols-3" : "md:grid-cols-2")
                 )}>
-                  {/* Колонка 1: Валюта */}
-                  {!showInstrumentBlock && (
+                  {/* Колонка 1: Валюта — скрыта для карты, привязанной к счёту (валюта со счёта) */}
+                  {!showInstrumentBlock && !hideInitialAmountField && (
                     <SelectField
                       label="Валюта"
                       value={currencyCode}
@@ -3499,7 +3504,21 @@ export function AddEditItemFormModal({
             <div className={cn(isMobileWizard && mobileStep !== 3 && "hidden")}>
             {/* ══════ 4. Дополнительно ══════ */}
             <CollapsibleFormSection title="Дополнительно" defaultOpen={false}>
-              <ChipsInput label="Синонимы" labelHint="Добавьте альтернативные названия. При импорте транзакций актив/обязательство будет подбираться и по синонимам (например, *1234 для карты)." value={synonyms} onChange={setSynonyms} placeholder="Введите синоним и нажмите Enter" maxItems={50} maxLengthPerItem={300} />
+              <ChipsInput
+                label="Синонимы"
+                labelHint={
+                  showBankCardFields
+                    ? "Для карты можно указать последние 4 цифры (например *1234), чтобы легче её идентифицировать. Синонимы также помогают при импорте."
+                    : "Добавьте альтернативные названия. При импорте транзакций актив/обязательство будет подбираться и по синонимам."
+                }
+                value={synonyms}
+                onChange={setSynonyms}
+                placeholder={
+                  showBankCardFields ? "Например *1234" : "Введите синоним и нажмите Enter"
+                }
+                maxItems={50}
+                maxLengthPerItem={300}
+              />
 
               {showBankCardFields && isCreditCard && (
                 <TextField label="Кредитный лимит" value={creditLimit} onChange={(e) => setCreditLimit(formatRubInput(e.target.value))} onBlur={(e) => setCreditLimit(normalizeRubOnBlur(e.target.value))} placeholder="0" />
@@ -3507,10 +3526,6 @@ export function AddEditItemFormModal({
 
               {showBankAccountFields && <TextField label="Последние 7 цифр номера счета" value={accountLast7} onChange={(e) => setAccountLast7(e.target.value.replace(/\D/g, "").slice(0, 7))} placeholder="Необязательно" />}
               {showContractNumberField && <TextField label="Номер договора" value={contractNumber} onChange={(e) => setContractNumber(e.target.value)} placeholder="Необязательно" />}
-
-              {showBankCardFields && (
-                <TextField label="Последние 4 цифры карты" value={cardLast4} onChange={(e) => setCardLast4(e.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="Необязательно" />
-              )}
 
 
             </CollapsibleFormSection>

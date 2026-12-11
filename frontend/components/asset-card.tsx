@@ -26,6 +26,7 @@ import {
   ACTIVE_TEXT_DARK,
   ACCENT2,
   ACCENT,
+  ACCENT_FILL_LIGHT,
 } from "@/lib/colors";
 import { User, Building2 } from "lucide-react";
 import { assetIconPath } from "@/lib/image-paths";
@@ -33,9 +34,14 @@ import { TYPE_ICON_BY_CODE } from "@/lib/asset-icons";
 import { useCounterpartyImage } from "@/hooks/use-counterparty-image";
 import { CardIcon } from "@/components/card-icon";
 import { CurrencyChip } from "@/components/currency-chip";
+import { CHIP_SHELL_CLASS } from "@/components/selection-chip";
 import { TableRow, TableCell } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { LinkedBrokerageAccountsMeta } from "@/components/linked-brokerage-accounts-meta";
+import {
+  CheckpointDaysBadge,
+  type CheckpointDaysInfo,
+} from "@/components/checkpoint-days-badge";
 
 const MOEX_TYPE_CODES = ["securities", "bonds", "etf", "bpif", "pif"];
 const isCryptoItem = (item: ItemOut) => item.type_code === "crypto";
@@ -119,6 +125,10 @@ interface AssetCardProps {
   /** Для мобильной версии при небалансовой основной стоимости: сумма доходов и расходов по активу в валюте актива за весь период (копейки/центы). */
   totalIncomeCents?: number | null;
   totalExpenseCents?: number | null;
+  /** Банковские карты, привязанные к этому счёту — чипы внизу карточки. */
+  linkedCards?: ItemOut[];
+  /** Последняя контрольная точка по этому активу/обязательству. */
+  latestCheckpoint?: CheckpointDaysInfo | null;
 }
 
 // Simplified industry icon mapping (can be expanded if needed)
@@ -171,6 +181,119 @@ function buildMiniChartPath(
     ? `${linePath} L ${points[points.length - 1].x} ${baselineY} L ${points[0].x} ${baselineY} Z`
     : "";
   return { linePath, areaPath };
+}
+
+/** Чипы привязанных карт (десктоп): сумма в формате CurrencyChip. */
+function LinkedAccountCardsChips({
+  cards,
+  onNavigate,
+  getBalanceCents,
+}: {
+  cards: ItemOut[];
+  onNavigate?: (item: ItemOut) => void;
+  getBalanceCents?: (item: ItemOut) => number;
+}) {
+  if (!cards.length) return null;
+  return (
+    <div className="mt-1.5 flex flex-wrap gap-1.5 self-start w-full min-w-0">
+      {cards.map((card) => {
+        const cents = getBalanceCents?.(card) ?? card.current_value_rub ?? 0;
+        const code = (card.currency_code || "RUB").toUpperCase();
+        return (
+          <button
+            key={card.id}
+            type="button"
+            className={cn(CHIP_SHELL_CLASS, "max-w-full tabular-nums")}
+            style={{ backgroundColor: ACCENT, color: ACTIVE_TEXT_DARK }}
+            onClick={(e) => {
+              e.stopPropagation();
+              onNavigate?.(card);
+            }}
+            aria-label={card.name}
+            title={card.name}
+          >
+            <span className="min-w-0 truncate normal-case">
+              {formatAmount(Math.abs(cents))} {code}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export type LinkedCardRadius = "bottom" | "none";
+
+export const linkedCardRadiusClass: Record<LinkedCardRadius, string> = {
+  bottom: "rounded-b-[10px] rounded-t-none",
+  none: "rounded-none",
+};
+
+/**
+ * Мобильный стэк привязанных карт — как TransactionMobileSplitGroup:
+ * тап по карточке — экран актива; тап по подложке — раскрыть/свернуть карты.
+ */
+export function MobileAssetLinkedCardsStack({
+  linkedCards,
+  children,
+  renderCard,
+}: {
+  linkedCards: ItemOut[];
+  children: React.ReactNode;
+  renderCard: (
+    card: ItemOut,
+    index: number,
+    total: number,
+    radius: LinkedCardRadius
+  ) => React.ReactNode;
+}) {
+  const [expanded, setExpanded] = React.useState(false);
+  const toggle = () => setExpanded((open) => !open);
+
+  if (!linkedCards.length) {
+    return <>{children}</>;
+  }
+
+  return (
+    <div>
+      {children}
+      <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={expanded}
+        aria-label={expanded ? "Скрыть привязанные карты" : "Показать привязанные карты"}
+        className={cn(
+          "mx-4 h-3 cursor-pointer touch-manipulation",
+          !expanded && "rounded-b-[10px]"
+        )}
+        style={{ backgroundColor: MODAL_BG }}
+        onClick={toggle}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            toggle();
+          }
+        }}
+      />
+      <div
+        className={cn(
+          "mx-4 grid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none",
+          expanded ? "grid-rows-[1fr]" : "grid-rows-[0fr]"
+        )}
+      >
+        <div className="overflow-hidden" inert={expanded ? undefined : true}>
+          {linkedCards.map((card, index) =>
+            renderCard(
+              card,
+              index,
+              linkedCards.length,
+              index === linkedCards.length - 1 ? "bottom" : "none"
+            )
+          )}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function AssetCardMiniChart({
@@ -252,6 +375,8 @@ export function AssetCard({
   dailyPrimaryValueRubCents,
   totalIncomeCents,
   totalExpenseCents,
+  linkedCards = [],
+  latestCheckpoint = null,
 }: AssetCardProps) {
   const isArchived = Boolean(item.archived_at);
   const isClosed = Boolean(item.closed_at);
@@ -436,13 +561,14 @@ export function AssetCard({
         onClick={() => onNavigate?.(item)}
         role={onNavigate ? "button" : undefined}
       >
-        <TableCell className="w-10 py-2 pl-2 pr-2 align-middle">
-          <div className="flex h-8 w-8 items-center justify-center shrink-0">
+        <TableCell className="w-14 py-2 pl-2 pr-2 align-top">
+          {/* Иконка по высоте суммы+названия (~48px), без чипов карт. */}
+          <div className="flex h-12 w-12 items-center justify-center shrink-0">
             {hasPhoto ? (
               <CardIcon
                 src={hasPhoto}
                 alt={item.name}
-                size={32}
+                size={48}
                 shadow={false}
                 objectFit="cover"
                 imgRef={(el) => setImageRef(0, el)}
@@ -454,7 +580,7 @@ export function AssetCard({
                 src={counterpartyCurrentSrc}
                 alt=""
                 fallbackIcon={CounterpartyFallbackIcon ?? undefined}
-                size={32}
+                size={48}
                 shadow={false}
                 objectFit="contain"
                 fallbackIconColor={PLACEHOLDER_COLOR_DARK}
@@ -470,7 +596,7 @@ export function AssetCard({
                 src={icon3dPath}
                 alt=""
                 fallbackIcon={TypeIcon ?? undefined}
-                size={32}
+                size={48}
                 shadow={false}
                 objectFit="contain"
                 fallbackIconColor={ACCENT}
@@ -486,72 +612,83 @@ export function AssetCard({
                 src={null}
                 alt=""
                 fallbackIcon={tableRowFallbackIcon}
-                size={32}
+                size={48}
                 shadow={false}
                 fallbackIconColor={ACCENT}
               />
             ) : null}
           </div>
         </TableCell>
-        <TableCell className="min-w-0 py-2 pl-2 pr-2 align-middle">
-          <div className="flex flex-col gap-1">
-            {/* Крупно — сумма в валюте актива; рубли (если нужны) — справа. */}
-            <span className="inline-flex items-center gap-1.5 flex-wrap">
-              <span
-                className="text-[24px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
-                style={{ color: amountColor }}
+        <TableCell className="min-w-0 py-2 pl-2 pr-2 align-top">
+          <div className="flex items-stretch gap-2">
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <div className="flex min-h-12 flex-col justify-center gap-0.5">
+                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      className="text-[24px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
+                      style={{ color: amountColor }}
+                    >
+                      {isAsset
+                        ? hasNegativeBalance
+                          ? `-${formatAmount(Math.abs(displayBalanceCents))}`
+                          : formatAmount(displayBalanceCents)
+                        : `-${formatAmount(Math.abs(displayBalanceCents))}`}
+                    </span>
+                    <CurrencyChip code={currencyCode || "RUB"} />
+                  </span>
+                  {showRubEquivalent && currencyCode && currencyCode !== "RUB" ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        className="text-sm font-medium tabular-nums"
+                        style={{ color: PLACEHOLDER_COLOR_DARK }}
+                      >
+                        {rubEquivalent != null
+                          ? isAsset
+                            ? hasNegativeBalance
+                              ? `-${formatAmount(Math.abs(rubEquivalent))}`
+                              : formatAmount(rubEquivalent)
+                            : `-${formatAmount(Math.abs(rubEquivalent))}`
+                          : "—"}
+                      </span>
+                      <CurrencyChip code="RUB" />
+                    </span>
+                  ) : null}
+                </div>
+                <span
+                  className="text-base font-normal break-words whitespace-normal line-clamp-2"
+                  style={{ color: PLACEHOLDER_COLOR_DARK }}
+                >
+                  {item.name}
+                </span>
+              </div>
+              <LinkedBrokerageAccountsMeta
+                links={item.linked_brokerage_accounts}
+                counterpartiesById={counterpartiesById}
+                align="left"
+                className="self-start w-full min-w-0"
+              />
+            </div>
+            {dailyPrimaryValueRubCents != null &&
+            dailyPrimaryValueRubCents.length > 1 ? (
+              <div className="flex w-[72px] shrink-0 items-center justify-end">
+                <AssetCardMiniChart
+                  series={dailyPrimaryValueRubCents}
+                  itemId={item.id}
+                  strokeColor={ACCENT}
+                />
+              </div>
+            ) : null}
+            {latestCheckpoint ? (
+              <div
+                className="flex shrink-0 items-center self-stretch"
+                onClick={(e) => e.stopPropagation()}
               >
-                {isAsset
-                  ? hasNegativeBalance
-                    ? `-${formatAmount(Math.abs(displayBalanceCents))}`
-                    : formatAmount(displayBalanceCents)
-                  : `-${formatAmount(Math.abs(displayBalanceCents))}`}
-              </span>
-              <CurrencyChip code={currencyCode || "RUB"} />
-            </span>
-            <span
-              className="text-base font-normal break-words whitespace-normal line-clamp-2"
-              style={{ color: PLACEHOLDER_COLOR_DARK }}
-            >
-              {item.name}
-            </span>
-            <LinkedBrokerageAccountsMeta
-              links={item.linked_brokerage_accounts}
-              counterpartiesById={counterpartiesById}
-              align="left"
-              className="self-start w-full min-w-0"
-            />
+                <CheckpointDaysBadge checkpoint={latestCheckpoint} />
+              </div>
+            ) : null}
           </div>
         </TableCell>
-        {showRubEquivalent && currencyCode && currencyCode !== "RUB" ? (
-          <TableCell className="w-[7.5rem] py-2 pl-1 pr-2 align-middle text-right">
-            <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
-              <span
-                className="text-sm font-medium tabular-nums"
-                style={{ color: PLACEHOLDER_COLOR_DARK }}
-              >
-                {rubEquivalent != null
-                  ? isAsset
-                    ? hasNegativeBalance
-                      ? `-${formatAmount(Math.abs(rubEquivalent))}`
-                      : formatAmount(rubEquivalent)
-                    : `-${formatAmount(Math.abs(rubEquivalent))}`
-                  : "—"}
-              </span>
-              <CurrencyChip code="RUB" />
-            </div>
-          </TableCell>
-        ) : dailyPrimaryValueRubCents != null ? (
-          <TableCell className="w-[72px] py-2 pl-0 pr-2 align-middle">
-            {dailyPrimaryValueRubCents.length > 1 ? (
-              <AssetCardMiniChart
-                series={dailyPrimaryValueRubCents}
-                itemId={item.id}
-                strokeColor={ACCENT}
-              />
-            ) : null}
-          </TableCell>
-        ) : null}
       </TableRow>
     );
   }
@@ -637,6 +774,11 @@ export function AssetCard({
               counterpartiesById={counterpartiesById}
               align="left"
               className="mt-0.5 w-full min-w-0"
+            />
+            <LinkedAccountCardsChips
+              cards={linkedCards}
+              onNavigate={onNavigate}
+              getBalanceCents={getItemDisplayBalanceCents}
             />
             {counterparty && CounterpartyFallbackIcon && (
               <div className="flex items-center gap-2">
@@ -735,6 +877,14 @@ export function AssetCard({
               >
                 {formatMoexPositionLotsShort(item.position_lots)}
               </span>
+            ) : null}
+            {latestCheckpoint ? (
+              <div
+                className="mt-1.5"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <CheckpointDaysBadge checkpoint={latestCheckpoint} />
+              </div>
             ) : null}
           </div>
           {menuDropdown}
@@ -837,6 +987,15 @@ export function AssetCard({
               align="center"
               className="mb-1 w-full"
             />
+            {linkedCards.length > 0 ? (
+              <div className="mb-1 flex w-full justify-center">
+                <LinkedAccountCardsChips
+                  cards={linkedCards}
+                  onNavigate={onNavigate}
+                  getBalanceCents={getItemDisplayBalanceCents}
+                />
+              </div>
+            ) : null}
             {counterparty && CounterpartyFallbackIcon && (
               <div className="flex items-center gap-2 mb-1 justify-center">
                 <div className="relative h-5 w-5 shrink-0 flex items-center justify-center">
@@ -864,6 +1023,14 @@ export function AssetCard({
                 </span>
               </div>
             )}
+            {latestCheckpoint ? (
+              <div
+                className="mt-1 flex justify-center"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <CheckpointDaysBadge checkpoint={latestCheckpoint} />
+              </div>
+            ) : null}
           </div>
 
           {menuDropdown}

@@ -3,7 +3,10 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type FocusEvent, type KeyboardEvent } from "react";
 import { CalendarIcon } from "@/components/calendar-icon";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
-import { getMobileSearchFieldStyle } from "@/components/mobile-search-field";
+import {
+  getMobileSearchFieldStyle,
+  MOBILE_FIELD_CONTROL_MIN_HEIGHT_CLASS,
+} from "@/components/mobile-search-field";
 import { useTheme } from "@/components/theme-provider";
 import {
   ACTIVE_TEXT_DARK,
@@ -205,7 +208,8 @@ function DateInput({ value, onChange, onComplete, onBlur, disabled, className }:
       >
         <div
           className={cn(
-            "relative flex min-h-[44px] items-center gap-2 rounded-[9px] px-3 transition-[background-color,box-shadow] duration-200 box-border",
+            "relative flex items-center gap-2 rounded-[9px] px-3 transition-[background-color,box-shadow] duration-200 box-border",
+            MOBILE_FIELD_CONTROL_MIN_HEIGHT_CLASS,
             fill && "w-full"
           )}
           style={fieldStyle}

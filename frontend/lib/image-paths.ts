@@ -92,6 +92,13 @@ export function commentIconPath(): string {
   return `${IMAGES_BASE}/ui/comment.png`;
 }
 
+/** 3D-иконка контрольной точки (совпала / не совпала). */
+export function checkpointIconPath(status: "OK" | "MISMATCH"): string {
+  return status === "OK"
+    ? `${IMAGES_BASE}/ui/checkpoint-ok.png`
+    : `${IMAGES_BASE}/ui/checkpoint-mismatch.png`;
+}
+
 /** 3D-иконка раздела/фильтра контрагентов. */
 export function contactsIconPath(): string {
   return `${IMAGES_BASE}/navigation/contacts.png`;

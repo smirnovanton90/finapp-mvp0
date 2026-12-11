@@ -8,7 +8,11 @@ import { SearchIcon } from "@/components/search-icon";
 import { ACCENT_FILL_LIGHT, ACCENT_FILL_MEDIUM, ACTIVE_TEXT_DARK } from "@/lib/colors";
 import { cn } from "@/lib/utils";
 
-const MULTILINE_MIN_HEIGHT_PX = 44;
+/** Единая высота мобильных полей ввода/выбора (текст, селекты, чипы). */
+export const MOBILE_FIELD_CONTROL_MIN_HEIGHT_PX = 48;
+export const MOBILE_FIELD_CONTROL_MIN_HEIGHT_CLASS = "min-h-12";
+
+const MULTILINE_MIN_HEIGHT_PX = MOBILE_FIELD_CONTROL_MIN_HEIGHT_PX;
 const MULTILINE_MAX_HEIGHT_PX = 220;
 
 export interface MobileSearchFieldProps {
@@ -123,7 +127,8 @@ export const MobileSearchField = forwardRef<
     const hasLeading = Boolean(leading) || showSearchIcon;
 
     const fieldClassName = cn(
-      "w-full py-2.5 text-base font-normal border-0 shadow-none outline-none focus-visible:ring-0 focus-visible:border-0 rounded-[9px] placeholder:text-[rgba(197,191,241,0.6)]",
+      "w-full text-base font-normal border-0 shadow-none outline-none focus-visible:ring-0 focus-visible:border-0 rounded-[9px] placeholder:text-[rgba(197,191,241,0.6)]",
+      multiline ? "py-2.5" : "h-12 min-h-12 py-0",
       hasLeading ? "pl-10" : "pl-3",
       "pr-10",
       multiline && "resize-none overflow-y-auto leading-snug whitespace-pre-wrap break-words",
@@ -139,7 +144,7 @@ export const MobileSearchField = forwardRef<
       <div
         className={cn(
           "relative flex rounded-[9px] transition-[background-color,box-shadow] duration-200",
-          multiline ? "items-start" : "items-center",
+          multiline ? "items-start" : cn(MOBILE_FIELD_CONTROL_MIN_HEIGHT_CLASS, "items-center"),
           disabled && "opacity-60"
         )}
         style={style}

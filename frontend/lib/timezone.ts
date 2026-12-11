@@ -96,6 +96,25 @@ export function todayDateKey(timeZone?: string | null): string {
   return dateKeyInTimezone(new Date(), timeZone || getActiveDisplayTimezone());
 }
 
+/** Сколько календарных дней назад был момент (в поясе отображения). */
+export function daysAgoInTimezone(
+  instant: Date | string,
+  timeZone?: string | null
+): number {
+  const zone = timeZone || getActiveDisplayTimezone();
+  const then =
+    typeof instant === "string" ? new Date(instant) : instant;
+  if (Number.isNaN(then.getTime())) return 0;
+  const nowKey = todayDateKey(zone);
+  const thenKey = dateKeyInTimezone(then, zone);
+  const [ny, nm, nd] = nowKey.split("-").map(Number);
+  const [ty, tm, td] = thenKey.split("-").map(Number);
+  if (!ny || !nm || !nd || !ty || !tm || !td) return 0;
+  const diff =
+    (Date.UTC(ny, nm - 1, nd) - Date.UTC(ty, tm - 1, td)) / 86_400_000;
+  return Math.max(0, Math.round(diff));
+}
+
 /** Абсолютный момент в подписи выбранного пояса: «04.10.2026 16:30». Полночь без времени. */
 export function formatInstantDateTimeLabel(value: string, timeZone?: string | null): string {
   const instant = new Date(value);

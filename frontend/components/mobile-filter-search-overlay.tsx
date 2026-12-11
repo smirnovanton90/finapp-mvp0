@@ -176,7 +176,12 @@ export function MobileFilterSearchOverlay<T>({
 
       <div
         className="shrink-0 px-3 pt-2"
-        style={{ paddingBottom: `max(0.75rem, ${safeAreaBottom}px)` }}
+        style={{
+          paddingBottom:
+            safeAreaBottom == null
+              ? "max(0.75rem, env(safe-area-inset-bottom, 0px))"
+              : `max(0.75rem, ${safeAreaBottom}px)`,
+        }}
       >
         <button
           type="button"

@@ -45,6 +45,8 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
   const shellRef = useRef<HTMLDivElement>(null);
   useVisualViewportFrame(shellRef, !isDesktop);
   const isTransactionsPage = pathname === "/transactions" || pathname?.startsWith("/transactions/");
+  const isTransactionDetailPage =
+    pathname?.startsWith("/transactions/") && (pathname.split("/").filter(Boolean).length === 2);
   const isAssetsPage = pathname === "/assets" || pathname?.startsWith("/assets/");
   const isAssetDetailPage =
     pathname?.startsWith("/assets/") && (pathname.split("/").filter(Boolean).length === 2);
@@ -189,14 +191,16 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
         style={
           !isDesktop
             ? ({
-                // height/top задаёт useVisualViewportFrame; fallback до гидрации
-                height: "100%",
-                maxHeight: "100%",
+                // top/bottom задаёт useVisualViewportFrame; fallback до гидрации — на весь экран
+                top: 0,
+                bottom: 0,
+                height: "auto",
+                maxHeight: "none",
                 "--app-bg": mobileCanvasBg,
                 // На карточке актива / цели / транзакции отступ safe-area задаёт сама шапка.
                 // Дэшборд / AI теперь используют MobileProfileHeader — safe-area на оболочке.
                 paddingTop:
-                  isAssetDetailPage || isGoalDetailPage
+                  isAssetDetailPage || isGoalDetailPage || isTransactionDetailPage
                     ? 0
                     : "env(safe-area-inset-top, 0px)",
                 paddingLeft: "env(safe-area-inset-left, 0px)",

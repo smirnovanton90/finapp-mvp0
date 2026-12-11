@@ -207,7 +207,12 @@ export function PeriodRangeSheet({
 
         <div
           className="shrink-0 px-4 pt-2"
-          style={{ paddingBottom: `max(0.75rem, ${safeAreaBottom}px)` }}
+          style={{
+            paddingBottom:
+              safeAreaBottom == null
+                ? "max(0.75rem, env(safe-area-inset-bottom, 0px))"
+                : `max(0.75rem, ${safeAreaBottom}px)`,
+          }}
         >
           <div className={cn("grid gap-2", allowClear ? "grid-cols-2" : "grid-cols-1")}>
             {allowClear ? (

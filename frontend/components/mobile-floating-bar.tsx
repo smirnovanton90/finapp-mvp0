@@ -88,7 +88,9 @@ export function MobileFloatingBar() {
   const { isDesktop } = useSidebar();
   const keyboardOpen = useMobileKeyboardOpen();
   const safeBottom = useStableSafeAreaBottom();
-  const bottomInset = `calc(0.875rem + ${safeBottom}px)`;
+  const safeBottomCss =
+    safeBottom == null ? "env(safe-area-inset-bottom, 0px)" : `${safeBottom}px`;
+  const bottomInset = `calc(0.875rem + ${safeBottomCss})`;
   // Поиск в шапке (MobileSearchField) не должен прятать нижнюю навигацию.
   const keepBarForSearch =
     typeof document !== "undefined" &&
@@ -115,7 +117,7 @@ export function MobileFloatingBar() {
         <div
           className="pointer-events-none absolute inset-x-0 bottom-0 z-20"
           style={{
-            height: `calc(8.5rem + ${safeBottom}px)`,
+            height: `calc(8.5rem + ${safeBottomCss})`,
             background:
               "linear-gradient(to top, #000000 0%, #000000 42%, rgba(0, 0, 0, 0.88) 58%, rgba(0, 0, 0, 0.45) 78%, transparent 100%)",
           }}

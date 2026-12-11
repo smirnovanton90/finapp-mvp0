@@ -1161,7 +1161,11 @@ function AssistantPageInner() {
                 // С клавиатурой оболочка уже сжата под visualViewport — только небольшой отступ.
                 paddingBottom: keyboardOpen
                   ? "12px"
-                  : `calc(6.25rem + ${safeBottom}px)`,
+                  : `calc(6.25rem + ${
+                      safeBottom == null
+                        ? "env(safe-area-inset-bottom, 0px)"
+                        : `${safeBottom}px`
+                    })`,
               }
             : undefined
         }

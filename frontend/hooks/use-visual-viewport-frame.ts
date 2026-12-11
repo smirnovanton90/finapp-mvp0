@@ -30,7 +30,9 @@ function resetDocumentScroll() {
 
 /**
  * Мобильная оболочка (PWA/iOS):
- * - без фокуса в поле → всегда полный экран по window.innerHeight (игнор «залипшего» vv);
+ * - без фокуса в поле → растягиваем на весь экран (top/bottom: 0),
+ *   без привязки к window.innerHeight — иначе на iPhone снизу чёрная полоса
+ *   и нижнее меню «прыгает» при смене высоты;
  * - с фокусом → подстраиваемся под visualViewport, чтобы композер был над клавиатурой.
  */
 export function useVisualViewportFrame(
@@ -47,11 +49,12 @@ export function useVisualViewportFrame(
 
     const applyFullScreen = () => {
       resetDocumentScroll();
-      const h = window.innerHeight;
+      // inset fill: оболочка совпадает с fixed html/body (standalone) / layout viewport.
+      // Не используем innerHeight — на iOS он отстаёт и оставляет чёрный зазор под меню.
       el.style.top = "0px";
-      el.style.bottom = "auto";
-      el.style.height = `${h}px`;
-      el.style.maxHeight = `${h}px`;
+      el.style.bottom = "0px";
+      el.style.height = "";
+      el.style.maxHeight = "";
       el.style.transform = "";
     };
 

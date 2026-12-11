@@ -658,6 +658,7 @@ export type TransactionCreate = {
 export type TransactionSplitPartCreate = {
   amount_rub: number;
   category_id?: number | null;
+  comment?: string | null;
 };
 
 export type TransactionSplitCreate = {

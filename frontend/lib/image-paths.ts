@@ -124,6 +124,16 @@ export function editIconPath(): string {
   return `${IMAGES_BASE}/ui/edit.png`;
 }
 
+/** 3D-иконка разделения транзакции. */
+export function splitIconPath(): string {
+  return `${IMAGES_BASE}/ui/split.png`;
+}
+
+/** 3D-иконка копирования / «на основе». */
+export function copyIconPath(): string {
+  return `${IMAGES_BASE}/ui/copy.png`;
+}
+
 /** 3D-иконка удаления. */
 export function deleteIconPath(): string {
   return `${IMAGES_BASE}/ui/delete.png`;

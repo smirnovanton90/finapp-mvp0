@@ -21,9 +21,12 @@ export function useMobileSheetSlide(open: boolean, durationMs = DEFAULT_DURATION
 
     if (open) {
       setShouldRender(true);
+      // Всегда стартуем с «закрыто», чтобы enter не пропускался
+      // (например после быстрого re-open или remount с open=true).
+      setEntered(false);
       if (reduced) {
-        setEntered(true);
-        return;
+        const id = requestAnimationFrame(() => setEntered(true));
+        return () => cancelAnimationFrame(id);
       }
       const id = requestAnimationFrame(() => {
         requestAnimationFrame(() => setEntered(true));

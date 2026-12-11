@@ -58,6 +58,9 @@ import {
   ACCENT2,
   MODAL_BG,
   BACKGROUND_DT,
+  TX_HEADER_EXPENSE_BG,
+  TX_HEADER_INCOME_BG,
+  TX_HEADER_TRANSFER_BG,
 } from "@/lib/colors";
 import { PINK_GRADIENT } from "@/lib/gradients";
 import {
@@ -249,7 +252,13 @@ import {
   CATEGORY_ICON_BY_NAME,
   CATEGORY_ICON_FALLBACK,
 } from "@/lib/category-icons";
-import { commentIconPath, counterpartyNoneIconPath, transferIconPath } from "@/lib/image-paths";
+import {
+  commentIconPath,
+  copyIconPath,
+  counterpartyNoneIconPath,
+  deleteIconPath,
+  transferIconPath,
+} from "@/lib/image-paths";
 import { resolveApiImageUrl } from "@/lib/api-image-url";
 import { getCounterpartyImageUrlCandidates } from "@/lib/counterparty-utils";
 import { buildCategoryPaths } from "@/components/category-selector";
@@ -2673,7 +2682,7 @@ function TransactionCardRow({
                 disabled={isCreateDisabled}
               >
                 <Plus className="h-4 w-4" />
-                Создать на основе
+                Скопировать
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
@@ -2906,7 +2915,9 @@ function TransactionsView({
   );
   const [isBulkEditConfirmOpen, setIsBulkEditConfirmOpen] = useState(false);
   const [isBulkEditing, setIsBulkEditing] = useState(false);
-  const [splitParts, setSplitParts] = useState<{ amountStr: string; categoryId: number | null }[]>([]);
+  const [splitParts, setSplitParts] = useState<
+    { amountStr: string; categoryId: number | null; commentStr: string }[]
+  >([]);
   const splitPartsSumCents = useMemo(
     () =>
       splitParts.reduce(
@@ -4303,15 +4314,24 @@ function TransactionsView({
     setAssetLinkType(tx.asset_link_type ?? null);
   };
 
-  // Deep-link с карточки деталей: ?edit=id | ?createFrom=id | ?addChild=id
+  // Deep-link с карточки деталей: ?edit=id | ?createFrom=id | ?addChild=id | ?split=id
   useEffect(() => {
     if (pathname !== "/transactions") return;
     const editRaw = searchParams.get("edit");
     const createFromRaw = searchParams.get("createFrom");
     const addChildRaw = searchParams.get("addChild");
-    const mode = editRaw ? "edit" : createFromRaw ? "createFrom" : addChildRaw ? "addChild" : null;
+    const splitRaw = searchParams.get("split");
+    const mode = editRaw
+      ? "edit"
+      : createFromRaw
+        ? "createFrom"
+        : addChildRaw
+          ? "addChild"
+          : splitRaw
+            ? "split"
+            : null;
     if (!mode) return;
-    const rawId = editRaw ?? createFromRaw ?? addChildRaw;
+    const rawId = editRaw ?? createFromRaw ?? addChildRaw ?? splitRaw;
     const txId = Number(rawId);
     if (!Number.isFinite(txId) || txId < 1) return;
 
@@ -4320,6 +4340,7 @@ function TransactionsView({
     params.delete("edit");
     params.delete("createFrom");
     params.delete("addChild");
+    params.delete("split");
     const next = params.toString() ? `/transactions?${params}` : "/transactions";
     router.replace(next);
 
@@ -4340,8 +4361,18 @@ function TransactionsView({
           return;
         }
         openEditDialog(tx as TransactionCard);
-      } else if (mode === "createFrom") openCreateFromDialog(tx as TransactionCard);
-      else openAddChildDialog(tx as TransactionCard);
+      } else if (mode === "createFrom") {
+        if (!isDesktop) {
+          // Современный экран «Скопировать» на странице деталей (не legacy FormModal).
+          router.replace(`/transactions/${tx.id}?createFrom=1`);
+          return;
+        }
+        openCreateFromDialog(tx as TransactionCard);
+      } else if (mode === "addChild") openAddChildDialog(tx as TransactionCard);
+      else if (mode === "split") {
+        // Современный экран разделения на странице деталей (не legacy FormModal).
+        router.replace(`/transactions/${tx.id}?split=1`);
+      }
     })();
 
     return () => {
@@ -6225,7 +6256,9 @@ function TransactionsView({
   );
 
   const mobileCardActionProps = {
-    onCreateFrom: openCreateFromDialog,
+    onCreateFrom: (tx: TransactionCard) => {
+      router.push(`/transactions/${tx.id}?createFrom=1`);
+    },
     onEdit: openEditDialog,
     onDelete: (id: number) => openDeleteDialog([id]),
     onUnsplit: (tx: TransactionCard) => setUnsplitConfirmTxId(tx.id),
@@ -7094,8 +7127,11 @@ function TransactionsView({
                         const doSplitOnSubmit = splitEnabled && !isTransfer && !isBulkEdit && formMode === "STANDARD" && !isDebts && !isLoanRepayment && (!isEditMode || (editingTx && !editingTx.is_split_parent));
                         if (doSplitOnSubmit) {
                           const totalCents = isEditMode && editingTx ? editingTx.amount : cents;
-                          const partCents = (p: { amountStr: string; categoryId: number | null }) =>
-                            Math.max(0, parseRubToCents(normalizeRubOnBlur(p.amountStr)) ?? 0);
+                          const partCents = (p: {
+                            amountStr: string;
+                            categoryId: number | null;
+                            commentStr: string;
+                          }) => Math.max(0, parseRubToCents(normalizeRubOnBlur(p.amountStr)) ?? 0);
                           const filledSum = splitParts.reduce((s, p) => s + partCents(p), 0);
                           if (filledSum !== totalCents) {
                             setFormError("Сумма частей должна совпадать с суммой транзакции.");
@@ -7107,10 +7143,16 @@ function TransactionsView({
                             return;
                           }
                           const partsForApi: TransactionSplitPartCreate[] = splitParts
-                            .map((p) => ({ amount_rub: partCents(p), category_id: p.categoryId ?? undefined }))
+                            .map((p) => ({
+                              amount_rub: partCents(p),
+                              category_id: p.categoryId ?? undefined,
+                              comment: p.commentStr.trim(),
+                            }))
                             .filter((p) => p.amount_rub > 0);
                           let remainder = totalCents - filledSum;
-                          if (remainder > 0) partsForApi.push({ amount_rub: remainder, category_id: undefined });
+                          if (remainder > 0) {
+                            partsForApi.push({ amount_rub: remainder, category_id: undefined, comment: "" });
+                          }
                           try {
                             if (!isEditMode) {
                               const created = await createTransaction(payload);
@@ -8011,7 +8053,13 @@ function TransactionsView({
                                     : (parseRubToCents(normalizeRubOnBlur(amountStr)) ?? 0);
                                   if (totalCents > 0) {
                                     const parentCat = editingTx?.category_id ?? resolveCategoryId(cat1, cat2, cat3);
-                                    setSplitParts([{ amountStr: formatCentsForInput(totalCents), categoryId: parentCat ?? null }]);
+                                    setSplitParts([
+                                      {
+                                        amountStr: formatCentsForInput(totalCents),
+                                        categoryId: parentCat ?? null,
+                                        commentStr: comment,
+                                      },
+                                    ]);
                                   }
                                 }
                               }}
@@ -8039,15 +8087,25 @@ function TransactionsView({
                             const barColor = isExactMatch ? GREEN : RED;
                             return (
                               <div className="space-y-3 pt-2">
-                                <div className="space-y-1.5">
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-sm font-medium flex items-baseline gap-2">
-                                      <CurrencyChip code={partsCurrencyCode} />
-                                      <span style={{ color: barColor }}>{formatCentsForInput(sumPartsCents)}</span>
-                                      <span style={{ color: ACTIVE_TEXT_DARK }}>/</span>
-                                      <CurrencyChip code={partsCurrencyCode} />
-                                      <span style={{ color: ACTIVE_TEXT_DARK }}>{formatCentsForInput(totalCents)}</span>
+                                <div className="flex flex-col gap-2">
+                                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                    <span
+                                      className="text-[28px] font-bold leading-8 tracking-[-0.4px] tabular-nums"
+                                      style={{ color: barColor }}
+                                    >
+                                      {formatCentsForInput(sumPartsCents)}
                                     </span>
+                                    <CurrencyChip code={partsCurrencyCode} />
+                                    <span className="text-base font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                                      /
+                                    </span>
+                                    <span
+                                      className="text-[28px] font-bold leading-8 tracking-[-0.4px] tabular-nums"
+                                      style={{ color: ACTIVE_TEXT_DARK }}
+                                    >
+                                      {formatCentsForInput(totalCents)}
+                                    </span>
+                                    <CurrencyChip code={partsCurrencyCode} />
                                   </div>
                                   <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
                                     <div className="h-full rounded-full transition-[width]" style={{ width: `${ratio * 100}%`, backgroundColor: barColor }} />
@@ -8108,15 +8166,25 @@ function TransactionsView({
                             const parentCat = editingTx?.category_id ?? resolveCategoryId(cat1, cat2, cat3);
                             return (
                               <div className="space-y-3 pt-2">
-                                <div className="space-y-1.5">
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-sm font-medium flex items-baseline gap-2">
-                                      <CurrencyChip code={partsCurrencyCode} />
-                                      <span style={{ color: barColor }}>{formatCentsForInput(sumPartsCents)}</span>
-                                      <span style={{ color: ACTIVE_TEXT_DARK }}>/</span>
-                                      <CurrencyChip code={partsCurrencyCode} />
-                                      <span style={{ color: ACTIVE_TEXT_DARK }}>{formatCentsForInput(totalCents)}</span>
+                                <div className="flex flex-col gap-2">
+                                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                    <span
+                                      className="text-[28px] font-bold leading-8 tracking-[-0.4px] tabular-nums"
+                                      style={{ color: barColor }}
+                                    >
+                                      {formatCentsForInput(sumPartsCents)}
                                     </span>
+                                    <CurrencyChip code={partsCurrencyCode} />
+                                    <span className="text-base font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                                      /
+                                    </span>
+                                    <span
+                                      className="text-[28px] font-bold leading-8 tracking-[-0.4px] tabular-nums"
+                                      style={{ color: ACTIVE_TEXT_DARK }}
+                                    >
+                                      {formatCentsForInput(totalCents)}
+                                    </span>
+                                    <CurrencyChip code={partsCurrencyCode} />
                                   </div>
                                   <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
                                     <div className="h-full rounded-full transition-[width]" style={{ width: `${ratio * 100}%`, backgroundColor: barColor }} />
@@ -8124,18 +8192,43 @@ function TransactionsView({
                                 </div>
                                 <div className="space-y-3">
                                   {splitParts.map((part, idx) => (
-                                    <div key={idx} className="rounded-lg border p-3 space-y-3" style={{ borderColor: "rgba(148, 163, 184, 0.4)" }}>
-                                      <div className="flex items-center justify-between gap-2">
-                                        <span className="text-sm font-medium" style={{ color: ACTIVE_TEXT_DARK }}>Часть {idx + 1}</span>
+                                    <div key={idx} className="overflow-hidden rounded-[10px]">
+                                      <div
+                                        className="flex items-center gap-3 px-6 py-3"
+                                        style={{
+                                          backgroundColor:
+                                            direction === "TRANSFER"
+                                              ? TX_HEADER_TRANSFER_BG
+                                              : direction === "INCOME"
+                                                ? TX_HEADER_INCOME_BG
+                                                : TX_HEADER_EXPENSE_BG,
+                                        }}
+                                      >
+                                        <img
+                                          src={copyIconPath()}
+                                          alt=""
+                                          width={36}
+                                          height={36}
+                                          className="size-9 shrink-0 object-contain"
+                                        />
+                                        <p className="min-w-0 flex-1 truncate text-base font-semibold leading-[14px]" style={{ color: ACTIVE_TEXT_DARK }}>
+                                          Часть {idx + 1}
+                                        </p>
                                         {splitParts.length > 1 && (
                                           <Tooltip content="Удалить часть">
-                                            <IconButton type="button" aria-label="Удалить часть" style={{ color: RED }} onClick={() => setSplitParts(splitParts.filter((_, i) => i !== idx))}>
-                                              <Trash2 className="h-4 w-4" />
+                                            <IconButton type="button" aria-label="Удалить часть" onClick={() => setSplitParts(splitParts.filter((_, i) => i !== idx))}>
+                                              <img
+                                                src={deleteIconPath()}
+                                                alt=""
+                                                width={20}
+                                                height={20}
+                                                className="size-5 object-contain"
+                                              />
                                             </IconButton>
                                           </Tooltip>
                                         )}
                                       </div>
-                                      <div className="grid gap-3">
+                                      <div className="grid gap-3 px-6 py-3" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
                                         <TextField
                                           label=""
                                           currencyCode={partsCurrencyCode ?? undefined}
@@ -8177,6 +8270,42 @@ function TransactionsView({
                                           }}
                                           placeholder="Категория"
                                         />
+                                        <FormField
+                                          label=""
+                                          inlineLabel={!isDesktop}
+                                          icon={
+                                            !isDesktop ? (
+                                              <img
+                                                src={commentIconPath()}
+                                                alt=""
+                                                width={20}
+                                                height={20}
+                                                className="size-5 object-contain"
+                                              />
+                                            ) : undefined
+                                          }
+                                        >
+                                          <div className="relative [&_div.relative.flex.items-center]:h-10 [&_div.relative.flex.items-center]:min-h-[40px] [&_input]:text-sm [&_input]:font-normal">
+                                            <AuthInput
+                                              value={part.commentStr}
+                                              onChange={(e) => {
+                                                const next = [...splitParts];
+                                                next[idx] = {
+                                                  ...next[idx],
+                                                  commentStr: e.target.value,
+                                                };
+                                                setSplitParts(next);
+                                              }}
+                                              placeholder={
+                                                !isDesktop
+                                                  ? "Комментарий"
+                                                  : `Комментарий части ${idx + 1}`
+                                              }
+                                              className="w-full"
+                                              aria-label={`Комментарий части ${idx + 1}`}
+                                            />
+                                          </div>
+                                        </FormField>
                                       </div>
                                     </div>
                                   ))}
@@ -8190,7 +8319,14 @@ function TransactionsView({
                                           const pc = (p: { amountStr: string }) => Math.max(0, parseRubToCents(normalizeRubOnBlur(p.amountStr)) ?? 0);
                                           const filledSum = splitParts.reduce((s, p) => s + pc(p), 0);
                                           const remainder = Math.max(0, formTotalCents - filledSum);
-                                          setSplitParts([...splitParts, { amountStr: formatCentsForInput(remainder), categoryId: parentCat ?? null }]);
+                                          setSplitParts([
+                                            ...splitParts,
+                                            {
+                                              amountStr: formatCentsForInput(remainder),
+                                              categoryId: parentCat ?? null,
+                                              commentStr: "",
+                                            },
+                                          ]);
                                         }}
                                       >
                                         <Plus className="h-4 w-4" />

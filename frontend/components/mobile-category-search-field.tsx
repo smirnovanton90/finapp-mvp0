@@ -14,15 +14,21 @@ import { CategoryPathStack } from "@/components/category-path-stack";
 import { MobileSearchSelectOverlay } from "@/components/mobile-search-select-overlay";
 import { categoriesNavIconPath } from "@/lib/image-paths";
 
+function normalizePathPart(value: string) {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed === "-") return "";
+  return trimmed;
+}
+
 function pathMatches(
   option: CategoryPathOption,
   selected: { l1: string; l2: string; l3: string } | null
 ) {
   if (!selected) return false;
   return (
-    option.l1 === selected.l1 &&
-    option.l2 === selected.l2 &&
-    option.l3 === selected.l3
+    normalizePathPart(option.l1) === normalizePathPart(selected.l1) &&
+    normalizePathPart(option.l2) === normalizePathPart(selected.l2) &&
+    normalizePathPart(option.l3) === normalizePathPart(selected.l3)
   );
 }
 
@@ -33,7 +39,7 @@ export function MobileCategorySearchField({
   onAddCategory,
   direction,
   disabled,
-  autoOpen = true,
+  autoOpen = false,
   placeholder = "Выберите категорию",
   searchPlaceholder = "Категория",
   ariaLabel = "Категория",

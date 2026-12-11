@@ -146,8 +146,10 @@ export function MobileFieldFlowShell({
     setMounted(true);
   }, []);
 
+  // Только открытая шторка держит wizard-open; закрытые инстансы не сбрасывают чужой true.
   useEffect(() => {
-    setMobileWizardOpen?.(shouldRender);
+    if (!shouldRender) return;
+    setMobileWizardOpen?.(true);
     return () => setMobileWizardOpen?.(false);
   }, [shouldRender, setMobileWizardOpen]);
 

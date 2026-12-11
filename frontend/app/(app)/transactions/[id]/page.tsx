@@ -4,31 +4,26 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType }
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import Link from "next/link";
 import Image from "next/image";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowDown,
   ArrowLeftRight,
   Building2,
-  Plus,
-  Undo2,
   User,
   Wallet,
   type LucideProps,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { CurrencyChip } from "@/components/currency-chip";
 import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CardIcon } from "@/components/card-icon";
-import { ConfirmModal } from "@/components/confirm-modal";
-import { MobileFieldEditChooser } from "@/components/mobile-field-edit-chooser";
 import { TappableField } from "@/components/mobile-tappable-field";
+import { MobileTransactionCreateFromScreen } from "@/components/mobile-transaction-create-from-screen";
+import { MobileTransactionEditScreen } from "@/components/mobile-transaction-edit-screen";
 import { MobileTransactionFieldEditor } from "@/components/mobile-transaction-field-editor";
-import {
-  TX_FIELD_META,
-  txDateKey,
-  type TransactionFieldId,
-} from "@/components/mobile-transaction-fields";
+import { type TransactionFieldId } from "@/components/mobile-transaction-fields";
+import { MobileTransactionSplitScreen } from "@/components/mobile-transaction-split-screen";
+import { TransactionMobileCard } from "@/components/transaction-mobile-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { useCounterpartyImage } from "@/hooks/use-counterparty-image";
@@ -42,7 +37,6 @@ import {
   fetchItems,
   fetchTransaction,
   fetchTransactions,
-  unsplitTransaction,
   updateTransactionStatus,
   type AssetLinkType,
   type CounterpartyOut,
@@ -52,7 +46,6 @@ import {
 } from "@/lib/api";
 import { formatAmount, getEffectiveItemKind } from "@/lib/item-utils";
 import {
-  ACCENT,
   ACCENT2,
   ACCENT_FILL_LIGHT_SOLID,
   ACTIVE_TEXT_DARK,
@@ -74,10 +67,12 @@ import { cn } from "@/lib/utils";
 import {
   addIconPath,
   commentIconPath,
+  copyIconPath,
   counterpartyDefaultIconPath,
   counterpartyNoneIconPath,
   deleteIconPath,
   editIconPath,
+  splitIconPath,
   transactionTypeIconPath,
   transferIconPath,
 } from "@/lib/image-paths";
@@ -165,17 +160,20 @@ function AccountRow({
   );
 }
 
-type DetailAction = {
+type SquareAction = {
   key: string;
   label: string;
-  icon: ComponentType<LucideProps>;
-  destructive?: boolean;
+  ariaLabel: string;
   onClick: () => void;
+  disabled?: boolean;
+  iconSrc?: string;
+  Icon?: ComponentType<LucideProps>;
 };
 
 export default function TransactionDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { isDesktop } = useSidebar();
   const id = Number(params.id);
   const [tx, setTx] = useState<TransactionOut | null>(null);
@@ -183,10 +181,13 @@ export default function TransactionDetailPage() {
   const [counterparties, setCounterparties] = useState<CounterpartyOut[]>([]);
   const [categories, setCategories] = useState<CategoryNode[]>([]);
   const [splitParts, setSplitParts] = useState<TransactionOut[]>([]);
+  const [parentTx, setParentTx] = useState<TransactionOut | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
-  const [editChooserOpen, setEditChooserOpen] = useState(false);
+  const [editScreenOpen, setEditScreenOpen] = useState(false);
+  const [createFromScreenOpen, setCreateFromScreenOpen] = useState(false);
+  const [splitScreenOpen, setSplitScreenOpen] = useState(false);
   const [editingField, setEditingField] = useState<TransactionFieldId | null>(null);
   const loadedRef = useRef(false);
 
@@ -207,18 +208,25 @@ export default function TransactionDetailPage() {
       setCounterparties(loadedCounterparties);
       setCategories(loadedCategories);
 
-      if (transaction.is_split_parent || transaction.parent_transaction_id != null) {
+      if (transaction.is_split_parent) {
         const all = await fetchTransactions();
-        const parentId = transaction.is_split_parent
-          ? transaction.id
-          : transaction.parent_transaction_id!;
         setSplitParts(
           all
-            .filter((part) => part.parent_transaction_id === parentId && !part.deleted_at)
+            .filter((part) => part.parent_transaction_id === transaction.id && !part.deleted_at)
             .sort((a, b) => a.id - b.id)
         );
+        setParentTx(null);
+      } else if (transaction.parent_transaction_id != null) {
+        try {
+          const parent = await fetchTransaction(transaction.parent_transaction_id);
+          setParentTx(parent);
+        } catch {
+          setParentTx(null);
+        }
+        setSplitParts([]);
       } else {
         setSplitParts([]);
+        setParentTx(null);
       }
 
       loadedRef.current = true;
@@ -234,6 +242,23 @@ export default function TransactionDetailPage() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    if (searchParams.get("split") !== "1" || !tx) return;
+    const canOpenSplit =
+      !tx.deleted_at &&
+      !tx.is_split_parent &&
+      tx.parent_transaction_id == null &&
+      tx.direction !== "TRANSFER";
+    if (canOpenSplit) setSplitScreenOpen(true);
+    router.replace(`/transactions/${id}`);
+  }, [searchParams, router, id, tx]);
+
+  useEffect(() => {
+    if (searchParams.get("createFrom") !== "1" || !tx) return;
+    if (!tx.deleted_at) setCreateFromScreenOpen(true);
+    router.replace(`/transactions/${id}`);
+  }, [searchParams, router, id, tx]);
+
   usePullToRefresh(load);
 
   const itemsById = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
@@ -242,6 +267,23 @@ export default function TransactionDetailPage() {
     [counterparties]
   );
   const categoryLookup = useMemo(() => buildCategoryLookup(categories), [categories]);
+  const itemName = useCallback((itemId: number | null | undefined) => {
+    if (!itemId) return "-";
+    return itemsById.get(itemId)?.name ?? `#${itemId}`;
+  }, [itemsById]);
+  const getCategoryLines = useCallback((categoryId: number | null): [string, string, string] => {
+    const path = categoryId != null ? categoryLookup.idToPath.get(categoryId) ?? [] : [];
+    return [path[0] || "-", path[1] || "-", path[2] || "-"];
+  }, [categoryLookup]);
+  const getItemCounterparty = useCallback(
+    (itemId: number | null | undefined) => {
+      if (!itemId) return null;
+      const cpId = itemsById.get(itemId)?.counterparty_id;
+      if (!cpId) return null;
+      return counterpartiesById.get(cpId) ?? null;
+    },
+    [itemsById, counterpartiesById]
+  );
   const primaryItem = tx
     ? itemsById.get(tx.primary_card_item_id ?? tx.primary_item_id) ?? null
     : null;
@@ -271,13 +313,27 @@ export default function TransactionDetailPage() {
   }
 
   if (!tx) {
+    const actionPlaceholders = [0, 1, 2, 3];
+    const actionsSkeleton = (
+      <div className="flex w-full flex-col items-center gap-3 px-1">
+        <div className="flex flex-wrap items-start justify-center gap-3">
+          {actionPlaceholders.map((key) => (
+            <div key={key} className="flex w-14 flex-col items-center gap-1.5">
+              <Skeleton className="size-12 rounded-[9px]" />
+              <Skeleton className="h-3 w-10 rounded-[4px]" />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+
     if (!isDesktop) {
       return (
-        <main className="w-full max-w-none min-h-screen px-0 pb-28 pt-0">
+        <main className="w-full max-w-none min-h-screen px-0 pb-28 pt-0" aria-busy>
           <div className="relative mx-auto flex w-full flex-col">
             <div
               data-screen-header
-              className="relative flex flex-col gap-5 px-4 pb-10 w-screen max-w-none ml-[calc(-50vw+50%)]"
+              className="pointer-events-none relative flex flex-col gap-5 px-4 pb-10 w-screen max-w-none ml-[calc(-50vw+50%)]"
               style={{
                 paddingTop: "calc(env(safe-area-inset-top, 0px) + 28px)",
               }}
@@ -297,34 +353,36 @@ export default function TransactionDetailPage() {
                 </div>
                 <Skeleton className="h-4 w-36 rounded-[4px]" />
               </div>
-              <div className="relative z-10 flex flex-col items-center px-2">
+              <div className="relative z-10 flex flex-col items-center px-2 text-center">
                 <Skeleton circle className="size-20" />
-                <Skeleton className="mt-3 h-6 w-44 rounded-[4px]" />
-                <Skeleton className="mt-3 h-7 w-28 rounded-[4px]" />
-                <div className="mt-2.5 flex items-center gap-2">
+                <Skeleton className="mt-3 h-[26px] w-44 rounded-[4px]" />
+                <div className="mt-3 flex items-center justify-center gap-2">
+                  <Skeleton className="h-7 w-28 rounded-[4px]" />
+                  <Skeleton className="h-6 w-11 rounded-[6px]" />
+                </div>
+                <div className="mt-2.5 flex items-center justify-center gap-2">
                   <Skeleton className="h-6 w-28 rounded-full" />
                   <Skeleton className="h-6 w-32 rounded-full" />
                 </div>
               </div>
             </div>
 
-            <div className="relative z-10 -mt-4 flex w-full flex-col gap-6 px-4">
+            <div className="relative z-10 -mt-4 flex w-full flex-col gap-6">
+              {actionsSkeleton}
+
               <section
-                className={`${surfaceClass} flex flex-col gap-3 px-4 py-3`}
+                className={cn(surfaceClass, "flex min-h-[60px] items-center gap-3 px-4 py-3")}
                 style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
               >
-                <Skeleton className="h-5 w-24 rounded-[4px]" />
-                <div className="flex items-center gap-3">
-                  <Skeleton className="size-9 shrink-0 rounded-[8px]" />
-                  <div className="min-w-0 flex-1 space-y-2">
-                    <Skeleton className="h-3 w-2/5 rounded-[4px]" />
-                    <Skeleton className="h-4 w-3/5 rounded-[4px]" />
-                  </div>
+                <Skeleton className="size-9 shrink-0 rounded-[8px]" />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <Skeleton className="h-3 w-2/5 rounded-[4px]" />
+                  <Skeleton className="h-4 w-3/5 rounded-[4px]" />
                 </div>
               </section>
 
               <section
-                className={`${surfaceClass} flex flex-col gap-3 px-4 py-4`}
+                className={cn(surfaceClass, "flex flex-col gap-3 px-4 py-4")}
                 style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
               >
                 <Skeleton className="h-5 w-16 rounded-[4px]" />
@@ -335,14 +393,14 @@ export default function TransactionDetailPage() {
               </section>
 
               <section
-                className={`${surfaceClass} flex items-center gap-3 px-4 py-4`}
+                className={cn(surfaceClass, "flex items-center gap-3 px-4 py-4")}
                 style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
               >
                 <Skeleton className="size-9 shrink-0 rounded-[8px]" />
                 <Skeleton className="h-4 w-1/2 rounded-[4px]" />
               </section>
 
-              <div className="flex justify-center">
+              <div className="flex justify-center px-1">
                 <Skeleton className="h-4 w-40 rounded-[4px]" />
               </div>
             </div>
@@ -352,22 +410,31 @@ export default function TransactionDetailPage() {
     }
 
     return (
-      <main className={cn("min-h-screen py-8", CONTENT_WIDTH_CLASS)}>
+      <main className={cn("min-h-screen py-8", CONTENT_WIDTH_CLASS)} aria-busy>
         <div className="mx-auto max-w-3xl space-y-6">
-          <Skeleton className="size-9 rounded-lg" />
-          <div className="flex flex-col items-center">
+          <div className="flex items-center justify-between">
+            <Skeleton className="size-9 rounded-lg" />
+          </div>
+          <div className="flex flex-col items-center text-center">
             <Skeleton circle className="size-24" />
             <Skeleton className="mt-4 h-7 w-48 rounded-[4px]" />
             <Skeleton className="mt-2 h-4 w-36 rounded-[4px]" />
-            <Skeleton className="mt-5 h-9 w-32 rounded-[4px]" />
+            <div className="mt-5 flex items-center gap-2">
+              <Skeleton className="h-9 w-32 rounded-[4px]" />
+              <Skeleton className="h-6 w-11 rounded-[6px]" />
+            </div>
             <div className="mt-3 flex items-center gap-2">
               <Skeleton className="h-6 w-28 rounded-full" />
               <Skeleton className="h-6 w-32 rounded-full" />
             </div>
           </div>
-          <Skeleton className="h-24 w-full rounded-lg" />
+          {actionsSkeleton}
+          <Skeleton className="h-[60px] w-full rounded-lg" />
           <Skeleton className="h-28 w-full rounded-lg" />
           <Skeleton className="h-16 w-full rounded-lg" />
+          <div className="flex justify-center">
+            <Skeleton className="h-4 w-40 rounded-[4px]" />
+          </div>
         </div>
       </main>
     );
@@ -545,57 +612,57 @@ export default function TransactionDetailPage() {
       </section>
     ) : null;
 
+  const isDeleted = Boolean(tx.deleted_at);
+  const isSplitParent = tx.is_split_parent === true;
+
+  const relatedTxCardProps = {
+    itemName,
+    categoryLookup,
+    getCategoryLines,
+    itemsById,
+    getItemCounterparty,
+    apiBase: API_BASE,
+    actionsDisabled: true as const,
+  };
+
   const splitPartsCard =
-    splitParts.length > 0 ? (
-      <section
-        className={`${surfaceClass} flex flex-col gap-1 px-4 py-4`}
-        style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
-      >
-        <h2 className="mb-2 text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+    isSplitParent && splitParts.length > 0 ? (
+      <section className="flex flex-col gap-3">
+        <h2 className="px-1 text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
           Части транзакции
         </h2>
-        <div>
-          {splitParts.map((part, index) => {
-            const partCategoryPath =
-              part.category_id != null ? categoryLookup.idToPath.get(part.category_id) ?? [] : [];
-            const partCategory =
-              [...partCategoryPath].reverse().find(Boolean) ?? "Без категории";
-            const partIsIncome = part.direction === "INCOME";
-            const partColor = partIsIncome ? GREEN : part.direction === "TRANSFER" ? ACTIVE_TEXT_DARK : RED;
-            const partPrefix = partIsIncome ? "+" : "−";
-            const isCurrent = part.id === tx.id;
-            return (
-              <Link
-                key={part.id}
-                href={`/transactions/${part.id}`}
-                className={cn(
-                  "flex items-center justify-between gap-3 py-3 active:opacity-80",
-                  index < splitParts.length - 1 && "border-b border-white/10",
-                  isCurrent && "pointer-events-none"
-                )}
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-                    {partCategory}
-                    {isCurrent ? " · текущая" : ""}
-                  </div>
-                  {part.comment?.trim() ? (
-                    <div className="mt-0.5 truncate text-xs" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                      {part.comment.trim()}
-                    </div>
-                  ) : null}
-                </div>
-                <span
-                  className="shrink-0 text-sm font-medium tabular-nums"
-                  style={{ color: partColor }}
-                >
-                  {partPrefix}
-                  {formatAmount(Math.abs(part.amount))}
-                </span>
-              </Link>
-            );
-          })}
+        <div className="flex flex-col gap-3">
+          {splitParts.map((part) => (
+            <TransactionMobileCard
+              key={part.id}
+              tx={part}
+              counterparty={
+                part.counterparty_id != null
+                  ? counterpartiesById.get(part.counterparty_id) ?? null
+                  : null
+              }
+              {...relatedTxCardProps}
+            />
+          ))}
         </div>
+      </section>
+    ) : null;
+
+  const parentTxCard =
+    !isSplitParent && parentTx ? (
+      <section className="flex flex-col gap-3">
+        <h2 className="px-1 text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+          Материнская транзакция
+        </h2>
+        <TransactionMobileCard
+          tx={parentTx}
+          counterparty={
+            parentTx.counterparty_id != null
+              ? counterpartiesById.get(parentTx.counterparty_id) ?? null
+              : null
+          }
+          {...relatedTxCardProps}
+        />
       </section>
     ) : null;
 
@@ -646,185 +713,301 @@ export default function TransactionDetailPage() {
     </section>
   ) : null;
 
-  const isDeleted = Boolean(tx.deleted_at);
-  const isSplitParent = tx.is_split_parent === true;
-  const headerActionsDisabled = isDeleted || actionBusy;
-  const canEditFields = !isDesktop && !isDeleted && !tx.is_split_parent;
+  // Родитель и части разделённой транзакции редактируются по клику, как обычные.
+  // Сумму родителя лучше менять через части — одиночный тап по сумме родителя отключён.
+  const canEditFields = !isDeleted;
+  const canEditAmount = canEditFields && !isSplitParent;
+  const canSplit =
+    !isDeleted &&
+    !isSplitParent &&
+    tx.parent_transaction_id == null &&
+    !isTransfer;
   const openFieldEdit = (field: TransactionFieldId) => {
     if (!canEditFields) return;
+    if (field === "amount" && !canEditAmount) return;
     if (field === "category" && isTransfer) return;
-    setEditChooserOpen(false);
+    if (field === "counterparty" && isTransfer) return;
+    setEditScreenOpen(false);
+    setCreateFromScreenOpen(false);
+    setSplitScreenOpen(false);
     setEditingField(field);
   };
 
-  const headerEditDelete = (
-    <div className="flex items-center gap-1">
-      {!isConfirmed ? (
-        <IconButton
-          type="button"
-          aria-label="Подтвердить"
-          disabled={headerActionsDisabled}
-          onClick={() => {
-            if (headerActionsDisabled || isConfirmed) return;
-            void (async () => {
-              setActionBusy(true);
-              setError(null);
-              try {
-                const updated = await updateTransactionStatus(tx.id, "CONFIRMED");
-                setTx((prev) => (prev ? { ...prev, status: updated.status } : prev));
-              } catch (cause) {
-                setError(
-                  cause instanceof Error ? cause.message : "Не удалось подтвердить транзакцию"
-                );
-              } finally {
-                setActionBusy(false);
-              }
-            })();
-          }}
-        >
-          <Image
-            src="/images/transaction-status/confirmed.png"
-            width={20}
-            height={20}
-            alt=""
-            unoptimized
-            className="size-5 object-contain"
-          />
-        </IconButton>
-      ) : null}
-      <IconButton
-        type="button"
-        aria-label="Редактировать"
-        disabled={headerActionsDisabled}
-        onClick={() => {
-          if (headerActionsDisabled) return;
-          if (isDesktop) {
-            router.push(`/transactions?edit=${tx.id}`);
-            return;
-          }
-          setEditChooserOpen(true);
+  const getItemCounterpartyForFlow = (item: ItemOut) =>
+    item.counterparty_id != null
+      ? counterpartiesById.get(item.counterparty_id) ?? null
+      : null;
+
+  const transactionFlowOverlays = (
+    <>
+      <MobileTransactionEditScreen
+        open={editScreenOpen}
+        tx={tx}
+        items={items}
+        categoryNodes={categories}
+        counterparties={counterparties}
+        getCounterparty={getItemCounterpartyForFlow}
+        onClose={() => setEditScreenOpen(false)}
+        onSaved={async (updated) => {
+          setTx(updated);
+          await load();
         }}
-      >
-        <Image
-          src={editIconPath()}
-          width={20}
-          height={20}
-          alt=""
-          unoptimized
-          className="size-5 object-contain"
-        />
-      </IconButton>
-      <IconButton
-        type="button"
-        aria-label="Удалить"
-        disabled={headerActionsDisabled}
-        onClick={() => {
-          if (headerActionsDisabled) return;
-          setDeleteOpen(true);
+      />
+      <MobileTransactionCreateFromScreen
+        open={createFromScreenOpen}
+        sourceTx={tx}
+        items={items}
+        categoryNodes={categories}
+        counterparties={counterparties}
+        getCounterparty={getItemCounterpartyForFlow}
+        onClose={() => setCreateFromScreenOpen(false)}
+        onCreated={(created) => {
+          router.push(`/transactions/${created.id}`);
         }}
-      >
-        <Image
-          src={deleteIconPath()}
-          width={20}
-          height={20}
-          alt=""
-          unoptimized
-          className="size-5 object-contain"
-        />
-      </IconButton>
-    </div>
+      />
+      <MobileTransactionSplitScreen
+        open={splitScreenOpen && canSplit}
+        tx={tx}
+        items={items}
+        categoryNodes={categories}
+        onClose={() => setSplitScreenOpen(false)}
+        onSaved={async () => {
+          await load();
+        }}
+      />
+      <MobileTransactionFieldEditor
+        open={editingField != null}
+        field={editingField}
+        tx={tx}
+        items={items}
+        categoryNodes={categories}
+        counterparties={counterparties}
+        getCounterparty={getItemCounterpartyForFlow}
+        onClose={() => setEditingField(null)}
+        onSaved={async (updated) => {
+          setTx(updated);
+          await load();
+        }}
+      />
+    </>
   );
 
-  const detailActions: DetailAction[] = [];
-  if (isSplitParent) {
-    detailActions.push({
-      key: "unsplit",
-      label: "Отменить разделение",
-      icon: Undo2,
+  const confirmTransaction = async () => {
+    if (actionBusy || isConfirmed || isDeleted) return;
+    setActionBusy(true);
+    setError(null);
+    try {
+      const updated = await updateTransactionStatus(tx.id, "CONFIRMED");
+      setTx((prev) => (prev ? { ...prev, status: updated.status } : prev));
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Не удалось подтвердить транзакцию"
+      );
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const squareActions: SquareAction[] = [];
+  if (!isDeleted) {
+    if (!isConfirmed) {
+      squareActions.push({
+        key: "confirm",
+        label: "Подтвердить",
+        ariaLabel: "Подтвердить транзакцию",
+        iconSrc: "/images/transaction-status/confirmed.png",
+        disabled: actionBusy,
+        onClick: () => void confirmTransaction(),
+      });
+    }
+    squareActions.push({
+      key: "create-from",
+      label: "Скопировать",
+      ariaLabel: "Скопировать транзакцию",
+      iconSrc: copyIconPath(),
+      disabled: actionBusy,
       onClick: () => {
-        void (async () => {
-          if (actionBusy) return;
-          setActionBusy(true);
-          try {
-            await unsplitTransaction(tx.id);
-            await load();
-          } catch (cause) {
-            setError(cause instanceof Error ? cause.message : "Не удалось отменить разделение");
-          } finally {
-            setActionBusy(false);
-          }
-        })();
+        setEditScreenOpen(false);
+        setSplitScreenOpen(false);
+        setEditingField(null);
+        setCreateFromScreenOpen(true);
       },
     });
-    detailActions.push({
-      key: "add-child",
-      label: "Добавить дочернюю",
-      icon: Plus,
-      onClick: () => router.push(`/transactions?addChild=${tx.id}`),
+    squareActions.push({
+      key: "edit",
+      label: "Изменить",
+      ariaLabel: "Редактировать",
+      iconSrc: editIconPath(),
+      disabled: actionBusy || !canEditFields,
+      onClick: () => {
+        if (!canEditFields) return;
+        setCreateFromScreenOpen(false);
+        setSplitScreenOpen(false);
+        setEditingField(null);
+        setEditScreenOpen(true);
+      },
+    });
+    if (canSplit) {
+      squareActions.push({
+        key: "split",
+        label: "Разделить",
+        ariaLabel: "Разделить транзакцию",
+        iconSrc: splitIconPath(),
+        disabled: actionBusy,
+        onClick: () => {
+          setEditScreenOpen(false);
+          setCreateFromScreenOpen(false);
+          setEditingField(null);
+          setSplitScreenOpen(true);
+        },
+      });
+    }
+    if (isSplitParent) {
+      squareActions.push({
+        key: "add-child",
+        label: "Часть",
+        ariaLabel: "Добавить дочернюю",
+        iconSrc: addIconPath(),
+        disabled: actionBusy,
+        onClick: () => router.push(`/transactions?addChild=${tx.id}`),
+      });
+    }
+    squareActions.push({
+      key: "delete",
+      label: "Удалить",
+      ariaLabel: deleteConfirmOpen ? "Скрыть подтверждение удаления" : "Удалить",
+      iconSrc: deleteIconPath(),
+      disabled: actionBusy,
+      onClick: () => setDeleteConfirmOpen((open) => !open),
     });
   }
+
+  const confirmDelete = async () => {
+    if (actionBusy) return;
+    setActionBusy(true);
+    setError(null);
+    try {
+      await deleteTransaction(tx.id);
+      setDeleteConfirmOpen(false);
+      router.push("/transactions");
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : "Не удалось удалить транзакцию");
+      setDeleteConfirmOpen(false);
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
   const actionsBar =
-    detailActions.length > 0 ? (
-      <div className="flex flex-wrap items-center justify-center gap-2">
-        {detailActions.map((action) => {
-          const Icon = action.icon;
-          return (
-            <button
-              key={action.key}
-              type="button"
-              disabled={actionBusy}
-              onClick={action.onClick}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-[9px] px-3 py-2 text-sm font-medium transition-opacity",
-                actionBusy ? "opacity-40" : "active:scale-95"
-              )}
-              style={{
-                backgroundColor: ACCENT_FILL_LIGHT_SOLID,
-                color: ACTIVE_TEXT_DARK,
-              }}
-            >
-              <Icon className="size-4 shrink-0" strokeWidth={1.75} />
-              <span>{action.label}</span>
-            </button>
-          );
-        })}
+    squareActions.length > 0 ? (
+      <div className="flex w-full flex-col items-center gap-3 px-1">
+        <div className="flex flex-wrap items-start justify-center gap-3">
+          {squareActions.map((action) => {
+            const LucideIcon = action.Icon;
+            const isDelete = action.key === "delete";
+            // Copy/split visually lighter than confirm/delete — render slightly larger.
+            // Confirm fills its canvas more tightly — render slightly smaller.
+            const iconPx =
+              action.key === "confirm"
+                ? 22
+                : action.key === "create-from" || action.key === "split"
+                  ? 34
+                  : action.key === "edit"
+                    ? 30
+                    : 28;
+            return (
+              <button
+                key={action.key}
+                type="button"
+                aria-label={action.ariaLabel}
+                aria-expanded={isDelete ? deleteConfirmOpen : undefined}
+                disabled={action.disabled}
+                onClick={() => {
+                  if (!isDelete && deleteConfirmOpen) setDeleteConfirmOpen(false);
+                  action.onClick();
+                }}
+                className={cn(
+                  "flex w-14 flex-col items-center gap-1.5 disabled:opacity-40",
+                  !action.disabled && "active:scale-95"
+                )}
+              >
+                <span
+                  className="grid size-12 place-items-center rounded-[9px]"
+                  style={{
+                    backgroundColor: isDelete && deleteConfirmOpen ? "rgba(239, 68, 68, 0.18)" : ACCENT_FILL_LIGHT_SOLID,
+                  }}
+                >
+                  {action.iconSrc ? (
+                    <Image
+                      src={action.iconSrc}
+                      width={iconPx}
+                      height={iconPx}
+                      alt=""
+                      unoptimized
+                      className="object-contain"
+                      style={{ width: iconPx, height: iconPx }}
+                    />
+                  ) : LucideIcon ? (
+                    <LucideIcon
+                      className="size-7"
+                      strokeWidth={1.75}
+                      style={{ color: ACTIVE_TEXT_DARK }}
+                    />
+                  ) : null}
+                </span>
+                <span
+                  className="text-center text-[11px] font-medium leading-tight"
+                  style={{ color: isDelete && deleteConfirmOpen ? RED : PLACEHOLDER_COLOR_DARK }}
+                >
+                  {action.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div
+          className={cn(
+            "grid w-full overflow-hidden transition-[grid-template-rows] duration-200 ease-out",
+            deleteConfirmOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]"
+          )}
+        >
+          <div className="min-h-0">
+            <div className="flex flex-col items-center gap-3 px-2 pb-1 pt-1">
+              <p
+                className="text-center text-sm font-medium"
+                style={{ color: ACTIVE_TEXT_DARK }}
+              >
+                Вы уверены, что хотите удалить?
+              </p>
+              <div className="flex w-full max-w-xs items-center justify-center gap-2">
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={() => setDeleteConfirmOpen(false)}
+                  className="h-10 min-h-10 flex-1 rounded-[9px] text-sm font-medium disabled:opacity-40"
+                  style={{
+                    color: ACTIVE_TEXT_DARK,
+                    backgroundColor: ACCENT_FILL_LIGHT_SOLID,
+                  }}
+                >
+                  Отмена
+                </button>
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={() => void confirmDelete()}
+                  className="h-10 min-h-10 flex-1 rounded-[9px] text-sm font-medium text-white disabled:opacity-40"
+                  style={{ backgroundColor: RED }}
+                >
+                  {actionBusy ? "Удаление…" : "Удалить"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     ) : null;
-
-  const createFromButton = (
-    <Button
-      type="button"
-      disabled={actionBusy}
-      onClick={() => router.push(`/transactions?createFrom=${tx.id}`)}
-      className="h-12 w-full gap-2 rounded-[9px] border-0 text-base font-medium text-white hover:opacity-90"
-      style={{ backgroundColor: ACCENT }}
-    >
-      <Image
-        src={addIconPath()}
-        width={22}
-        height={22}
-        alt=""
-        unoptimized
-        className="size-[22px] object-contain"
-      />
-      Создать на основе
-    </Button>
-  );
-
-  const deleteModal = (
-    <ConfirmModal
-      open={deleteOpen}
-      onOpenChange={setDeleteOpen}
-      title="Удалить транзакцию?"
-      description="Транзакция будет удалена. Это действие нельзя отменить из этого экрана."
-      confirmLabel="Удалить"
-      variant="destructive"
-      onConfirm={async () => {
-        await deleteTransaction(tx.id);
-        router.push("/transactions");
-      }}
-    />
-  );
 
   const titleCard = isTransfer ? (
     <section
@@ -841,8 +1024,8 @@ export default function TransactionDetailPage() {
       </TappableField>
       <TappableField
         ariaLabel="Изменить сумму"
-        disabled={!canEditFields}
-        onClick={canEditFields ? () => openFieldEdit("amount") : undefined}
+        disabled={!canEditAmount}
+        onClick={canEditAmount ? () => openFieldEdit("amount") : undefined}
         className="flex shrink-0 items-center gap-2"
       >
         <span
@@ -855,56 +1038,58 @@ export default function TransactionDetailPage() {
       </TappableField>
     </section>
   ) : (
-    <section
-      className={cn(surfaceClass, "flex flex-col gap-2 px-4 py-3")}
-      style={{ backgroundColor: headerBg }}
+    <TappableField
+      ariaLabel="Изменить категорию"
+      disabled={!canEditFields}
+      onClick={canEditFields ? () => openFieldEdit("category") : undefined}
+      className="w-full"
     >
-      <h2 className="text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-        Категория
-      </h2>
-      <TappableField
-        ariaLabel="Изменить категорию"
-        disabled={!canEditFields}
-        onClick={canEditFields ? () => openFieldEdit("category") : undefined}
-        className="flex w-full items-center gap-3"
+      <section
+        className={cn(surfaceClass, "flex flex-col gap-2 px-4 py-3")}
+        style={{ backgroundColor: headerBg }}
       >
-        <div className="grid size-9 shrink-0 place-items-center overflow-hidden">
-          {categoryImageSrc && !categoryShowFallbackIcon ? (
-            <CardIcon
-              src={categoryImageSrc}
-              alt=""
-              size={36}
-              shadow={false}
-              objectFit="contain"
-              fallbackIcon={CategoryIcon}
-              fallbackIconColor={ACTIVE_TEXT_DARK}
-              onError={() => {
-                categoryImageOnError();
-                setCategoryIconFormat(null);
-              }}
-            />
-          ) : (
-            <CategoryIcon className="h-6 w-6" strokeWidth={1.5} style={{ color: ACTIVE_TEXT_DARK }} />
-          )}
-        </div>
-        <div className="min-w-0 flex-1">
-          {categoryParents.length > 0 && (
-            <p className="truncate text-xs font-medium leading-4" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-              {categoryParents.join(" / ")}
-            </p>
-          )}
-          <p
-            className={cn(
-              "truncate text-base font-semibold",
-              categoryParents.length > 0 ? "mt-0.5 leading-5" : "leading-[18px]"
+        <h2 className="text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+          Категория
+        </h2>
+        <div className="flex w-full items-center gap-3">
+          <div className="grid size-9 shrink-0 place-items-center overflow-hidden">
+            {categoryImageSrc && !categoryShowFallbackIcon ? (
+              <CardIcon
+                src={categoryImageSrc}
+                alt=""
+                size={36}
+                shadow={false}
+                objectFit="contain"
+                fallbackIcon={CategoryIcon}
+                fallbackIconColor={ACTIVE_TEXT_DARK}
+                onError={() => {
+                  categoryImageOnError();
+                  setCategoryIconFormat(null);
+                }}
+              />
+            ) : (
+              <CategoryIcon className="h-6 w-6" strokeWidth={1.5} style={{ color: ACTIVE_TEXT_DARK }} />
             )}
-            style={{ color: ACTIVE_TEXT_DARK }}
-          >
-            {title}
-          </p>
+          </div>
+          <div className="min-w-0 flex-1">
+            {categoryParents.length > 0 && (
+              <p className="truncate text-xs font-medium leading-4" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                {categoryParents.join(" / ")}
+              </p>
+            )}
+            <p
+              className={cn(
+                "truncate text-base font-semibold",
+                categoryParents.length > 0 ? "mt-0.5 leading-5" : "leading-[18px]"
+              )}
+              style={{ color: ACTIVE_TEXT_DARK }}
+            >
+              {title}
+            </p>
+          </div>
         </div>
-      </TappableField>
-    </section>
+      </section>
+    </TappableField>
   );
 
   const accountsCard = isTransfer ? (
@@ -926,25 +1111,25 @@ export default function TransactionDetailPage() {
       </div>
     </section>
   ) : (
-    <section
-      className={cn(surfaceClass, "flex flex-col gap-3 px-4 py-4")}
-      style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+    <TappableField
+      ariaLabel="Изменить актив"
+      disabled={!canEditFields}
+      onClick={canEditFields ? () => openFieldEdit("primaryItem") : undefined}
+      className="w-full"
     >
-      <h2 className="text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-        {primaryItem &&
-        getEffectiveItemKind(primaryItem, primaryItem.current_value_rub ?? 0) === "LIABILITY"
-          ? "Пассив"
-          : "Актив"}
-      </h2>
-      <TappableField
-        ariaLabel="Изменить актив"
-        disabled={!canEditFields}
-        onClick={canEditFields ? () => openFieldEdit("primaryItem") : undefined}
-        className="w-full"
+      <section
+        className={cn(surfaceClass, "flex flex-col gap-3 px-4 py-4")}
+        style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
       >
+        <h2 className="text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+          {primaryItem &&
+          getEffectiveItemKind(primaryItem, primaryItem.current_value_rub ?? 0) === "LIABILITY"
+            ? "Пассив"
+            : "Актив"}
+        </h2>
         <AccountRow item={primaryItem} counterpartiesById={counterpartiesById} />
-      </TappableField>
-    </section>
+      </section>
+    </TappableField>
   );
 
   const transferDirectionArrow = isTransfer ? (
@@ -1003,7 +1188,7 @@ export default function TransactionDetailPage() {
           {/* Шапка: градиент сверху и снизу уходит в чёрный, цвет зависит от направления */}
           <div
             data-screen-header
-            className="relative flex flex-col gap-5 px-4 pb-10 w-screen max-w-none ml-[calc(-50vw+50%)]"
+            className="pointer-events-none relative flex flex-col gap-5 px-4 pb-10 w-screen max-w-none ml-[calc(-50vw+50%)]"
             style={{
               paddingTop: "calc(env(safe-area-inset-top, 0px) + 28px)",
             }}
@@ -1016,7 +1201,7 @@ export default function TransactionDetailPage() {
                 background: heroGradient,
               }}
             />
-            <div className="relative z-10 flex items-center justify-center">
+            <div className="pointer-events-auto relative z-10 flex items-center justify-center">
               <div className="absolute left-0 top-1/2 -translate-y-1/2">{backButton}</div>
               {!isPlanned ? (
                 <div className="px-12 text-center text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
@@ -1025,21 +1210,39 @@ export default function TransactionDetailPage() {
               ) : (
                 <div className="h-4 px-12" aria-hidden />
               )}
-              <div className="absolute right-0 top-1/2 -translate-y-1/2">{headerEditDelete}</div>
             </div>
-            <div className="relative z-10 flex flex-col items-center text-center px-2">
-              <div className="grid h-20 w-20 place-items-center overflow-hidden">{heroIcon}</div>
-              <h1
-                className="mt-3 max-w-full break-words text-[22px] font-semibold leading-[26px] tracking-[-0.4px]"
-                style={{ color: ACTIVE_TEXT_DARK }}
-              >
-                {isTransfer ? "Перевод" : merchantName}
-              </h1>
+            <div className="pointer-events-auto relative z-10 flex flex-col items-center text-center px-2">
+              {!isTransfer ? (
+                <TappableField
+                  ariaLabel="Изменить контрагента"
+                  disabled={!canEditFields}
+                  onClick={canEditFields ? () => openFieldEdit("counterparty") : undefined}
+                  className="flex flex-col items-center text-center"
+                >
+                  <div className="grid h-20 w-20 place-items-center overflow-hidden">{heroIcon}</div>
+                  <h1
+                    className="mt-3 max-w-full break-words text-[22px] font-semibold leading-[26px] tracking-[-0.4px]"
+                    style={{ color: ACTIVE_TEXT_DARK }}
+                  >
+                    {merchantName}
+                  </h1>
+                </TappableField>
+              ) : (
+                <>
+                  <div className="grid h-20 w-20 place-items-center overflow-hidden">{heroIcon}</div>
+                  <h1
+                    className="mt-3 max-w-full break-words text-[22px] font-semibold leading-[26px] tracking-[-0.4px]"
+                    style={{ color: ACTIVE_TEXT_DARK }}
+                  >
+                    Перевод
+                  </h1>
+                </>
+              )}
               {!isTransfer && (
                 <TappableField
                   ariaLabel="Изменить сумму"
-                  disabled={!canEditFields}
-                  onClick={canEditFields ? () => openFieldEdit("amount") : undefined}
+                  disabled={!canEditAmount}
+                  onClick={canEditAmount ? () => openFieldEdit("amount") : undefined}
                   className="mt-3 inline-flex items-center justify-center gap-2"
                 >
                   <span
@@ -1071,61 +1274,11 @@ export default function TransactionDetailPage() {
             {assetLinkCard}
             {commentCard}
             {splitPartsCard}
-            {createFromButton}
+            {parentTxCard}
             {metaFooter}
           </div>
         </div>
-        {deleteModal}
-        <MobileFieldEditChooser
-          open={editChooserOpen}
-          options={[
-            {
-              id: "amount",
-              label: TX_FIELD_META.amount.editLabel,
-              valueLabel: signedAmount,
-            },
-            {
-              id: "date",
-              label: TX_FIELD_META.date.editLabel,
-              valueLabel: txDateKey(tx),
-            },
-            {
-              id: "category",
-              label: TX_FIELD_META.category.editLabel,
-              valueLabel: isTransfer ? "Нет у перевода" : title,
-              disabled: isTransfer,
-            },
-            {
-              id: "primaryItem",
-              label: TX_FIELD_META.primaryItem.editLabel,
-              valueLabel: primaryItem?.name ?? "—",
-            },
-            {
-              id: "comment",
-              label: TX_FIELD_META.comment.editLabel,
-              valueLabel: tx.comment?.trim() || "Не задан",
-            },
-          ]}
-          onClose={() => setEditChooserOpen(false)}
-          onSelect={(id) => openFieldEdit(id as TransactionFieldId)}
-        />
-        <MobileTransactionFieldEditor
-          open={editingField != null}
-          field={editingField}
-          tx={tx}
-          items={items}
-          categoryNodes={categories}
-          getCounterparty={(item) =>
-            item.counterparty_id != null
-              ? counterpartiesById.get(item.counterparty_id) ?? null
-              : null
-          }
-          onClose={() => setEditingField(null)}
-          onSaved={async (updated) => {
-            setTx(updated);
-            await load();
-          }}
-        />
+        {transactionFlowOverlays}
       </main>
     );
   }
@@ -1135,7 +1288,6 @@ export default function TransactionDetailPage() {
       <div className="mx-auto max-w-3xl space-y-6">
         <div className="flex items-center justify-between">
           {backButton}
-          {headerEditDelete}
         </div>
 
         <div className="flex flex-col items-center text-center">
@@ -1165,10 +1317,10 @@ export default function TransactionDetailPage() {
         {assetLinkCard}
         {commentCard}
         {splitPartsCard}
-        {createFromButton}
+        {parentTxCard}
         {metaFooter}
       </div>
-      {deleteModal}
+      {transactionFlowOverlays}
     </main>
   );
 }

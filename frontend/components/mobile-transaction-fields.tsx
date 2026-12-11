@@ -6,18 +6,22 @@ import { CurrencyChip } from "@/components/currency-chip";
 import { MobileSearchSelectOverlay } from "@/components/mobile-search-select-overlay";
 import { MobileAssetSearchOption } from "@/components/mobile-search-option-card";
 import { AssetItemIcon } from "@/components/asset-item-icon";
+import { CounterpartyIconImage } from "@/components/counterparty-icon-image";
 import { DateInput } from "@/components/ui/date-input";
+import { TimeInput } from "@/components/ui/time-input";
 import { API_BASE, type CounterpartyOut, type ItemOut, type TransactionOut } from "@/lib/api";
 import type { CategoryNode } from "@/lib/categories";
 import { ACTIVE_TEXT_DARK } from "@/lib/colors";
 import { formatRubInput, normalizeRubOnBlur } from "@/lib/format-rub";
-import { assetsNavIconPath, commentIconPath } from "@/lib/image-paths";
+import { assetsNavIconPath, commentIconPath, contactsIconPath } from "@/lib/image-paths";
+import { normalizeTimeInput } from "@/lib/format-time";
 
 export type TransactionFieldId =
   | "amount"
   | "date"
   | "category"
   | "primaryItem"
+  | "counterparty"
   | "comment";
 
 export const TX_FIELD_META: Record<
@@ -31,7 +35,7 @@ export const TX_FIELD_META: Record<
   },
   date: {
     title: "Когда произошла?",
-    description: "Дата операции.",
+    description: "Дату и время можно оставить текущими или изменить.",
     editLabel: "Дата",
   },
   category: {
@@ -44,12 +48,21 @@ export const TX_FIELD_META: Record<
     description: "Счёт или актив, с которым связана операция.",
     editLabel: "Актив",
   },
+  counterparty: {
+    title: "Кто контрагент?",
+    description: "Контрагент операции — можно оставить пустым.",
+    editLabel: "Контрагент",
+  },
   comment: {
     title: "Комментарий",
     description: "Необязательная заметка к операции.",
     editLabel: "Комментарий",
   },
 };
+
+function buildCounterpartyName(cp: CounterpartyOut) {
+  return cp.name?.trim() || "Контрагент";
+}
 
 export function TxAmountField({
   value,
@@ -98,18 +111,44 @@ export function TxDateField({
   return <DateInput className="w-full" value={value} onChange={onChange} onComplete={onComplete} />;
 }
 
+/** Дата + время в одной строке — как на шаге создания транзакции. */
+export function TxDateTimeFields({
+  date,
+  time,
+  onDateChange,
+  onTimeChange,
+}: {
+  date: string;
+  time: string;
+  onDateChange: (value: string) => void;
+  onTimeChange: (value: string) => void;
+}) {
+  return (
+    <div className="flex w-full items-stretch gap-2">
+      <div className="min-w-0" style={{ flex: "1.45 1 0%" }}>
+        <DateInput className="w-full" value={date} onChange={onDateChange} />
+      </div>
+      <div className="min-w-0" style={{ flex: "1 1 0%" }}>
+        <TimeInput className="w-full" value={time} onChange={onTimeChange} />
+      </div>
+    </div>
+  );
+}
+
 export function TxCategoryField({
   categoryNodes,
   selectedPath,
   onChange,
   direction,
   disabled,
+  autoOpen = false,
 }: {
   categoryNodes: CategoryNode[];
   selectedPath: { l1: string; l2: string; l3: string } | null;
   onChange: (path: { l1: string; l2: string; l3: string } | null) => void;
   direction?: "INCOME" | "EXPENSE";
   disabled?: boolean;
+  autoOpen?: boolean;
 }) {
   return (
     <MobileCategorySearchField
@@ -118,6 +157,7 @@ export function TxCategoryField({
       onChange={onChange}
       direction={direction}
       disabled={disabled}
+      autoOpen={autoOpen}
       ariaLabel="Категория транзакции"
     />
   );
@@ -199,6 +239,81 @@ export function TxItemField({
   );
 }
 
+export function TxCounterpartyField({
+  counterparties,
+  value,
+  onChange,
+  onClear,
+  autoOpen = false,
+}: {
+  counterparties: CounterpartyOut[];
+  value: CounterpartyOut | null;
+  onChange: (counterparty: CounterpartyOut) => void;
+  onClear?: () => void;
+  autoOpen?: boolean;
+}) {
+  const options = [...counterparties]
+    .filter((c) => !c.deleted_at)
+    .sort((a, b) =>
+      buildCounterpartyName(a).localeCompare(buildCounterpartyName(b), "ru", {
+        sensitivity: "base",
+      })
+    );
+
+  return (
+    <MobileSearchSelectOverlay
+      autoOpen={autoOpen}
+      value={value}
+      options={options}
+      getOptionLabel={buildCounterpartyName}
+      getOptionKey={(c) => c.id}
+      onSelect={onChange}
+      onClear={onClear}
+      placeholder="Контрагент"
+      searchPlaceholder="Контрагент"
+      ariaLabel="Контрагент"
+      emptyMessage="Нет контрагентов"
+      noResultsMessage="Ничего не найдено"
+      renderEmptyTriggerContent={() => (
+        <>
+          <img
+            src={contactsIconPath()}
+            alt=""
+            width={20}
+            height={20}
+            className="size-5 shrink-0 object-contain"
+          />
+          <span className="min-w-0 flex-1 truncate font-normal">Контрагент</span>
+        </>
+      )}
+      renderTriggerContent={(c) => (
+        <>
+          <CounterpartyIconImage
+            counterparty={c}
+            apiBase={API_BASE}
+            size={20}
+            fallbackIconColor={ACTIVE_TEXT_DARK}
+          />
+          <span className="truncate" style={{ color: ACTIVE_TEXT_DARK }}>
+            {buildCounterpartyName(c)}
+          </span>
+        </>
+      )}
+      renderOption={(c) => (
+        <>
+          <CounterpartyIconImage
+            counterparty={c}
+            apiBase={API_BASE}
+            size={32}
+            fallbackIconColor={ACTIVE_TEXT_DARK}
+          />
+          <span className="min-w-0 flex-1 truncate text-base">{buildCounterpartyName(c)}</span>
+        </>
+      )}
+    />
+  );
+}
+
 export function TxCommentField({
   value,
   onChange,
@@ -233,4 +348,16 @@ export function TxCommentField({
 
 export function txDateKey(tx: TransactionOut): string {
   return tx.transaction_date.slice(0, 10);
+}
+
+/** HH:mm из transaction_date (с секундами или без). */
+export function txTimeHHmm(tx: TransactionOut): string {
+  if (!tx.transaction_date.includes("T")) return "00:00";
+  const raw = tx.transaction_date.slice(11, 16);
+  return normalizeTimeInput(raw) || "00:00";
+}
+
+export function buildTxDateTime(dateKey: string, timeHHmm: string): string {
+  const t = /^\d{1,2}:\d{2}$/.test(timeHHmm) ? timeHHmm : "00:00";
+  return `${dateKey}T${t}:00`;
 }

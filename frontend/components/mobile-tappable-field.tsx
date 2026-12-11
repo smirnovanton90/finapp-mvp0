@@ -21,15 +21,30 @@ export function TappableField({
   if (!onClick || disabled) {
     return <div className={className}>{children}</div>;
   }
+
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       aria-label={ariaLabel}
-      onClick={onClick}
-      className={cn("text-left transition-opacity active:opacity-70", className)}
+      data-no-pull-refresh
+      className={cn(
+        "cursor-pointer touch-manipulation text-left transition-opacity active:opacity-70",
+        className
+      )}
       style={{ color: ACTIVE_TEXT_DARK }}
+      onClick={(event) => {
+        event.preventDefault();
+        onClick();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onClick();
+        }
+      }}
     >
       {children}
-    </button>
+    </div>
   );
 }

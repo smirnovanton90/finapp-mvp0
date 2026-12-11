@@ -3,7 +3,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { createPortal } from "react-dom";
-import { Pencil } from "lucide-react";
 import { SearchIcon } from "@/components/search-icon";
 import { cn } from "@/lib/utils";
 import { ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
@@ -66,7 +65,7 @@ export interface MobileSearchSelectOverlayProps<T> {
   renderTriggerContent?: (option: T) => React.ReactNode;
   /** Кастомное отображение пустого триггера. */
   renderEmptyTriggerContent?: () => React.ReactNode;
-  /** Открыть поиск сразу, если значение ещё не выбрано. */
+  /** Открыть поиск сразу при монтировании (в т.ч. когда значение уже выбрано — для edit-field). */
   autoOpen?: boolean;
   /** Сбросить выбранное значение. Крестик внутри поля, как у MobileSearchField. */
   onClear?: () => void;
@@ -105,7 +104,7 @@ export function MobileSearchSelectOverlay<T>({
   onClear,
   listHeaderAction,
 }: MobileSearchSelectOverlayProps<T>) {
-  const [open, setOpen] = useState(() => autoOpen && value == null && !disabled);
+  const [open, setOpen] = useState(() => Boolean(autoOpen && !disabled));
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const [triggerFocused, setTriggerFocused] = useState(false);
@@ -346,9 +345,6 @@ export function MobileSearchSelectOverlay<T>({
         ) : (
           <span className="min-w-0 flex-1 break-words font-normal">{displayLabel}</span>
         )}
-        {hasValue && !onClear ? (
-          <Pencil className="size-4 shrink-0 opacity-70" aria-hidden />
-        ) : null}
       </button>
       {hasValue && onClear && !disabled ? (
         <button

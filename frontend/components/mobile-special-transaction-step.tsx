@@ -49,7 +49,7 @@ export type SpecialStepProps = {
   flow: SpecialFlow;
   debtDirection: DebtDirection;
   onDebtDirection: (value: DebtDirection) => void;
-  transactionType: TransactionOut["transaction_type"];
+  transactionType: TransactionOut["transaction_type"] | null;
   onTransactionType: (value: TransactionOut["transaction_type"]) => void;
   date: string;
   time: string;
@@ -245,7 +245,7 @@ export function MobileSpecialTransactionStep(props: SpecialStepProps) {
             { value: "ACTUAL", label: "Фактическая", colorScheme: "purple" },
             { value: "PLANNED", label: "Плановая", colorScheme: "orange" },
           ]}
-          value={props.transactionType}
+          value={props.transactionType ?? ""}
           onChange={(v) => {
             props.onTransactionType(v as TransactionOut["transaction_type"]);
             props.onAdvance("type");
@@ -363,7 +363,6 @@ export function MobileSpecialTransactionStep(props: SpecialStepProps) {
         <Question icon={<Tag className="h-5 w-5 shrink-0" strokeWidth={1.5} />}>Какая категория?</Question>
         <MobileTapScale className="block w-full">
           <MobileSearchSelectOverlay
-            autoOpen
             value={props.selectedCategory}
             options={props.categoryOptions}
             getOptionLabel={(opt) => opt.label}
@@ -590,7 +589,15 @@ function Preview(props: SpecialStepProps) {
   const rows: { label: string; value: string }[] = [];
   const dateLabel = props.date.split("-").reverse().join(".");
   rows.push({ label: "Дата", value: props.time && props.time !== "00:00" ? `${dateLabel}, ${props.time}` : dateLabel });
-  rows.push({ label: "Тип", value: props.transactionType === "PLANNED" ? "Плановая" : "Фактическая" });
+  rows.push({
+    label: "Тип",
+    value:
+      props.transactionType === "PLANNED"
+        ? "Плановая"
+        : props.transactionType === "ACTUAL"
+          ? "Фактическая"
+          : "—",
+  });
 
   let title = "Проверьте транзакцию";
   let amountLabel = "";

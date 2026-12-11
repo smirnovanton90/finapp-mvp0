@@ -1,11 +1,13 @@
 "use client";
 
 import { useRef, useState, type ClipboardEvent, type CSSProperties, type FocusEvent, type KeyboardEvent } from "react";
+import { MobileTapScale } from "@/components/mobile-tap-scale";
+import {
+  getMobileSearchFieldStyle,
+  MOBILE_FIELD_CONTROL_MIN_HEIGHT_CLASS,
+} from "@/components/mobile-search-field";
 import { useTheme } from "@/components/theme-provider";
 import {
-  ACCENT2,
-  ACCENT_FILL_LIGHT,
-  ACCENT_FILL_MEDIUM,
   ACTIVE_TEXT_DARK,
   PLACEHOLDER_COLOR_DARK,
   PLACEHOLDER_COLOR_LIGHT,
@@ -39,11 +41,7 @@ function TimeInput({ value, onChange, onBlur, disabled, className }: TimeInputPr
   const hasValue = hours.length > 0 || minutes.length > 0;
   const placeholder = isDark ? PLACEHOLDER_COLOR_DARK : PLACEHOLDER_COLOR_LIGHT;
   const textColor = isDark ? ACTIVE_TEXT_DARK : undefined;
-
-  const backgroundColor = focused || hovered ? ACCENT_FILL_MEDIUM : ACCENT_FILL_LIGHT;
-  const borderColor = focused ? ACCENT2 : ACCENT_FILL_MEDIUM;
-  const insetBottom = `inset 0 -2px 0 0 ${borderColor}`;
-  const boxShadow = focused ? `${insetBottom}, 0 8px 25px -8px ${ACCENT2}` : insetBottom;
+  const fieldStyle = getMobileSearchFieldStyle(focused || hovered, hasValue);
 
   const commit = () => {
     const next = normalizeTimeInput(value);
@@ -103,7 +101,8 @@ function TimeInput({ value, onChange, onBlur, disabled, className }: TimeInputPr
     }
   };
 
-  const segmentClass = "auth-input w-[2ch] min-w-[2ch] shrink-0 bg-transparent border-0 p-0 m-0 text-center text-sm font-normal outline-none focus-visible:outline-none";
+  const segmentClass =
+    "auth-input shrink-0 bg-transparent border-0 p-0 m-0 text-center text-base font-normal outline-none focus-visible:outline-none w-[2ch] min-w-[2ch]";
 
   const segmentStyle = (filled: boolean): CSSProperties => ({
     color: filled ? textColor : placeholder,
@@ -113,22 +112,21 @@ function TimeInput({ value, onChange, onBlur, disabled, className }: TimeInputPr
   const fill = className?.includes("w-full") ?? false;
 
   return (
-    <div
-      ref={shellRef}
-      className={cn("relative w-fit", disabled && "opacity-60", className)}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      onBlur={handleShellBlur}
-    >
+    <MobileTapScale className={cn(fill ? "w-full" : "w-fit", className)}>
       <div
-        className={cn("relative rounded-lg transition-all duration-200 box-border", fill && "w-full")}
-        style={{ backgroundColor, borderRadius: "8px", boxShadow }}
+        ref={shellRef}
+        className={cn("relative", disabled && "opacity-60")}
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
+        onBlur={handleShellBlur}
       >
         <div
           className={cn(
-            "relative flex h-10 min-h-[40px] items-center gap-0 rounded-lg px-2",
-            fill && "w-full justify-center",
+            "relative flex items-center justify-center gap-0 rounded-[9px] px-3 transition-[background-color,box-shadow] duration-200 box-border",
+            MOBILE_FIELD_CONTROL_MIN_HEIGHT_CLASS,
+            fill && "w-full"
           )}
+          style={fieldStyle}
           onMouseDown={(event) => {
             if (event.target !== event.currentTarget) return;
             event.preventDefault();
@@ -161,7 +159,7 @@ function TimeInput({ value, onChange, onBlur, disabled, className }: TimeInputPr
             onPaste={applyPaste}
           />
           <span
-            className="select-none px-0 text-sm leading-none"
+            className="select-none px-0 text-base leading-none"
             style={{ color: hasValue ? textColor : placeholder }}
             aria-hidden
             onMouseDown={(event) => {
@@ -198,7 +196,7 @@ function TimeInput({ value, onChange, onBlur, disabled, className }: TimeInputPr
           />
         </div>
       </div>
-    </div>
+    </MobileTapScale>
   );
 }
 

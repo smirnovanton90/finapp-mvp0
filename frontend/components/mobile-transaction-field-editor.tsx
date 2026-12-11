@@ -7,9 +7,12 @@ import {
   TxAmountField,
   TxCategoryField,
   TxCommentField,
-  TxDateField,
+  TxCounterpartyField,
+  TxDateTimeFields,
   TxItemField,
+  buildTxDateTime,
   txDateKey,
+  txTimeHHmm,
   type TransactionFieldId,
 } from "@/components/mobile-transaction-fields";
 import {
@@ -24,6 +27,7 @@ import {
   makeCategoryPathKey,
   type CategoryNode,
 } from "@/lib/categories";
+import { PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
 import { formatCentsForInput, normalizeRubOnBlur, parseRubToCents } from "@/lib/format-rub";
 
 const CATEGORY_PLACEHOLDER = "-";
@@ -40,10 +44,11 @@ function pathFromCategoryId(
 ) {
   if (categoryId == null) return null;
   const path = lookup.idToPath.get(categoryId) ?? [];
+  // Как в buildCategoryPaths: пустые уровни — "", не "-".
   return {
     l1: path[0] ?? "",
-    l2: path[1] ?? CATEGORY_PLACEHOLDER,
-    l3: path[2] ?? CATEGORY_PLACEHOLDER,
+    l2: path[1] ?? "",
+    l3: path[2] ?? "",
   };
 }
 
@@ -79,6 +84,7 @@ export function MobileTransactionFieldEditor({
   tx,
   items,
   categoryNodes,
+  counterparties = [],
   getCounterparty,
   onClose,
   onSaved,
@@ -88,19 +94,28 @@ export function MobileTransactionFieldEditor({
   tx: TransactionOut | null;
   items: ItemOut[];
   categoryNodes: CategoryNode[];
+  counterparties?: CounterpartyOut[];
   getCounterparty?: (item: ItemOut) => CounterpartyOut | null;
   onClose: () => void;
   onSaved: (tx: TransactionOut) => void | Promise<void>;
 }) {
   const [amountStr, setAmountStr] = useState("");
   const [dateKey, setDateKey] = useState("");
+  const [timeHHmm, setTimeHHmm] = useState("00:00");
   const [comment, setComment] = useState("");
   const [selectedPath, setSelectedPath] = useState<{ l1: string; l2: string; l3: string } | null>(null);
   const [primaryItemId, setPrimaryItemId] = useState<number | null>(null);
+  const [counterpartyId, setCounterpartyId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // Держим последнее поле, чтобы шторка успела отыграть exit после field=null.
+  const [cachedField, setCachedField] = useState<TransactionFieldId | null>(field);
 
   const categoryLookup = useMemo(() => buildCategoryLookup(categoryNodes), [categoryNodes]);
+  const counterpartiesById = useMemo(
+    () => new Map(counterparties.map((c) => [c.id, c])),
+    [counterparties]
+  );
 
   const editableItems = useMemo(
     () => items.filter((item) => !item.archived_at && !item.closed_at),
@@ -108,76 +123,47 @@ export function MobileTransactionFieldEditor({
   );
 
   useEffect(() => {
+    if (field) setCachedField(field);
+  }, [field]);
+
+  useEffect(() => {
     if (!open || !tx || !field) return;
     setAmountStr(formatCentsForInput(Math.abs(tx.amount)));
     setDateKey(txDateKey(tx));
+    setTimeHHmm(txTimeHHmm(tx));
     setComment(tx.comment ?? "");
     setSelectedPath(pathFromCategoryId(tx.category_id, categoryLookup));
     setPrimaryItemId(tx.primary_item_id);
+    setCounterpartyId(tx.counterparty_id);
     setError(null);
     setSaving(false);
   }, [open, tx, field, categoryLookup]);
 
-  if (!field || !tx) return null;
+  const activeField = field ?? cachedField;
+  if (!activeField || !tx) return null;
 
-  const meta = TX_FIELD_META[field];
+  const meta = TX_FIELD_META[activeField];
   const primaryItem =
     editableItems.find((item) => item.id === primaryItemId) ??
     items.find((item) => item.id === (primaryItemId ?? tx.primary_item_id)) ??
     null;
+  const selectedCounterparty =
+    counterpartyId != null ? counterpartiesById.get(counterpartyId) ?? null : null;
   const currencyCode = primaryItem?.currency_code ?? "RUB";
   const categoryDirection =
     tx.direction === "INCOME" || tx.direction === "EXPENSE" ? tx.direction : undefined;
 
-  const resolveCategoryId = () => {
-    if (!selectedPath) return null;
+  const resolveCategoryIdFromPath = (path: { l1: string; l2: string; l3: string } | null) => {
+    if (!path) return null;
     const key = makeCategoryPathKey(
-      normalizeCategoryValue(selectedPath.l1),
-      normalizeCategoryValue(selectedPath.l2),
-      normalizeCategoryValue(selectedPath.l3)
+      normalizeCategoryValue(path.l1),
+      normalizeCategoryValue(path.l2),
+      normalizeCategoryValue(path.l3)
     );
     return categoryLookup.pathToId.get(key) ?? null;
   };
 
-  const save = async () => {
-    let patch: Partial<TransactionCreate> = {};
-
-    if (field === "amount") {
-      const cents = parseRubToCents(amountStr);
-      if (!Number.isFinite(cents) || cents <= 0) {
-        setError("Укажите сумму.");
-        return;
-      }
-      patch = { amount: cents };
-    } else if (field === "date") {
-      if (!dateKey) {
-        setError("Укажите дату.");
-        return;
-      }
-      const timePart =
-        tx.transaction_date.includes("T") ? tx.transaction_date.slice(11) : "00:00:00";
-      patch = { transaction_date: `${dateKey}T${timePart}` };
-    } else if (field === "category") {
-      if (tx.direction === "TRANSFER") {
-        setError("У перевода нет категории.");
-        return;
-      }
-      const categoryId = resolveCategoryId();
-      if (!categoryId) {
-        setError("Выберите категорию.");
-        return;
-      }
-      patch = { category_id: categoryId };
-    } else if (field === "primaryItem") {
-      if (!primaryItemId) {
-        setError("Выберите актив.");
-        return;
-      }
-      patch = { primary_item_id: primaryItemId };
-    } else if (field === "comment") {
-      patch = { comment: comment.trim() || null };
-    }
-
+  const applyPatch = async (patch: Partial<TransactionCreate>) => {
     setSaving(true);
     setError(null);
     try {
@@ -191,11 +177,62 @@ export function MobileTransactionFieldEditor({
     }
   };
 
+  const save = async () => {
+    let patch: Partial<TransactionCreate> = {};
+
+    if (activeField === "amount") {
+      const cents = parseRubToCents(amountStr);
+      if (!Number.isFinite(cents) || cents <= 0) {
+        setError("Укажите сумму.");
+        return;
+      }
+      patch = { amount: cents };
+    } else if (activeField === "date") {
+      if (!dateKey) {
+        setError("Укажите дату.");
+        return;
+      }
+      patch = { transaction_date: buildTxDateTime(dateKey, timeHHmm) };
+    } else if (activeField === "category") {
+      if (tx.direction === "TRANSFER") {
+        setError("У перевода нет категории.");
+        return;
+      }
+      const categoryId = resolveCategoryIdFromPath(selectedPath);
+      if (!categoryId) {
+        setError("Выберите категорию.");
+        return;
+      }
+      patch = { category_id: categoryId };
+    } else if (activeField === "primaryItem") {
+      if (!primaryItemId) {
+        setError("Выберите актив.");
+        return;
+      }
+      patch = { primary_item_id: primaryItemId };
+    } else if (activeField === "counterparty") {
+      if (tx.direction === "TRANSFER") {
+        setError("У перевода нет контрагента.");
+        return;
+      }
+      patch = { counterparty_id: counterpartyId };
+    } else if (activeField === "comment") {
+      patch = { comment: comment.trim() || null };
+    }
+
+    await applyPatch(patch);
+  };
+
   return (
     <MobileFieldFlowShell
       open={open}
       mode="edit-field"
       ariaLabel={`Изменить: ${meta.editLabel}`}
+      headerExtra={
+        <span className="text-sm font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+          Изменить
+        </span>
+      }
       title={meta.title}
       description={meta.description}
       error={error}
@@ -205,7 +242,7 @@ export function MobileTransactionFieldEditor({
       onPrimary={() => void save()}
       primaryBusy={saving}
     >
-      {field === "amount" && (
+      {activeField === "amount" && (
         <TxAmountField
           value={amountStr}
           onChange={setAmountStr}
@@ -216,25 +253,63 @@ export function MobileTransactionFieldEditor({
           }}
         />
       )}
-      {field === "date" && <TxDateField value={dateKey} onChange={setDateKey} />}
-      {field === "category" && (
+      {activeField === "date" && (
+        <TxDateTimeFields
+          date={dateKey}
+          time={timeHHmm}
+          onDateChange={setDateKey}
+          onTimeChange={setTimeHHmm}
+        />
+      )}
+      {activeField === "category" && (
         <TxCategoryField
           categoryNodes={categoryNodes}
           selectedPath={selectedPath}
-          onChange={setSelectedPath}
+          onChange={(path) => {
+            setSelectedPath(path);
+            if (tx.direction === "TRANSFER") {
+              setError("У перевода нет категории.");
+              return;
+            }
+            const categoryId = resolveCategoryIdFromPath(path);
+            if (!categoryId) {
+              setError("Выберите категорию.");
+              return;
+            }
+            void applyPatch({ category_id: categoryId });
+          }}
           direction={categoryDirection}
           disabled={saving}
         />
       )}
-      {field === "primaryItem" && (
+      {activeField === "primaryItem" && (
         <TxItemField
           items={editableItems}
           value={primaryItem}
-          onChange={(item) => setPrimaryItemId(item.id)}
+          onChange={(item) => {
+            setPrimaryItemId(item.id);
+            void applyPatch({ primary_item_id: item.id });
+          }}
           getCounterparty={getCounterparty}
+          autoOpen
         />
       )}
-      {field === "comment" && <TxCommentField value={comment} onChange={setComment} />}
+      {activeField === "counterparty" && (
+        <TxCounterpartyField
+          counterparties={counterparties}
+          value={selectedCounterparty}
+          onChange={(c) => {
+            setCounterpartyId(c.id);
+            void applyPatch({ counterparty_id: c.id });
+          }}
+          onClear={() => {
+            setCounterpartyId(null);
+            void applyPatch({ counterparty_id: null });
+          }}
+          autoOpen
+        />
+      )}
+      {activeField === "comment" && <TxCommentField value={comment} onChange={setComment} />}
     </MobileFieldFlowShell>
   );
 }

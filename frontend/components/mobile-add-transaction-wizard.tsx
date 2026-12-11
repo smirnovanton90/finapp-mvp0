@@ -3,9 +3,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { createPortal } from "react-dom";
-import { ArrowUpDown, X, Plus, Trash2 } from "lucide-react";
+import { ArrowUpDown, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK, GREEN, RED } from "@/lib/colors";
+import {
+  ACCENT_FILL_LIGHT,
+  ACTIVE_TEXT_DARK,
+  GREEN,
+  PLACEHOLDER_COLOR_DARK,
+  RED,
+  TX_HEADER_EXPENSE_BG,
+  TX_HEADER_INCOME_BG,
+  TX_HEADER_TRANSFER_BG,
+} from "@/lib/colors";
 import {
   MOBILE_SHEET_BUTTON_CLASS,
   MOBILE_SHEET_GLASS_BUTTON_STYLE,
@@ -30,20 +39,29 @@ import { useDisplayTimezone } from "@/components/timezone-context";
 import { nowInTimezone } from "@/lib/timezone";
 import { SegmentedSelector } from "@/components/ui/segmented-selector";
 import { CurrencyChip } from "@/components/currency-chip";
+import { GoalProgressBar } from "@/components/goal-progress-bar";
 import { MobileSearchSelectOverlay } from "@/components/mobile-search-select-overlay";
 import { MobileAssetSearchOption } from "@/components/mobile-search-option-card";
-import { TxAmountField, TxCommentField } from "@/components/mobile-transaction-fields";
+import {
+  TxAmountField,
+  TxCommentField,
+} from "@/components/mobile-transaction-fields";
 import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { CategoryPathStack } from "@/components/category-path-stack";
 import { CounterpartyIconImage } from "@/components/counterparty-icon-image";
-import { TransactionMobileCard } from "@/components/transaction-mobile-card";
-import { Switch } from "@/components/ui/switch";
+import {
+  TransactionMobileCard,
+  TransactionMobileSplitGroup,
+} from "@/components/transaction-mobile-card";
 import { buildCategoryLookup, makeCategoryPathKey } from "@/lib/categories";
 import {
+  addIconPath,
   assetsNavIconPath,
   categoriesNavIconPath,
   contactsIconPath,
+  copyIconPath,
+  deleteIconPath,
   transactionKindIconPath,
   transactionTypeIconPath,
 } from "@/lib/image-paths";
@@ -199,7 +217,9 @@ export function MobileAddTransactionWizard({
   const [time, setTime] = useState(() => nowInTimezone().time);
   const [txTimezone, setTxTimezone] = useState(displayTimezone);
   const [direction, setDirection] = useState<"INCOME" | "EXPENSE" | "TRANSFER">("EXPENSE");
-  const [formTransactionType, setFormTransactionType] = useState<TransactionOut["transaction_type"]>("ACTUAL");
+  const [formTransactionType, setFormTransactionType] = useState<
+    TransactionOut["transaction_type"] | null
+  >(null);
   const [primaryItemId, setPrimaryItemId] = useState<number | null>(null);
   const [counterpartyItemId, setCounterpartyItemId] = useState<number | null>(null);
   const [counterpartyId, setCounterpartyId] = useState<number | null>(null);
@@ -211,7 +231,9 @@ export function MobileAddTransactionWizard({
   const defaultAssetLinkType = direction === "EXPENSE" ? "ASSET_EXPENSE" : "ASSET_INCOME";
   const effectiveAssetLinkType = assetLinkType ?? defaultAssetLinkType;
   const [splitEnabled, setSplitEnabled] = useState(false);
-  const [splitParts, setSplitParts] = useState<{ amountStr: string; categoryId: number | null }[]>([]);
+  const [splitParts, setSplitParts] = useState<
+    { amountStr: string; categoryId: number | null; commentStr: string }[]
+  >([]);
   const [splitOpened, setSplitOpened] = useState(false);
   const [specialCommentOpen, setSpecialCommentOpen] = useState(false);
   const [primaryQuantityLots, setPrimaryQuantityLots] = useState("");
@@ -251,7 +273,7 @@ export function MobileAddTransactionWizard({
       setTime(now.time);
       setTxTimezone(displayTimezone);
       setDirection("EXPENSE");
-      setFormTransactionType("ACTUAL");
+      setFormTransactionType(null);
       setPrimaryItemId(null);
       setCounterpartyItemId(null);
       setCounterpartyId(null);
@@ -405,13 +427,13 @@ export function MobileAddTransactionWizard({
     if (flowType !== "LOAN_REPAYMENT" && flowType !== "DEBTS") return null;
     const primaryMeta = getEffectiveItemMeta(primaryItemId);
     const counterMeta = getEffectiveItemMeta(counterpartyItemId);
-    const txType: TransactionType = formTransactionType === "PLANNED" ? "PLANNED" : "ACTUAL";
+    if (!formTransactionType) return null;
     return {
       flow: flowType,
       debtDirection,
       debtCross: isDebtCross,
       offsetCross,
-      transactionType: txType,
+      transactionType: formTransactionType,
       date,
       time,
       timezone: txTimezone,
@@ -660,19 +682,19 @@ export function MobileAddTransactionWizard({
       if (prev.length > 0) return prev;
       const totalCents = parseRubToCents(normalizeRubOnBlur(amountStr)) ?? 0;
       const parentCat = resolveCategoryId(cat1, cat2, cat3);
-      return [{ amountStr: formatCentsForInput(totalCents), categoryId: parentCat ?? null }];
+      return [
+        {
+          amountStr: formatCentsForInput(totalCents),
+          categoryId: parentCat ?? null,
+          commentStr: comment,
+        },
+      ];
     });
     setFormError(null);
     setFormErrorStep(null);
     setStepMotion("forward");
     setStep(STEP_SPLIT);
-  }, [amountStr, cat1, cat2, cat3, resolveCategoryId]);
-
-  const clearSplit = useCallback(() => {
-    setSplitOpened(false);
-    setSplitEnabled(false);
-    setSplitParts([]);
-  }, []);
+  }, [amountStr, cat1, cat2, cat3, comment, resolveCategoryId]);
 
   const goNext = useCallback(() => {
     setFormError(null);
@@ -740,6 +762,7 @@ export function MobileAddTransactionWizard({
     if (flowType !== "SIMPLE") return true;
     switch (step) {
       case 1:
+        return formTransactionType != null;
       case 2:
       case 3:
         return true;
@@ -778,6 +801,7 @@ export function MobileAddTransactionWizard({
   }, [
     flowType,
     step,
+    formTransactionType,
     amountStr,
     amountCounterpartyStr,
     date,
@@ -820,6 +844,10 @@ export function MobileAddTransactionWizard({
       setStepMotion("back");
       setStep(errorStep);
     };
+    if (!formTransactionType) {
+      fail("Выберите тип транзакции.", 1);
+      return;
+    }
     const cents = parseRubToCents(normalizeRubOnBlur(amountStr));
     if (!Number.isFinite(cents) || cents <= 0) {
       fail("Введите корректную сумму.", 5);
@@ -877,7 +905,7 @@ export function MobileAddTransactionWizard({
     const doSplit = splitEnabled && !isTransfer && splitParts.some((p) => (parseRubToCents(normalizeRubOnBlur(p.amountStr)) ?? 0) > 0);
     if (doSplit) {
       const totalCents = cents;
-      const partCents = (p: { amountStr: string; categoryId: number | null }) =>
+      const partCents = (p: { amountStr: string; categoryId: number | null; commentStr: string }) =>
         Math.max(0, parseRubToCents(normalizeRubOnBlur(p.amountStr)) ?? 0);
       const filledSum = splitParts.reduce((s, p) => s + partCents(p), 0);
       if (filledSum !== totalCents) {
@@ -885,10 +913,14 @@ export function MobileAddTransactionWizard({
         return;
       }
       const partsForApi: TransactionSplitPartCreate[] = splitParts
-        .map((p) => ({ amount_rub: partCents(p), category_id: p.categoryId ?? undefined }))
+        .map((p) => ({
+          amount_rub: partCents(p),
+          category_id: p.categoryId ?? undefined,
+          comment: p.commentStr.trim(),
+        }))
         .filter((p) => p.amount_rub > 0);
       let remainder = totalCents - filledSum;
-      if (remainder > 0) partsForApi.push({ amount_rub: remainder, category_id: undefined });
+      if (remainder > 0) partsForApi.push({ amount_rub: remainder, category_id: undefined, comment: "" });
       setSubmitting(true);
       try {
         const created = await createTransaction({ ...payload, is_split_parent: true });
@@ -1439,7 +1471,6 @@ export function MobileAddTransactionWizard({
                 <FormField label="Откуда" inlineLabel>
                   <MobileTapScale className="block w-full">
                   <MobileSearchSelectOverlay
-                    autoOpen
                     value={primaryItemId != null ? itemsById.get(primaryItemId) ?? null : null}
                     options={primarySelectItems}
                     getOptionLabel={(item) => item.name}
@@ -1478,7 +1509,6 @@ export function MobileAddTransactionWizard({
               <FormField label="" inlineLabel>
                 <MobileTapScale className="block w-full">
                 <MobileSearchSelectOverlay
-                  autoOpen
                   value={primaryItemId != null ? itemsById.get(primaryItemId) ?? null : null}
                   options={primarySelectItems}
                   getOptionLabel={(item) => item.name}
@@ -1764,7 +1794,6 @@ export function MobileAddTransactionWizard({
           <FormField label="" inlineLabel>
             <MobileTapScale className="block w-full">
             <MobileSearchSelectOverlay
-              autoOpen
               value={selectedCategoryOption}
               options={categoryOptionsForOverlay}
               getOptionLabel={(opt) => opt.label}
@@ -2007,27 +2036,7 @@ export function MobileAddTransactionWizard({
             description="Несколько категорий и сумм в одной операции."
           />
           <div className="grid gap-4">
-            <div className="flex w-full items-center justify-between gap-3 min-h-11">
-              <span className="text-base" style={{ color: ACTIVE_TEXT_DARK }}>Разделить на несколько</span>
-              <Switch
-                checked={splitEnabled}
-                onCheckedChange={(checked) => {
-                  if (!checked) {
-                    clearSplit();
-                    return;
-                  }
-                  setSplitOpened(true);
-                  setSplitEnabled(true);
-                  const totalCents = parseRubToCents(normalizeRubOnBlur(amountStr)) ?? 0;
-                  if (totalCents > 0) {
-                    const parentCat = resolveCategoryId(cat1, cat2, cat3);
-                    setSplitParts([{ amountStr: formatCentsForInput(totalCents), categoryId: parentCat ?? null }]);
-                  }
-                }}
-                aria-label="Включить или отключить разделение транзакции"
-              />
-            </div>
-            {splitEnabled && splitParts.length > 0 && (() => {
+            {splitParts.length > 0 && (() => {
               const formTotalCents = parseRubToCents(normalizeRubOnBlur(amountStr)) ?? 0;
               const partC = (p: { amountStr: string }) => Math.max(0, parseRubToCents(normalizeRubOnBlur(p.amountStr)) ?? 0);
               const sumPartsCents = splitParts.reduce((s, p) => s + partC(p), 0);
@@ -2038,37 +2047,79 @@ export function MobileAddTransactionWizard({
               const parentCat = resolveCategoryId(cat1, cat2, cat3);
               return (
                 <div className="space-y-3">
-                  <div className="space-y-1.5">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-medium flex items-baseline gap-2">
-                        <CurrencyChip code={partsCurrencyCode} />
-                        <span style={{ color: barColor }}>{formatCentsForInput(sumPartsCents)}</span>
-                        <span style={{ color: ACTIVE_TEXT_DARK }}>/</span>
-                        <CurrencyChip code={partsCurrencyCode} />
-                        <span style={{ color: ACTIVE_TEXT_DARK }}>{formatCentsForInput(formTotalCents)}</span>
+                  <div className="flex flex-col gap-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <span
+                        className="text-[28px] font-bold leading-8 tracking-[-0.4px] tabular-nums"
+                        style={{ color: barColor }}
+                      >
+                        {formatCentsForInput(sumPartsCents)}
                       </span>
+                      <CurrencyChip code={partsCurrencyCode} />
+                      <span className="text-base font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                        /
+                      </span>
+                      <span
+                        className="text-[28px] font-bold leading-8 tracking-[-0.4px] tabular-nums"
+                        style={{ color: ACTIVE_TEXT_DARK }}
+                      >
+                        {formatCentsForInput(formTotalCents)}
+                      </span>
+                      <CurrencyChip code={partsCurrencyCode} />
                     </div>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
-                      <div className="h-full rounded-full transition-[width]" style={{ width: `${ratio * 100}%`, backgroundColor: barColor }} />
-                    </div>
+                    <GoalProgressBar
+                      progress={ratio}
+                      color={barColor}
+                      percentPlacement="end"
+                      mutedColor={PLACEHOLDER_COLOR_DARK}
+                    />
                   </div>
                   <div className="space-y-3">
                     {splitParts.map((part, idx) => (
-                      <div key={idx} className="rounded-lg border p-3 space-y-3" style={{ borderColor: "rgba(148, 163, 184, 0.4)" }}>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-medium" style={{ color: ACTIVE_TEXT_DARK }}>Часть {idx + 1}</span>
+                      <div key={idx} className="overflow-hidden rounded-[10px]">
+                        <div
+                          className="flex items-center gap-3 px-6 py-3"
+                          style={{
+                            backgroundColor:
+                              direction === "TRANSFER"
+                                ? TX_HEADER_TRANSFER_BG
+                                : direction === "INCOME"
+                                  ? TX_HEADER_INCOME_BG
+                                  : TX_HEADER_EXPENSE_BG,
+                          }}
+                        >
+                          <Image
+                            src={copyIconPath()}
+                            width={36}
+                            height={36}
+                            alt=""
+                            unoptimized
+                            className="size-9 shrink-0 object-contain"
+                          />
+                          <p
+                            className="min-w-0 flex-1 truncate text-base font-semibold leading-[14px]"
+                            style={{ color: ACTIVE_TEXT_DARK }}
+                          >
+                            Часть {idx + 1}
+                          </p>
                           {splitParts.length > 1 && (
                             <IconButton
                               type="button"
                               aria-label="Удалить часть"
-                              style={{ color: RED }}
                               onClick={() => setSplitParts(splitParts.filter((_, i) => i !== idx))}
                             >
-                              <Trash2 className="h-4 w-4" />
+                              <Image
+                                src={deleteIconPath()}
+                                width={20}
+                                height={20}
+                                alt=""
+                                unoptimized
+                                className="size-5 object-contain"
+                              />
                             </IconButton>
                           )}
                         </div>
-                        <div className="grid gap-3">
+                        <div className="grid gap-3 px-6 py-3" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
                           <TxAmountField
                             autoFocus={false}
                             value={part.amountStr}
@@ -2134,22 +2185,49 @@ export function MobileAddTransactionWizard({
                               )}
                             />
                           </MobileTapScale>
+                          <TxCommentField
+                            value={part.commentStr}
+                            autoFocus={false}
+                            onChange={(nextComment) => {
+                              const next = [...splitParts];
+                              next[idx] = { ...next[idx], commentStr: nextComment };
+                              setSplitParts(next);
+                            }}
+                          />
                         </div>
                       </div>
                     ))}
                     <MobileTapScale className="block w-full">
                       <Button
                         type="button"
-                        variant="ghost"
-                        className="w-full min-h-10 h-10 rounded-[9px] border border-border bg-transparent dark:bg-input/30 dark:hover:bg-input/50 hover:bg-input/20 shadow-xs flex items-center justify-center gap-2"
+                        variant="authPrimary"
+                        className={cn(
+                          MOBILE_SHEET_BUTTON_CLASS,
+                          "flex w-full items-center justify-center gap-2"
+                        )}
+                        style={MOBILE_SHEET_PRIMARY_BUTTON_STYLE}
                         onClick={() => {
                           const filledSum = splitParts.reduce((s, p) => s + partC(p), 0);
                           const remainder = Math.max(0, formTotalCents - filledSum);
-                          setSplitParts([...splitParts, { amountStr: formatCentsForInput(remainder), categoryId: parentCat ?? null }]);
+                          setSplitParts([
+                            ...splitParts,
+                            {
+                              amountStr: formatCentsForInput(remainder),
+                              categoryId: parentCat ?? null,
+                              commentStr: "",
+                            },
+                          ]);
                         }}
                       >
-                        <Plus className="h-4 w-4 shrink-0" />
-                        <span style={{ color: ACTIVE_TEXT_DARK }}>Добавить часть</span>
+                        <Image
+                          src={addIconPath()}
+                          width={22}
+                          height={22}
+                          alt=""
+                          unoptimized
+                          className="size-[22px] object-contain"
+                        />
+                        Добавить часть
                       </Button>
                     </MobileTapScale>
                   </div>
@@ -2179,50 +2257,97 @@ export function MobileAddTransactionWizard({
               const counterpartyAmountCents = isCrossCurrencyTransfer
                 ? Math.max(0, parseRubToCents(normalizeRubOnBlur(amountCounterpartyStr)) ?? 0)
                 : primaryAmountCents;
-              const splitCount = splitEnabled && !isTransfer
-                ? splitParts.filter((p) => (parseRubToCents(normalizeRubOnBlur(p.amountStr)) ?? 0) > 0).length
-                : 0;
-              const previewTx: TransactionOut = {
-                id: -1,
+              const filledSplitParts =
+                splitEnabled && !isTransfer
+                  ? splitParts
+                      .map((part, index) => ({
+                        index,
+                        amountCents: Math.max(
+                          0,
+                          parseRubToCents(normalizeRubOnBlur(part.amountStr)) ?? 0
+                        ),
+                        categoryId: part.categoryId,
+                        commentStr: part.commentStr,
+                      }))
+                      .filter((part) => part.amountCents > 0)
+                  : [];
+              const isSplitPreview = filledSplitParts.length >= 2;
+              const previewBase = {
                 transaction_date: buildTransactionDate(date, time),
-                timezone: null,
+                timezone: null as string | null,
                 primary_item_id: primaryItemId ?? 0,
-                primary_card_item_id: null,
+                primary_card_item_id: null as number | null,
                 counterparty_item_id: isTransfer ? counterpartyItemId : null,
-                counterparty_card_item_id: null,
+                counterparty_card_item_id: null as number | null,
                 counterparty_id: isTransfer ? null : counterpartyId,
-                chain_id: null,
-                chain_name: null,
-                amount: primaryAmountCents,
+                chain_id: null as number | null,
+                chain_name: null as string | null,
                 amount_counterparty: isTransfer ? counterpartyAmountCents : null,
-                primary_quantity_lots: null,
-                counterparty_quantity_lots: null,
-                primary_quantity_units: null,
-                counterparty_quantity_units: null,
+                primary_quantity_lots: null as number | null,
+                counterparty_quantity_lots: null as number | null,
+                primary_quantity_units: null as number | null,
+                counterparty_quantity_units: null as number | null,
                 direction,
-                transaction_type: formTransactionType,
-                status: formTransactionType === "PLANNED" ? "UNCONFIRMED" : "CONFIRMED",
-                category_id: isTransfer ? null : previewCategoryId,
+                transaction_type: (formTransactionType ?? "ACTUAL") as TransactionOut["transaction_type"],
+                status: (formTransactionType === "PLANNED"
+                  ? "UNCONFIRMED"
+                  : "CONFIRMED") as TransactionOut["status"],
                 comment: comment.trim() || null,
                 created_at: "",
-                deleted_at: null,
+                deleted_at: null as string | null,
                 related_item_id: !isTransfer ? relatedItemId : null,
                 asset_link_type: !isTransfer && relatedItemId != null ? effectiveAssetLinkType : null,
-                parent_transaction_id: null,
-                is_split_parent: splitCount > 0,
               };
+              const previewTx: TransactionOut = {
+                ...previewBase,
+                id: -1,
+                amount: primaryAmountCents,
+                category_id: isTransfer ? null : previewCategoryId,
+                parent_transaction_id: null,
+                is_split_parent: isSplitPreview,
+              };
+              const cardShared = {
+                itemName: (id: number | null | undefined) =>
+                  id != null ? itemsById.get(id)?.name ?? "" : "",
+                categoryLookup,
+                getCategoryLines: getCategoryParts,
+                itemsById,
+                getItemCounterparty,
+                apiBase: API_BASE,
+                actionsDisabled: true as const,
+              };
+              if (isSplitPreview) {
+                const childrenTxs: TransactionOut[] = filledSplitParts.map((part) => ({
+                  ...previewBase,
+                  id: -100 - part.index,
+                  amount: part.amountCents,
+                  category_id: part.categoryId,
+                  parent_transaction_id: -1,
+                  is_split_parent: false,
+                  comment: part.commentStr.trim() || null,
+                  related_item_id: null,
+                  asset_link_type: null,
+                }));
+                return (
+                  <TransactionMobileSplitGroup
+                    parent={previewTx}
+                    childrenTxs={childrenTxs}
+                    defaultExpanded
+                    counterpartyFor={(tx) =>
+                      tx.counterparty_id != null
+                        ? counterpartiesById.get(tx.counterparty_id) ?? null
+                        : null
+                    }
+                    {...cardShared}
+                  />
+                );
+              }
               return (
                 <TransactionMobileCard
                   tx={previewTx}
                   counterparty={previewCounterparty}
-                  itemName={(id) => (id != null ? itemsById.get(id)?.name ?? "" : "")}
-                  categoryLookup={categoryLookup}
-                  getCategoryLines={getCategoryParts}
-                  itemsById={itemsById}
-                  getItemCounterparty={getItemCounterparty}
-                  apiBase={API_BASE}
+                  {...cardShared}
                   onActivate={() => {}}
-                  actionsDisabled
                 />
               );
             })()}

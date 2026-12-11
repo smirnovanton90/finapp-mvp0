@@ -187,7 +187,7 @@ export function MobilePullToRefreshProvider({
       if (
         target instanceof Element &&
         target.closest(
-          "[role='dialog'], [role='alertdialog'], [aria-modal='true'], [data-no-pull-refresh], input, textarea, select, [contenteditable='true']"
+          "[role='dialog'], [role='alertdialog'], [aria-modal='true'], [data-no-pull-refresh], button, a, [role='button'], input, textarea, select, [contenteditable='true']"
         )
       ) {
         return;

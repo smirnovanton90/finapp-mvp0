@@ -642,7 +642,7 @@ export function TransactionMobileCard({
   if (onCreateFrom) {
     contextActions.push({
       key: "create",
-      label: "Создать на основе",
+      label: "Скопировать",
       icon: Plus,
       disabled: !!actionsDisabled,
       separatorBefore: hasSplitActions,
@@ -927,12 +927,15 @@ export function TransactionMobileSplitGroup({
   childrenTxs,
   counterpartyFor,
   confirmingTxId,
+  defaultExpanded = false,
   ...shared
 }: TransactionMobileSplitShared & {
   parent: TransactionMobileCardTx;
   childrenTxs: TransactionMobileCardTx[];
+  /** Сразу показать дочерние части (например, превью в визарде). */
+  defaultExpanded?: boolean;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const toggle = () => setExpanded((open) => !open);
   const cardProps = (tx: TransactionMobileCardTx) => ({
     ...shared,

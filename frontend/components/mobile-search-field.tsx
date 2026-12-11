@@ -89,6 +89,7 @@ export const MobileSearchField = forwardRef<
     ref
   ) {
     const [focused, setFocused] = useState(false);
+    const [multilineExpanded, setMultilineExpanded] = useState(false);
     const innerRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
 
     useEffect(() => {
@@ -111,7 +112,10 @@ export const MobileSearchField = forwardRef<
     };
 
     useLayoutEffect(() => {
-      if (!multiline) return;
+      if (!multiline) {
+        setMultilineExpanded(false);
+        return;
+      }
       const el = innerRef.current;
       if (!el || !(el instanceof HTMLTextAreaElement)) return;
       el.style.height = `${MULTILINE_MIN_HEIGHT_PX}px`;
@@ -120,18 +124,25 @@ export const MobileSearchField = forwardRef<
         MULTILINE_MAX_HEIGHT_PX
       );
       el.style.height = `${next}px`;
+      setMultilineExpanded(next > MULTILINE_MIN_HEIGHT_PX + 1);
     }, [multiline, value]);
 
     const hasValue = value.length > 0;
     const style = getMobileSearchFieldStyle(focused, hasValue);
     const hasLeading = Boolean(leading) || showSearchIcon;
+    // Однострочный комментарий — по центру, как соседние поля; многострочный — сверху.
+    const multilineSingleLine = multiline && !multilineExpanded;
 
     const fieldClassName = cn(
       "w-full text-base font-normal border-0 shadow-none outline-none focus-visible:ring-0 focus-visible:border-0 rounded-[9px] placeholder:text-[rgba(197,191,241,0.6)]",
-      multiline ? "py-2.5" : "h-12 min-h-12 py-0",
+      multiline
+        ? multilineSingleLine
+          ? "h-12 min-h-12 py-0 leading-[48px]"
+          : "py-2.5 leading-snug"
+        : "h-12 min-h-12 py-0",
       hasLeading ? "pl-10" : "pl-3",
       "pr-10",
-      multiline && "resize-none overflow-y-auto leading-snug whitespace-pre-wrap break-words",
+      multiline && "resize-none overflow-y-auto whitespace-pre-wrap break-words",
       inputClassName
     );
     const fieldStyle = {
@@ -144,7 +155,9 @@ export const MobileSearchField = forwardRef<
       <div
         className={cn(
           "relative flex rounded-[9px] transition-[background-color,box-shadow] duration-200",
-          multiline ? "items-start" : cn(MOBILE_FIELD_CONTROL_MIN_HEIGHT_CLASS, "items-center"),
+          multiline && !multilineSingleLine
+            ? "items-start"
+            : cn(MOBILE_FIELD_CONTROL_MIN_HEIGHT_CLASS, "items-center"),
           disabled && "opacity-60"
         )}
         style={style}
@@ -153,7 +166,9 @@ export const MobileSearchField = forwardRef<
           <span
             className={cn(
               "pointer-events-none absolute left-3 flex items-center",
-              multiline && "top-2.5"
+              multiline && !multilineSingleLine
+                ? "top-2.5"
+                : "top-1/2 -translate-y-1/2"
             )}
           >
             {leading}
@@ -163,7 +178,9 @@ export const MobileSearchField = forwardRef<
             size={18}
             className={cn(
               "pointer-events-none absolute left-2.5",
-              multiline && "top-3"
+              multiline && !multilineSingleLine
+                ? "top-3"
+                : "top-1/2 -translate-y-1/2"
             )}
           />
         ) : null}
@@ -223,7 +240,9 @@ export const MobileSearchField = forwardRef<
             onClick={() => onChange("")}
             className={cn(
               "absolute right-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-md touch-manipulation transition-colors duration-200",
-              multiline ? "top-2" : "top-1/2 -translate-y-1/2"
+              multiline && !multilineSingleLine
+                ? "top-2"
+                : "top-1/2 -translate-y-1/2"
             )}
             aria-label={clearAriaLabel}
           >

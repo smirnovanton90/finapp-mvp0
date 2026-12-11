@@ -642,7 +642,7 @@ export function TransactionMobileCard({
   if (onCreateFrom) {
     contextActions.push({
       key: "create",
-      label: "Скопировать",
+      label: "Копировать",
       icon: Plus,
       disabled: !!actionsDisabled,
       separatorBefore: hasSplitActions,

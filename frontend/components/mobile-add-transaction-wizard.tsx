@@ -2047,33 +2047,12 @@ export function MobileAddTransactionWizard({
               const parentCat = resolveCategoryId(cat1, cat2, cat3);
               return (
                 <div className="space-y-3">
-                  <div className="flex flex-col gap-2">
-                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                      <span
-                        className="text-[28px] font-bold leading-8 tracking-[-0.4px] tabular-nums"
-                        style={{ color: barColor }}
-                      >
-                        {formatCentsForInput(sumPartsCents)}
-                      </span>
-                      <CurrencyChip code={partsCurrencyCode} />
-                      <span className="text-base font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                        /
-                      </span>
-                      <span
-                        className="text-[28px] font-bold leading-8 tracking-[-0.4px] tabular-nums"
-                        style={{ color: ACTIVE_TEXT_DARK }}
-                      >
-                        {formatCentsForInput(formTotalCents)}
-                      </span>
-                      <CurrencyChip code={partsCurrencyCode} />
-                    </div>
-                    <GoalProgressBar
-                      progress={ratio}
-                      color={barColor}
-                      percentPlacement="end"
-                      mutedColor={PLACEHOLDER_COLOR_DARK}
-                    />
-                  </div>
+                  <GoalProgressBar
+                    progress={ratio}
+                    color={barColor}
+                    percentPlacement="end"
+                    mutedColor={PLACEHOLDER_COLOR_DARK}
+                  />
                   <div className="space-y-3">
                     {splitParts.map((part, idx) => (
                       <div key={idx} className="overflow-hidden rounded-[10px]">
@@ -2200,12 +2179,12 @@ export function MobileAddTransactionWizard({
                     <MobileTapScale className="block w-full">
                       <Button
                         type="button"
-                        variant="authPrimary"
+                        variant="glass"
                         className={cn(
                           MOBILE_SHEET_BUTTON_CLASS,
                           "flex w-full items-center justify-center gap-2"
                         )}
-                        style={MOBILE_SHEET_PRIMARY_BUTTON_STYLE}
+                        style={MOBILE_SHEET_GLASS_BUTTON_STYLE}
                         onClick={() => {
                           const filledSum = splitParts.reduce((s, p) => s + partC(p), 0);
                           const remainder = Math.max(0, formTotalCents - filledSum);
@@ -2388,26 +2367,29 @@ export function MobileAddTransactionWizard({
             })}
           </div>
           <div className="flex gap-2">
-            <Button
-              type="button"
-              variant="glass"
-              className={cn(MOBILE_SHEET_BUTTON_CLASS, "w-[30%] shrink-0 px-3")}
-              style={MOBILE_SHEET_GLASS_BUTTON_STYLE}
-              disabled={submitting}
-              onClick={goBack}
-            >
-              Назад
-            </Button>
-            <Button
-              type="button"
-              variant="authPrimary"
-              className={cn(MOBILE_SHEET_BUTTON_CLASS, "min-w-0 flex-1")}
-              style={MOBILE_SHEET_PRIMARY_BUTTON_STYLE}
-              disabled={submitting}
-              onClick={handleNextOrSubmit}
-            >
-              {nextLabel}
-            </Button>
+            <MobileTapScale className="block w-[30%] shrink-0">
+              <Button
+                type="button"
+                variant="glass"
+                className={cn(MOBILE_SHEET_BUTTON_CLASS, "w-full px-3")}
+                style={MOBILE_SHEET_GLASS_BUTTON_STYLE}
+                onClick={goBack}
+              >
+                Назад
+              </Button>
+            </MobileTapScale>
+            <MobileTapScale className="block min-w-0 flex-1">
+              <Button
+                type="button"
+                variant="authPrimary"
+                className={cn(MOBILE_SHEET_BUTTON_CLASS, "w-full min-w-0")}
+                style={MOBILE_SHEET_PRIMARY_BUTTON_STYLE}
+                disabled={submitting}
+                onClick={handleNextOrSubmit}
+              >
+                {nextLabel}
+              </Button>
+            </MobileTapScale>
           </div>
         </footer>
       )}

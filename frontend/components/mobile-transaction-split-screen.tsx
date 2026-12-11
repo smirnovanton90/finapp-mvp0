@@ -7,7 +7,6 @@ import { MobileSearchSelectOverlay } from "@/components/mobile-search-select-ove
 import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { CategoryPathStack } from "@/components/category-path-stack";
-import { CurrencyChip } from "@/components/currency-chip";
 import { GoalProgressBar } from "@/components/goal-progress-bar";
 import { TxAmountField, TxCommentField } from "@/components/mobile-transaction-fields";
 import { Button } from "@/components/ui/button";
@@ -34,7 +33,7 @@ import { formatCentsForInput, normalizeRubOnBlur, parseRubToCents } from "@/lib/
 import { addIconPath, copyIconPath, deleteIconPath } from "@/lib/image-paths";
 import {
   MOBILE_SHEET_BUTTON_CLASS,
-  MOBILE_SHEET_PRIMARY_BUTTON_STYLE,
+  MOBILE_SHEET_GLASS_BUTTON_STYLE,
 } from "@/lib/mobile-sheet-button-styles";
 import { cn } from "@/lib/utils";
 
@@ -153,11 +152,6 @@ export function MobileTransactionSplitScreen({
       open={open}
       mode="edit-field"
       ariaLabel="Разделить транзакцию"
-      headerExtra={
-        <span className="text-sm font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-          Разделить
-        </span>
-      }
       title="Как разделить?"
       description="Несколько категорий и сумм в одной операции."
       error={error}
@@ -170,33 +164,12 @@ export function MobileTransactionSplitScreen({
       contentClassName="!justify-start"
     >
       <div className="grid gap-4">
-        <div className="flex flex-col gap-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span
-              className="text-[28px] font-bold leading-8 tracking-[-0.4px] tabular-nums"
-              style={{ color: barColor }}
-            >
-              {formatCentsForInput(sumPartsCents)}
-            </span>
-            <CurrencyChip code={currencyCode} />
-            <span className="text-base font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-              /
-            </span>
-            <span
-              className="text-[28px] font-bold leading-8 tracking-[-0.4px] tabular-nums"
-              style={{ color: ACTIVE_TEXT_DARK }}
-            >
-              {formatCentsForInput(totalCents)}
-            </span>
-            <CurrencyChip code={currencyCode} />
-          </div>
-          <GoalProgressBar
-            progress={ratio}
-            color={barColor}
-            percentPlacement="end"
-            mutedColor={PLACEHOLDER_COLOR_DARK}
-          />
-        </div>
+        <GoalProgressBar
+          progress={ratio}
+          color={barColor}
+          percentPlacement="end"
+          mutedColor={PLACEHOLDER_COLOR_DARK}
+        />
 
         <div className="space-y-3">
           {parts.map((part, idx) => {
@@ -329,12 +302,12 @@ export function MobileTransactionSplitScreen({
           <MobileTapScale className="block w-full">
             <Button
               type="button"
-              variant="authPrimary"
+              variant="glass"
               className={cn(
                 MOBILE_SHEET_BUTTON_CLASS,
                 "flex w-full items-center justify-center gap-2"
               )}
-              style={MOBILE_SHEET_PRIMARY_BUTTON_STYLE}
+              style={MOBILE_SHEET_GLASS_BUTTON_STYLE}
               onClick={() => {
                 const filledSum = parts.reduce((sum, part) => sum + partCents(part), 0);
                 const remainder = Math.max(0, totalCents - filledSum);

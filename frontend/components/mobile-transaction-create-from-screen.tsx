@@ -265,13 +265,8 @@ export function MobileTransactionCreateFromScreen({
     <MobileFieldFlowShell
       open={open}
       mode="edit-field"
-      ariaLabel="Скопировать транзакцию"
-      headerExtra={
-        <span className="text-sm font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-          Скопировать
-        </span>
-      }
-      title="Скопировать"
+      ariaLabel="Копировать транзакцию"
+      title="Копировать"
       description="Поля заполнены из исходной операции — измените нужное и создайте."
       error={error}
       onClose={onClose}

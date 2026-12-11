@@ -10,13 +10,16 @@ import {
   TxCommentField,
   TxDateTimeFields,
   TxItemField,
+  TxRelatedAssetField,
   buildTxDateTime,
+  defaultAssetLinkTypeForDirection,
   txDateKey,
   txTimeHHmm,
 } from "@/components/mobile-transaction-fields";
 import {
   API_BASE,
   updateTransaction,
+  type AssetLinkType,
   type CounterpartyOut,
   type ItemOut,
   type TransactionCreate,
@@ -132,6 +135,8 @@ export function MobileTransactionEditScreen({
   const [primaryItemId, setPrimaryItemId] = useState<number | null>(null);
   const [counterpartyItemId, setCounterpartyItemId] = useState<number | null>(null);
   const [counterpartyId, setCounterpartyId] = useState<number | null>(null);
+  const [relatedItemId, setRelatedItemId] = useState<number | null>(null);
+  const [assetLinkType, setAssetLinkType] = useState<AssetLinkType | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -169,6 +174,8 @@ export function MobileTransactionEditScreen({
     setPrimaryItemId(tx.primary_item_id);
     setCounterpartyItemId(tx.counterparty_item_id);
     setCounterpartyId(tx.counterparty_id);
+    setRelatedItemId(tx.related_item_id ?? null);
+    setAssetLinkType(tx.asset_link_type ?? null);
     setError(null);
     setSaving(false);
   }, [open, tx, categoryLookup]);
@@ -176,6 +183,8 @@ export function MobileTransactionEditScreen({
   if (!tx) return null;
 
   const isTransfer = tx.direction === "TRANSFER";
+  const defaultAssetLinkType = defaultAssetLinkTypeForDirection(tx.direction);
+  const effectiveAssetLinkType = assetLinkType ?? defaultAssetLinkType;
   const primaryItem =
     editableItems.find((item) => item.id === primaryItemId) ??
     items.find((item) => item.id === (primaryItemId ?? tx.primary_item_id)) ??
@@ -184,6 +193,15 @@ export function MobileTransactionEditScreen({
     editableItems.find((item) => item.id === counterpartyItemId) ??
     items.find((item) => item.id === (counterpartyItemId ?? tx.counterparty_item_id)) ??
     null;
+  const relatedItem =
+    relatedItemId != null
+      ? editableItems.find((item) => item.id === relatedItemId) ??
+        items.find((item) => item.id === relatedItemId) ??
+        null
+      : null;
+  const itemsForRelatedSelector = editableItems.filter(
+    (item) => item.id !== primaryItemId && item.id !== counterpartyItemId
+  );
   const currencyCode = primaryItem?.currency_code ?? "RUB";
   const destinationCurrency = destinationItem?.currency_code ?? currencyCode;
   const isCrossCurrencyTransfer =
@@ -259,6 +277,8 @@ export function MobileTransactionEditScreen({
       counterparty_id: isTransfer ? null : counterpartyId,
       category_id: isTransfer ? null : categoryId,
       comment: comment.trim() || null,
+      related_item_id: isTransfer ? null : relatedItemId,
+      asset_link_type: isTransfer || relatedItemId == null ? null : effectiveAssetLinkType,
     };
 
     setSaving(true);
@@ -279,11 +299,6 @@ export function MobileTransactionEditScreen({
       open={open}
       mode="edit-field"
       ariaLabel="Редактировать транзакцию"
-      headerExtra={
-        <span className="text-sm font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-          Изменить
-        </span>
-      }
       title="Редактировать"
       description="Измените нужные поля — механика как при создании."
       error={error}
@@ -413,6 +428,25 @@ export function MobileTransactionEditScreen({
                     </span>
                   </>
                 )}
+              />
+            </FieldBlock>
+
+            <FieldBlock label="Связь с активом">
+              <TxRelatedAssetField
+                items={itemsForRelatedSelector}
+                value={relatedItem}
+                linkType={assetLinkType}
+                direction={tx.direction}
+                getCounterparty={getCounterparty}
+                onChangeItem={(item) => {
+                  setRelatedItemId(item.id);
+                  if (assetLinkType == null) setAssetLinkType(defaultAssetLinkType);
+                }}
+                onChangeLinkType={setAssetLinkType}
+                onClear={() => {
+                  setRelatedItemId(null);
+                  setAssetLinkType(null);
+                }}
               />
             </FieldBlock>
           </>

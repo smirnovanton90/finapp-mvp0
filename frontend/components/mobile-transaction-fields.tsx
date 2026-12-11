@@ -7,14 +7,28 @@ import { MobileSearchSelectOverlay } from "@/components/mobile-search-select-ove
 import { MobileAssetSearchOption } from "@/components/mobile-search-option-card";
 import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CounterpartyIconImage } from "@/components/counterparty-icon-image";
+import { MobileTapScale } from "@/components/mobile-tap-scale";
+import { Button } from "@/components/ui/button";
 import { DateInput } from "@/components/ui/date-input";
 import { TimeInput } from "@/components/ui/time-input";
-import { API_BASE, type CounterpartyOut, type ItemOut, type TransactionOut } from "@/lib/api";
+import {
+  API_BASE,
+  type AssetLinkType,
+  type CounterpartyOut,
+  type ItemOut,
+  type TransactionOut,
+} from "@/lib/api";
 import type { CategoryNode } from "@/lib/categories";
-import { ACTIVE_TEXT_DARK } from "@/lib/colors";
+import { ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
 import { formatRubInput, normalizeRubOnBlur } from "@/lib/format-rub";
 import { assetsNavIconPath, commentIconPath, contactsIconPath } from "@/lib/image-paths";
+import {
+  MOBILE_SHEET_BUTTON_CLASS,
+  MOBILE_SHEET_GLASS_BUTTON_STYLE,
+  MOBILE_SHEET_PRIMARY_BUTTON_STYLE,
+} from "@/lib/mobile-sheet-button-styles";
 import { normalizeTimeInput } from "@/lib/format-time";
+import { cn } from "@/lib/utils";
 
 export type TransactionFieldId =
   | "amount"
@@ -22,6 +36,7 @@ export type TransactionFieldId =
   | "category"
   | "primaryItem"
   | "counterparty"
+  | "relatedItem"
   | "comment";
 
 export const TX_FIELD_META: Record<
@@ -53,12 +68,39 @@ export const TX_FIELD_META: Record<
     description: "Контрагент операции — можно оставить пустым.",
     editLabel: "Контрагент",
   },
+  relatedItem: {
+    title: "Связь с активом",
+    description: "Связанный актив и тип связи — можно оставить пустым.",
+    editLabel: "Связь с активом",
+  },
   comment: {
     title: "Комментарий",
     description: "Необязательная заметка к операции.",
     editLabel: "Комментарий",
   },
 };
+
+export function assetLinkOptionsForDirection(
+  direction: "INCOME" | "EXPENSE" | "TRANSFER"
+): { value: AssetLinkType; label: string }[] {
+  if (direction === "EXPENSE") {
+    return [
+      { value: "ASSET_PURCHASE", label: "Приобретение актива" },
+      { value: "ASSET_INVESTMENT", label: "Вложение в актив" },
+      { value: "ASSET_EXPENSE", label: "Расход по активу" },
+    ];
+  }
+  return [
+    { value: "ASSET_SALE", label: "Продажа актива" },
+    { value: "ASSET_INCOME", label: "Доход от актива" },
+  ];
+}
+
+export function defaultAssetLinkTypeForDirection(
+  direction: "INCOME" | "EXPENSE" | "TRANSFER"
+): AssetLinkType {
+  return direction === "EXPENSE" ? "ASSET_EXPENSE" : "ASSET_INCOME";
+}
 
 function buildCounterpartyName(cp: CounterpartyOut) {
   return cp.name?.trim() || "Контрагент";
@@ -311,6 +353,120 @@ export function TxCounterpartyField({
         </>
       )}
     />
+  );
+}
+
+export function TxRelatedAssetField({
+  items,
+  value,
+  linkType,
+  direction,
+  onChangeItem,
+  onChangeLinkType,
+  onClear,
+  getCounterparty,
+  autoOpen = false,
+}: {
+  items: ItemOut[];
+  value: ItemOut | null;
+  linkType: AssetLinkType | null;
+  direction: "INCOME" | "EXPENSE" | "TRANSFER";
+  onChangeItem: (item: ItemOut) => void;
+  onChangeLinkType: (type: AssetLinkType) => void;
+  onClear?: () => void;
+  getCounterparty?: (item: ItemOut) => CounterpartyOut | null;
+  autoOpen?: boolean;
+}) {
+  const defaultType = defaultAssetLinkTypeForDirection(direction);
+  const effectiveType = linkType ?? defaultType;
+  const options = assetLinkOptionsForDirection(direction);
+
+  return (
+    <div className="grid gap-3">
+      <MobileSearchSelectOverlay
+        autoOpen={autoOpen}
+        value={value}
+        options={items}
+        getOptionLabel={(item) => item.name}
+        getOptionKey={(item) => item.id}
+        onSelect={onChangeItem}
+        onClear={onClear}
+        placeholder="Связанный актив"
+        searchPlaceholder="Связанный актив"
+        ariaLabel="Связанный актив"
+        emptyMessage="Нет активов"
+        noResultsMessage="Ничего не найдено"
+        renderEmptyTriggerContent={() => (
+          <>
+            <img
+              src={assetsNavIconPath()}
+              alt=""
+              width={20}
+              height={20}
+              className="size-5 shrink-0 object-contain"
+            />
+            <span className="min-w-0 flex-1 truncate font-normal">Связанный актив</span>
+          </>
+        )}
+        renderTriggerContent={(item) => (
+          <>
+            <AssetItemIcon
+              item={item}
+              counterparty={getCounterparty?.(item) ?? null}
+              apiBase={API_BASE}
+              size={20}
+              fallbackIconColor={ACTIVE_TEXT_DARK}
+            />
+            <span className="truncate" style={{ color: ACTIVE_TEXT_DARK }}>
+              {item.name}
+            </span>
+          </>
+        )}
+        renderOption={(item) => (
+          <MobileAssetSearchOption
+            item={item}
+            counterparty={getCounterparty?.(item) ?? null}
+          />
+        )}
+      />
+      {value != null ? (
+        <div className="mt-3 flex flex-col gap-2">
+          <p className="text-sm font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+            Вид связи
+          </p>
+          {options.map((opt) => {
+            const selected = effectiveType === opt.value;
+            return (
+              <MobileTapScale key={opt.value} className="w-full">
+                <Button
+                  type="button"
+                  variant={selected ? "authPrimary" : "glass"}
+                  aria-pressed={selected}
+                  onClick={() => onChangeLinkType(opt.value)}
+                  className={cn(
+                    MOBILE_SHEET_BUTTON_CLASS,
+                    "h-auto w-full px-4 py-3 text-center whitespace-normal leading-snug",
+                    selected && "text-white"
+                  )}
+                  style={
+                    selected
+                      ? MOBILE_SHEET_PRIMARY_BUTTON_STYLE
+                      : MOBILE_SHEET_GLASS_BUTTON_STYLE
+                  }
+                >
+                  <span
+                    className="block text-base font-medium"
+                    style={{ color: selected ? "#fff" : ACTIVE_TEXT_DARK }}
+                  >
+                    {opt.label}
+                  </span>
+                </Button>
+              </MobileTapScale>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
   );
 }
 

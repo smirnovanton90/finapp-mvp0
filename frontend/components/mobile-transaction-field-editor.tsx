@@ -10,13 +10,16 @@ import {
   TxCounterpartyField,
   TxDateTimeFields,
   TxItemField,
+  TxRelatedAssetField,
   buildTxDateTime,
+  defaultAssetLinkTypeForDirection,
   txDateKey,
   txTimeHHmm,
   type TransactionFieldId,
 } from "@/components/mobile-transaction-fields";
 import {
   updateTransaction,
+  type AssetLinkType,
   type CounterpartyOut,
   type ItemOut,
   type TransactionCreate,
@@ -27,7 +30,6 @@ import {
   makeCategoryPathKey,
   type CategoryNode,
 } from "@/lib/categories";
-import { PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
 import { formatCentsForInput, normalizeRubOnBlur, parseRubToCents } from "@/lib/format-rub";
 
 const CATEGORY_PLACEHOLDER = "-";
@@ -106,6 +108,8 @@ export function MobileTransactionFieldEditor({
   const [selectedPath, setSelectedPath] = useState<{ l1: string; l2: string; l3: string } | null>(null);
   const [primaryItemId, setPrimaryItemId] = useState<number | null>(null);
   const [counterpartyId, setCounterpartyId] = useState<number | null>(null);
+  const [relatedItemId, setRelatedItemId] = useState<number | null>(null);
+  const [assetLinkType, setAssetLinkType] = useState<AssetLinkType | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   // Держим последнее поле, чтобы шторка успела отыграть exit после field=null.
@@ -135,6 +139,8 @@ export function MobileTransactionFieldEditor({
     setSelectedPath(pathFromCategoryId(tx.category_id, categoryLookup));
     setPrimaryItemId(tx.primary_item_id);
     setCounterpartyId(tx.counterparty_id);
+    setRelatedItemId(tx.related_item_id ?? null);
+    setAssetLinkType(tx.asset_link_type ?? null);
     setError(null);
     setSaving(false);
   }, [open, tx, field, categoryLookup]);
@@ -149,9 +155,20 @@ export function MobileTransactionFieldEditor({
     null;
   const selectedCounterparty =
     counterpartyId != null ? counterpartiesById.get(counterpartyId) ?? null : null;
+  const relatedItem =
+    relatedItemId != null
+      ? editableItems.find((item) => item.id === relatedItemId) ??
+        items.find((item) => item.id === relatedItemId) ??
+        null
+      : null;
+  const itemsForRelatedSelector = editableItems.filter(
+    (item) => item.id !== primaryItemId && item.id !== tx.counterparty_item_id
+  );
   const currencyCode = primaryItem?.currency_code ?? "RUB";
   const categoryDirection =
     tx.direction === "INCOME" || tx.direction === "EXPENSE" ? tx.direction : undefined;
+  const defaultRelatedLinkType = defaultAssetLinkTypeForDirection(tx.direction);
+  const effectiveRelatedLinkType = assetLinkType ?? defaultRelatedLinkType;
 
   const resolveCategoryIdFromPath = (path: { l1: string; l2: string; l3: string } | null) => {
     if (!path) return null;
@@ -216,6 +233,15 @@ export function MobileTransactionFieldEditor({
         return;
       }
       patch = { counterparty_id: counterpartyId };
+    } else if (activeField === "relatedItem") {
+      if (tx.direction === "TRANSFER") {
+        setError("У перевода нет связи с активом.");
+        return;
+      }
+      patch = {
+        related_item_id: relatedItemId,
+        asset_link_type: relatedItemId == null ? null : effectiveRelatedLinkType,
+      };
     } else if (activeField === "comment") {
       patch = { comment: comment.trim() || null };
     }
@@ -228,11 +254,6 @@ export function MobileTransactionFieldEditor({
       open={open}
       mode="edit-field"
       ariaLabel={`Изменить: ${meta.editLabel}`}
-      headerExtra={
-        <span className="text-sm font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-          Изменить
-        </span>
-      }
       title={meta.title}
       description={meta.description}
       error={error}
@@ -249,7 +270,6 @@ export function MobileTransactionFieldEditor({
           currencyCode={currencyCode}
           onSubmit={() => {
             setAmountStr((prev) => normalizeRubOnBlur(prev));
-            void save();
           }}
         />
       )}
@@ -265,19 +285,7 @@ export function MobileTransactionFieldEditor({
         <TxCategoryField
           categoryNodes={categoryNodes}
           selectedPath={selectedPath}
-          onChange={(path) => {
-            setSelectedPath(path);
-            if (tx.direction === "TRANSFER") {
-              setError("У перевода нет категории.");
-              return;
-            }
-            const categoryId = resolveCategoryIdFromPath(path);
-            if (!categoryId) {
-              setError("Выберите категорию.");
-              return;
-            }
-            void applyPatch({ category_id: categoryId });
-          }}
+          onChange={setSelectedPath}
           direction={categoryDirection}
           disabled={saving}
         />
@@ -286,10 +294,7 @@ export function MobileTransactionFieldEditor({
         <TxItemField
           items={editableItems}
           value={primaryItem}
-          onChange={(item) => {
-            setPrimaryItemId(item.id);
-            void applyPatch({ primary_item_id: item.id });
-          }}
+          onChange={(item) => setPrimaryItemId(item.id)}
           getCounterparty={getCounterparty}
           autoOpen
         />
@@ -298,15 +303,27 @@ export function MobileTransactionFieldEditor({
         <TxCounterpartyField
           counterparties={counterparties}
           value={selectedCounterparty}
-          onChange={(c) => {
-            setCounterpartyId(c.id);
-            void applyPatch({ counterparty_id: c.id });
-          }}
-          onClear={() => {
-            setCounterpartyId(null);
-            void applyPatch({ counterparty_id: null });
-          }}
+          onChange={(c) => setCounterpartyId(c.id)}
+          onClear={() => setCounterpartyId(null)}
           autoOpen
+        />
+      )}
+      {activeField === "relatedItem" && (
+        <TxRelatedAssetField
+          items={itemsForRelatedSelector}
+          value={relatedItem}
+          linkType={assetLinkType}
+          direction={tx.direction}
+          getCounterparty={getCounterparty}
+          onChangeItem={(item) => {
+            setRelatedItemId(item.id);
+            if (assetLinkType == null) setAssetLinkType(defaultRelatedLinkType);
+          }}
+          onChangeLinkType={setAssetLinkType}
+          onClear={() => {
+            setRelatedItemId(null);
+            setAssetLinkType(null);
+          }}
         />
       )}
       {activeField === "comment" && <TxCommentField value={comment} onChange={setComment} />}

@@ -118,7 +118,9 @@ export const MobileSearchField = forwardRef<
       }
       const el = innerRef.current;
       if (!el || !(el instanceof HTMLTextAreaElement)) return;
-      el.style.height = `${MULTILINE_MIN_HEIGHT_PX}px`;
+      // Сбрасываем inline-height, чтобы scrollHeight отражал реальный контент
+      // при стабильном leading-snug (не leading-[48px]).
+      el.style.height = "auto";
       const next = Math.min(
         Math.max(el.scrollHeight, MULTILINE_MIN_HEIGHT_PX),
         MULTILINE_MAX_HEIGHT_PX
@@ -136,9 +138,7 @@ export const MobileSearchField = forwardRef<
     const fieldClassName = cn(
       "w-full text-base font-normal border-0 shadow-none outline-none focus-visible:ring-0 focus-visible:border-0 rounded-[9px] placeholder:text-[rgba(197,191,241,0.6)]",
       multiline
-        ? multilineSingleLine
-          ? "h-12 min-h-12 py-0 leading-[48px]"
-          : "py-2.5 leading-snug"
+        ? "min-h-12 py-2.5 leading-snug"
         : "h-12 min-h-12 py-0",
       hasLeading ? "pl-10" : "pl-3",
       "pr-10",

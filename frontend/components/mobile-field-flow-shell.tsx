@@ -5,6 +5,7 @@ import Image from "next/image";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
+import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { useMobileWizardOpen } from "@/components/mobile-wizard-open-context";
 import { useMobileSheetSlide } from "@/hooks/use-mobile-sheet-slide";
 import { ACCENT, ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
@@ -176,13 +177,7 @@ export function MobileFieldFlowShell({
     >
       <header className="relative flex shrink-0 items-start gap-3 p-5 pb-2">
         <div className="min-w-0 flex-1 pt-1.5">
-          {headerExtra ?? (
-            mode === "edit-field" ? (
-              <span className="text-sm font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                Изменить
-              </span>
-            ) : null
-          )}
+          {headerExtra ?? null}
         </div>
         <IconButton
           type="button"
@@ -249,27 +244,30 @@ export function MobileFieldFlowShell({
           ) : null}
           <div className={cn("flex gap-2", !showBack && "w-full")}>
             {showBack ? (
+              <MobileTapScale className="block w-[30%] shrink-0">
+                <Button
+                  type="button"
+                  variant="glass"
+                  className={cn(MOBILE_SHEET_BUTTON_CLASS, "w-full px-3")}
+                  style={MOBILE_SHEET_GLASS_BUTTON_STYLE}
+                  onClick={backHandler}
+                >
+                  Назад
+                </Button>
+              </MobileTapScale>
+            ) : null}
+            <MobileTapScale className="block min-w-0 flex-1">
               <Button
                 type="button"
-                variant="glass"
-                className={cn(MOBILE_SHEET_BUTTON_CLASS, "w-[30%] shrink-0 px-3")}
-                style={MOBILE_SHEET_GLASS_BUTTON_STYLE}
-                disabled={primaryBusy}
-                onClick={backHandler}
+                variant="authPrimary"
+                className={cn(MOBILE_SHEET_BUTTON_CLASS, "w-full min-w-0")}
+                style={MOBILE_SHEET_PRIMARY_BUTTON_STYLE}
+                disabled={primaryDisabled || primaryBusy}
+                onClick={onPrimary}
               >
-                Назад
+                {primaryBusy ? "Сохранение…" : primaryLabel}
               </Button>
-            ) : null}
-            <Button
-              type="button"
-              variant="authPrimary"
-              className={cn(MOBILE_SHEET_BUTTON_CLASS, "min-w-0 flex-1")}
-              style={MOBILE_SHEET_PRIMARY_BUTTON_STYLE}
-              disabled={primaryDisabled || primaryBusy}
-              onClick={onPrimary}
-            >
-              {primaryBusy ? "Сохранение…" : primaryLabel}
-            </Button>
+            </MobileTapScale>
           </div>
         </footer>
       ) : null}

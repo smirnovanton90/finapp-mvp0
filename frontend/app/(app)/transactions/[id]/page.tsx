@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { IconButton } from "@/components/ui/icon-button";
 import { CurrencyChip } from "@/components/currency-chip";
+import { CHIP_SHELL_CLASS } from "@/components/selection-chip";
 import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CardIcon } from "@/components/card-icon";
 import { TappableField } from "@/components/mobile-tappable-field";
@@ -49,6 +50,7 @@ import {
   ACCENT2,
   ACCENT_FILL_LIGHT_SOLID,
   ACTIVE_TEXT_DARK,
+  BACKGROUND_DT,
   GREEN,
   ORANGE_FILL,
   PLACEHOLDER_COLOR_DARK,
@@ -442,6 +444,21 @@ export default function TransactionDetailPage() {
 
   const isIncome = tx.direction === "INCOME";
   const isTransfer = tx.direction === "TRANSFER";
+  const isDeleted = Boolean(tx.deleted_at);
+  const isSplitParent = tx.is_split_parent === true;
+  const canEditFields = !isDeleted;
+  const canEditAmount = canEditFields && !isSplitParent;
+  const openFieldEdit = (field: TransactionFieldId) => {
+    if (!canEditFields) return;
+    if (field === "amount" && !canEditAmount) return;
+    if (field === "category" && isTransfer) return;
+    if (field === "counterparty" && isTransfer) return;
+    if (field === "relatedItem" && isTransfer) return;
+    setEditScreenOpen(false);
+    setCreateFromScreenOpen(false);
+    setSplitScreenOpen(false);
+    setEditingField(field);
+  };
   const isConfirmed = tx.status === "CONFIRMED" || tx.status === "REALIZED";
   const isPlanned = tx.transaction_type === "PLANNED" && tx.status !== "REALIZED";
   const amountColor = isIncome ? GREEN : isTransfer ? ACTIVE_TEXT_DARK : RED;
@@ -572,48 +589,60 @@ export default function TransactionDetailPage() {
 
   const assetLinkCard =
     assetLinkLabel || relatedItem ? (
-      <section
-        className={`${surfaceClass} flex flex-col gap-3 px-4 py-4`}
-        style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+      <TappableField
+        ariaLabel="Изменить связь с активом"
+        disabled={!canEditFields || isTransfer}
+        onClick={canEditFields && !isTransfer ? () => openFieldEdit("relatedItem") : undefined}
+        className="w-full"
       >
-        <h2 className="text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-          Связь с активом
-        </h2>
-        {assetLinkLabel ? (
-          <div className="text-base font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-            {assetLinkLabel}
+        <section
+          className={`${surfaceClass} flex flex-col gap-3 px-4 py-4`}
+          style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="min-w-0 truncate text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+              Связь с активом
+            </h2>
+            {assetLinkLabel ? (
+              <span
+                className={cn(CHIP_SHELL_CLASS, "max-w-[55%] truncate")}
+                style={{
+                  backgroundColor: isIncome ? GREEN : RED,
+                  color: BACKGROUND_DT,
+                }}
+              >
+                {assetLinkLabel}
+              </span>
+            ) : null}
           </div>
-        ) : null}
-        {relatedItem ? (
-          <div className="flex items-center gap-3">
-            <div className="grid size-9 shrink-0 place-items-center overflow-hidden">
-              <AssetItemIcon
-                item={relatedItem}
-                counterparty={
-                  relatedItem.counterparty_id != null
-                    ? counterpartiesById.get(relatedItem.counterparty_id) ?? null
-                    : null
-                }
-                apiBase={API_BASE}
-                size={36}
-                alt=""
-              />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="text-xs" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                Актив
+          {relatedItem ? (
+            <div className="flex items-center gap-3">
+              <div className="grid size-9 shrink-0 place-items-center overflow-hidden">
+                <AssetItemIcon
+                  item={relatedItem}
+                  counterparty={
+                    relatedItem.counterparty_id != null
+                      ? counterpartiesById.get(relatedItem.counterparty_id) ?? null
+                      : null
+                  }
+                  apiBase={API_BASE}
+                  size={36}
+                  alt=""
+                />
               </div>
-              <div className="truncate text-base font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-                {relatedItem.name}
+              <div className="min-w-0 flex-1">
+                <div className="text-xs" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                  Актив
+                </div>
+                <div className="truncate text-base font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+                  {relatedItem.name}
+                </div>
               </div>
             </div>
-          </div>
-        ) : null}
-      </section>
+          ) : null}
+        </section>
+      </TappableField>
     ) : null;
-
-  const isDeleted = Boolean(tx.deleted_at);
-  const isSplitParent = tx.is_split_parent === true;
 
   const relatedTxCardProps = {
     itemName,
@@ -715,23 +744,11 @@ export default function TransactionDetailPage() {
 
   // Родитель и части разделённой транзакции редактируются по клику, как обычные.
   // Сумму родителя лучше менять через части — одиночный тап по сумме родителя отключён.
-  const canEditFields = !isDeleted;
-  const canEditAmount = canEditFields && !isSplitParent;
   const canSplit =
     !isDeleted &&
     !isSplitParent &&
     tx.parent_transaction_id == null &&
     !isTransfer;
-  const openFieldEdit = (field: TransactionFieldId) => {
-    if (!canEditFields) return;
-    if (field === "amount" && !canEditAmount) return;
-    if (field === "category" && isTransfer) return;
-    if (field === "counterparty" && isTransfer) return;
-    setEditScreenOpen(false);
-    setCreateFromScreenOpen(false);
-    setSplitScreenOpen(false);
-    setEditingField(field);
-  };
 
   const getItemCounterpartyForFlow = (item: ItemOut) =>
     item.counterparty_id != null
@@ -822,8 +839,8 @@ export default function TransactionDetailPage() {
     }
     squareActions.push({
       key: "create-from",
-      label: "Скопировать",
-      ariaLabel: "Скопировать транзакцию",
+      label: "Копировать",
+      ariaLabel: "Копировать транзакцию",
       iconSrc: copyIconPath(),
       disabled: actionBusy,
       onClick: () => {

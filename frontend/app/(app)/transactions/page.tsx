@@ -2681,7 +2681,7 @@ function TransactionCardRow({
                 disabled={isCreateDisabled}
               >
                 <Plus className="h-4 w-4" />
-                Скопировать
+                Копировать
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem

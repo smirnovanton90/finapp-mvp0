@@ -60,7 +60,6 @@ import {
   BACKGROUND_DT,
   TX_HEADER_EXPENSE_BG,
   TX_HEADER_INCOME_BG,
-  TX_HEADER_TRANSFER_BG,
 } from "@/lib/colors";
 import { PINK_GRADIENT } from "@/lib/gradients";
 import {

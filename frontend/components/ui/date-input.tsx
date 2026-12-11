@@ -198,17 +198,17 @@ function DateInput({ value, onChange, onComplete, onBlur, disabled, className }:
   const fill = className?.includes("w-full") ?? false;
 
   return (
-    <MobileTapScale className={cn(fill ? "w-full" : "w-fit", className)}>
+    <MobileTapScale className={cn(fill ? "w-full" : "w-fit", "min-w-0 max-w-full", className)}>
       <div
         ref={shellRef}
-        className={cn("relative", disabled && "opacity-60")}
+        className={cn("relative min-w-0 max-w-full", disabled && "opacity-60")}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
         onBlur={handleShellBlur}
       >
         <div
           className={cn(
-            "relative flex items-center gap-2 rounded-[9px] px-3 transition-[background-color,box-shadow] duration-200 box-border",
+            "relative flex min-w-0 items-center gap-2 overflow-hidden rounded-[9px] px-3 transition-[background-color,box-shadow] duration-200 box-border",
             MOBILE_FIELD_CONTROL_MIN_HEIGHT_CLASS,
             fill && "w-full"
           )}
@@ -223,11 +223,11 @@ function DateInput({ value, onChange, onComplete, onBlur, disabled, className }:
             type="button"
             aria-label="Открыть календарь"
             disabled={disabled}
-            className="flex size-5 shrink-0 items-center justify-center"
+            className="flex size-6 shrink-0 items-center justify-center"
             onMouseDown={(event) => event.preventDefault()}
             onClick={openPicker}
           >
-            <CalendarIcon size={18} />
+            <CalendarIcon size={24} />
           </button>
           <input
             ref={dayRef}

@@ -8115,8 +8115,8 @@ function TransactionsView({
                                     <div key={part.id} className="rounded-lg border p-3 flex items-center justify-between gap-2" style={{ borderColor: "rgba(148, 163, 184, 0.4)" }}>
                                       <div className="flex items-center gap-2 min-w-0">
                                         <span className="text-sm font-medium flex items-center gap-2 flex-wrap" style={{ color: ACTIVE_TEXT_DARK }}>
-                                          <CurrencyChip code={partsCurrencyCode} />
                                           {formatRub(part.amount)}
+                                          <CurrencyChip code={partsCurrencyCode} />
                                         </span>
                                         {part.direction === "TRANSFER" ? (
                                           <span className="text-sm flex items-center gap-1.5 min-w-0 truncate" style={{ color: ACTIVE_TEXT_DARK }}>
@@ -8860,12 +8860,14 @@ function TransactionsView({
                                       <span className="font-medium" style={{ color: ACTIVE_TEXT_DARK }}>{cp.item_name}</span>
                                     )}
                                     <span className="tabular-nums flex items-center gap-1.5">
-                                      <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Расчётное сальдо:</span> <CurrencyChip code={currencyCode} />
+                                      <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Расчётное сальдо:</span>
                                       <span style={{ color: ACTIVE_TEXT_DARK }}>{formatAmount(cp.computed_balance_cents)}</span>
+                                      <CurrencyChip code={currencyCode} />
                                     </span>
                                     <span className="tabular-nums flex items-center gap-1.5">
-                                      <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Должно быть:</span> <CurrencyChip code={currencyCode} />
+                                      <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Должно быть:</span>
                                       <span style={{ color: ACTIVE_TEXT_DARK }}>{formatAmount(cp.stated_balance_cents)}</span>
+                                      <CurrencyChip code={currencyCode} />
                                     </span>
                                     <span
                                       className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium shrink-0"
@@ -9016,12 +9018,14 @@ function TransactionsView({
                                                 <span className="font-medium" style={{ color: ACTIVE_TEXT_DARK }}>{cp.item_name}</span>
                                               )}
                                               <span className="tabular-nums flex items-center gap-1.5 flex-wrap">
-                                                <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Расчётное сальдо:</span> <CurrencyChip code={currencyCode} />
+                                                <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Расчётное сальдо:</span>
                                                 <span style={{ color: ACTIVE_TEXT_DARK }}>{formatAmount(cp.computed_balance_cents)}</span>
+                                                <CurrencyChip code={currencyCode} />
                                               </span>
                                               <span className="tabular-nums flex items-center gap-1.5 flex-wrap">
-                                                <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Должно быть:</span> <CurrencyChip code={currencyCode} />
+                                                <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Должно быть:</span>
                                                 <span style={{ color: ACTIVE_TEXT_DARK }}>{formatAmount(cp.stated_balance_cents)}</span>
+                                                <CurrencyChip code={currencyCode} />
                                               </span>
                                             </div>
                                           );
@@ -9148,12 +9152,14 @@ function TransactionsView({
                                   <span className="font-medium" style={{ color: ACTIVE_TEXT_DARK }}>{cp.item_name}</span>
                                 )}
                                 <span className="tabular-nums flex items-center gap-1.5">
-                                  <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Расчётное сальдо:</span> <CurrencyChip code={currencyCode} />
+                                  <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Расчётное сальдо:</span>
                                   <span style={{ color: ACTIVE_TEXT_DARK }}>{formatAmount(cp.computed_balance_cents)}</span>
+                                  <CurrencyChip code={currencyCode} />
                                 </span>
                                 <span className="tabular-nums flex items-center gap-1.5">
-                                  <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Должно быть:</span> <CurrencyChip code={currencyCode} />
+                                  <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Должно быть:</span>
                                   <span style={{ color: ACTIVE_TEXT_DARK }}>{formatAmount(cp.stated_balance_cents)}</span>
+                                  <CurrencyChip code={currencyCode} />
                                 </span>
                                 <span
                                   className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium shrink-0"

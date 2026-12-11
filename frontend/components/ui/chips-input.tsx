@@ -13,8 +13,8 @@ import {
   ACTIVE_TEXT_DARK,
   PLACEHOLDER_COLOR_DARK,
 } from "@/lib/colors";
+import { SynonymChip } from "@/components/synonym-chip";
 import { cn } from "@/lib/utils";
-import { X } from "lucide-react";
 
 export interface ChipsInputProps {
   label?: string;
@@ -116,38 +116,12 @@ export function ChipsInput({
         }
       >
         {value.map((chip, i) => (
-          <span
+          <SynonymChip
             key={`${i}-${chip}`}
-            className={cn(
-              "inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 font-normal",
-              isMobile ? "text-base" : "text-sm"
-            )}
-            style={{
-              borderColor: ACCENT2,
-              backgroundColor: "rgba(85, 68, 209, 0.15)",
-              color: ACTIVE_TEXT_DARK,
-            }}
-          >
-            <span className={cn("truncate", isMobile ? "max-w-[220px]" : "max-w-[200px]")}>
-              {chip}
-            </span>
-            {!disabled && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  removeChip(i);
-                }}
-                className="rounded p-0.5 transition-colors hover:bg-white/10"
-                aria-label="Удалить"
-              >
-                <X
-                  className={isMobile ? "h-4 w-4" : "h-3.5 w-3.5"}
-                  style={{ color: ACTIVE_TEXT_DARK }}
-                />
-              </button>
-            )}
-          </span>
+            label={chip}
+            className={isMobile ? "max-w-[220px]" : undefined}
+            onRemove={disabled ? undefined : () => removeChip(i)}
+          />
         ))}
         {value.length < maxItems && (
           <input

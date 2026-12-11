@@ -202,13 +202,14 @@ export function MobileFieldFlowShell({
       >
         <div
           className={cn(
-            "flex min-h-full flex-col justify-center px-5 py-6 [&_button]:text-base [&_input]:text-base [&_input::placeholder]:text-base",
+            "flex min-h-full min-w-0 flex-col justify-center px-5 py-6 [&_button]:text-base [&_input]:text-base [&_input::placeholder]:text-base",
             contentClassName
           )}
         >
           <div
             key={stepKey ?? "step"}
             className={cn(
+              "min-w-0 w-full max-w-full",
               stepKey != null &&
                 (stepMotion === "back" ? "wizard-step-back" : "wizard-step-enter")
             )}

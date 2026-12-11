@@ -35,6 +35,7 @@ import { useCounterpartyImage } from "@/hooks/use-counterparty-image";
 import { CardIcon } from "@/components/card-icon";
 import { CurrencyChip } from "@/components/currency-chip";
 import { CHIP_SHELL_CLASS } from "@/components/selection-chip";
+import { SynonymChipsRow } from "@/components/synonym-chip";
 import { TableRow, TableCell } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { LinkedBrokerageAccountsMeta } from "@/components/linked-brokerage-accounts-meta";
@@ -620,9 +621,9 @@ export function AssetCard({
           </div>
         </TableCell>
         <TableCell className="min-w-0 py-2 pl-2 pr-2 align-top">
-          <div className="flex items-stretch gap-2">
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <div className="flex min-h-12 flex-col justify-center gap-0.5">
+          <div className="flex flex-col gap-1">
+            <div className="flex items-stretch gap-2">
+              <div className="flex min-h-12 min-w-0 flex-1 flex-col justify-center gap-0.5">
                 <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                   <span className="inline-flex items-center gap-1.5">
                     <span
@@ -662,31 +663,37 @@ export function AssetCard({
                   {item.name}
                 </span>
               </div>
-              <LinkedBrokerageAccountsMeta
-                links={item.linked_brokerage_accounts}
-                counterpartiesById={counterpartiesById}
-                align="left"
-                className="self-start w-full min-w-0"
-              />
+              {dailyPrimaryValueRubCents != null &&
+              dailyPrimaryValueRubCents.length > 1 ? (
+                <div className="flex w-[72px] shrink-0 items-center justify-end">
+                  <AssetCardMiniChart
+                    series={dailyPrimaryValueRubCents}
+                    itemId={item.id}
+                    strokeColor={ACCENT}
+                  />
+                </div>
+              ) : null}
+              {latestCheckpoint ? (
+                <div
+                  className="flex shrink-0 items-center self-stretch"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <CheckpointDaysBadge checkpoint={latestCheckpoint} />
+                </div>
+              ) : null}
             </div>
-            {dailyPrimaryValueRubCents != null &&
-            dailyPrimaryValueRubCents.length > 1 ? (
-              <div className="flex w-[72px] shrink-0 items-center justify-end">
-                <AssetCardMiniChart
-                  series={dailyPrimaryValueRubCents}
-                  itemId={item.id}
-                  strokeColor={ACCENT}
-                />
-              </div>
+            {item.synonyms && item.synonyms.length > 0 ? (
+              <SynonymChipsRow
+                synonyms={item.synonyms}
+                className="self-start"
+              />
             ) : null}
-            {latestCheckpoint ? (
-              <div
-                className="flex shrink-0 items-center self-stretch"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <CheckpointDaysBadge checkpoint={latestCheckpoint} />
-              </div>
-            ) : null}
+            <LinkedBrokerageAccountsMeta
+              links={item.linked_brokerage_accounts}
+              counterpartiesById={counterpartiesById}
+              align="left"
+              className="self-start w-full min-w-0"
+            />
           </div>
         </TableCell>
       </TableRow>

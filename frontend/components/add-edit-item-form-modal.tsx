@@ -2772,7 +2772,7 @@ export function AddEditItemFormModal({
                               <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm" style={{ color: ACTIVE_TEXT_DARK }}>
                                 <span>Итого: <strong>{moexDealsTotals.totalLots}</strong> лотов</span>
                                 {moexDealsTotals.averagePriceCents != null && (
-                                  <span>Средняя цена: <span className="flex items-center gap-1 inline-flex"><CurrencyChip code={currencyCode} className="shrink-0" />{formatCentsForInput(moexDealsTotals.averagePriceCents)}</span></span>
+                                  <span>Средняя цена: <span className="flex items-center gap-1 inline-flex">{formatCentsForInput(moexDealsTotals.averagePriceCents)}<CurrencyChip code={currencyCode} className="shrink-0" /></span></span>
                                 )}
                               </div>
                             )}
@@ -2820,8 +2820,8 @@ export function AddEditItemFormModal({
                                   <td className="px-4 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
                                     {moexPriceTable.userSpecifiedOpenPrice && moexPriceTable.openPriceCents != null ? (
                                       <span className="flex items-center gap-2 justify-end">
-                                        <CurrencyChip code={currencyCode} className="shrink-0" />
                                         {formatAmount(moexPriceTable.openPriceCents)}
+                                        <CurrencyChip code={currencyCode} className="shrink-0" />
                                       </span>
                                     ) : "—"}
                                   </td>
@@ -2843,8 +2843,8 @@ export function AddEditItemFormModal({
                                   <td className="px-6 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
                                     {moexPriceTable.currentPriceCents != null ? (
                                       <span className="flex items-center gap-2 justify-end">
-                                        <CurrencyChip code={currencyCode} className="shrink-0" />
                                         {formatAmount(moexPriceTable.currentPriceCents)}
+                                        <CurrencyChip code={currencyCode} className="shrink-0" />
                                       </span>
                                     ) : "—"}
                                   </td>
@@ -2856,8 +2856,8 @@ export function AddEditItemFormModal({
                                       <td className="px-4 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
                                         {moexPriceTable.userSpecifiedOpenPrice && moexPriceTable.openValueInCurrencyCents != null ? (
                                           <span className="flex items-center gap-2 justify-end">
-                                            <CurrencyChip code={currencyCode} className="shrink-0" />
                                             {formatAmount(moexPriceTable.openValueInCurrencyCents)}
+                                            <CurrencyChip code={currencyCode} className="shrink-0" />
                                           </span>
                                         ) : "—"}
                                       </td>
@@ -2877,8 +2877,8 @@ export function AddEditItemFormModal({
                                       <td className="px-6 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
                                         {moexPriceTable.currentValueInCurrencyCents != null ? (
                                           <span className="flex items-center gap-2 justify-end">
-                                            <CurrencyChip code={currencyCode} className="shrink-0" />
                                             {formatAmount(moexPriceTable.currentValueInCurrencyCents)}
+                                            <CurrencyChip code={currencyCode} className="shrink-0" />
                                           </span>
                                         ) : "—"}
                                       </td>
@@ -2912,8 +2912,8 @@ export function AddEditItemFormModal({
                                   <td className="px-4 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
                                     {moexPriceTable.userSpecifiedOpenPrice && moexPriceTable.openValueCents != null ? (
                                       <span className="flex items-center gap-2 justify-end">
-                                        <CurrencyChip code="RUB" className="shrink-0" />
                                         {formatAmount(moexPriceTable.openValueCents)}
+                                        <CurrencyChip code="RUB" className="shrink-0" />
                                       </span>
                                     ) : "—"}
                                   </td>
@@ -2931,8 +2931,8 @@ export function AddEditItemFormModal({
                                   <td className="px-6 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
                                     {moexPriceTable.currentValueCents != null ? (
                                       <span className="flex items-center gap-2 justify-end">
-                                        <CurrencyChip code="RUB" className="shrink-0" />
                                         {formatAmount(moexPriceTable.currentValueCents)}
+                                        <CurrencyChip code="RUB" className="shrink-0" />
                                       </span>
                                     ) : "—"}
                                   </td>
@@ -2985,8 +2985,8 @@ export function AddEditItemFormModal({
                                   <td className="px-4 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
                                     {cryptoPriceTable.userSpecifiedOpenPrice && cryptoPriceTable.openPriceCents != null ? (
                                       <span className="flex items-center gap-2 justify-end">
-                                        <CurrencyChip code="USD" className="shrink-0" />
                                         {formatAmount(cryptoPriceTable.openPriceCents)}
+                                        <CurrencyChip code="USD" className="shrink-0" />
                                       </span>
                                     ) : "—"}
                                   </td>
@@ -3008,8 +3008,8 @@ export function AddEditItemFormModal({
                                   <td className="px-6 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
                                     {cryptoPriceTable.currentPriceCents != null ? (
                                       <span className="flex items-center gap-2 justify-end">
-                                        <CurrencyChip code="USD" className="shrink-0" />
                                         {formatAmount(cryptoPriceTable.currentPriceCents)}
+                                        <CurrencyChip code="USD" className="shrink-0" />
                                       </span>
                                     ) : "—"}
                                   </td>
@@ -3019,8 +3019,8 @@ export function AddEditItemFormModal({
                                   <td className="px-4 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
                                     {cryptoPriceTable.userSpecifiedOpenPrice && cryptoPriceTable.openValueInCurrencyCents != null ? (
                                       <span className="flex items-center gap-2 justify-end">
-                                        <CurrencyChip code="USD" className="shrink-0" />
                                         {formatAmount(cryptoPriceTable.openValueInCurrencyCents)}
+                                        <CurrencyChip code="USD" className="shrink-0" />
                                       </span>
                                     ) : "—"}
                                   </td>
@@ -3040,8 +3040,8 @@ export function AddEditItemFormModal({
                                   <td className="px-6 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
                                     {cryptoPriceTable.currentValueInCurrencyCents != null ? (
                                       <span className="flex items-center gap-2 justify-end">
-                                        <CurrencyChip code="USD" className="shrink-0" />
                                         {formatAmount(cryptoPriceTable.currentValueInCurrencyCents)}
+                                        <CurrencyChip code="USD" className="shrink-0" />
                                       </span>
                                     ) : "—"}
                                   </td>
@@ -3073,8 +3073,8 @@ export function AddEditItemFormModal({
                                   <td className="px-4 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
                                     {cryptoPriceTable.userSpecifiedOpenPrice && cryptoPriceTable.openValueCents != null ? (
                                       <span className="flex items-center gap-2 justify-end">
-                                        <CurrencyChip code="RUB" className="shrink-0" />
                                         {formatAmount(cryptoPriceTable.openValueCents)}
+                                        <CurrencyChip code="RUB" className="shrink-0" />
                                       </span>
                                     ) : "—"}
                                   </td>
@@ -3092,8 +3092,8 @@ export function AddEditItemFormModal({
                                   <td className="px-6 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
                                     {cryptoPriceTable.currentValueCents != null ? (
                                       <span className="flex items-center gap-2 justify-end">
-                                        <CurrencyChip code="RUB" className="shrink-0" />
                                         {formatAmount(cryptoPriceTable.currentValueCents)}
+                                        <CurrencyChip code="RUB" className="shrink-0" />
                                       </span>
                                     ) : "—"}
                                   </td>
@@ -3175,15 +3175,15 @@ export function AddEditItemFormModal({
                                   <td className="pl-6 pr-4 py-2 text-sm" style={{ color: ACTIVE_TEXT_DARK }}>{formatShortDate(c.payment_date)}</td>
                                   <td className="px-4 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
                                     <span className="flex items-center gap-2 justify-end">
-                                      <CurrencyChip code={c.currency_code} className="shrink-0" />
                                       {formatAmount(c.coupon_value_cents)}
+                                      <CurrencyChip code={c.currency_code} className="shrink-0" />
                                     </span>
                                   </td>
                                   <td className="px-6 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
                                     {quantity > 0 ? (
                                       <span className="flex items-center gap-2 justify-end">
-                                        <CurrencyChip code={c.currency_code} className="shrink-0" />
                                         {formatAmount(totalCents)}
+                                        <CurrencyChip code={c.currency_code} className="shrink-0" />
                                       </span>
                                     ) : "—"}
                                   </td>
@@ -3232,15 +3232,15 @@ export function AddEditItemFormModal({
                                   <td className="pl-6 pr-4 py-2 text-sm" style={{ color: ACTIVE_TEXT_DARK }}>{formatShortDate(d.payment_date)}</td>
                                   <td className="px-4 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
                                     <span className="flex items-center gap-2 justify-end">
-                                      <CurrencyChip code={d.currency_code} className="shrink-0" />
                                       {formatAmount(d.dividend_value_cents)}
+                                      <CurrencyChip code={d.currency_code} className="shrink-0" />
                                     </span>
                                   </td>
                                   <td className="px-6 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
                                     {quantity > 0 ? (
                                       <span className="flex items-center gap-2 justify-end">
-                                        <CurrencyChip code={d.currency_code} className="shrink-0" />
                                         {formatAmount(totalCents)}
+                                        <CurrencyChip code={d.currency_code} className="shrink-0" />
                                       </span>
                                     ) : "—"}
                                   </td>

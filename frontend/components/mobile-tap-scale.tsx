@@ -40,7 +40,7 @@ export function MobileTapScale({
   const El = Component;
   return (
     <El
-      className={cn("inline-block", className)}
+      className={cn("inline-block min-w-0 max-w-full", className)}
       style={{
         ...style,
         transform: pressed ? `scale(${PRESS_SCALE})` : "scale(1)",

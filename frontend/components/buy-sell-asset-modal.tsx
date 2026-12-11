@@ -477,8 +477,8 @@ export function BuySellAssetModal({
                 <span>
                   Средняя цена:{" "}
                   <span className="inline-flex items-center gap-1">
-                    <CurrencyChip code={assetCurrency} className="shrink-0" />
                     {formatCentsForInput(dealsTotals.averagePriceCents)}
+                    <CurrencyChip code={assetCurrency} className="shrink-0" />
                   </span>
                 </span>
               )}

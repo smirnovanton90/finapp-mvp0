@@ -306,7 +306,7 @@ export function MobileSearchSelectOverlay<T>({
     );
 
   return (
-    <div className={cn("relative w-full", className)}>
+    <div className={cn("relative w-full min-w-0 max-w-full", className)}>
       <button
         type="button"
         disabled={disabled}
@@ -317,7 +317,7 @@ export function MobileSearchSelectOverlay<T>({
         aria-haspopup="dialog"
         aria-expanded={open}
         className={cn(
-          "relative flex w-full items-center gap-2 rounded-[9px] py-2.5 pl-3 text-left text-base font-normal transition-[background-color,box-shadow] duration-200",
+          "relative flex w-full min-w-0 max-w-full items-center gap-2 overflow-hidden rounded-[9px] py-2.5 pl-3 text-left text-base font-normal transition-[background-color,box-shadow] duration-200",
           MOBILE_FIELD_CONTROL_MIN_HEIGHT_CLASS,
           "focus:outline-none focus:ring-0",
           hasValue && onClear ? "pr-10" : "pr-3",
@@ -339,11 +339,11 @@ export function MobileSearchSelectOverlay<T>({
             </>
           )
         ) : renderTriggerContent ? (
-          <span className="flex min-w-0 flex-1 items-center gap-2 break-words">
+          <span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
             {renderTriggerContent(value)}
           </span>
         ) : (
-          <span className="min-w-0 flex-1 break-words font-normal">{displayLabel}</span>
+          <span className="min-w-0 flex-1 truncate font-normal">{displayLabel}</span>
         )}
       </button>
       {hasValue && onClear && !disabled ? (

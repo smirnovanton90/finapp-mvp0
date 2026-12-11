@@ -61,6 +61,7 @@ import {
 } from "@/lib/colors";
 import { EmptyState } from "@/components/empty-state";
 import { ChipsInput } from "@/components/ui/chips-input";
+import { SynonymChipsRow } from "@/components/synonym-chip";
 
 const ALLOWED_ICON_TYPES = ["image/png", "image/jpeg", "image/webp"];
 const MAX_ICON_BYTES = 2 * 1024 * 1024;
@@ -273,21 +274,10 @@ function CategoryCard({
             )}
           </div>
           {(node.synonyms ?? []).length > 0 && (
-            <div className="flex flex-wrap gap-2 shrink-0 justify-end">
-              {(node.synonyms ?? []).map((chip, i) => (
-                <span
-                  key={`${i}-${chip}`}
-                  className="inline-flex items-center rounded-md border px-2 py-1 text-sm font-normal shrink-0"
-                  style={{
-                    borderColor: ACCENT2,
-                    backgroundColor: "rgba(85, 68, 209, 0.15)",
-                    color: ACTIVE_TEXT_DARK,
-                  }}
-                >
-                  <span className="max-w-[200px] truncate">{chip}</span>
-                </span>
-              ))}
-            </div>
+            <SynonymChipsRow
+              synonyms={node.synonyms ?? []}
+              className="shrink-0 justify-end"
+            />
           )}
         </div>
         <div className="flex items-center gap-1 shrink-0">

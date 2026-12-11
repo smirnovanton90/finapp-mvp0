@@ -30,8 +30,10 @@ export interface MobileSearchFieldProps {
   noTapScale?: boolean;
   /** Показывать иконку лупы слева. По умолчанию true. */
   showSearchIcon?: boolean;
-  /** Кастомный элемент слева вместо лупы (например CurrencyChip). */
+  /** Кастомный элемент слева вместо лупы (например CurrencyChip у суммы). */
   leading?: ReactNode;
+  /** Кастомный элемент справа перед кнопкой очистки. */
+  trailing?: ReactNode;
   /** Подпись для кнопки очистки. */
   clearAriaLabel?: string;
   autoFocus?: boolean;
@@ -43,7 +45,7 @@ export interface MobileSearchFieldProps {
   onFocus?: React.FocusEventHandler<HTMLInputElement | HTMLTextAreaElement>;
   onBlur?: React.FocusEventHandler<HTMLInputElement | HTMLTextAreaElement>;
   onClick?: React.MouseEventHandler<HTMLInputElement | HTMLTextAreaElement>;
-  /** Доп. классы для input (например pl-16 под CurrencyChip). */
+  /** Доп. классы для input. */
   inputClassName?: string;
   /** Многострочный режим: textarea с переносом и авто-ростом высоты. */
   multiline?: boolean;
@@ -73,6 +75,7 @@ export const MobileSearchField = forwardRef<
       noTapScale = false,
       showSearchIcon = true,
       leading,
+      trailing,
       clearAriaLabel = "Очистить",
       autoFocus = false,
       disabled = false,
@@ -111,6 +114,14 @@ export const MobileSearchField = forwardRef<
       }
     };
 
+    const hasValue = value.length > 0;
+    const style = getMobileSearchFieldStyle(focused, hasValue);
+    const hasCustomLeading = Boolean(leading);
+    const hasLeading = hasCustomLeading || showSearchIcon;
+    const hasTrailing = Boolean(trailing);
+    // Однострочный комментарий — по центру, как соседние поля; многострочный — сверху.
+    const multilineSingleLine = multiline && !multilineExpanded;
+
     useLayoutEffect(() => {
       if (!multiline) {
         setMultilineExpanded(false);
@@ -118,31 +129,40 @@ export const MobileSearchField = forwardRef<
       }
       const el = innerRef.current;
       if (!el || !(el instanceof HTMLTextAreaElement)) return;
-      // Сбрасываем inline-height, чтобы scrollHeight отражал реальный контент
-      // при стабильном leading-snug (не leading-[48px]).
+      // Сначала считаем высоту в «многострочном» leading, чтобы порог раскрытия был стабильным.
+      const prevLeading = el.style.lineHeight;
+      const prevPaddingTop = el.style.paddingTop;
+      const prevPaddingBottom = el.style.paddingBottom;
       el.style.height = "auto";
+      el.style.lineHeight = "1.375";
+      el.style.paddingTop = "10px";
+      el.style.paddingBottom = "10px";
+      const contentHeight = el.scrollHeight;
+      el.style.lineHeight = prevLeading;
+      el.style.paddingTop = prevPaddingTop;
+      el.style.paddingBottom = prevPaddingBottom;
+      const expanded = contentHeight > MULTILINE_MIN_HEIGHT_PX + 1;
+      setMultilineExpanded(expanded);
       const next = Math.min(
-        Math.max(el.scrollHeight, MULTILINE_MIN_HEIGHT_PX),
+        Math.max(contentHeight, MULTILINE_MIN_HEIGHT_PX),
         MULTILINE_MAX_HEIGHT_PX
       );
-      el.style.height = `${next}px`;
-      setMultilineExpanded(next > MULTILINE_MIN_HEIGHT_PX + 1);
+      el.style.height = `${expanded ? next : MULTILINE_MIN_HEIGHT_PX}px`;
     }, [multiline, value]);
-
-    const hasValue = value.length > 0;
-    const style = getMobileSearchFieldStyle(focused, hasValue);
-    const hasLeading = Boolean(leading) || showSearchIcon;
-    // Однострочный комментарий — по центру, как соседние поля; многострочный — сверху.
-    const multilineSingleLine = multiline && !multilineExpanded;
 
     const fieldClassName = cn(
       "w-full text-base font-normal border-0 shadow-none outline-none focus-visible:ring-0 focus-visible:border-0 rounded-[9px] placeholder:text-[rgba(197,191,241,0.6)]",
       multiline
-        ? "min-h-12 py-2.5 leading-snug"
+        ? cn(
+            "min-h-12 resize-none overflow-y-auto whitespace-pre-wrap break-words",
+            multilineSingleLine
+              ? "h-12 py-0 leading-[48px]"
+              : "py-2.5 leading-snug"
+          )
         : "h-12 min-h-12 py-0",
-      hasLeading ? "pl-10" : "pl-3",
-      "pr-10",
-      multiline && "resize-none overflow-y-auto whitespace-pre-wrap break-words",
+      // Чип валюты шире лупы — больше отступ слева.
+      hasCustomLeading ? "pl-16" : hasLeading ? "pl-10" : "pl-3",
+      hasTrailing ? "pr-24" : "pr-10",
       inputClassName
     );
     const fieldStyle = {
@@ -154,7 +174,7 @@ export const MobileSearchField = forwardRef<
     const content = (
       <div
         className={cn(
-          "relative flex rounded-[9px] transition-[background-color,box-shadow] duration-200",
+          "relative flex min-w-0 max-w-full overflow-hidden rounded-[9px] transition-[background-color,box-shadow] duration-200",
           multiline && !multilineSingleLine
             ? "items-start"
             : cn(MOBILE_FIELD_CONTROL_MIN_HEIGHT_CLASS, "items-center"),
@@ -234,6 +254,18 @@ export const MobileSearchField = forwardRef<
             aria-label={ariaLabel}
           />
         )}
+        {trailing ? (
+          <span
+            className={cn(
+              "pointer-events-none absolute right-10 flex items-center",
+              multiline && !multilineSingleLine
+                ? "top-2.5"
+                : "top-1/2 -translate-y-1/2"
+            )}
+          >
+            {trailing}
+          </span>
+        ) : null}
         {hasValue && !disabled && (
           <button
             type="button"

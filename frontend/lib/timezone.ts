@@ -128,6 +128,31 @@ export function formatInstantDateTimeLabel(value: string, timeZone?: string | nu
   return `${dateLabel} ${time}`;
 }
 
+/** Как в ленте/целях: «10 декабря 16:29», год — только если не текущий. */
+export function formatInstantDateTimeFriendly(
+  value: string,
+  timeZone?: string | null
+): string {
+  const instant = new Date(value);
+  if (Number.isNaN(instant.getTime())) return value;
+  const zone = timeZone || getActiveDisplayTimezone();
+  const key = dateKeyInTimezone(instant, zone);
+  if (!key || key.length < 10) return value;
+  const date = new Date(`${key}T12:00:00`);
+  if (Number.isNaN(date.getTime())) return value;
+  const currentYear = Number(todayDateKey(zone).slice(0, 4));
+  const year = date.getFullYear();
+  let dateLabel =
+    year === currentYear
+      ? date.toLocaleDateString("ru-RU", { day: "numeric", month: "long" })
+      : date
+          .toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric" })
+          .replace(/\s*г\.?\s*$/i, "");
+  const time = timeInTimezone(instant, zone);
+  if (!time || time === "00:00") return dateLabel;
+  return `${dateLabel} ${time}`;
+}
+
 /** Местные цифры контрольной точки в её поясе — для формы редактирования. */
 export function instantWallClock(value: string, timeZone?: string | null): { dateKey: string; time: string } {
   const instant = new Date(value);

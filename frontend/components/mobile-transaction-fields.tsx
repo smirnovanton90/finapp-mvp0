@@ -129,7 +129,6 @@ export function TxAmountField({
       autoFocus={autoFocus}
       showSearchIcon={false}
       leading={<CurrencyChip code={currencyCode} />}
-      inputClassName="!pl-16"
       inputMode="decimal"
       placeholder="0"
       aria-label={ariaLabel}

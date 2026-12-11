@@ -52,6 +52,7 @@ import {
   PLACEHOLDER_COLOR_DARK,
 } from "@/lib/colors";
 import { EmptyState } from "@/components/empty-state";
+import { SynonymChipsRow } from "@/components/synonym-chip";
 
 const COUNTERPARTIES_FILTERS_KEY = "finatik.counterparties.filters";
 const COUNTERPARTIES_FILTERS_VERSION = 1;
@@ -1047,22 +1048,7 @@ export default function CounterpartiesPage() {
               <div className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
                 Системные синонимы
               </div>
-              <div className="flex flex-wrap gap-2">
-                {defaultBaseSynonyms.map((chip) => (
-                  <span
-                    key={chip}
-                    className="inline-flex items-center rounded-md border px-2 py-1 text-sm font-normal"
-                    style={{
-                      borderColor: ACCENT2,
-                      backgroundColor: "rgba(85, 68, 209, 0.15)",
-                      color: ACTIVE_TEXT_DARK,
-                      opacity: 0.75,
-                    }}
-                  >
-                    {chip}
-                  </span>
-                ))}
-              </div>
+              <SynonymChipsRow synonyms={defaultBaseSynonyms} muted />
             </div>
           )}
           <ChipsInput

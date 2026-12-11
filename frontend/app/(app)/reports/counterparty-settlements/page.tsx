@@ -643,8 +643,8 @@ export default function CounterpartySettlementsPage() {
                                   : undefined,
                           }}
                         >
-                          <CurrencyChip code="RUB" className="shrink-0" />
                           {formatSignedAmount(reportData.openingBalance)}
+                          <CurrencyChip code="RUB" className="shrink-0" />
                         </span>
                       </div>
                       <div className="flex flex-col gap-1 text-sm text-muted-foreground">
@@ -661,8 +661,8 @@ export default function CounterpartySettlementsPage() {
                                     : undefined,
                             }}
                           >
-                            <CurrencyChip code="RUB" className="shrink-0" />
                             {formatSignedAmount(reportData.openingBalanceSettlements)}
+                            <CurrencyChip code="RUB" className="shrink-0" />
                           </span>
                         </div>
                         <div className="flex justify-between items-center">
@@ -678,8 +678,8 @@ export default function CounterpartySettlementsPage() {
                                     : undefined,
                             }}
                           >
-                            <CurrencyChip code="RUB" className="shrink-0" />
                             {formatSignedAmount(reportData.openingBalanceLoanGiven)}
+                            <CurrencyChip code="RUB" className="shrink-0" />
                           </span>
                         </div>
                         <div className="flex justify-between items-center">
@@ -695,8 +695,8 @@ export default function CounterpartySettlementsPage() {
                                     : undefined,
                             }}
                           >
-                            <CurrencyChip code="RUB" className="shrink-0" />
                             {formatSignedAmount(reportData.openingBalanceLoanReceived)}
+                            <CurrencyChip code="RUB" className="shrink-0" />
                           </span>
                         </div>
                         {reportData.itemsBreakdown.length > 0 && (
@@ -718,8 +718,8 @@ export default function CounterpartySettlementsPage() {
                                           : undefined,
                                   }}
                                 >
-                                  <CurrencyChip code={row.currencyCode || "RUB"} className="shrink-0" />
                                   {formatSignedAmount(row.openingBalance)}
+                                  <CurrencyChip code={row.currencyCode || "RUB"} className="shrink-0" />
                                 </span>
                               </div>
                             ))}
@@ -791,14 +791,14 @@ export default function CounterpartySettlementsPage() {
                                                       : undefined,
                                               }}
                                             >
-                                              <CurrencyChip
-                                                code={row.itemCurrency}
-                                                className="shrink-0"
-                                              />
                                               {formatSignedAmountInCurrency(
                                                 row.amountCents,
                                                 rate
                                               )}
+                                              <CurrencyChip
+                                                code={row.itemCurrency}
+                                                className="shrink-0"
+                                              />
                                             </span>
                                           ) : (
                                             "—"
@@ -816,8 +816,8 @@ export default function CounterpartySettlementsPage() {
                                       }}
                                     >
                                       <span className="inline-flex items-center gap-1.5">
-                                        <CurrencyChip code="RUB" className="shrink-0" />
                                         {formatSignedAmount(row.amountCents)}
+                                        <CurrencyChip code="RUB" className="shrink-0" />
                                       </span>
                                     </TableCell>
                                   </TableRow>
@@ -858,10 +858,10 @@ export default function CounterpartySettlementsPage() {
                                     }}
                                   >
                                     <span className="inline-flex items-center gap-1.5">
-                                      <CurrencyChip code="RUB" className="shrink-0" />
                                       {row.amountCents > 0
                                         ? formatSignedAmount(-row.amountCents)
                                         : "0.00"}
+                                      <CurrencyChip code="RUB" className="shrink-0" />
                                     </span>
                                   </TableCell>
                                 </TableRow>
@@ -888,10 +888,10 @@ export default function CounterpartySettlementsPage() {
                                     }}
                                   >
                                     <span className="inline-flex items-center gap-1.5">
-                                      <CurrencyChip code="RUB" className="shrink-0" />
                                       {row.amountCents > 0
                                         ? formatSignedAmount(row.amountCents)
                                         : "0.00"}
+                                      <CurrencyChip code="RUB" className="shrink-0" />
                                     </span>
                                   </TableCell>
                                 </TableRow>
@@ -937,8 +937,8 @@ export default function CounterpartySettlementsPage() {
                                   : undefined,
                           }}
                         >
-                          <CurrencyChip code="RUB" className="shrink-0" />
                           {formatSignedAmount(reportData.closingBalance)}
+                          <CurrencyChip code="RUB" className="shrink-0" />
                         </span>
                       </div>
                       <div className="flex flex-col gap-1 text-sm text-muted-foreground">
@@ -955,8 +955,8 @@ export default function CounterpartySettlementsPage() {
                                     : undefined,
                             }}
                           >
-                            <CurrencyChip code="RUB" className="shrink-0" />
                             {formatSignedAmount(reportData.closingBalanceSettlements)}
+                            <CurrencyChip code="RUB" className="shrink-0" />
                           </span>
                         </div>
                         <div className="flex justify-between items-center">
@@ -972,8 +972,8 @@ export default function CounterpartySettlementsPage() {
                                     : undefined,
                             }}
                           >
-                            <CurrencyChip code="RUB" className="shrink-0" />
                             {formatSignedAmount(reportData.closingBalanceLoanGiven)}
+                            <CurrencyChip code="RUB" className="shrink-0" />
                           </span>
                         </div>
                         <div className="flex justify-between items-center">
@@ -989,8 +989,8 @@ export default function CounterpartySettlementsPage() {
                                     : undefined,
                             }}
                           >
-                            <CurrencyChip code="RUB" className="shrink-0" />
                             {formatSignedAmount(reportData.closingBalanceLoanReceived)}
+                            <CurrencyChip code="RUB" className="shrink-0" />
                           </span>
                         </div>
                         {reportData.itemsBreakdown.length > 0 && (
@@ -1012,8 +1012,8 @@ export default function CounterpartySettlementsPage() {
                                           : undefined,
                                   }}
                                 >
-                                  <CurrencyChip code={row.currencyCode || "RUB"} className="shrink-0" />
                                   {formatSignedAmount(row.closingBalance)}
+                                  <CurrencyChip code={row.currencyCode || "RUB"} className="shrink-0" />
                                 </span>
                               </div>
                             ))}

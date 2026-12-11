@@ -82,6 +82,11 @@ export function searchIconPath(): string {
   return `${IMAGES_BASE}/ui/search.png`;
 }
 
+/** 3D-иконка фильтра (воронка). */
+export function filterIconPath(): string {
+  return `${IMAGES_BASE}/ui/filter.png`;
+}
+
 /** 3D-иконка календаря. */
 export function calendarIconPath(): string {
   return `${IMAGES_BASE}/ui/calendar.png`;
@@ -92,11 +97,21 @@ export function commentIconPath(): string {
   return `${IMAGES_BASE}/ui/comment.png`;
 }
 
+/** 3D-иконка раздела контрольных точек (заголовок). */
+export function checkpointsSectionIconPath(): string {
+  return `${IMAGES_BASE}/ui/checkpoint.png`;
+}
+
 /** 3D-иконка контрольной точки (совпала / не совпала). */
 export function checkpointIconPath(status: "OK" | "MISMATCH"): string {
   return status === "OK"
     ? `${IMAGES_BASE}/ui/checkpoint-ok.png`
     : `${IMAGES_BASE}/ui/checkpoint-mismatch.png`;
+}
+
+/** 3D-иконка калькулятора (расчётное сальдо). */
+export function calculatorIconPath(): string {
+  return `${IMAGES_BASE}/ui/calculator.png`;
 }
 
 /** 3D-иконка раздела/фильтра контрагентов. */
@@ -107,6 +122,11 @@ export function contactsIconPath(): string {
 /** 3D-иконка раздела/фильтра активов. */
 export function assetsNavIconPath(): string {
   return `${IMAGES_BASE}/navigation/assets.png`;
+}
+
+/** 3D-иконка раздела транзакций (как в нижней панели). */
+export function transactionsNavIconPath(): string {
+  return `${IMAGES_BASE}/navigation/transactions.png`;
 }
 
 /** 3D-иконка раздела/фильтра категорий. */
@@ -139,9 +159,19 @@ export function deleteIconPath(): string {
   return `${IMAGES_BASE}/ui/delete.png`;
 }
 
+/** 3D-иконка закрытия актива. */
+export function closeIconPath(): string {
+  return `${IMAGES_BASE}/ui/close.png`;
+}
+
 /** 3D-иконка «плюс» (как на виджетах дашборда). */
 export function addIconPath(): string {
   return `${IMAGES_BASE}/navigation/add.png`;
+}
+
+/** 3D-иконка обновления / refresh. */
+export function refreshIconPath(): string {
+  return `${IMAGES_BASE}/navigation/refresh.png`;
 }
 
 /** 3D-иконка меню разделов (сетка). */

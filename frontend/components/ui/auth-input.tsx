@@ -17,11 +17,20 @@ interface AuthInputProps extends Omit<React.ComponentProps<"input">, "prefix"> {
   prefixPlClass?: string;
   /** Override prefix wrapper class. Default "flex h-6 w-6 items-center justify-center shrink-0 pointer-events-none". Use e.g. "flex items-center shrink-0 pointer-events-none" for wider prefix (chip). */
   prefixContainerClass?: string;
+  /** Optional right adornment (e.g. currency chip after amount). */
+  suffix?: React.ReactNode;
+  /** Override suffix icon position (e.g. "right-3"). Default "right-4". */
+  suffixRightClass?: string;
+  /** Override inner container padding-right when suffix (e.g. "pr-14" for currency chip). Default "pr-11". */
+  suffixPrClass?: string;
+  /** Override suffix wrapper class. */
+  suffixContainerClass?: string;
   /** Высота поля. По умолчанию h-10. */
   controlClassName?: string;
 }
 
 const DEFAULT_PREFIX_CONTAINER_CLASS = "flex h-6 w-6 items-center justify-center shrink-0 pointer-events-none";
+const DEFAULT_SUFFIX_CONTAINER_CLASS = DEFAULT_PREFIX_CONTAINER_CLASS;
 
 function AuthInput({ 
   className, 
@@ -31,6 +40,10 @@ function AuthInput({
   prefixLeftClass = "left-4",
   prefixPlClass = "pl-11",
   prefixContainerClass = DEFAULT_PREFIX_CONTAINER_CLASS,
+  suffix,
+  suffixRightClass = "right-4",
+  suffixPrClass = "pr-11",
+  suffixContainerClass = DEFAULT_SUFFIX_CONTAINER_CLASS,
   controlClassName,
   ...props 
 }: AuthInputProps) {
@@ -135,7 +148,14 @@ function AuthInput({
         }}
       >
         {/* Inner container */}
-        <div className={cn("relative flex items-center rounded-lg px-4 z-10", controlClassName ?? "h-10", prefix && prefixPlClass)}>
+        <div
+          className={cn(
+            "relative flex items-center rounded-lg px-4 z-10",
+            controlClassName ?? "h-10",
+            prefix && prefixPlClass,
+            suffix && suffixPrClass
+          )}
+        >
           {prefix && (
             <div className={cn("absolute", prefixContainerClass, prefixLeftClass)}>
               {prefix}
@@ -190,6 +210,12 @@ function AuthInput({
               props.onChange?.(e);
             }}
           />
+
+          {suffix && (
+            <div className={cn("absolute", suffixContainerClass, suffixRightClass)}>
+              {suffix}
+            </div>
+          )}
           
           {/* Show/Hide Password Icon */}
           {isPasswordField && (

@@ -369,7 +369,7 @@ export default function TransactionDetailPage() {
               </div>
             </div>
 
-            <div className="relative z-10 -mt-4 flex w-full flex-col gap-6">
+            <div className="relative z-10 -mt-4 flex w-full flex-col gap-4">
               {actionsSkeleton}
 
               <section
@@ -1282,7 +1282,7 @@ export default function TransactionDetailPage() {
             </div>
           </div>
 
-          <div className="relative z-10 -mt-4 flex w-full flex-col gap-6">
+          <div className="relative z-10 -mt-4 flex w-full flex-col gap-4">
             {actionsBar}
             {titleCard}
             {plannedScheduleCard}

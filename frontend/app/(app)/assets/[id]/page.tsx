@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
+import NextImage from "next/image";
 import {
   ArrowLeft,
   TrendingUp,
@@ -16,16 +17,17 @@ import {
   User,
   Building2,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Plus,
   MessageSquare,
   ExternalLink,
   Target,
-  MapPin,
   MapPinCheck,
   MapPinX,
   Calendar,
   CalendarCheck,
+  type LucideProps,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
@@ -73,6 +75,7 @@ import {
   PrimaryValueKind,
   TransactionOut,
   FxRateOut,
+  type EntitySource,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
@@ -80,37 +83,40 @@ import { getItemTypeLabel } from "@/lib/item-types";
 import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
 import { formatAmount, getItemPhotoUrl, getItemPrimaryValueCents, getEffectiveItemKind } from "@/lib/item-utils";
 import {
+  BANK_CARD_TYPE_CODES,
   MAX_PHOTO_BYTES,
   MAX_PHOTO_DIM,
   ALLOWED_PHOTO_TYPES,
   formatSize,
   getTodayDateKey,
 } from "@/lib/asset-item-form-constants";
-import { ACCENT, ACCENT2, ACTIVE_TEXT_DARK, GREEN, RED, PLACEHOLDER_COLOR_DARK, BACKGROUND_DT, MODAL_BG, GREEN_FILL, RED_FILL } from "@/lib/colors";
-import { PINK_GRADIENT, ASSET_DETAIL_HEADER_GRADIENT_MOBILE } from "@/lib/gradients";
+import { ACCENT, ACCENT2, ACCENT_FILL_LIGHT_SOLID, ACTIVE_TEXT_DARK, GREEN, RED, PLACEHOLDER_COLOR_DARK, BACKGROUND_DT, MODAL_BG, GREEN_FILL, RED_FILL, TX_HEADER_EXPENSE_BG, TX_HEADER_INCOME_BG } from "@/lib/colors";
+import {
+  ASSET_DETAIL_HEADER_GRADIENT_TX,
+  LIABILITY_DETAIL_HEADER_GRADIENT_TX,
+  PINK_GRADIENT,
+} from "@/lib/gradients";
 import { TYPE_ICON_BY_CODE } from "@/lib/asset-icons";
-import { assetIconPath, editIconPath } from "@/lib/image-paths";
+import { addIconPath, assetIconPath, checkpointIconPath, checkpointsSectionIconPath, closeIconPath, deleteIconPath, editIconPath, refreshIconPath, transactionsNavIconPath } from "@/lib/image-paths";
 import { CurrencyChip, getCurrencyChartColor } from "@/components/currency-chip";
+import { SynonymChipsRow } from "@/components/synonym-chip";
 import { LinkedBrokerageAccountsMeta } from "@/components/linked-brokerage-accounts-meta";
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { buildCategoryLookup, type CategoryNode } from "@/lib/categories";
-import { dateKeyInTimezone, formatInstantDateTimeLabel, formatTransactionDateLabel, formatTransactionTimeLabel, instantWallClock, nowInTimezone, timeInTimezone, todayDateKey, zonedWallTimeToUtc } from "@/lib/timezone";
+import { dateKeyInTimezone, formatInstantDateTimeFriendly, formatInstantDateTimeLabel, formatTransactionDateLabel, formatTransactionTimeLabel, instantWallClock, nowInTimezone, timeInTimezone, todayDateKey, zonedWallTimeToUtc } from "@/lib/timezone";
 import { useDisplayTimezone } from "@/components/timezone-context";
 import { TimezoneSelector } from "@/components/timezone-selector";
 import { SegmentedSelector } from "@/components/ui/segmented-selector";
 import { BuySellAssetModal } from "@/components/buy-sell-asset-modal";
 import { EditMarketValueModal } from "@/components/edit-market-value-modal";
+import { MobileEditMarketValueScreen } from "@/components/mobile-edit-market-value-screen";
 import { AddEditItemFormModal } from "@/components/add-edit-item-form-modal";
 import { MobileAssetFieldEditor } from "@/components/mobile-asset-field-editor";
-import {
-  ASSET_FIELD_META,
-  formatOpenDateLabel,
-  type AssetFieldId,
-} from "@/components/mobile-asset-fields";
-import { MobileFieldEditChooser } from "@/components/mobile-field-edit-chooser";
+import { type AssetFieldId } from "@/components/mobile-asset-fields";
+import { MobileAssetEditScreen } from "@/components/mobile-asset-edit-screen";
 import { TappableField } from "@/components/mobile-tappable-field";
 import { MobileBottomSheet } from "@/components/mobile-bottom-sheet";
-import { TransactionMobileCard } from "@/components/transaction-mobile-card";
+import { MobileAddCheckpointWizard } from "@/components/mobile-add-checkpoint-wizard";
 import {
   Dialog,
   DialogContent,
@@ -236,7 +242,40 @@ function daysBetween(startKey: string, endKey: string): number {
   return Math.floor(diff / MS_PER_DAY) + 1;
 }
 
-/** Блок: чип валюты слева, сумма справа (значение в копейках/центах валюты актива). */
+/** Подложка карточек: как на деталях транзакции. */
+const surfaceClass = "relative rounded-lg overflow-hidden border-0 outline-none w-full";
+
+const ITEM_SOURCE_LABELS: Record<EntitySource, string> = {
+  MANUAL: "Вручную",
+  AI: "ИИ",
+  IMPORTED: "Импорт",
+};
+
+function formatOpenDateFriendly(openDate: string): string {
+  const date = new Date(`${openDate}T12:00:00`);
+  if (Number.isNaN(date.getTime())) return openDate;
+  const now = new Date();
+  const sameYear = date.getFullYear() === now.getFullYear();
+  return date
+    .toLocaleDateString("ru-RU", {
+      day: "numeric",
+      month: "long",
+      ...(sameYear ? {} : { year: "numeric" }),
+    })
+    .replace(/\s*г\.?\s*$/i, "");
+}
+
+type SquareAction = {
+  key: string;
+  label: string;
+  ariaLabel: string;
+  onClick: () => void;
+  disabled?: boolean;
+  iconSrc?: string;
+  Icon?: ComponentType<LucideProps>;
+};
+
+/** Блок: сумма и чип валюты после неё (значение в копейках/центах валюты актива). */
 function AmountWithCurrency({
   valueCents,
   currencyCode,
@@ -251,8 +290,10 @@ function AmountWithCurrency({
   const code = currencyCode ?? "RUB";
   return (
     <div className={`flex items-center gap-2 ${className}`}>
+      <span className="tabular-nums" style={amountStyle}>
+        {formatAmount(valueCents)}
+      </span>
       <CurrencyChip code={code} className="shrink-0" />
-      <span className="tabular-nums" style={amountStyle}>{formatAmount(valueCents)}</span>
     </div>
   );
 }
@@ -303,7 +344,7 @@ export default function AssetDetailPage() {
   const [itemPhotoError, setItemPhotoError] = useState<string | null>(null);
   const [itemPhotoUploading, setItemPhotoUploading] = useState(false);
   const [editModalOpen, setEditModalOpen] = useState(false);
-  const [editChooserOpen, setEditChooserOpen] = useState(false);
+  const [editScreenOpen, setEditScreenOpen] = useState(false);
   const [editingField, setEditingField] = useState<AssetFieldId | null>(null);
   const [currencies, setCurrencies] = useState<CurrencyOut[]>([]);
   const costChartContainerRef = useRef<HTMLDivElement | null>(null);
@@ -331,16 +372,21 @@ export default function AssetDetailPage() {
   const [mobileListSheet, setMobileListSheet] = useState<
     "checkpoints" | "values" | "income" | "expense" | null
   >(null);
-  /** Сколько транзакций показывать в мобильном блоке (старт 5, «Показать ещё» +10). */
-  const [mobileTxVisibleCount, setMobileTxVisibleCount] = useState(5);
   /** Сколько КТ показывать в мобильном блоке (старт 3, «Показать ещё» +5). */
   const [mobileCheckpointVisibleCount, setMobileCheckpointVisibleCount] = useState(3);
-  /** Компактная фиксированная шапка при скролле (мобильная). */
-  const [mobileStickyHeaderVisible, setMobileStickyHeaderVisible] = useState(false);
-  const mobileHeroDissolveRef = useRef<HTMLDivElement | null>(null);
-  const mobileHeroGradientRef = useRef<HTMLDivElement | null>(null);
-  const mobileStickyHeaderVisibleRef = useRef(false);
+  /** Раскрытая карточка КТ на мобильном (кнопки редактировать / удалить). */
+  const [mobileCheckpointExpandedId, setMobileCheckpointExpandedId] = useState<number | null>(null);
+  /** Раскрытие остальных стоимостей под основной карточкой (как split / привязанные карты). */
+  const [mobileCostValuesExpanded, setMobileCostValuesExpanded] = useState(false);
+  /** Раскрытие карточек доходов/расходов на мобильном (как виджет на дэшборде). */
+  const [mobileCashflowExpanded, setMobileCashflowExpanded] = useState<{
+    income: boolean;
+    expense: boolean;
+  }>({ income: false, expense: false });
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
   const [checkpointModalOpen, setCheckpointModalOpen] = useState(false);
+  const [checkpointWizardOpen, setCheckpointWizardOpen] = useState(false);
   const [checkpointEditId, setCheckpointEditId] = useState<number | null>(null);
   const { timezone: displayTimezone } = useDisplayTimezone();
   const [checkpointDateStr, setCheckpointDateStr] = useState("");
@@ -530,6 +576,10 @@ export default function AssetDetailPage() {
   const openCheckpointModal = useCallback((editId: number | null) => {
     setCheckpointEditId(editId);
     setCheckpointModalError(null);
+    if (!isDesktop) {
+      setCheckpointWizardOpen(true);
+      return;
+    }
     if (editId != null) {
       const cp = checkpoints.find((c) => c.id === editId);
       if (cp) {
@@ -549,7 +599,7 @@ export default function AssetDetailPage() {
       setCheckpointComputedCents(null);
     }
     setCheckpointModalOpen(true);
-  }, [checkpoints, displayTimezone]);
+  }, [checkpoints, displayTimezone, isDesktop]);
 
   useEffect(() => {
     if (!checkpointModalOpen || !item?.id || !checkpointDateStr) return;
@@ -723,6 +773,19 @@ export default function AssetDetailPage() {
     if (item) map.set(item.id, item);
     return map;
   }, [allItems, item]);
+  /** Банковские карты, привязанные к текущему счёту. */
+  const linkedCards = useMemo(() => {
+    if (!item?.id) return [] as ItemOut[];
+    return allItems
+      .filter(
+        (it) =>
+          !it.closed_at &&
+          !it.archived_at &&
+          it.card_account_id === item.id &&
+          (it.type_code === "bank_card" || BANK_CARD_TYPE_CODES.includes(it.type_code ?? ""))
+      )
+      .sort((a, b) => a.name.localeCompare(b.name, "ru"));
+  }, [allItems, item?.id]);
   /**
    * `fetchTransactions()` в этом экране используется и для отображения удалённых операций (для истории),
    * но для расчётов динамики/потоков/сальдо удалённые операции учитывать нельзя.
@@ -1084,7 +1147,7 @@ export default function AssetDetailPage() {
   const handleEditClick = useCallback(() => {
     if (!item) return;
     if (!isDesktop) {
-      setEditChooserOpen(true);
+      setEditScreenOpen(true);
       if (currencies.length === 0) {
         void fetchCurrencies()
           .then(setCurrencies)
@@ -1097,7 +1160,7 @@ export default function AssetDetailPage() {
 
   const openAssetFieldEdit = useCallback((field: AssetFieldId) => {
     if (!item || item.archived_at || item.closed_at) return;
-    setEditChooserOpen(false);
+    setEditScreenOpen(false);
     if (field === "currency" && currencies.length === 0) {
       void fetchCurrencies()
         .then(setCurrencies)
@@ -1243,54 +1306,9 @@ export default function AssetDetailPage() {
     : null;
 
   useEffect(() => {
-    setMobileTxVisibleCount(5);
     setMobileCheckpointVisibleCount(3);
+    setMobileCostValuesExpanded(false);
   }, [item?.id]);
-
-  // Герой: при скролле уменьшается и растворяется на месте; затем появляется компактная шапка.
-  useLayoutEffect(() => {
-    if (isDesktop) {
-      mobileStickyHeaderVisibleRef.current = false;
-      setMobileStickyHeaderVisible(false);
-      return;
-    }
-    const root = document.querySelector("[data-app-scroll-container]");
-    if (!(root instanceof HTMLElement)) return;
-
-    const COLLAPSE_RANGE_PX = 160;
-    let raf = 0;
-    const update = () => {
-      raf = 0;
-      const y = root.scrollTop;
-      const p = Math.min(1, Math.max(0, y / COLLAPSE_RANGE_PX));
-      const dissolveEl = mobileHeroDissolveRef.current;
-      if (dissolveEl) {
-        dissolveEl.style.opacity = String(Math.max(0, 1 - p));
-        dissolveEl.style.transform = `translate3d(0, ${y}px, 0) scale(${1 - p * 0.42})`;
-        dissolveEl.style.pointerEvents = p > 0.85 ? "none" : "auto";
-      }
-      const gradientEl = mobileHeroGradientRef.current;
-      if (gradientEl) {
-        gradientEl.style.opacity = String(Math.max(0, 1 - p * 1.15));
-        gradientEl.style.transform = `translate3d(0, ${y}px, 0)`;
-      }
-      const showSticky = p >= 0.55;
-      if (showSticky !== mobileStickyHeaderVisibleRef.current) {
-        mobileStickyHeaderVisibleRef.current = showSticky;
-        setMobileStickyHeaderVisible(showSticky);
-      }
-    };
-    const onScroll = () => {
-      if (raf) return;
-      raf = requestAnimationFrame(update);
-    };
-    update();
-    root.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      root.removeEventListener("scroll", onScroll);
-      if (raf) cancelAnimationFrame(raf);
-    };
-  }, [isDesktop, item?.id, loading]);
 
   // Сброс скролла при открытии страницы (после отрисовки), чтобы контент не оставался «под верхним краем».
   useLayoutEffect(() => {
@@ -1830,48 +1848,6 @@ export default function AssetDetailPage() {
       return { ...p, valueRub: valueInRub };
     });
   }, [costChartSeries, costChartCurrency, item?.currency_code, getRateForDateKey, latestRatesByCurrency]);
-
-  // Серия основной стоимости в рублях (копейки) для мини-графика в блоке основной стоимости; на мобильной — в выбранном периоде (Н/М/Г)
-  const primaryValueMiniChartSeries = useMemo((): { date: string; valueRubCents: number }[] => {
-    const points = isDesktop ? (costHistoryData?.points ?? []) : costHistoryPointsForChart;
-    if (!item?.id || !points.length) return [];
-    const primaryKind = (item.primary_value_kind ?? "BALANCE") as PrimaryValueKind;
-    const key = primaryKind === "BALANCE" ? "balance" : primaryKind === "MARKET" ? "market" : primaryKind === "ACQUISITION" ? "acquisition" : "invested";
-    const raw = points.map((p) => {
-      let valueRub: number;
-      if (key === "market" && p.market_price_rub != null && p.market_quantity_units != null) {
-        valueRub = (p.market_price_rub * p.market_quantity_units) / 100;
-      } else {
-        valueRub = ((p as unknown as Record<string, number | null>)[key] ?? 0) / 100;
-      }
-      return { date: p.date, valueRub };
-    });
-    const withFill = key === "market"
-      ? (() => {
-          const firstWithValue = raw.find((p) => p.valueRub > 0);
-          const fillValue = firstWithValue?.valueRub ?? 0;
-          return fillValue > 0 ? raw.map((p) => ({ ...p, valueRub: p.valueRub || fillValue })) : raw;
-        })()
-      : raw;
-    if (!item.currency_code || item.currency_code === "RUB") {
-      return withFill.map((p) => ({ date: p.date, valueRubCents: Math.round(p.valueRub * 100) }));
-    }
-    const latestRate = latestRatesByCurrency.get((item.currency_code ?? "").toUpperCase())?.rate ?? null;
-    return withFill.map((p) => {
-      const rate = getRateForDateKey(p.date) ?? latestRate;
-      const valueInRub = rate != null && rate > 0 ? p.valueRub * rate : (latestRate != null ? p.valueRub * latestRate : p.valueRub);
-      return { date: p.date, valueRubCents: Math.round(valueInRub * 100) };
-    });
-  }, [item?.id, item?.primary_value_kind, item?.currency_code, costHistoryData?.points, costHistoryPointsForChart, isDesktop, getRateForDateKey, latestRatesByCurrency]);
-
-  /** На мобильной: прирост в % основной стоимости за выбранный период (начало → конец). null если нельзя вычислить. */
-  const mobilePrimaryGrowthPercent = useMemo((): number | null => {
-    if (isDesktop || primaryValueMiniChartSeries.length < 2) return null;
-    const startCents = primaryValueMiniChartSeries[0]!.valueRubCents;
-    const endCents = primaryValueMiniChartSeries[primaryValueMiniChartSeries.length - 1]!.valueRubCents;
-    if (startCents === 0) return null;
-    return ((endCents - startCents) / startCents) * 100;
-  }, [isDesktop, primaryValueMiniChartSeries]);
 
   useEffect(() => {
     if (!costHistoryOpen || costChartSeries.length === 0) setCostChartContainerReady(false);
@@ -2426,7 +2402,6 @@ export default function AssetDetailPage() {
     ) : null;
     const PctCard = ({ value, tooltip, code }: { value: number; tooltip: React.ReactNode; code: string }) => (
       <div className="flex flex-row items-center gap-2">
-        <CurrencyChip code={code} className="shrink-0" />
         <Tooltip content={tooltip} side="bottom">
           <span
             className="tabular-nums italic text-4xl font-semibold cursor-help whitespace-nowrap"
@@ -2435,6 +2410,7 @@ export default function AssetDetailPage() {
             {value > 0 ? "+" : ""}{pctFmt(value)}%
           </span>
         </Tooltip>
+        <CurrencyChip code={code} className="shrink-0" />
       </div>
     );
     return (
@@ -2651,6 +2627,254 @@ export default function AssetDetailPage() {
           year: "numeric",
         })
       : "";
+  const effectiveKind = getEffectiveItemKind(item, item.current_value_rub ?? 0);
+  const isLiability = effectiveKind === "LIABILITY";
+  // Форма как у TX (мягкое пятно → чёрный), палитра как у заголовков активов/пассивов.
+  const heroGradient = isLiability
+    ? LIABILITY_DETAIL_HEADER_GRADIENT_TX
+    : ASSET_DETAIL_HEADER_GRADIENT_TX;
+  const canEditAsset = !isArchived && !isClosed;
+  const itemSourceLabel = item.source
+    ? ITEM_SOURCE_LABELS[item.source] ?? item.source
+    : null;
+  const metaFooter = (
+    <div
+      className="flex flex-col gap-1.5 px-1 text-center text-sm"
+      style={{ color: PLACEHOLDER_COLOR_DARK }}
+    >
+      <div>
+        Создан {formatInstantDateTimeFriendly(item.created_at, displayTimezone)}
+      </div>
+      {itemSourceLabel ? <div>Источник: {itemSourceLabel}</div> : null}
+      {item.open_date ? (
+        <div>Дата появления: {formatOpenDateFriendly(item.open_date)}</div>
+      ) : null}
+    </div>
+  );
+
+  const confirmDeleteAsset = async () => {
+    if (actionBusy) return;
+    setActionBusy(true);
+    setError(null);
+    try {
+      await archiveItem(item.id);
+      setDeleteConfirmOpen(false);
+      await load();
+    } catch (e: any) {
+      setError(e?.message ?? "Ошибка архивации");
+      setDeleteConfirmOpen(false);
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const squareActions: SquareAction[] = [];
+  if (!isArchived) {
+    if (canEditAsset) {
+      squareActions.push({
+        key: "edit",
+        label: "Изменить",
+        ariaLabel: "Редактировать",
+        iconSrc: editIconPath(),
+        disabled: actionBusy,
+        onClick: () => {
+          setDeleteConfirmOpen(false);
+          handleEditClick();
+        },
+      });
+      if (item.instrument_id) {
+        squareActions.push({
+          key: "buy-sell",
+          label: "Купить/продать",
+          ariaLabel: "Купить или продать актив",
+          Icon: TrendingUp,
+          disabled: actionBusy,
+          onClick: () => {
+            setDeleteConfirmOpen(false);
+            handleBuySellClick();
+          },
+        });
+      }
+      if (
+        (item.primary_value_kind ?? "BALANCE") === "MARKET" &&
+        !item.instrument_id &&
+        !isClosed
+      ) {
+        squareActions.push({
+          key: "update-market",
+          label: "Обновить",
+          ariaLabel: "Обновить рыночную стоимость",
+          iconSrc: refreshIconPath(),
+          disabled: actionBusy,
+          onClick: () => {
+            setDeleteConfirmOpen(false);
+            setEditMarketValueModalOpen(true);
+          },
+        });
+      }
+      squareActions.push({
+        key: "close",
+        label: "Закрыть",
+        ariaLabel: "Закрыть актив",
+        iconSrc: closeIconPath(),
+        disabled: actionBusy,
+        onClick: () => {
+          setDeleteConfirmOpen(false);
+          handleCloseClick();
+        },
+      });
+    } else if (isClosed) {
+      squareActions.push({
+        key: "edit-closed-at",
+        label: "Дата закрытия",
+        ariaLabel: "Изменить дату закрытия",
+        Icon: Calendar,
+        disabled: actionBusy,
+        onClick: () => {
+          setDeleteConfirmOpen(false);
+          handleEditClosedAtOpen();
+        },
+      });
+    }
+    squareActions.push({
+      key: "delete",
+      label: "Удалить",
+      ariaLabel: deleteConfirmOpen ? "Скрыть подтверждение удаления" : "Удалить",
+      iconSrc: deleteIconPath(),
+      disabled: actionBusy,
+      onClick: () => setDeleteConfirmOpen((open) => !open),
+    });
+  }
+
+  const backButton = (
+    <IconButton variant="ghost" size="icon" asChild aria-label="К активам и обязательствам">
+      <Link href="/assets" className="text-white/90 hover:text-white active:scale-90">
+        <NextImage
+          src="/images/navigation/expand.png"
+          width={20}
+          height={20}
+          alt=""
+          unoptimized
+          className="size-5 rotate-90"
+        />
+      </Link>
+    </IconButton>
+  );
+
+  const actionsBar =
+    !isDesktop && squareActions.length > 0 ? (
+      <div className="flex w-full flex-col items-center gap-3 px-1">
+        <div className="flex flex-wrap items-start justify-center gap-3">
+          {squareActions.map((action) => {
+            const LucideIcon = action.Icon;
+            const isDelete = action.key === "delete";
+            const iconPx =
+              action.key === "edit"
+                ? 30
+                : action.key === "close"
+                  ? 34
+                  : action.key === "buy-sell"
+                    ? 26
+                    : 28;
+            return (
+              <button
+                key={action.key}
+                type="button"
+                aria-label={action.ariaLabel}
+                aria-expanded={isDelete ? deleteConfirmOpen : undefined}
+                disabled={action.disabled}
+                onClick={() => {
+                  if (!isDelete && deleteConfirmOpen) setDeleteConfirmOpen(false);
+                  action.onClick();
+                }}
+                className={cn(
+                  "flex w-14 flex-col items-center gap-1.5 disabled:opacity-40",
+                  !action.disabled && "active:scale-95"
+                )}
+              >
+                <span
+                  className="grid size-12 place-items-center rounded-[9px]"
+                  style={{
+                    backgroundColor:
+                      isDelete && deleteConfirmOpen
+                        ? "rgba(239, 68, 68, 0.18)"
+                        : ACCENT_FILL_LIGHT_SOLID,
+                  }}
+                >
+                  {action.iconSrc ? (
+                    <NextImage
+                      src={action.iconSrc}
+                      width={iconPx}
+                      height={iconPx}
+                      alt=""
+                      unoptimized
+                      className="object-contain"
+                      style={{ width: iconPx, height: iconPx }}
+                    />
+                  ) : LucideIcon ? (
+                    <LucideIcon
+                      className="size-7"
+                      strokeWidth={1.75}
+                      style={{ color: ACTIVE_TEXT_DARK }}
+                    />
+                  ) : null}
+                </span>
+                <span
+                  className="text-center text-[11px] font-medium leading-tight"
+                  style={{
+                    color:
+                      isDelete && deleteConfirmOpen ? RED : PLACEHOLDER_COLOR_DARK,
+                  }}
+                >
+                  {action.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div
+          className={cn(
+            "grid w-full overflow-hidden transition-[grid-template-rows] duration-200 ease-out",
+            deleteConfirmOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]"
+          )}
+        >
+          <div className="min-h-0">
+            <div className="flex flex-col items-center gap-3 px-2 pb-1 pt-1">
+              <p
+                className="text-center text-sm font-medium"
+                style={{ color: ACTIVE_TEXT_DARK }}
+              >
+                Архивировать актив? Его можно будет найти в разделе архива.
+              </p>
+              <div className="flex w-full max-w-xs items-center justify-center gap-2">
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={() => setDeleteConfirmOpen(false)}
+                  className="h-10 min-h-10 flex-1 rounded-[9px] text-sm font-medium disabled:opacity-40"
+                  style={{
+                    color: ACTIVE_TEXT_DARK,
+                    backgroundColor: ACCENT_FILL_LIGHT_SOLID,
+                  }}
+                >
+                  Отмена
+                </button>
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={() => void confirmDeleteAsset()}
+                  className="h-10 min-h-10 flex-1 rounded-[9px] text-sm font-medium text-white disabled:opacity-40"
+                  style={{ backgroundColor: RED }}
+                >
+                  {actionBusy ? "Удаление…" : "Удалить"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    ) : null;
 
   type CostSectionRowKey = "balance" | "market" | "acquisition" | "invested";
   const renderCostSectionExpandedContent = (opts: {
@@ -2881,16 +3105,16 @@ export default function AssetDetailPage() {
                   </div>
                 )}
                 {d.currencyCode !== "RUB" && (showCurRow ? (
-                  <div className="rounded-md px-2 py-1 flex items-center gap-2 text-sm tabular-nums" style={{ backgroundColor: BACKGROUND_DT }}>
+                  <div className="rounded-md px-2 py-1 flex items-center justify-end gap-2 text-sm tabular-nums" style={{ backgroundColor: BACKGROUND_DT }}>
+                    <span style={{ color: amountColor ?? ACTIVE_TEXT_DARK }}>{curVal != null ? formatCur(curVal) : "–"}</span>
                     <CurrencyChip code={d.currencyCode} />
-                    <span className="ml-auto" style={{ color: amountColor ?? ACTIVE_TEXT_DARK }}>{curVal != null ? formatCur(curVal) : "–"}</span>
                   </div>
                 ) : (
                   <div className="rounded-md px-2 py-1 flex items-center text-sm tabular-nums" style={{ backgroundColor: BACKGROUND_DT }} aria-hidden><span className="invisible select-none">0</span></div>
                 ))}
-                <div className="rounded-md px-2 py-1 flex items-center gap-2 text-sm tabular-nums" style={{ backgroundColor: BACKGROUND_DT }}>
+                <div className="rounded-md px-2 py-1 flex items-center justify-end gap-2 text-sm tabular-nums" style={{ backgroundColor: BACKGROUND_DT }}>
+                  <span style={{ color: amountColor ?? ACTIVE_TEXT_DARK }}>{rubVal != null ? formatRub(rubVal) : "–"}</span>
                   <CurrencyChip code="RUB" />
-                  <span className="ml-auto" style={{ color: amountColor ?? ACTIVE_TEXT_DARK }}>{rubVal != null ? formatRub(rubVal) : "–"}</span>
                 </div>
               </div>
             </div>
@@ -2938,98 +3162,104 @@ export default function AssetDetailPage() {
   };
 
   return (
-    <main className={`min-h-screen box-border ${CONTENT_WIDTH_CLASS} ${isDesktop ? "px-8 py-8" : "px-0 max-w-none pt-0 pb-3"} ${!isDesktop ? "w-full min-w-0" : ""}`}>
+    <main className={`min-h-screen box-border ${CONTENT_WIDTH_CLASS} ${isDesktop ? "px-8 py-8" : "px-0 max-w-none pt-0 pb-28"} ${!isDesktop ? "w-full min-w-0" : ""}`}>
       <div className={cn(!isDesktop && "w-full min-w-0")}>
-      <div className={cn("flex flex-col", !isDesktop ? "w-full min-w-0 gap-6" : "w-full gap-6")}>
-        {/* Мобильная шапка: градиент от верха экрана (включая safe-area) */}
+      <div className={cn("flex flex-col", !isDesktop ? "w-full min-w-0" : "w-full gap-6")}>
+        {/* Мобильная шапка по образцу деталей транзакции */}
         {!isDesktop && (
           <div
             data-screen-header
-            className="relative flex flex-col gap-3 pb-4 px-6 w-screen max-w-none ml-[calc(-50vw+50%)]"
+            className="pointer-events-none relative flex flex-col gap-5 px-4 pb-10 w-screen max-w-none ml-[calc(-50vw+50%)]"
             style={{
-              paddingTop: "calc(env(safe-area-inset-top, 0px) + 8px)",
+              paddingTop: "calc(env(safe-area-inset-top, 0px) + 28px)",
             }}
           >
-            <style dangerouslySetInnerHTML={{ __html: `
-              @keyframes asset-header-gradient-shift {
-                0%, 100% { background-position: 0% 0%; }
-                50% { background-position: 25% 15%; }
-              }
-            ` }} />
-            {/* Слой градиента только в шапке — не перекрывает блоки ниже */}
             <div
-              ref={mobileHeroGradientRef}
-              className="absolute left-0 right-0 z-0 pointer-events-none overflow-hidden will-change-transform"
-              style={{
-                top: "env(safe-area-inset-top, 0px)",
-                bottom: 0,
-                background: ASSET_DETAIL_HEADER_GRADIENT_MOBILE,
-                backgroundSize: "200% 200%",
-                backgroundPosition: "0% 0%",
-                animation: "asset-header-gradient-shift 18s ease-in-out infinite",
-                WebkitMaskImage: "linear-gradient(to bottom, black 0%, black 55%, transparent 100%)",
-                maskImage: "linear-gradient(to bottom, black 0%, black 55%, transparent 100%)",
-              }}
-            />
-            <div
-              ref={mobileHeroDissolveRef}
-              className="relative z-0 flex flex-col gap-3 will-change-transform"
-              style={{
-                transformOrigin: "center top",
-              }}
+              aria-hidden
+              className="pointer-events-none absolute inset-x-0 top-0 z-0 overflow-hidden"
+              style={{ bottom: photoUrl ? "0px" : "-72px" }}
             >
-            {/* Строка под safe area: назад + редактировать */}
-            <div className="relative flex flex-row items-center justify-center">
-              <div className="absolute left-0 top-1/2 -translate-y-1/2">
-                <IconButton variant="ghost" size="icon" asChild aria-label="К активам и обязательствам">
-                  <Link href="/assets" className="text-white/90 hover:text-white">
-                    <ArrowLeft className="h-4 w-4" />
-                  </Link>
-                </IconButton>
-              </div>
-              {!isArchived && !isClosed ? (
-                <div className="absolute right-0 top-1/2 -translate-y-1/2">
-                  <IconButton
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label="Редактировать"
-                    onClick={handleEditClick}
-                  >
-                    <img
-                      src={editIconPath()}
-                      width={20}
-                      height={20}
-                      alt=""
-                      className="size-5 object-contain"
-                    />
-                  </IconButton>
+              {photoUrl ? (
+                <div
+                  className="absolute inset-0"
+                  style={{
+                    WebkitMaskImage:
+                      "linear-gradient(180deg, transparent 0%, #000 12%, #000 38%, rgba(0,0,0,0.72) 55%, rgba(0,0,0,0.35) 72%, transparent 92%)",
+                    maskImage:
+                      "linear-gradient(180deg, transparent 0%, #000 12%, #000 38%, rgba(0,0,0,0.72) 55%, rgba(0,0,0,0.35) 72%, transparent 92%)",
+                  }}
+                >
+                  <img
+                    src={photoUrl}
+                    alt=""
+                    className="absolute inset-0 h-full w-full object-cover object-center"
+                  />
+                  <div
+                    className="absolute inset-0"
+                    style={{
+                      background:
+                        "linear-gradient(180deg, rgba(0,0,0,0.42) 0%, rgba(0,0,0,0.28) 40%, rgba(0,0,0,0.16) 70%, transparent 100%)",
+                    }}
+                  />
                 </div>
-              ) : null}
+              ) : (
+                <div className="absolute inset-0" style={{ background: heroGradient }} />
+              )}
             </div>
-            {/* Картинка актива */}
-            <div className="flex flex-col items-center gap-3">
-              <div
-                className="relative w-[152px] h-[152px] rounded-lg overflow-hidden shrink-0 cursor-pointer group"
+            <div className="pointer-events-auto relative z-10 flex min-h-9 items-center justify-center">
+              <div className="absolute left-0 top-1/2 -translate-y-1/2">{backButton}</div>
+              {openDateLabel ? (
+                <TappableField
+                  ariaLabel="Изменить дату появления"
+                  disabled={!canEditAsset}
+                  onClick={canEditAsset ? () => openAssetFieldEdit("openDate") : undefined}
+                  className="px-12 text-center text-sm"
+                >
+                  <span style={{ color: PLACEHOLDER_COLOR_DARK }}>{openDateLabel}</span>
+                </TappableField>
+              ) : (
+                <div className="h-9 px-12" aria-hidden />
+              )}
+            </div>
+            {photoUrl ? (
+              <button
+                type="button"
+                className="pointer-events-auto relative z-10 h-[min(56vw,280px)] w-full shrink-0 active:opacity-90"
                 onClick={() => itemPhotoInputRef.current?.click()}
-              >
-                {photoUrl ? (
-                  <img src={photoUrl} alt="" className="w-full h-full object-cover" />
-                ) : icon3dPath ? (
-                  <img src={icon3dPath} alt="" className="w-full h-full object-contain" onError={() => setIconFormat(null)} />
-                ) : TypeIcon ? (
-                  <div className="w-full h-full flex items-center justify-center" style={{ color: ACCENT }}>
-                    <TypeIcon className="w-20 h-20" strokeWidth={1.5} />
-                  </div>
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center bg-[rgba(93,95,215,0.22)]">
-                    <Camera className="w-12 h-12" style={{ color: PLACEHOLDER_COLOR_DARK }} />
-                  </div>
-                )}
-                <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
-                  <Upload className="w-6 h-6 text-white" />
-                </div>
-              </div>
+                aria-label="Изменить фотографию"
+              />
+            ) : null}
+            <div
+              className={cn(
+                "pointer-events-auto relative z-10 flex flex-col items-center text-center px-2",
+                photoUrl && "gap-5"
+              )}
+            >
+              {!photoUrl ? (
+                <button
+                  type="button"
+                  className="relative grid h-20 w-20 place-items-center overflow-hidden rounded-lg active:opacity-90"
+                  onClick={() => itemPhotoInputRef.current?.click()}
+                  aria-label="Добавить фотографию"
+                >
+                  {icon3dPath ? (
+                    <img
+                      src={icon3dPath}
+                      alt=""
+                      className="h-full w-full object-contain"
+                      onError={() => setIconFormat(null)}
+                    />
+                  ) : TypeIcon ? (
+                    <div className="flex h-full w-full items-center justify-center" style={{ color: ACCENT }}>
+                      <TypeIcon className="h-12 w-12" strokeWidth={1.5} />
+                    </div>
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center bg-[rgba(93,95,215,0.22)]">
+                      <Camera className="h-8 w-8" style={{ color: PLACEHOLDER_COLOR_DARK }} />
+                    </div>
+                  )}
+                </button>
+              ) : null}
               <input
                 ref={itemPhotoInputRef}
                 type="file"
@@ -3039,99 +3269,67 @@ export default function AssetDetailPage() {
                 onChange={(e) => handleItemPhotoChange(e.target.files?.[0] ?? null)}
               />
               {itemPhotoError && (
-                <p className="text-xs text-center" style={{ color: "#FB4C4F" }}>{itemPhotoError}</p>
+                <p className="mt-2 text-xs text-center" style={{ color: "#FB4C4F" }}>
+                  {itemPhotoError}
+                </p>
               )}
-              <div className="flex flex-col items-center gap-1 max-w-full">
-                <span className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                  {getItemTypeLabel(item)}
-                </span>
-                <TappableField
-                  ariaLabel="Изменить название"
-                  disabled={isArchived || isClosed}
-                  onClick={
-                    !isArchived && !isClosed ? () => openAssetFieldEdit("name") : undefined
-                  }
+              <div className={cn("flex w-full flex-col items-center", !photoUrl && "mt-3", photoUrl && "pt-2")}>
+              <TappableField
+                ariaLabel="Изменить название"
+                disabled={!canEditAsset}
+                onClick={canEditAsset ? () => openAssetFieldEdit("name") : undefined}
+              >
+                <h1
+                  className="max-w-full break-words text-[22px] font-semibold leading-[26px] tracking-[-0.4px]"
+                  style={{ color: ACTIVE_TEXT_DARK }}
                 >
-                  <h2 className="text-center max-w-full text-3xl font-medium break-words" style={{ color: ACTIVE_TEXT_DARK }}>
-                    {item.name}
-                  </h2>
-                </TappableField>
-                {item.currency_code ? (
-                  <TappableField
-                    ariaLabel="Изменить валюту"
-                    disabled={isArchived || isClosed || Boolean(item.instrument_id)}
-                    onClick={
-                      !isArchived && !isClosed && !item.instrument_id
-                        ? () => openAssetFieldEdit("currency")
-                        : undefined
-                    }
-                    className="mt-1 inline-flex"
-                  >
-                    <CurrencyChip code={item.currency_code} />
-                  </TappableField>
-                ) : null}
-                {openDateLabel ? (
-                  <TappableField
-                    ariaLabel="Изменить дату появления"
-                    disabled={isArchived || isClosed}
-                    onClick={
-                      !isArchived && !isClosed ? () => openAssetFieldEdit("openDate") : undefined
-                    }
-                    className="mt-1 text-sm"
-                  >
-                    <span style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                      Дата появления: {openDateLabel}
-                    </span>
-                  </TappableField>
-                ) : null}
-                <LinkedBrokerageAccountsMeta
-                  links={item.linked_brokerage_accounts}
-                  counterpartiesById={counterpartiesById}
-                  align="center"
-                  className="mt-1"
-                />
-                {item.counterparty_id && !itemCounterparty && (
-                  <div className="flex items-center gap-1.5">
-                    <Skeleton className="h-5 w-5 shrink-0 rounded-full" circle />
-                    <Skeleton className="h-4 w-24 rounded-[9px]" />
-                  </div>
-                )}
-                {itemCounterparty && CounterpartyFallbackIcon && (
-                  <div className="flex items-center gap-1.5">
-                    <div className="relative h-5 w-5 shrink-0 flex items-center justify-center">
-                      <CardIcon
-                        src={counterpartyCurrentSrc && !showCounterpartyIcon ? counterpartyCurrentSrc : null}
-                        alt={buildCounterpartyDisplayName(itemCounterparty)}
-                        fallbackIcon={CounterpartyFallbackIcon}
-                        size={20}
-                        shadow={false}
-                        objectFit="contain"
-                        fallbackIconColor="rgba(255,255,255,0.7)"
-                        onError={counterpartyOnError}
-                      />
-                    </div>
-                    <span className="text-sm text-white/80">{buildCounterpartyDisplayName(itemCounterparty)}</span>
-                  </div>
-                )}
-              </div>
-              {item.synonyms && item.synonyms.length > 0 && (
-                <div className="flex flex-wrap items-center justify-center gap-1.5 mt-2">
-                  {item.synonyms.map((chip, i) => (
-                    <span
-                      key={`${i}-${chip}`}
-                      className="inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-normal shrink-0 max-w-[200px] truncate"
-                      style={{
-                        borderColor: ACCENT2,
-                        backgroundColor: "rgba(85, 68, 209, 0.15)",
-                        color: ACTIVE_TEXT_DARK,
-                      }}
-                    >
-                      {chip}
-                    </span>
-                  ))}
+                  {item.name}
+                </h1>
+              </TappableField>
+              <span
+                className="mt-1 text-sm font-normal"
+                style={{ color: PLACEHOLDER_COLOR_DARK }}
+              >
+                {getItemTypeLabel(item)}
+              </span>
+              <LinkedBrokerageAccountsMeta
+                links={item.linked_brokerage_accounts}
+                counterpartiesById={counterpartiesById}
+                align="center"
+                className="mt-2.5"
+              />
+              {item.counterparty_id && !itemCounterparty && (
+                <div className="mt-2 flex items-center gap-1.5">
+                  <Skeleton className="h-5 w-5 shrink-0 rounded-full" circle />
+                  <Skeleton className="h-4 w-24 rounded-[9px]" />
                 </div>
               )}
-            </div>
+              {itemCounterparty && CounterpartyFallbackIcon && (
+                <div className="mt-2 flex items-center gap-1.5">
+                  <div className="relative flex h-5 w-5 shrink-0 items-center justify-center">
+                    <CardIcon
+                      src={counterpartyCurrentSrc && !showCounterpartyIcon ? counterpartyCurrentSrc : null}
+                      alt={buildCounterpartyDisplayName(itemCounterparty)}
+                      fallbackIcon={CounterpartyFallbackIcon}
+                      size={20}
+                      shadow={false}
+                      objectFit="contain"
+                      fallbackIconColor="rgba(255,255,255,0.7)"
+                      onError={counterpartyOnError}
+                    />
+                  </div>
+                  <span className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                    {buildCounterpartyDisplayName(itemCounterparty)}
+                  </span>
+                </div>
+              )}
+              {item.synonyms && item.synonyms.length > 0 && (
+                <SynonymChipsRow
+                  synonyms={item.synonyms}
+                  className="mt-2.5 justify-center"
+                />
+              )}
+              </div>
             </div>
           </div>
         )}
@@ -3234,96 +3432,402 @@ export default function AssetDetailPage() {
           };
           const incomePreview = incomeTxsForAsset.slice(0, 3);
           const expensePreview = expenseTxsForAsset.slice(0, 3);
-          const txsPreview = txsForAssetBalance.slice(0, mobileTxVisibleCount);
-          const hasMoreTxs = txsForAssetBalance.length > mobileTxVisibleCount;
           const checkpointsPreview = checkpointsSortedDesc.slice(0, mobileCheckpointVisibleCount);
           const hasMoreCheckpoints = checkpointsSortedDesc.length > mobileCheckpointVisibleCount;
 
           return (
-            <div className="relative z-10 flex flex-col gap-6 w-full min-w-0">
-              <div className="rounded-lg overflow-hidden px-4 py-4" style={{ backgroundColor: MODAL_BG }}>
-                {blockHeader("Стоимость", () => setMobileListSheet("values"))}
-                {!costs || !primaryRow ? (
-                  <Skeleton className="h-[72px] w-full rounded-[9px]" />
-                ) : (
-                  <button
-                    type="button"
-                    className="w-full rounded-[9px] p-[2px] text-left active:opacity-95"
-                    style={{ backgroundImage: PINK_GRADIENT }}
-                    onClick={() => openCostOverlay(kindToKey(primaryRow.kind))}
-                  >
-                    <div className="rounded-[9px] overflow-hidden px-4 py-3 flex flex-col gap-1" style={{ backgroundColor: BACKGROUND_DT }}>
-                      <p className="text-sm truncate" style={{ color: PLACEHOLDER_COLOR_DARK }}>{primaryRow.label}</p>
-                      <div className="flex items-center justify-between gap-2 min-w-0">
-                        <div className="min-w-0">
-                          {primaryRow.valueCents != null ? (
-                            <AmountWithCurrency
-                              valueCents={primaryRow.valueCents}
-                              currencyCode={item.currency_code ?? "RUB"}
-                              amountStyle={{ color: ACTIVE_TEXT_DARK, fontSize: "1.875rem", fontWeight: 500 }}
-                            />
-                          ) : (
-                            <span className="text-3xl font-medium" style={{ color: ACTIVE_TEXT_DARK }}>—</span>
-                          )}
-                        </div>
-                        {loadingCostHistory ? (
-                          <Skeleton className="h-6 w-14 shrink-0 rounded-md" />
-                        ) : mobilePrimaryGrowthPercent != null ? (
-                          <span
-                            className="shrink-0 inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium tabular-nums"
-                            style={{
-                              borderColor: mobilePrimaryGrowthPercent > 0 ? GREEN : mobilePrimaryGrowthPercent < 0 ? RED : PLACEHOLDER_COLOR_DARK,
-                              backgroundColor: mobilePrimaryGrowthPercent > 0 ? "rgba(34, 197, 94, 0.15)" : mobilePrimaryGrowthPercent < 0 ? "rgba(239, 68, 68, 0.15)" : "transparent",
-                              color: mobilePrimaryGrowthPercent > 0 ? GREEN : mobilePrimaryGrowthPercent < 0 ? RED : PLACEHOLDER_COLOR_DARK,
-                            }}
-                          >
-                            {mobilePrimaryGrowthPercent > 0 ? "+" : ""}{mobilePrimaryGrowthPercent.toFixed(1)}%
-                          </span>
-                        ) : null}
-                      </div>
-                    </div>
-                  </button>
-                )}
-              </div>
-
-              {isBalancePrimary && checkpointsPreview.length > 0 && (
-                <div className="rounded-lg overflow-hidden px-4 py-4" style={{ backgroundColor: MODAL_BG }}>
-                  {blockHeader(
-                    <>
-                      <MapPin className="h-5 w-5 shrink-0" style={{ color: ACTIVE_TEXT_DARK }} aria-hidden />
-                      Контрольные точки
-                    </>
-                  )}
-                  <div className="flex flex-col gap-2">
-                    {checkpointsPreview.map((cp) => {
-                      const dateTimeLabel = formatInstantDateTimeLabel(cp.checkpoint_at, displayTimezone);
-                      const diffCents = cp.stated_balance_cents - cp.computed_balance_cents;
-                      const isOk = cp.status === "OK";
-                      return (
-                        <button
-                          key={cp.id}
-                          type="button"
-                          className="w-full flex items-center justify-between gap-3 rounded-[9px] px-3 py-2.5 text-left active:opacity-90"
-                          style={{ backgroundColor: isOk ? GREEN_FILL : RED_FILL }}
-                          onClick={() => openCheckpointModal(cp.id)}
+            <div className="relative z-10 -mt-4 flex w-full min-w-0 flex-col gap-4">
+              {actionsBar}
+              {!costs || !primaryRow ? (
+                <Skeleton className="h-[72px] w-full rounded-[9px]" />
+              ) : (
+                (() => {
+                  const secondaryRows = costRows.filter((row) => row.kind !== primaryRow.kind);
+                  return (
+                    <div className="w-full min-w-0">
+                      <button
+                        type="button"
+                        className="relative z-10 w-full rounded-[9px] p-[2px] text-left active:opacity-95"
+                        style={{ backgroundImage: PINK_GRADIENT }}
+                        onClick={() => openCostOverlay(kindToKey(primaryRow.kind))}
+                      >
+                        <div
+                          className="flex flex-col gap-2 overflow-hidden rounded-[9px] px-4 py-3"
+                          style={{
+                            backgroundImage: [
+                              "linear-gradient(90deg, rgba(36, 145, 255, 0.28) 0%, rgba(108, 93, 215, 0.32) 45%, rgba(179, 63, 119, 0.28) 100%)",
+                              `linear-gradient(${BACKGROUND_DT}, ${BACKGROUND_DT})`,
+                            ].join(","),
+                          }}
                         >
-                          <span className="text-sm tabular-nums shrink-0" style={{ color: ACTIVE_TEXT_DARK }}>
-                            {dateTimeLabel}
-                          </span>
-                          <AmountWithCurrency
-                            valueCents={diffCents}
-                            currencyCode={item.currency_code ?? "RUB"}
-                            className="shrink-0"
-                            amountStyle={{
-                              color: isOk ? GREEN : RED,
-                              fontWeight: 500,
-                              fontSize: "0.875rem",
+                          <p
+                            className="truncate text-lg font-medium"
+                            style={{ color: ACTIVE_TEXT_DARK }}
+                          >
+                            {primaryRow.label}
+                          </p>
+                          <div className="flex min-w-0 items-center gap-2">
+                            {primaryRow.valueCents != null ? (
+                              <>
+                                <span
+                                  className="text-[28px] font-semibold leading-7 tabular-nums"
+                                  style={{ color: ACTIVE_TEXT_DARK }}
+                                >
+                                  {formatAmount(primaryRow.valueCents)}
+                                </span>
+                                <CurrencyChip
+                                  code={item.currency_code ?? "RUB"}
+                                  className="shrink-0"
+                                />
+                              </>
+                            ) : (
+                              <span
+                                className="text-[28px] font-semibold leading-7"
+                                style={{ color: ACTIVE_TEXT_DARK }}
+                              >
+                                —
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </button>
+
+                      {secondaryRows.length > 0 ? (
+                        <>
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            aria-expanded={mobileCostValuesExpanded}
+                            aria-label={
+                              mobileCostValuesExpanded
+                                ? "Скрыть остальные стоимости"
+                                : "Показать остальные стоимости"
+                            }
+                            className={cn(
+                              "relative z-0 mx-3 h-3 cursor-pointer touch-manipulation",
+                              !mobileCostValuesExpanded && "rounded-b-[10px]"
+                            )}
+                            style={{ backgroundColor: MODAL_BG }}
+                            onClick={() => setMobileCostValuesExpanded((open) => !open)}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter" || event.key === " ") {
+                                event.preventDefault();
+                                setMobileCostValuesExpanded((open) => !open);
+                              }
                             }}
                           />
-                        </button>
+                          <div
+                            className={cn(
+                              "relative z-0 mx-3 grid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none",
+                              mobileCostValuesExpanded
+                                ? "grid-rows-[1fr]"
+                                : "grid-rows-[0fr]"
+                            )}
+                          >
+                            <div
+                              className="overflow-hidden"
+                              inert={mobileCostValuesExpanded ? undefined : true}
+                            >
+                              {secondaryRows.map((row, index) => {
+                                const isLast = index === secondaryRows.length - 1;
+                                return (
+                                  <button
+                                    key={row.key}
+                                    type="button"
+                                    className={cn(
+                                      "flex w-full items-center justify-between gap-3 px-4 py-3 text-left active:opacity-90",
+                                      isLast ? "rounded-b-[10px]" : "rounded-none"
+                                    )}
+                                    style={{ backgroundColor: MODAL_BG }}
+                                    onClick={() => openCostOverlay(kindToKey(row.kind))}
+                                  >
+                                    <span
+                                      className="min-w-0 truncate text-sm"
+                                      style={{ color: PLACEHOLDER_COLOR_DARK }}
+                                    >
+                                      {row.label}
+                                    </span>
+                                    {row.valueCents != null ? (
+                                      <div className="flex shrink-0 items-center gap-2">
+                                        <span
+                                          className="tabular-nums"
+                                          style={{
+                                            color: ACTIVE_TEXT_DARK,
+                                            fontSize: "1rem",
+                                            fontWeight: 500,
+                                          }}
+                                        >
+                                          {formatAmount(row.valueCents)}
+                                        </span>
+                                        <CurrencyChip
+                                          code={item.currency_code ?? "RUB"}
+                                          className="shrink-0"
+                                        />
+                                      </div>
+                                    ) : (
+                                      <span
+                                        className="shrink-0 text-base font-medium"
+                                        style={{ color: ACTIVE_TEXT_DARK }}
+                                      >
+                                        —
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </>
+                      ) : null}
+                    </div>
+                  );
+                })()
+              )}
+
+              {isBalancePrimary ? (
+                <Link
+                  href={`/transactions?item_id=${item.id}&openFilters=1`}
+                  className={cn(
+                    surfaceClass,
+                    "asset-tx-nav-shimmer flex w-full items-center gap-3 px-4 py-4 active:opacity-90"
+                  )}
+                >
+                  <NextImage
+                    src={transactionsNavIconPath()}
+                    alt=""
+                    width={28}
+                    height={28}
+                    unoptimized
+                    className="size-7 shrink-0 object-contain"
+                    aria-hidden
+                  />
+                  <h3
+                    className="min-w-0 flex-1 truncate text-lg font-medium"
+                    style={{ color: ACTIVE_TEXT_DARK }}
+                  >
+                    Транзакции
+                  </h3>
+                  <ChevronRight
+                    className="size-5 shrink-0"
+                    strokeWidth={2}
+                    style={{ color: PLACEHOLDER_COLOR_DARK }}
+                    aria-hidden
+                  />
+                </Link>
+              ) : null}
+
+              {linkedCards.length > 0 ? (
+                <section
+                  className={cn(surfaceClass, "flex flex-col gap-3 px-4 py-4")}
+                  style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+                >
+                  <h2 className="text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+                    Привязанные карты
+                  </h2>
+                  <div className="flex flex-col gap-2">
+                    {linkedCards.map((card) => {
+                      const cardIconSrc = assetIconPath(card.type_code, "png", card.card_kind);
+                      return (
+                        <Link
+                          key={card.id}
+                          href={`/assets/${card.id}`}
+                          className="flex min-h-[60px] items-center gap-3 active:opacity-90"
+                        >
+                          <div className="grid size-9 shrink-0 place-items-center overflow-hidden">
+                            {cardIconSrc ? (
+                              <img
+                                src={cardIconSrc}
+                                alt=""
+                                className="size-9 object-contain"
+                              />
+                            ) : null}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                              {getItemTypeLabel(card)}
+                            </div>
+                            <div
+                              className="truncate text-base font-medium"
+                              style={{ color: ACTIVE_TEXT_DARK }}
+                            >
+                              {card.name}
+                            </div>
+                          </div>
+                        </Link>
                       );
                     })}
                   </div>
+                </section>
+              ) : null}
+
+              {isBalancePrimary && (
+                <div className={cn(surfaceClass, "px-4 py-4")} style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
+                  <div className="mb-3 flex items-center justify-between gap-2">
+                    <h3
+                      className="flex min-w-0 items-center gap-2 truncate text-lg font-medium"
+                      style={{ color: ACTIVE_TEXT_DARK }}
+                    >
+                      <NextImage
+                        src={checkpointsSectionIconPath()}
+                        alt=""
+                        width={28}
+                        height={28}
+                        unoptimized
+                        className="size-7 shrink-0 object-contain"
+                        aria-hidden
+                      />
+                      Контрольные точки
+                    </h3>
+                    <button
+                      type="button"
+                      aria-label="Добавить контрольную точку"
+                      className="grid size-9 shrink-0 place-items-center rounded-[4px] transition-transform active:scale-90"
+                      style={{ backgroundColor: ACCENT }}
+                      onClick={() => openCheckpointModal(null)}
+                    >
+                      <NextImage
+                        src={addIconPath()}
+                        alt=""
+                        width={22}
+                        height={22}
+                        unoptimized
+                        className="size-[22px] object-contain"
+                        draggable={false}
+                      />
+                    </button>
+                  </div>
+                  {checkpointsPreview.length === 0 ? (
+                    <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                      Нет контрольных точек.
+                    </p>
+                  ) : (
+                    <div className="flex flex-col gap-2">
+                      {checkpointsPreview.map((cp) => {
+                        const dateTimeLabel = formatInstantDateTimeFriendly(cp.checkpoint_at, displayTimezone);
+                        const isOk = cp.status === "OK";
+                        const isExpanded = mobileCheckpointExpandedId === cp.id;
+                        const deviationCents = cp.computed_balance_cents - cp.stated_balance_cents;
+                        const deviationText =
+                          (deviationCents > 0 ? "+" : "") + formatAmount(deviationCents);
+                        const amountStyle = {
+                          color: ACTIVE_TEXT_DARK,
+                          fontWeight: 500,
+                          fontSize: "0.875rem",
+                        } as React.CSSProperties;
+                        return (
+                          <div
+                            key={cp.id}
+                            className="w-full overflow-hidden rounded-[9px]"
+                            style={{ backgroundColor: isOk ? GREEN_FILL : RED_FILL }}
+                          >
+                            <button
+                              type="button"
+                              className="flex w-full items-center gap-2 px-3 py-2.5 text-left active:opacity-90"
+                              aria-expanded={isExpanded}
+                              onClick={() =>
+                                setMobileCheckpointExpandedId((prev) =>
+                                  prev === cp.id ? null : cp.id
+                                )
+                              }
+                            >
+                              <NextImage
+                                src={checkpointIconPath(isOk ? "OK" : "MISMATCH")}
+                                alt=""
+                                width={22}
+                                height={22}
+                                unoptimized
+                                className="size-[22px] shrink-0 object-contain"
+                                aria-hidden
+                              />
+                              <span
+                                className="min-w-0 truncate text-base font-medium tabular-nums"
+                                style={{ color: ACTIVE_TEXT_DARK }}
+                              >
+                                {dateTimeLabel}
+                              </span>
+                              {!isOk ? (
+                                <div className="ml-auto flex shrink-0 items-center gap-2">
+                                  <span className="tabular-nums text-sm font-medium" style={amountStyle}>
+                                    {deviationText}
+                                  </span>
+                                  <CurrencyChip
+                                    code={item.currency_code ?? "RUB"}
+                                    className="shrink-0"
+                                  />
+                                </div>
+                              ) : null}
+                            </button>
+                            {isExpanded ? (
+                              <div className="flex flex-col gap-2 px-3 pb-2.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-xs" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                                    Расчётное сальдо
+                                  </span>
+                                  <AmountWithCurrency
+                                    valueCents={cp.computed_balance_cents}
+                                    currencyCode={item.currency_code ?? "RUB"}
+                                    className="shrink-0"
+                                    amountStyle={amountStyle}
+                                  />
+                                </div>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-xs" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                                    Должно быть
+                                  </span>
+                                  <AmountWithCurrency
+                                    valueCents={cp.stated_balance_cents}
+                                    currencyCode={item.currency_code ?? "RUB"}
+                                    className="shrink-0"
+                                    amountStyle={amountStyle}
+                                  />
+                                </div>
+                                <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
+                                  <button
+                                    type="button"
+                                    className="inline-flex h-9 items-center gap-1.5 rounded-[9px] px-2.5 active:scale-95"
+                                    style={{
+                                      backgroundColor: ACCENT_FILL_LIGHT_SOLID,
+                                      color: ACTIVE_TEXT_DARK,
+                                    }}
+                                    onClick={() => openCheckpointModal(cp.id)}
+                                  >
+                                    <NextImage
+                                      src={editIconPath()}
+                                      alt=""
+                                      width={20}
+                                      height={20}
+                                      unoptimized
+                                      className="size-5 object-contain"
+                                    />
+                                    <span className="text-sm font-medium">Редактировать</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="inline-flex h-9 items-center gap-1.5 rounded-[9px] px-2.5 active:scale-95"
+                                    style={{
+                                      backgroundColor: ACCENT_FILL_LIGHT_SOLID,
+                                      color: ACTIVE_TEXT_DARK,
+                                    }}
+                                    onClick={() => deleteCheckpoint(cp.id)}
+                                  >
+                                    <NextImage
+                                      src={deleteIconPath()}
+                                      alt=""
+                                      width={18}
+                                      height={18}
+                                      unoptimized
+                                      className="size-[18px] object-contain"
+                                    />
+                                    <span className="text-sm font-medium">Удалить</span>
+                                  </button>
+                                </div>
+                              </div>
+                            ) : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                   {hasMoreCheckpoints && (
                     <div className="pt-2">
                       <Button
@@ -3345,108 +3849,117 @@ export default function AssetDetailPage() {
                 </div>
               )}
 
-              {incomeTxsForAsset.length > 0 && (
-                <div className="rounded-lg overflow-hidden px-4 py-4" style={{ backgroundColor: MODAL_BG }}>
-                  {blockHeader("Доходы по активу", () => setMobileListSheet("income"))}
-                  <div className="rounded-[9px] px-3" style={{ backgroundColor: BACKGROUND_DT, borderLeft: `7px solid ${GREEN}` }}>
-                    {incomePreview.map((tx) => {
-                      const d = toTxDateKey(tx.transaction_date);
-                      const primaryItem = itemsById.get(tx.primary_item_id) ?? null;
-                      const txCurrency = (primaryItem?.currency_code ?? "RUB").toUpperCase();
-                      const rateTxCur =
-                        txCurrency === "RUB"
-                          ? 1
-                          : getRateForDate(fxRatesByDate, d, txCurrency, latestRatesByCurrency, todayKey, sortedFxRateDateKeys);
-                      const rubCentsTx =
-                        rateTxCur != null && rateTxCur > 0
-                          ? Math.round((tx.amount ?? 0) * rateTxCur)
-                          : (tx.amount ?? 0);
-                      return renderCompactTxRow(tx, {
-                        amountCents: rubCentsTx,
-                        amountColor: GREEN,
-                        href: `/transactions/${tx.id}`,
-                      });
-                    })}
-                  </div>
-                </div>
+              {(incomeTxsForAsset.length > 0 || expenseTxsForAsset.length > 0) && (
+                <section className="flex flex-col gap-3">
+                  <h2 className="px-1 text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+                    {`Доходы и расходы, связанные с ${isLiability ? "пассивом" : "активом"}`}
+                  </h2>
+                  {(["income", "expense"] as const).map((direction) => {
+                    const txs = direction === "income" ? incomeTxsForAsset : expenseTxsForAsset;
+                    if (txs.length === 0) return null;
+                    const expanded = mobileCashflowExpanded[direction];
+                    const totalCents =
+                      direction === "income" ? (costs?.income_rub ?? 0) : (costs?.expense_rub ?? 0);
+                    const sign = direction === "income" ? "+" : "−";
+                    const signColor = direction === "income" ? GREEN : RED;
+                    const headerBg =
+                      direction === "income" ? TX_HEADER_INCOME_BG : TX_HEADER_EXPENSE_BG;
+                    const preview = direction === "income" ? incomePreview : expensePreview;
+                    const toggle = () =>
+                      setMobileCashflowExpanded((prev) => ({
+                        ...prev,
+                        [direction]: !prev[direction],
+                      }));
+                    return (
+                      <div key={direction} className="overflow-hidden rounded-[10px]">
+                        <div
+                          className="flex items-center gap-3 px-6 py-[18px]"
+                          style={{ backgroundColor: headerBg }}
+                        >
+                          <button
+                            type="button"
+                            onClick={toggle}
+                            className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                            aria-expanded={expanded}
+                          >
+                            <span
+                              className="text-[28px] font-semibold leading-7"
+                              style={{ color: signColor }}
+                            >
+                              {sign}
+                            </span>
+                            <span
+                              className="min-w-0 flex-1 truncate text-[28px] font-semibold leading-7 tabular-nums"
+                              style={{ color: signColor }}
+                            >
+                              {formatAmount(totalCents)}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={toggle}
+                            aria-label={expanded ? "Свернуть" : "Показать операции"}
+                            className="grid size-9 shrink-0 place-items-center text-white/85"
+                          >
+                            {expanded ? (
+                              <ChevronUp className="size-5" strokeWidth={2} />
+                            ) : (
+                              <ChevronDown className="size-5" strokeWidth={2} />
+                            )}
+                          </button>
+                        </div>
+                        {expanded ? (
+                          <div
+                            className="flex flex-col gap-1 px-6 py-[18px]"
+                            style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+                          >
+                            {preview.map((tx) => {
+                              const d = toTxDateKey(tx.transaction_date);
+                              const primaryItem = itemsById.get(tx.primary_item_id) ?? null;
+                              const txCurrency = (
+                                primaryItem?.currency_code ?? "RUB"
+                              ).toUpperCase();
+                              const rateTxCur =
+                                txCurrency === "RUB"
+                                  ? 1
+                                  : getRateForDate(
+                                      fxRatesByDate,
+                                      d,
+                                      txCurrency,
+                                      latestRatesByCurrency,
+                                      todayKey,
+                                      sortedFxRateDateKeys
+                                    );
+                              const rubCentsTx =
+                                rateTxCur != null && rateTxCur > 0
+                                  ? Math.round((tx.amount ?? 0) * rateTxCur)
+                                  : (tx.amount ?? 0);
+                              return renderCompactTxRow(tx, {
+                                amountCents:
+                                  direction === "expense" ? -rubCentsTx : rubCentsTx,
+                                amountColor: signColor,
+                                href: `/transactions/${tx.id}`,
+                              });
+                            })}
+                            {txs.length > preview.length ? (
+                              <button
+                                type="button"
+                                className="pt-2 text-left text-sm font-medium"
+                                style={{ color: ACCENT }}
+                                onClick={() => setMobileListSheet(direction)}
+                              >
+                                Все
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </section>
               )}
 
-              {expenseTxsForAsset.length > 0 && (
-                <div className="rounded-lg overflow-hidden px-4 py-4" style={{ backgroundColor: MODAL_BG }}>
-                  {blockHeader("Расходы по активу", () => setMobileListSheet("expense"))}
-                  <div className="rounded-[9px] px-3" style={{ backgroundColor: BACKGROUND_DT, borderLeft: `7px solid ${RED}` }}>
-                    {expensePreview.map((tx) => {
-                      const d = toTxDateKey(tx.transaction_date);
-                      const primaryItem = itemsById.get(tx.primary_item_id) ?? null;
-                      const txCurrency = (primaryItem?.currency_code ?? "RUB").toUpperCase();
-                      const rateTxCur =
-                        txCurrency === "RUB"
-                          ? 1
-                          : getRateForDate(fxRatesByDate, d, txCurrency, latestRatesByCurrency, todayKey, sortedFxRateDateKeys);
-                      const rubCentsTx =
-                        rateTxCur != null && rateTxCur > 0
-                          ? Math.round((tx.amount ?? 0) * rateTxCur)
-                          : (tx.amount ?? 0);
-                      return renderCompactTxRow(tx, {
-                        amountCents: -rubCentsTx,
-                        amountColor: RED,
-                        href: `/transactions/${tx.id}`,
-                      });
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {txsForAssetBalance.length > 0 && (
-                <div className="w-screen max-w-none relative left-1/2 -translate-x-1/2">
-                  <div className="flex items-center justify-between gap-2 px-4 mb-2">
-                    <h3 className="text-lg font-medium min-w-0 truncate" style={{ color: ACTIVE_TEXT_DARK }}>
-                      Транзакции
-                    </h3>
-                    <button
-                      type="button"
-                      className="text-sm font-medium shrink-0"
-                      style={{ color: ACCENT }}
-                      onClick={() => router.push(`/transactions?item_id=${item.id}&openFilters=1`)}
-                    >
-                      Все
-                    </button>
-                  </div>
-                  <div className="flex flex-col">
-                    {txsPreview.map((tx) => (
-                      <TransactionMobileCard
-                        key={tx.id}
-                        tx={tx}
-                        counterparty={tx.counterparty_id != null ? counterpartiesById.get(tx.counterparty_id) ?? null : null}
-                        itemName={itemNameById}
-                        categoryLookup={categoryLookup}
-                        getCategoryLines={getCategoryLines}
-                        itemsById={itemsById}
-                        getItemCounterparty={getCounterpartyForItemId}
-                        apiBase={API_BASE}
-                      />
-                    ))}
-                  </div>
-                  {hasMoreTxs && (
-                    <div className="px-4 pt-2 pb-1">
-                      <Button
-                        type="button"
-                        variant="glass"
-                        className="w-full rounded-[9px] border-0"
-                        style={
-                          {
-                            "--glass-bg": "rgba(108, 93, 215, 0.22)",
-                            "--glass-bg-hover": "rgba(108, 93, 215, 0.4)",
-                          } as React.CSSProperties
-                        }
-                        onClick={() => setMobileTxVisibleCount((n) => n + 10)}
-                      >
-                        Показать ещё
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              )}
+              {metaFooter}
             </div>
           );
         })()}
@@ -3507,7 +4020,13 @@ export default function AssetDetailPage() {
             </div>
             <div className="flex items-center justify-between gap-4 flex-1 min-w-0">
               <div className="flex flex-col items-center justify-center flex-1 min-w-0">
-                <div className="flex items-center gap-2 mb-1 flex-wrap justify-center max-w-full break-words">
+                <h2
+                  className="text-2xl font-medium mb-1 text-center break-words max-w-full"
+                  style={{ color: ACTIVE_TEXT_DARK }}
+                >
+                  {item.name}
+                </h2>
+                <div className="mb-1 flex max-w-full flex-wrap items-center justify-center gap-2 break-words">
                   <span className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
                     {getItemTypeLabel(item)}
                   </span>
@@ -3515,18 +4034,35 @@ export default function AssetDetailPage() {
                     <CurrencyChip code={item.currency_code} />
                   )}
                 </div>
-                <h2
-                  className="text-2xl font-medium mb-1 text-center break-words max-w-full"
-                  style={{ color: ACTIVE_TEXT_DARK }}
-                >
-                  {item.name}
-                </h2>
                 <LinkedBrokerageAccountsMeta
                   links={item.linked_brokerage_accounts}
                   counterpartiesById={counterpartiesById}
                   align="center"
                   className="mt-0.5 mb-1"
                 />
+                {linkedCards.length > 0 ? (
+                  <div className="mb-1 flex w-full flex-wrap justify-center gap-1.5">
+                    {linkedCards.map((card) => {
+                      const cardCents = getItemPrimaryValueCents(card) ?? card.current_value_rub ?? 0;
+                      const cardCurrency = (card.currency_code ?? item.currency_code ?? "RUB").toUpperCase();
+                      return (
+                        <button
+                          key={card.id}
+                          type="button"
+                          className="inline-flex max-w-full items-center truncate rounded-md px-2 py-1 text-sm tabular-nums"
+                          style={{ backgroundColor: ACCENT, color: ACTIVE_TEXT_DARK }}
+                          onClick={() => router.push(`/assets/${card.id}`)}
+                          aria-label={card.name}
+                          title={card.name}
+                        >
+                          <span className="min-w-0 truncate">
+                            {formatAmount(Math.abs(cardCents))} {cardCurrency}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
                 {itemCounterparty && CounterpartyFallbackIcon && (
                   <div className="flex items-center gap-2 mb-1 justify-center">
                     <div className="relative h-5 w-5 shrink-0 flex items-center justify-center">
@@ -3598,21 +4134,10 @@ export default function AssetDetailPage() {
                 </p>
               )}
               {item.synonyms && item.synonyms.length > 0 && (
-                <div className="flex flex-wrap items-center justify-center gap-2 mt-2">
-                  {item.synonyms.map((chip, i) => (
-                    <span
-                      key={`${i}-${chip}`}
-                      className="inline-flex items-center rounded-md border px-2 py-1 text-sm font-normal shrink-0 max-w-[200px] truncate"
-                      style={{
-                        borderColor: ACCENT2,
-                        backgroundColor: "rgba(85, 68, 209, 0.15)",
-                        color: ACTIVE_TEXT_DARK,
-                      }}
-                    >
-                      {chip}
-                    </span>
-                  ))}
-                </div>
+                <SynonymChipsRow
+                  synonyms={item.synonyms}
+                  className="mt-2 justify-center"
+                />
               )}
               </div>
               <div className="flex-1 min-w-0 flex items-center justify-center">
@@ -3988,7 +4513,15 @@ export default function AssetDetailPage() {
             <div className="p-6">
               <div className="flex items-center justify-between gap-4 mb-4">
                 <h3 className="text-2xl font-medium shrink-0 flex items-center gap-2" style={{ color: ACTIVE_TEXT_DARK }}>
-                <MapPin className="h-6 w-6 shrink-0" style={{ color: ACTIVE_TEXT_DARK }} aria-hidden />
+                <NextImage
+                  src={checkpointsSectionIconPath()}
+                  alt=""
+                  width={28}
+                  height={28}
+                  unoptimized
+                  className="size-7 shrink-0 object-contain"
+                  aria-hidden
+                />
                 Контрольные точки
               </h3>
                 <Button
@@ -4195,18 +4728,18 @@ export default function AssetDetailPage() {
                                         {isCurrencyAsset && (
                                           <>
                                             <td className="py-1.5 pr-4 align-middle w-0 min-w-[120px]">
-                                              <div className="flex items-center gap-2 tabular-nums w-full">
+                                              <div className="flex w-full items-center justify-end gap-2 tabular-nums">
+                                                <span style={{ color: amountColor }}>{currencyUnits != null ? new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(key === "expense" ? -currencyUnits : currencyUnits) : "–"}</span>
                                                 <CurrencyChip code={currencyCode} />
-                                                <span className="ml-auto" style={{ color: amountColor }}>{currencyUnits != null ? new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(key === "expense" ? -currencyUnits : currencyUnits) : "–"}</span>
                                               </div>
                                             </td>
                                             <td className="py-1.5 pr-4 text-right tabular-nums align-middle" style={{ color: PLACEHOLDER_COLOR_DARK }}>{rateAsset != null ? new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 4, maximumFractionDigits: 4 }).format(rateAsset) : "–"}</td>
                                           </>
                                         )}
                                         <td className="py-1.5 pr-4 align-middle w-0 min-w-[120px]">
-                                          <div className="flex items-center gap-2 tabular-nums w-full">
+                                          <div className="flex w-full items-center justify-end gap-2 tabular-nums">
+                                            <span style={{ color: amountColor }}>{formatRub(key === "expense" ? -rubCentsTx : rubCentsTx)}</span>
                                             <CurrencyChip code="RUB" />
-                                            <span className="ml-auto" style={{ color: amountColor }}>{formatRub(key === "expense" ? -rubCentsTx : rubCentsTx)}</span>
                                           </div>
                                         </td>
                                       </tr>
@@ -4246,30 +4779,18 @@ export default function AssetDetailPage() {
 
         {!isDesktop && item ? (
           <>
-            <MobileFieldEditChooser
-              open={editChooserOpen}
-              options={[
-                {
-                  id: "name",
-                  label: ASSET_FIELD_META.name.editLabel,
-                  valueLabel: item.name,
-                  disabled: Boolean(item.archived_at || item.closed_at),
-                },
-                {
-                  id: "openDate",
-                  label: ASSET_FIELD_META.openDate.editLabel,
-                  valueLabel: openDateLabel || formatOpenDateLabel(item.open_date),
-                  disabled: Boolean(item.archived_at || item.closed_at),
-                },
-                {
-                  id: "currency",
-                  label: ASSET_FIELD_META.currency.editLabel,
-                  valueLabel: item.currency_code,
-                  disabled: Boolean(item.archived_at || item.closed_at || item.instrument_id),
-                },
-              ]}
-              onClose={() => setEditChooserOpen(false)}
-              onSelect={(id) => openAssetFieldEdit(id as AssetFieldId)}
+            <MobileAssetEditScreen
+              open={editScreenOpen}
+              item={item}
+              currencies={currencies}
+              counterparties={counterparties}
+              items={allItems}
+              marketValues={marketValues}
+              onClose={() => setEditScreenOpen(false)}
+              onSaved={async (updated) => {
+                setItem(updated);
+                await load();
+              }}
             />
             <MobileAssetFieldEditor
               open={editingField != null}
@@ -4362,7 +4883,7 @@ export default function AssetDetailPage() {
             onSuccess={async () => { await load(); await refetchCostHistory(); }}
           />
         )}
-        {!item.instrument_id && (
+        {!item.instrument_id && isDesktop ? (
           <EditMarketValueModal
             open={editMarketValueModalOpen}
             onOpenChange={setEditMarketValueModalOpen}
@@ -4374,9 +4895,49 @@ export default function AssetDetailPage() {
               await refetchCostHistory();
             }}
           />
-        )}
+        ) : null}
+        {!item.instrument_id && !isDesktop ? (
+          <MobileEditMarketValueScreen
+            open={editMarketValueModalOpen}
+            item={item}
+            marketValues={marketValues}
+            getRateForDate={getRateForDateKey}
+            onClose={() => setEditMarketValueModalOpen(false)}
+            onSuccess={async () => {
+              await load();
+              await refetchCostHistory();
+            }}
+          />
+        ) : null}
 
-        <Dialog open={checkpointModalOpen} onOpenChange={setCheckpointModalOpen}>
+        {!isDesktop && item?.id ? (
+          <MobileAddCheckpointWizard
+            open={checkpointWizardOpen}
+            onClose={() => {
+              setCheckpointWizardOpen(false);
+              setCheckpointEditId(null);
+            }}
+            itemId={item.id}
+            currencyCode={item.currency_code ?? "RUB"}
+            displayTimezone={displayTimezone}
+            editCheckpoint={
+              checkpointEditId != null
+                ? checkpoints.find((c) => c.id === checkpointEditId) ?? null
+                : null
+            }
+            onSuccess={async () => {
+              const list = await fetchItemBalanceCheckpoints(item.id);
+              setCheckpoints(list);
+              refetchCostHistory();
+              setMobileCheckpointExpandedId(null);
+            }}
+          />
+        ) : null}
+
+        <Dialog
+          open={isDesktop && checkpointModalOpen}
+          onOpenChange={setCheckpointModalOpen}
+        >
           <DialogContent className="sm:max-w-md" style={{ backgroundColor: MODAL_BG }}>
             <DialogHeader>
               <DialogTitle
@@ -4495,79 +5056,6 @@ export default function AssetDetailPage() {
       </div>
       </div>
 
-      {typeof document !== "undefined" && !isDesktop && createPortal(
-        <>
-          <div
-            className={cn(
-              "pointer-events-none fixed inset-x-0 top-0 z-40 transition-opacity duration-200 ease-out",
-              mobileStickyHeaderVisible ? "opacity-100" : "opacity-0"
-            )}
-            style={{
-              height: "calc(5.75rem + env(safe-area-inset-top, 0px))",
-              background:
-                "linear-gradient(to bottom, rgba(25, 23, 50, 0.45) 0%, rgba(25, 23, 50, 0.18) 40%, transparent 100%)",
-            }}
-            aria-hidden
-          />
-          <div
-            className={cn(
-              "fixed z-40 flex min-h-12 items-center gap-2 px-3 py-2 transition-all duration-200 ease-out",
-              "left-[calc(0.75rem+env(safe-area-inset-left,0px))] right-[calc(0.75rem+env(safe-area-inset-right,0px))]",
-              "top-[calc(0.875rem+env(safe-area-inset-top,0px))]",
-              "rounded-2xl border border-sidebar-border/70 bg-sidebar/70 shadow-[0_10px_30px_rgba(0,0,0,0.28)] backdrop-blur-xl supports-[backdrop-filter]:bg-sidebar/55",
-              mobileStickyHeaderVisible
-                ? "opacity-100 translate-y-0 pointer-events-auto"
-                : "opacity-0 -translate-y-2 pointer-events-none"
-            )}
-            aria-hidden={!mobileStickyHeaderVisible}
-          >
-            <IconButton variant="ghost" size="icon" asChild aria-label="К активам и обязательствам">
-              <Link href="/assets" className="text-white/90 hover:text-white shrink-0">
-                <ArrowLeft className="h-4 w-4" />
-              </Link>
-            </IconButton>
-            <div className="relative h-9 w-9 shrink-0 rounded-md overflow-hidden flex items-center justify-center">
-              {photoUrl ? (
-                <img src={photoUrl} alt="" className="h-full w-full object-cover" />
-              ) : icon3dPath ? (
-                <img src={icon3dPath} alt="" className="h-full w-full object-contain" onError={() => setIconFormat(null)} />
-              ) : TypeIcon ? (
-                <TypeIcon className="h-5 w-5" strokeWidth={1.5} style={{ color: ACCENT }} />
-              ) : (
-                <Camera className="h-4 w-4" style={{ color: PLACEHOLDER_COLOR_DARK }} />
-              )}
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-base font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-                {item.name}
-              </div>
-              {itemCounterparty && (
-                <div className="flex items-center gap-1.5 min-w-0 mt-0.5">
-                  {CounterpartyFallbackIcon && (
-                    <div className="relative h-4 w-4 shrink-0 flex items-center justify-center">
-                      <CardIcon
-                        src={counterpartyCurrentSrc && !showCounterpartyIcon ? counterpartyCurrentSrc : null}
-                        alt={buildCounterpartyDisplayName(itemCounterparty)}
-                        fallbackIcon={CounterpartyFallbackIcon}
-                        size={16}
-                        shadow={false}
-                        objectFit="contain"
-                        fallbackIconColor="rgba(255,255,255,0.7)"
-                        onError={counterpartyOnError}
-                      />
-                    </div>
-                  )}
-                  <span className="truncate text-xs" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                    {buildCounterpartyDisplayName(itemCounterparty)}
-                  </span>
-                </div>
-              )}
-            </div>
-          </div>
-        </>,
-        document.body
-      )}
-
       {typeof document !== "undefined" && !isDesktop && mobileCostOverlayKey && createPortal(
         <MobileBottomSheet
           title={mobileCostOverlayKey === "balance" ? "Балансовая стоимость" : mobileCostOverlayKey === "market" ? "Рыночная стоимость" : mobileCostOverlayKey === "acquisition" ? "Стоимость приобретения" : "Стоимость вложенных средств"}
@@ -4621,7 +5109,7 @@ export default function AssetDetailPage() {
               <p className="text-sm py-4" style={{ color: PLACEHOLDER_COLOR_DARK }}>Нет контрольных точек.</p>
             ) : (
               checkpointsSortedDesc.map((cp) => {
-                const dateTimeLabel = formatInstantDateTimeLabel(cp.checkpoint_at, displayTimezone);
+                const dateTimeLabel = formatInstantDateTimeFriendly(cp.checkpoint_at, displayTimezone);
                 return (
                   <div
                     key={cp.id}

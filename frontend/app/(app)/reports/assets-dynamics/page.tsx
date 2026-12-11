@@ -3040,17 +3040,17 @@ export default function AssetsDynamicsPage() {
                                                   </td>
                                                   {currencyCode !== "RUB" && (
                                                     <td className="py-1.5 pr-4 align-middle w-0 min-w-[120px]">
-                                                      <div className="flex items-center gap-2 tabular-nums w-full">
+                                                      <div className="flex items-center justify-end gap-2 tabular-nums w-full">
+                                                        <span style={{ color: amountColor }}>{currencyUnits != null ? new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(currencyUnits) : "–"}</span>
                                                         <CurrencyChip code={currencyCode} />
-                                                        <span className="ml-auto" style={{ color: amountColor }}>{currencyUnits != null ? new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(currencyUnits) : "–"}</span>
                                                       </div>
                                                     </td>
                                                   )}
                                                   {currencyCode !== "RUB" && <td className="py-1.5 pr-4 text-right tabular-nums align-middle" style={{ color: PLACEHOLDER_COLOR_DARK }}>{rate != null ? new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 4, maximumFractionDigits: 4 }).format(rate) : "–"}</td>}
                                                   <td className="py-1.5 pr-4 align-middle w-0 min-w-[120px]">
-                                                    <div className="flex items-center gap-2 tabular-nums w-full">
+                                                    <div className="flex items-center justify-end gap-2 tabular-nums w-full">
+                                                      <span style={{ color: amountColor }}>{formatSignedValue(rubCents, formatRub)}</span>
                                                       <CurrencyChip code="RUB" />
-                                                      <span className="ml-auto" style={{ color: amountColor }}>{formatSignedValue(rubCents, formatRub)}</span>
                                                     </div>
                                                   </td>
                                                 </tr>
@@ -3175,9 +3175,9 @@ export default function AssetsDynamicsPage() {
                                                 )}
                                                 {currencyCode !== "RUB" && (
                                                   showCurRow ? (
-                                                    <div className="rounded-md px-2 py-1 flex items-center gap-2 text-sm tabular-nums" style={{ backgroundColor: BACKGROUND_DT }}>
+                                                    <div className="rounded-md px-2 py-1 flex items-center justify-end gap-2 text-sm tabular-nums" style={{ backgroundColor: BACKGROUND_DT }}>
+                                                      <span style={{ color: amountColor ?? ACTIVE_TEXT_DARK }}>{curVal != null ? formatCur(curVal) : "–"}</span>
                                                       <CurrencyChip code={currencyCode} />
-                                                      <span className="ml-auto" style={{ color: amountColor ?? ACTIVE_TEXT_DARK }}>{curVal != null ? formatCur(curVal) : "–"}</span>
                                                     </div>
                                                   ) : (
                                                     <div className="rounded-md px-2 py-1 flex items-center text-sm tabular-nums" style={{ backgroundColor: BACKGROUND_DT }} aria-hidden>
@@ -3185,9 +3185,9 @@ export default function AssetsDynamicsPage() {
                                                     </div>
                                                   )
                                                 )}
-                                                <div className="rounded-md px-2 py-1 flex items-center gap-2 text-sm tabular-nums" style={{ backgroundColor: BACKGROUND_DT }}>
+                                                <div className="rounded-md px-2 py-1 flex items-center justify-end gap-2 text-sm tabular-nums" style={{ backgroundColor: BACKGROUND_DT }}>
+                                                  <span style={{ color: amountColor ?? ACTIVE_TEXT_DARK }}>{rubVal != null ? formatRub(rubVal) : "–"}</span>
                                                   <CurrencyChip code="RUB" />
-                                                  <span className="ml-auto" style={{ color: amountColor ?? ACTIVE_TEXT_DARK }}>{rubVal != null ? formatRub(rubVal) : "–"}</span>
                                                 </div>
                                               </div>
                                             </div>

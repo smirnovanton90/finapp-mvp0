@@ -1,9 +1,18 @@
 "use client";
 
+import type { CSSProperties } from "react";
 import { ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
 import { cn } from "@/lib/utils";
 
 const PLACEHOLDER = "-";
+
+/** Справа текст мягко уходит в прозрачность — длинные пути не раздувают триггер. */
+const FADE_MASK: CSSProperties = {
+  WebkitMaskImage:
+    "linear-gradient(to right, #000 0%, #000 calc(100% - 28px), transparent 100%)",
+  maskImage:
+    "linear-gradient(to right, #000 0%, #000 calc(100% - 28px), transparent 100%)",
+};
 
 /**
  * Как в карточке деталей транзакции: сверху родители через « / », снизу лист.
@@ -27,22 +36,24 @@ export function CategoryPathStack({
   if (!leaf) return null;
 
   return (
-    <div className={cn("min-w-0 flex-1", className)}>
+    <div className={cn("min-w-0 flex-1 overflow-hidden", className)}>
       {parents.length > 0 ? (
         <p
           className={cn(
-            "truncate font-medium",
+            "overflow-hidden whitespace-nowrap font-medium",
             compact ? "text-[11px] leading-[14px]" : "text-xs leading-4"
           )}
-          style={{ color: PLACEHOLDER_COLOR_DARK }}
+          style={{ color: PLACEHOLDER_COLOR_DARK, ...FADE_MASK }}
         >
           {parents.join(" / ")}
         </p>
       ) : null}
       <p
         className={cn(
-          "truncate font-semibold",
-          compact ? "text-sm leading-4" : "text-base",
+          "font-semibold",
+          compact
+            ? "overflow-hidden whitespace-nowrap text-sm leading-4"
+            : "truncate text-base",
           parents.length > 0
             ? compact
               ? "mt-0.5 leading-4"
@@ -51,7 +62,10 @@ export function CategoryPathStack({
               ? "leading-4"
               : "leading-[18px]"
         )}
-        style={{ color: ACTIVE_TEXT_DARK }}
+        style={{
+          color: ACTIVE_TEXT_DARK,
+          ...(compact ? FADE_MASK : null),
+        }}
       >
         {leaf}
       </p>

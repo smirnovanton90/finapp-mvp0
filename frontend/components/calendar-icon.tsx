@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
  * 3D-календарь — единая иконка даты по приложению.
  */
 export function CalendarIcon({
-  size = 18,
+  size = 24,
   className,
 }: {
   size?: number;

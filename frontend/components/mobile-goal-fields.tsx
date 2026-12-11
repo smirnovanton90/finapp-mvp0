@@ -222,7 +222,6 @@ export function GoalAmountField({
       autoFocus={autoFocus}
       showSearchIcon={false}
       leading={<CurrencyChip code="RUB" />}
-      inputClassName="!pl-16"
       inputMode="decimal"
       placeholder="0"
       aria-label="Сумма цели"

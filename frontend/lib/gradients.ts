@@ -93,3 +93,20 @@ export const TX_DETAIL_HEADER_GRADIENT_TRANSFER =
   "radial-gradient(ellipse 70% 50% at 18% 55%, rgba(124, 108, 241, 0.22) 0%, transparent 70%)," +
   "radial-gradient(ellipse 65% 45% at 82% 48%, rgba(147, 112, 219, 0.16) 0%, transparent 68%)," +
   "linear-gradient(180deg, #000000 0%, #0a0818 28%, #16122e 52%, #05040c 78%, #000000 100%)";
+
+/**
+ * Шапка деталей актива/обязательства (mobile): форма как у TX (пятно в середине → чёрный),
+ * палитра как у заголовков разделов на списке активов.
+ * Актив: #0F6B8C / #2A5A9E / #3D3A8C. Пассив: #3A1A52 / #6B1D4A / #7A2040.
+ */
+export const ASSET_DETAIL_HEADER_GRADIENT_TX =
+  "radial-gradient(ellipse 110% 70% at 50% 42%, rgba(42, 90, 158, 0.48) 0%, rgba(15, 107, 140, 0.22) 38%, transparent 72%)," +
+  "radial-gradient(ellipse 70% 50% at 18% 55%, rgba(15, 107, 140, 0.24) 0%, transparent 70%)," +
+  "radial-gradient(ellipse 65% 45% at 82% 48%, rgba(61, 58, 140, 0.20) 0%, transparent 68%)," +
+  "linear-gradient(180deg, #000000 0%, #061018 28%, #0c1528 52%, #04060c 78%, #000000 100%)";
+
+export const LIABILITY_DETAIL_HEADER_GRADIENT_TX =
+  "radial-gradient(ellipse 110% 70% at 50% 42%, rgba(122, 32, 64, 0.46) 0%, rgba(107, 29, 74, 0.22) 38%, transparent 72%)," +
+  "radial-gradient(ellipse 70% 50% at 18% 55%, rgba(58, 26, 82, 0.26) 0%, transparent 70%)," +
+  "radial-gradient(ellipse 65% 45% at 82% 48%, rgba(122, 32, 64, 0.18) 0%, transparent 68%)," +
+  "linear-gradient(180deg, #000000 0%, #120610 28%, #1e0c16 52%, #080306 78%, #000000 100%)";

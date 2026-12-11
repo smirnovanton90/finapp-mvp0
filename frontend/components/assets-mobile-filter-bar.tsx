@@ -2,7 +2,6 @@
 
 import { useMemo, useState } from "react";
 import Image from "next/image";
-import { SlidersHorizontal } from "lucide-react";
 import { PeriodRangeSheet } from "@/components/period-range-sheet";
 import { MobileFilterSearchOverlay } from "@/components/mobile-filter-search-overlay";
 import { QuickFilterChip } from "@/components/quick-filter-chip";
@@ -10,7 +9,7 @@ import { CounterpartyIconImage } from "@/components/counterparty-icon-image";
 import { ACCENT, ACTIVE_TEXT_DARK, GREEN, MODAL_BG, RED } from "@/lib/colors";
 import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
 import { ITEM_TYPE_LABELS } from "@/lib/item-types";
-import { assetIconPath } from "@/lib/image-paths";
+import { assetIconPath, filterIconPath } from "@/lib/image-paths";
 import type { CounterpartyOut } from "@/lib/api";
 
 function formatDateChipLabel(dateFrom: string, dateTo: string): string {
@@ -138,7 +137,15 @@ export function AssetsMobileFilterBar({
               className="inline-flex size-9 shrink-0 items-center justify-center rounded-[9px] text-white/85 active:scale-95"
               style={{ backgroundColor: filtersActive ? ACCENT : MODAL_BG }}
             >
-              <SlidersHorizontal className="size-4" strokeWidth={1.75} />
+              <Image
+                src={filterIconPath()}
+                alt=""
+                width={20}
+                height={20}
+                unoptimized
+                className="size-5 object-contain"
+                aria-hidden
+              />
             </button>
             <QuickFilterChip
               label="Актив"

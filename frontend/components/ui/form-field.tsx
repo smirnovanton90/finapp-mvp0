@@ -91,11 +91,11 @@ interface TextFieldProps extends Omit<React.ComponentProps<"input">, "prefix"> {
   required?: boolean;
   error?: string;
   prefix?: React.ReactNode;
-  /** Код валюты: слева от поля показывается чип валюты, из label валюту не добавлять. */
+  /** Код валюты: слева в поле показывается чип валюты, из label валюту не добавлять. */
   currencyCode?: string | null;
 }
 
-/** Классы для префикса-чипа валюты внутри поля (чип слева, затем ввод). */
+/** Классы для префикса-чипа валюты внутри поля (чип, затем сумма). */
 const CURRENCY_PREFIX_LEFT = "left-3";
 const CURRENCY_PREFIX_PL = "pl-14";
 const CURRENCY_PREFIX_CONTAINER = "flex items-center shrink-0 pointer-events-none";
@@ -110,22 +110,26 @@ export function TextField({
   className,
   ...props 
 }: TextFieldProps) {
-  const effectivePrefix = currencyCode ? <CurrencyChip code={currencyCode} className="shrink-0" /> : prefix;
-  const prefixProps = currencyCode
+  const currencyPrefix = currencyCode ? (
+    <CurrencyChip code={currencyCode} className="shrink-0" />
+  ) : null;
+  const adornmentProps = currencyPrefix
     ? {
-        prefix: effectivePrefix,
+        prefix: currencyPrefix,
         prefixLeftClass: CURRENCY_PREFIX_LEFT,
         prefixPlClass: CURRENCY_PREFIX_PL,
         prefixContainerClass: CURRENCY_PREFIX_CONTAINER,
       }
-    : effectivePrefix ? { prefix: effectivePrefix } : {};
+    : prefix
+      ? { prefix }
+      : {};
 
   return (
     <FormField label={label ?? ""} labelHint={labelHint} required={required} error={error}>
       <div className="relative [&_div.relative.flex.items-center]:h-10 [&_div.relative.flex.items-center]:min-h-[40px] [&_input]:text-sm [&_input]:font-normal">
         <AuthInput
           {...props}
-          {...prefixProps}
+          {...adornmentProps}
           className={className}
         />
       </div>

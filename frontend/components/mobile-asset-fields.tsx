@@ -234,10 +234,15 @@ export function AssetCurrencyField({
   currencies,
   value,
   onChange,
+  autoOpen = true,
+  disabled = false,
 }: {
   currencies: CurrencyOut[];
   value: string;
   onChange: (code: string) => void;
+  /** Открывать поиск сразу (в визарде — да, в общем экране edit — нет). */
+  autoOpen?: boolean;
+  disabled?: boolean;
 }) {
   const primaryOrder = ["RUB", "USD", "EUR", "CNY", "JPY"];
   const options = useMemo(() => {
@@ -268,7 +273,7 @@ export function AssetCurrencyField({
 
   return (
     <MobileSearchSelectOverlay
-      autoOpen
+      autoOpen={autoOpen}
       value={selected}
       options={options}
       getOptionLabel={(currency) =>
@@ -281,6 +286,7 @@ export function AssetCurrencyField({
       ariaLabel="Валюта"
       emptyMessage="Нет валют"
       noResultsMessage="Ничего не найдено"
+      disabled={disabled}
       renderTriggerContent={(currency) => (
         <>
           <CurrencyChip code={currency.iso_char_code} />
@@ -347,7 +353,6 @@ export function AssetBalanceField({
       autoFocus={autoFocus}
       showSearchIcon={false}
       leading={<CurrencyChip code={currencyCode} />}
-      inputClassName="!pl-16"
       inputMode="decimal"
       placeholder="0"
       aria-label="Баланс"

@@ -296,7 +296,6 @@ export function MobileTransactionFieldEditor({
           value={primaryItem}
           onChange={(item) => setPrimaryItemId(item.id)}
           getCounterparty={getCounterparty}
-          autoOpen
         />
       )}
       {activeField === "counterparty" && (
@@ -305,7 +304,6 @@ export function MobileTransactionFieldEditor({
           value={selectedCounterparty}
           onChange={(c) => setCounterpartyId(c.id)}
           onClear={() => setCounterpartyId(null)}
-          autoOpen
         />
       )}
       {activeField === "relatedItem" && (

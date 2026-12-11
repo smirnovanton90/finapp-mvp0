@@ -70,11 +70,11 @@ function FieldBlock({
   children: React.ReactNode;
 }) {
   return (
-    <div className="grid gap-2">
+    <div className="grid min-w-0 gap-2">
       <p className="text-sm font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }}>
         {label}
       </p>
-      {children}
+      <div className="min-w-0 max-w-full">{children}</div>
     </div>
   );
 }
@@ -309,7 +309,7 @@ export function MobileTransactionEditScreen({
       primaryBusy={saving}
       contentClassName="!justify-start"
     >
-      <div className="grid gap-5">
+      <div className="grid min-w-0 w-full max-w-full gap-5">
         <FieldBlock label="Сумма">
           <TxAmountField
             value={amountStr}
@@ -410,7 +410,10 @@ export function MobileTransactionEditScreen({
                       size={20}
                       fallbackIconColor={ACTIVE_TEXT_DARK}
                     />
-                    <span className="truncate" style={{ color: ACTIVE_TEXT_DARK }}>
+                    <span
+                      className="min-w-0 flex-1 truncate"
+                      style={{ color: ACTIVE_TEXT_DARK }}
+                    >
                       {buildCounterpartyName(c)}
                     </span>
                   </>

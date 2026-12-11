@@ -722,6 +722,58 @@
   }
 }
 
+/* Карточка «Транзакции»: мягкий бесшовный перелив.
+   Лента = 4 ширины карточки (2 одинаковых периода по 2 ширины).
+   В кадре виден мягкий green→purple→red, как в исходном градиенте. */
+@keyframes asset-tx-nav-shimmer {
+  from {
+    transform: translate3d(-50%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+.asset-tx-nav-shimmer {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background-color: #191732;
+}
+.asset-tx-nav-shimmer::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 0;
+  width: 400%;
+  pointer-events: none;
+  background-image: linear-gradient(
+    90deg,
+    rgba(52, 211, 153, 0.28) 0%,
+    rgba(108, 93, 215, 0.18) 12.5%,
+    rgba(251, 76, 79, 0.28) 25%,
+    rgba(108, 93, 215, 0.18) 37.5%,
+    rgba(52, 211, 153, 0.28) 50%,
+    rgba(108, 93, 215, 0.18) 62.5%,
+    rgba(251, 76, 79, 0.28) 75%,
+    rgba(108, 93, 215, 0.18) 87.5%,
+    rgba(52, 211, 153, 0.28) 100%
+  );
+  animation: asset-tx-nav-shimmer 14s linear infinite;
+  will-change: transform;
+}
+.asset-tx-nav-shimmer > * {
+  position: relative;
+  z-index: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .asset-tx-nav-shimmer::before {
+    animation: none;
+    transform: none;
+  }
+}
+
 /* Зачёркивание категории в бюджете: линия дорисовывается слева направо и уходит обратно справа. */
 .cashflow-strike {
   position: absolute;

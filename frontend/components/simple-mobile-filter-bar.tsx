@@ -1,8 +1,9 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { SlidersHorizontal } from "lucide-react";
+import Image from "next/image";
 import { ACCENT, MODAL_BG } from "@/lib/colors";
+import { filterIconPath } from "@/lib/image-paths";
 
 /** Горизонтальная полоса: кнопка «все фильтры» + быстрые чипы. */
 export function SimpleMobileFilterBar({
@@ -26,7 +27,15 @@ export function SimpleMobileFilterBar({
             className="inline-flex size-9 shrink-0 items-center justify-center rounded-[9px] text-white/85 active:scale-95"
             style={{ backgroundColor: filtersActive ? ACCENT : MODAL_BG }}
           >
-            <SlidersHorizontal className="size-4" strokeWidth={1.75} />
+            <Image
+              src={filterIconPath()}
+              alt=""
+              width={20}
+              height={20}
+              unoptimized
+              className="size-5 object-contain"
+              aria-hidden
+            />
           </button>
           {children}
         </div>

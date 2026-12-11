@@ -43,6 +43,7 @@ export function MobileCategorySearchField({
   placeholder = "Выберите категорию",
   searchPlaceholder = "Категория",
   ariaLabel = "Категория",
+  categoryCounts,
 }: {
   categoryNodes: CategoryNode[];
   selectedPath: { l1: string; l2: string; l3: string } | null;
@@ -54,6 +55,8 @@ export function MobileCategorySearchField({
   placeholder?: string;
   searchPlaceholder?: string;
   ariaLabel?: string;
+  /** Кол-во связанных транзакций по categoryId — сортировка по убыванию. */
+  categoryCounts?: Map<number, number> | Record<number, number>;
 }) {
   const categoryLookup = useMemo(
     () => buildCategoryLookup(categoryNodes),
@@ -70,6 +73,16 @@ export function MobileCategorySearchField({
     [options, selectedPath]
   );
 
+  const countById = useMemo(() => {
+    if (!categoryCounts) return null;
+    if (categoryCounts instanceof Map) return categoryCounts;
+    const map = new Map<number, number>();
+    Object.entries(categoryCounts).forEach(([key, value]) => {
+      map.set(Number(key), Number(value));
+    });
+    return map;
+  }, [categoryCounts]);
+
   return (
     <MobileSearchSelectOverlay
       autoOpen={autoOpen && !disabled}
@@ -78,6 +91,12 @@ export function MobileCategorySearchField({
       getOptionLabel={(option) => option.label}
       getOptionKey={(option) =>
         option.categoryId != null ? option.categoryId : option.label
+      }
+      getOptionCount={
+        countById
+          ? (option) =>
+              option.categoryId != null ? countById.get(option.categoryId) ?? 0 : 0
+          : undefined
       }
       onSelect={(option) =>
         onChange({ l1: option.l1, l2: option.l2, l3: option.l3 })

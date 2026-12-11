@@ -196,6 +196,7 @@ import {
   fetchCounterpartyIndustries,
   fetchItems,
   fetchItemTransactionCounts,
+  fetchCounterpartyTransactionCounts,
   fetchFxRatesBatch,
   fetchTransaction,
   type FetchTransactionsPageParams,
@@ -236,7 +237,6 @@ import {
 } from "@/lib/format-rub";
 import { getEffectiveItemKind, formatAmount, getItemPrimaryValueCents } from "@/lib/item-utils";
 import { minorToRubCents } from "@/lib/amount-rub";
-import { buildCounterpartyTransactionCounts } from "@/lib/counterparty-utils";
 import { getItemTypeLabel } from "@/lib/item-types";
 import {
   buildCategoryLookup,
@@ -2887,13 +2887,14 @@ function TransactionsView({
 
   const [items, setItems] = useState<ItemOut[]>([]);
   const [itemTxCounts, setItemTxCounts] = useState<Map<number, number>>(new Map());
+  const [counterpartyTxCounts, setCounterpartyTxCounts] = useState<Map<number, number>>(new Map());
+  const [categoryTxCountsById, setCategoryTxCountsById] = useState<Map<number, number>>(new Map());
   const [banks, setBanks] = useState<BankOut[]>([]);
   const [counterparties, setCounterparties] = useState<CounterpartyOut[]>([]);
   const [industries, setIndustries] = useState<CounterpartyIndustryOut[]>([]);
   const [counterpartyLoading, setCounterpartyLoading] = useState(false);
   const [counterpartyError, setCounterpartyError] = useState<string | null>(null);
   const [txs, setTxs] = useState<TransactionOut[]>([]);
-  const counterpartyTxCounts = useMemo(() => buildCounterpartyTransactionCounts(txs), [txs]);
   const [txCursor, setTxCursor] = useState<string | null>(null);
   const [hasMoreTxs, setHasMoreTxs] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
@@ -5123,14 +5124,28 @@ function TransactionsView({
 
   const loadItemTransactionCounts = useCallback(async () => {
     try {
-      const counts = await fetchItemTransactionCounts();
-      const map = new Map<number, number>();
-      Object.entries(counts).forEach(([id, count]) => {
-        map.set(Number(id), count);
+      const [itemCounts, counterpartyCounts, categoryFacets] = await Promise.all([
+        fetchItemTransactionCounts(),
+        fetchCounterpartyTransactionCounts(),
+        fetchTransactionFilterFacets({}),
+      ]);
+      const itemMap = new Map<number, number>();
+      Object.entries(itemCounts).forEach(([id, count]) => {
+        itemMap.set(Number(id), count);
       });
-      setItemTxCounts(map);
+      setItemTxCounts(itemMap);
+
+      const counterpartyMap = new Map<number, number>();
+      Object.entries(counterpartyCounts).forEach(([id, count]) => {
+        counterpartyMap.set(Number(id), count);
+      });
+      setCounterpartyTxCounts(counterpartyMap);
+
+      setCategoryTxCountsById(countMapFromRows(categoryFacets.categories));
     } catch {
       setItemTxCounts(new Map());
+      setCounterpartyTxCounts(new Map());
+      setCategoryTxCountsById(new Map());
     }
   }, []);
 
@@ -6455,6 +6470,7 @@ function TransactionsView({
                 industries={industries}
                 itemTxCounts={itemTxCounts}
                 counterpartyTxCounts={counterpartyTxCounts}
+                categoryTxCounts={categoryTxCountsById}
                 accountingStartDate={accountingStartDate ?? null}
                 onCreateSuccess={loadAll}
               />
@@ -7779,6 +7795,7 @@ function TransactionsView({
                             direction="EXPENSE"
                             disabled={false}
                             onAddCategory={() => setCreateCategoryOpen(true)}
+                            categoryCounts={categoryTxCountsById}
                           />
                         </FormField>
                       </>
@@ -7927,6 +7944,7 @@ function TransactionsView({
                           direction={isLoanRepayment || (isDebts && debtDirection === "THEY_PAID_FOR_ME") ? "EXPENSE" : direction === "TRANSFER" ? undefined : direction}
                           disabled={false}
                           onAddCategory={() => setCreateCategoryOpen(true)}
+                          categoryCounts={categoryTxCountsById}
                         />
                       </FormField>
                     ) : null}
@@ -8266,6 +8284,7 @@ function TransactionsView({
                                             setSplitParts(next);
                                           }}
                                           placeholder="Категория"
+                                          categoryCounts={categoryTxCountsById}
                                         />
                                         <FormField
                                           label=""
@@ -8462,6 +8481,7 @@ function TransactionsView({
                     direction="EXPENSE"
                     disabled={false}
                     onAddCategory={() => setCreateCategoryOpen(true)}
+                    categoryCounts={categoryTxCountsById}
                   />
                 </FormField>
                 <TextField

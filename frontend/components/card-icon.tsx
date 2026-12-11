@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { rememberUserMediaUrl } from "@/lib/media-cache";
 
 const DEFAULT_SHADOW = "drop-shadow(0 34px 48.8px rgba(0,0,0,0.25))";
 
@@ -88,6 +89,10 @@ export function CardIcon({
 
   React.useEffect(() => {
     setErrored(false);
+  }, [src]);
+
+  React.useEffect(() => {
+    rememberUserMediaUrl(src);
   }, [src]);
 
   // span: можно внутри <p> (AI chat markdown), без hydration error

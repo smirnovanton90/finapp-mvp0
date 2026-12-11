@@ -93,8 +93,7 @@ import {
   fetchCounterparties,
   fetchCounterpartyIndustries,
   fetchItems,
-  fetchTransactions,
-  fetchDeletedTransactions,
+  fetchAllTransactionsPaged,
   fetchTransactionChains,
   BankOut,
   API_BASE,
@@ -432,6 +431,14 @@ export default function FinancialPlanningPage() {
 
 
   const itemTxCounts = useMemo(() => buildItemTransactionCounts(txs), [txs]);
+  const categoryTxCountsById = useMemo(() => {
+    const map = new Map<number, number>();
+    txs.forEach((tx) => {
+      if (tx.category_id == null) return;
+      map.set(tx.category_id, (map.get(tx.category_id) ?? 0) + 1);
+    });
+    return map;
+  }, [txs]);
   const itemsById = useMemo(
     () => new Map(items.map((item) => [item.id, item])),
     [items]
@@ -525,14 +532,17 @@ export default function FinancialPlanningPage() {
 
 
   const reloadPlanningData = async () => {
-    const [chainsData, txData, deletedData] = await Promise.all([
+    const [chainsData, plannedAll] = await Promise.all([
       fetchTransactionChains(),
-      fetchTransactions(),
-      fetchDeletedTransactions(),
+      // Статистика цепочек смотрит только PLANNED — не тянем все ACTUAL за годы.
+      fetchAllTransactionsPaged({
+        transaction_type: ["PLANNED"],
+        include_deleted: true,
+      }),
     ]);
     setChains(chainsData);
-    setTxs(txData);
-    setDeletedTxs(deletedData);
+    setTxs(plannedAll.filter((tx) => !tx.deleted_at));
+    setDeletedTxs(plannedAll.filter((tx) => Boolean(tx.deleted_at)));
   };
 
   const loadItemsCategoriesCounterparties = useCallback(async () => {
@@ -565,8 +575,7 @@ export default function FinancialPlanningPage() {
         const [
           itemsData,
           chainsData,
-          txData,
-          deletedData,
+          plannedAll,
           categoriesData,
           counterpartiesData,
           industriesData,
@@ -574,16 +583,18 @@ export default function FinancialPlanningPage() {
           await Promise.all([
             fetchItems(),
             fetchTransactionChains(),
-            fetchTransactions(),
-            fetchDeletedTransactions(),
+            fetchAllTransactionsPaged({
+              transaction_type: ["PLANNED"],
+              include_deleted: true,
+            }),
             fetchCategories(),
             fetchCounterparties({ include_deleted: true }),
             fetchCounterpartyIndustries(),
           ]);
         setItems(itemsData);
         setChains(chainsData);
-        setTxs(txData);
-        setDeletedTxs(deletedData);
+        setTxs(plannedAll.filter((tx) => !tx.deleted_at));
+        setDeletedTxs(plannedAll.filter((tx) => Boolean(tx.deleted_at)));
         setCategoryNodes(categoriesData);
         setCounterparties(counterpartiesData);
         setIndustries(industriesData);
@@ -1805,6 +1816,7 @@ export default function FinancialPlanningPage() {
                     direction={direction}
                     disabled={isSubmitting}
                     onAddCategory={() => setCreateCategoryOpen(true)}
+                    categoryCounts={categoryTxCountsById}
                   />
                 </div>
               )}

@@ -112,6 +112,8 @@ export type SpecialStepProps = {
   getItemCounterparty: (id: number | null | undefined) => CounterpartyOut | null;
   counterpartiesById: Map<number, CounterpartyOut>;
   itemTxCounts: Map<number, number>;
+  counterpartyTxCounts?: Map<number, number>;
+  categoryTxCounts?: Map<number, number>;
 };
 
 function StepError({ error }: { error: string | null }) {
@@ -198,6 +200,7 @@ export function MobileSpecialTransactionStep(props: SpecialStepProps) {
         options={props.counterparties}
         getOptionLabel={props.counterpartyName}
         getOptionKey={(c) => c.id}
+        getOptionCount={(c) => props.counterpartyTxCounts?.get(c.id) ?? 0}
         onSelect={(c) => {
           onSelect(c.id);
           props.onAdvance(stepId);
@@ -367,6 +370,7 @@ export function MobileSpecialTransactionStep(props: SpecialStepProps) {
             options={props.categoryOptions}
             getOptionLabel={(opt) => opt.label}
             getOptionKey={(opt) => opt.id}
+            getOptionCount={(opt) => props.categoryTxCounts?.get(opt.id) ?? 0}
             onSelect={(opt) => {
               props.onCategory(opt.path);
               props.onAdvance("category");

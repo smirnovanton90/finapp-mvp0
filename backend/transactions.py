@@ -235,6 +235,7 @@ def _apply_transaction_list_filters(
     search_query: str | None = None,
     related_item_ids: list[int] | None = None,
     transfer_destination_item_ids: list[int] | None = None,
+    parent_transaction_ids: list[int] | None = None,
     min_amount: int | None = None,
     max_amount: int | None = None,
     omit: frozenset[str] = frozenset(),
@@ -247,6 +248,8 @@ def _apply_transaction_list_filters(
 
     if ids:
         stmt = stmt.where(Transaction.id.in_(ids))
+    if parent_transaction_ids:
+        stmt = stmt.where(Transaction.parent_transaction_id.in_(parent_transaction_ids))
     if date_from:
         stmt = stmt.where(
             Transaction.transaction_date >= datetime.combine(date_from, time.min)
@@ -664,6 +667,7 @@ def list_transactions_page(
     search_query: str | None = None,
     related_item_ids: list[int] | None = Query(default=None),
     transfer_destination_item_ids: list[int] | None = Query(default=None),
+    parent_transaction_ids: list[int] | None = Query(default=None),
     min_amount: int | None = Query(default=None, ge=0),
     max_amount: int | None = Query(default=None, ge=0),
     db: Session = Depends(get_db),
@@ -693,6 +697,7 @@ def list_transactions_page(
         search_query=search_query,
         related_item_ids=related_item_ids,
         transfer_destination_item_ids=transfer_destination_item_ids,
+        parent_transaction_ids=parent_transaction_ids,
         min_amount=min_amount,
         max_amount=max_amount,
     )

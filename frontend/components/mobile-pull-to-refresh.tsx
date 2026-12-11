@@ -13,6 +13,7 @@ import {
 } from "react";
 import { Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { invalidateReferenceCache } from "@/lib/reference-data-cache";
 
 /** Визуальный порог, после которого отпускание запускает обновление. */
 const TRIGGER_PX = 78;
@@ -166,6 +167,8 @@ export function MobilePullToRefreshProvider({
       });
       const started = Date.now();
       try {
+        // Сброс кэша справочников — иначе pull-to-refresh отдаст stale memory.
+        invalidateReferenceCache("all");
         await Promise.allSettled(fns.map((fn) => Promise.resolve().then(fn)));
       } finally {
         const wait = Math.max(0, 420 - (Date.now() - started));

@@ -6,6 +6,7 @@ import { TimezoneProvider } from "@/components/timezone-context";
 import { OnboardingProvider } from "@/components/onboarding-context";
 import { SidebarProvider } from "@/components/ui/sidebar-context";
 import { ThemeProvider } from "@/components/theme-provider";
+import { ImageCacheWarmup } from "@/components/image-cache-warmup";
 
 export function Providers({ children }: { children: React.ReactNode }) {
   return (
@@ -14,7 +15,10 @@ export function Providers({ children }: { children: React.ReactNode }) {
         <SidebarProvider>
           <AccountingStartProvider>
             <TimezoneProvider>
-              <OnboardingProvider>{children}</OnboardingProvider>
+              <OnboardingProvider>
+                {children}
+                <ImageCacheWarmup />
+              </OnboardingProvider>
             </TimezoneProvider>
           </AccountingStartProvider>
         </SidebarProvider>

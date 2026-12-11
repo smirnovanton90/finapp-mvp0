@@ -4153,7 +4153,12 @@ def get_item_photo(
     if not item or not item.photo_data:
         raise HTTPException(status_code=404, detail="Photo not found.")
     media_type = item.photo_mime or "application/octet-stream"
-    return Response(content=item.photo_data, media_type=media_type)
+    # Браузерный HTTP-кэш; обновление фото идёт через ?t=photo_updated_at.
+    return Response(
+        content=item.photo_data,
+        media_type=media_type,
+        headers={"Cache-Control": "public, max-age=86400, stale-while-revalidate=604800"},
+    )
 
 
 @app.post("/items/{item_id}/photo", response_model=ItemOut)

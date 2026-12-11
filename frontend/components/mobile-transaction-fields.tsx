@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo } from "react";
 import { MobileSearchField } from "@/components/mobile-search-field";
 import { MobileCategorySearchField } from "@/components/mobile-category-search-field";
 import { CurrencyChip } from "@/components/currency-chip";
@@ -183,6 +184,7 @@ export function TxCategoryField({
   direction,
   disabled,
   autoOpen = false,
+  categoryCounts,
 }: {
   categoryNodes: CategoryNode[];
   selectedPath: { l1: string; l2: string; l3: string } | null;
@@ -190,6 +192,7 @@ export function TxCategoryField({
   direction?: "INCOME" | "EXPENSE";
   disabled?: boolean;
   autoOpen?: boolean;
+  categoryCounts?: Map<number, number> | Record<number, number>;
 }) {
   return (
     <MobileCategorySearchField
@@ -199,6 +202,7 @@ export function TxCategoryField({
       direction={direction}
       disabled={disabled}
       autoOpen={autoOpen}
+      categoryCounts={categoryCounts}
       ariaLabel="Категория транзакции"
     />
   );
@@ -286,20 +290,19 @@ export function TxCounterpartyField({
   onChange,
   onClear,
   autoOpen = false,
+  counterpartyTxCounts,
 }: {
   counterparties: CounterpartyOut[];
   value: CounterpartyOut | null;
   onChange: (counterparty: CounterpartyOut) => void;
   onClear?: () => void;
   autoOpen?: boolean;
+  counterpartyTxCounts?: Map<number, number>;
 }) {
-  const options = [...counterparties]
-    .filter((c) => !c.deleted_at)
-    .sort((a, b) =>
-      buildCounterpartyName(a).localeCompare(buildCounterpartyName(b), "ru", {
-        sensitivity: "base",
-      })
-    );
+  const options = useMemo(
+    () => counterparties.filter((c) => !c.deleted_at),
+    [counterparties]
+  );
 
   return (
     <MobileSearchSelectOverlay
@@ -308,6 +311,7 @@ export function TxCounterpartyField({
       options={options}
       getOptionLabel={buildCounterpartyName}
       getOptionKey={(c) => c.id}
+      getOptionCount={(c) => counterpartyTxCounts?.get(c.id) ?? 0}
       onSelect={onChange}
       onClear={onClear}
       placeholder="Контрагент"
@@ -364,6 +368,7 @@ export function TxRelatedAssetField({
   onChangeLinkType,
   onClear,
   getCounterparty,
+  itemTxCounts,
   autoOpen = false,
 }: {
   items: ItemOut[];
@@ -374,6 +379,7 @@ export function TxRelatedAssetField({
   onChangeLinkType: (type: AssetLinkType) => void;
   onClear?: () => void;
   getCounterparty?: (item: ItemOut) => CounterpartyOut | null;
+  itemTxCounts?: Map<number, number>;
   autoOpen?: boolean;
 }) {
   const defaultType = defaultAssetLinkTypeForDirection(direction);
@@ -388,6 +394,7 @@ export function TxRelatedAssetField({
         options={items}
         getOptionLabel={(item) => item.name}
         getOptionKey={(item) => item.id}
+        getOptionCount={(item) => itemTxCounts?.get(item.id) ?? 0}
         onSelect={onChangeItem}
         onClear={onClear}
         placeholder="Связанный актив"

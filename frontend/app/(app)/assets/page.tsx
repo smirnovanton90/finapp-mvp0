@@ -3555,6 +3555,8 @@ export default function Page() {
         initialCreateDefaults={initialCreateDefaults}
         askConfirm={askConfirm}
         items={items}
+        itemCounts={itemTxCounts}
+        counterpartyCounts={counterpartyTxCounts}
         transactionsForEdit={editTxs}
       />
 
@@ -3566,6 +3568,7 @@ export default function Page() {
         counterparties={counterparties}
         industries={industries}
         itemTxCounts={itemTxCounts}
+        counterpartyTxCounts={counterpartyTxCounts}
         onClose={() => setIsCreateOpen(false)}
         onSuccess={async () => {
           await loadItems();

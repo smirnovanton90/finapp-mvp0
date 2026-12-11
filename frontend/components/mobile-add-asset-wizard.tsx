@@ -183,6 +183,7 @@ export function MobileAddAssetWizard({
   counterparties = [],
   industries = [],
   itemTxCounts,
+  counterpartyTxCounts,
 }: {
   open: boolean;
   onClose: () => void;
@@ -193,6 +194,7 @@ export function MobileAddAssetWizard({
   counterparties?: CounterpartyOut[];
   industries?: CounterpartyIndustryOut[];
   itemTxCounts?: Map<number, number>;
+  counterpartyTxCounts?: Map<number, number>;
 }) {
   const { accountingStartDate } = useAccountingStart();
   const todayKey = getTodayDateKey();
@@ -1125,6 +1127,7 @@ export function MobileAddAssetWizard({
               : () => setCounterpartyId(null)
           }
           label={counterpartyLabel(typeCode, kind ?? "ASSET", sectionId)}
+          counterpartyTxCounts={counterpartyTxCounts}
         />
       )}
       {step.key === "date" && (
@@ -1269,6 +1272,7 @@ export function MobileAddAssetWizard({
                 onChange={setCounterpartyId}
                 onClear={() => setCounterpartyId(null)}
                 label={counterpartyLabel(typeCode, kind ?? "ASSET", sectionId)}
+                counterpartyTxCounts={counterpartyTxCounts}
               />
             )}
           {needsAccountLast7(typeCode) && (

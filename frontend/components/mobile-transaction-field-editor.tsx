@@ -88,6 +88,9 @@ export function MobileTransactionFieldEditor({
   categoryNodes,
   counterparties = [],
   getCounterparty,
+  itemTxCounts,
+  counterpartyTxCounts,
+  categoryTxCounts,
   onClose,
   onSaved,
 }: {
@@ -98,6 +101,9 @@ export function MobileTransactionFieldEditor({
   categoryNodes: CategoryNode[];
   counterparties?: CounterpartyOut[];
   getCounterparty?: (item: ItemOut) => CounterpartyOut | null;
+  itemTxCounts?: Map<number, number>;
+  counterpartyTxCounts?: Map<number, number>;
+  categoryTxCounts?: Map<number, number>;
   onClose: () => void;
   onSaved: (tx: TransactionOut) => void | Promise<void>;
 }) {
@@ -288,6 +294,7 @@ export function MobileTransactionFieldEditor({
           onChange={setSelectedPath}
           direction={categoryDirection}
           disabled={saving}
+          categoryCounts={categoryTxCounts}
         />
       )}
       {activeField === "primaryItem" && (
@@ -296,6 +303,7 @@ export function MobileTransactionFieldEditor({
           value={primaryItem}
           onChange={(item) => setPrimaryItemId(item.id)}
           getCounterparty={getCounterparty}
+          itemTxCounts={itemTxCounts}
         />
       )}
       {activeField === "counterparty" && (
@@ -304,6 +312,7 @@ export function MobileTransactionFieldEditor({
           value={selectedCounterparty}
           onChange={(c) => setCounterpartyId(c.id)}
           onClear={() => setCounterpartyId(null)}
+          counterpartyTxCounts={counterpartyTxCounts}
         />
       )}
       {activeField === "relatedItem" && (
@@ -313,6 +322,7 @@ export function MobileTransactionFieldEditor({
           linkType={assetLinkType}
           direction={tx.direction}
           getCounterparty={getCounterparty}
+          itemTxCounts={itemTxCounts}
           onChangeItem={(item) => {
             setRelatedItemId(item.id);
             if (assetLinkType == null) setAssetLinkType(defaultRelatedLinkType);

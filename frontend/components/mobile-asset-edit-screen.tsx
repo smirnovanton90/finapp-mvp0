@@ -160,6 +160,8 @@ export function MobileAssetEditScreen({
   counterparties = [],
   items = [],
   marketValues = [],
+  itemTxCounts,
+  counterpartyTxCounts,
   onClose,
   onSaved,
 }: {
@@ -169,6 +171,8 @@ export function MobileAssetEditScreen({
   counterparties?: CounterpartyOut[];
   items?: ItemOut[];
   marketValues?: ItemMarketValueOut[];
+  itemTxCounts?: Map<number, number>;
+  counterpartyTxCounts?: Map<number, number>;
   onClose: () => void;
   onSaved: (item: ItemOut) => void | Promise<void>;
 }) {
@@ -591,6 +595,7 @@ export function MobileAssetEditScreen({
               }}
               onClear={() => setCardAccountId(null)}
               getCounterparty={getItemCounterparty}
+              itemTxCounts={itemTxCounts}
               placeholder="Привязать к счёту"
               searchPlaceholder="Поиск счёта"
               ariaLabel="Счёт карты"
@@ -605,6 +610,7 @@ export function MobileAssetEditScreen({
               valueId={counterpartyId}
               onChange={setCounterpartyId}
               label={cpLabel}
+              counterpartyTxCounts={counterpartyTxCounts}
             />
           </FieldBlock>
         ) : null}
@@ -705,6 +711,7 @@ export function MobileAssetEditScreen({
                 onChange={setCounterpartyId}
                 onClear={() => setCounterpartyId(null)}
                 label={cpLabel}
+                counterpartyTxCounts={counterpartyTxCounts}
               />
             </FieldBlock>
           ) : null}
@@ -756,6 +763,7 @@ export function MobileAssetEditScreen({
                   }
                   onChange={(it) => setPayoutAccountId(it.id)}
                   getCounterparty={getItemCounterparty}
+                  itemTxCounts={itemTxCounts}
                   placeholder="Счёт зачисления процентов"
                   searchPlaceholder="Поиск счёта"
                   ariaLabel="Счёт зачисления процентов"
@@ -835,6 +843,7 @@ export function MobileAssetEditScreen({
                         }
                         onChange={(it) => setRepaymentAccountId(it.id)}
                         getCounterparty={getItemCounterparty}
+                        itemTxCounts={itemTxCounts}
                         placeholder="Счёт погашения"
                         searchPlaceholder="Поиск счёта"
                         ariaLabel="Счёт погашения"

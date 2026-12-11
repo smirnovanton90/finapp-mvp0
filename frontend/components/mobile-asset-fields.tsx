@@ -640,12 +640,14 @@ export function AssetCounterpartyField({
   onChange,
   onClear,
   label = "Контрагент",
+  counterpartyTxCounts,
 }: {
   counterparties: CounterpartyOut[];
   valueId: number | null;
   onChange: (id: number) => void;
   onClear?: () => void;
   label?: string;
+  counterpartyTxCounts?: Map<number, number>;
 }) {
   const selected = useMemo(
     () => (valueId != null ? counterparties.find((c) => c.id === valueId) ?? null : null),
@@ -657,6 +659,7 @@ export function AssetCounterpartyField({
       options={counterparties}
       getOptionLabel={buildCounterpartyDisplayName}
       getOptionKey={(c) => c.id}
+      getOptionCount={(c) => counterpartyTxCounts?.get(c.id) ?? 0}
       onSelect={(c) => onChange(c.id)}
       onClear={onClear}
       placeholder={label}

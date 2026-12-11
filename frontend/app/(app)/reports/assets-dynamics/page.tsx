@@ -20,7 +20,7 @@ import {
   fetchItems,
   fetchMarketInstrumentPrice,
   fetchMarketInstrumentPrices,
-  fetchTransactions,
+  fetchAllTransactionsPaged,
   fetchItemCostHistory,
   API_BASE,
   CounterpartyOut,
@@ -687,14 +687,12 @@ export default function AssetsDynamicsPage() {
 
     Promise.all([
       fetchItems({ includeClosed: true, includeArchived: true }),
-      fetchTransactions(),
       fetchCategories().catch(() => []),
       fetchCounterparties().catch(() => []),
     ])
-      .then(([itemsData, txData, categoriesData, counterpartiesData]) => {
+      .then(([itemsData, categoriesData, counterpartiesData]) => {
         if (!active) return;
         setItems(itemsData);
-        setTransactions(txData);
         setCategories(Array.isArray(categoriesData) ? categoriesData : []);
         setCounterparties(counterpartiesData);
       })
@@ -713,20 +711,6 @@ export default function AssetsDynamicsPage() {
       active = false;
     };
   }, [session]);
-
-  usePullToRefresh(async () => {
-    const [itemsData, txData, categoriesData, counterpartiesData] = await Promise.all([
-      fetchItems({ includeClosed: true, includeArchived: true }),
-      fetchTransactions(),
-      fetchCategories().catch(() => []),
-      fetchCounterparties().catch(() => []),
-    ]);
-    setItems(itemsData);
-    setTransactions(txData);
-    setCategories(Array.isArray(categoriesData) ? categoriesData : []);
-    setCounterparties(counterpartiesData);
-    setCostHistoryRefreshKey((key) => key + 1);
-  });
 
   const itemTxCounts = useMemo(
     () => buildItemTransactionCounts(transactions),
@@ -921,6 +905,49 @@ export default function AssetsDynamicsPage() {
     if (forecastPreset === "custom") return rangeEnd || "";
     return getForecastPresetEnd(forecastPreset);
   }, [forecastPreset, rangeEnd]);
+
+  // Транзакции только за выбранный период (не весь объём за 2 года).
+  const txFetchDateFrom =
+    effectiveRangeStart ||
+    (historyPreset === "custom"
+      ? getRelativeDateKey(-30)
+      : getHistoryPresetStart(historyPreset, accountingStartDate ?? null));
+  const txFetchDateTo = todayKey;
+
+  useEffect(() => {
+    if (!session || !txFetchDateFrom) return;
+    let active = true;
+    fetchAllTransactionsPaged({
+      date_from: txFetchDateFrom,
+      date_to: txFetchDateTo,
+    })
+      .then((txData) => {
+        if (active) setTransactions(txData);
+      })
+      .catch(() => {
+        if (active) setTransactions([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [session, txFetchDateFrom, txFetchDateTo]);
+
+  usePullToRefresh(async () => {
+    const [itemsData, txData, categoriesData, counterpartiesData] = await Promise.all([
+      fetchItems({ includeClosed: true, includeArchived: true }),
+      fetchAllTransactionsPaged({
+        date_from: txFetchDateFrom || getRelativeDateKey(-30),
+        date_to: txFetchDateTo,
+      }),
+      fetchCategories().catch(() => []),
+      fetchCounterparties().catch(() => []),
+    ]);
+    setItems(itemsData);
+    setTransactions(txData);
+    setCategories(Array.isArray(categoriesData) ? categoriesData : []);
+    setCounterparties(counterpartiesData);
+    setCostHistoryRefreshKey((key) => key + 1);
+  });
 
   const rangeStartKey = useMemo(() => {
     if (effectiveSelectedItems.length === 0) return "";

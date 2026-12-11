@@ -48,6 +48,7 @@ export function MobileTransactionSplitScreen({
   tx,
   items,
   categoryNodes,
+  categoryTxCounts,
   onClose,
   onSaved,
 }: {
@@ -55,6 +56,7 @@ export function MobileTransactionSplitScreen({
   tx: TransactionOut | null;
   items: ItemOut[];
   categoryNodes: CategoryNode[];
+  categoryTxCounts?: Map<number, number>;
   onClose: () => void;
   onSaved: () => void | Promise<void>;
 }) {
@@ -245,6 +247,7 @@ export function MobileTransactionSplitScreen({
                       options={categoryOptions}
                       getOptionLabel={(opt) => opt.label}
                       getOptionKey={(opt) => opt.id}
+                      getOptionCount={(opt) => categoryTxCounts?.get(opt.id) ?? 0}
                       onSelect={(opt) => {
                         const next = [...parts];
                         next[idx] = { ...next[idx], categoryId: opt.id };

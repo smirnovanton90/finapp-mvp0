@@ -1,4 +1,21 @@
 import { getSession } from "next-auth/react";
+import {
+  readStoredCategories,
+  readStoredCategoriesEtag,
+  writeStoredCategories,
+  writeStoredCategoriesEtag,
+} from "@/lib/categories";
+import {
+  getFreshReferenceCache,
+  invalidateReferenceCache,
+  peekReferenceCache,
+  referenceCacheKey,
+  REFERENCE_STALE_MS,
+  setReferenceCache,
+  withReferenceInflight,
+} from "@/lib/reference-data-cache";
+
+export { invalidateReferenceCache } from "@/lib/reference-data-cache";
 
 export type ItemKind = "ASSET" | "LIABILITY";
 export type PrimaryValueKind = "BALANCE" | "ACQUISITION" | "INVESTED" | "MARKET";
@@ -542,6 +559,8 @@ export type FetchTransactionsPageParams = {
   search_query?: string;
   related_item_ids?: number[];
   transfer_destination_item_ids?: number[];
+  /** Части сплита: parent_transaction_id IN (...). */
+  parent_transaction_ids?: number[];
   min_amount?: number;
   max_amount?: number;
 };
@@ -1044,15 +1063,38 @@ export async function unlinkTelegram(): Promise<void> {
 export async function fetchItems(options?: {
   includeArchived?: boolean;
   includeClosed?: boolean;
+  /** Игнорировать кэш и сходить в сеть. */
+  fresh?: boolean;
 }): Promise<ItemOut[]> {
-  const params = new URLSearchParams();
-  if (options?.includeArchived) params.set("include_archived", "true");
-  if (options?.includeClosed) params.set("include_closed", "true");
-  const qs = params.toString();
-  const res = await authFetch(`${API_BASE}/items${qs ? `?${qs}` : ""}`);
-  if (!res.ok) throw new Error(await readError(res));
-  const raw = await res.json() as unknown[];
-  return raw.map(mapItemFromApi);
+  const variant = `archived=${options?.includeArchived ? 1 : 0}&closed=${options?.includeClosed ? 1 : 0}`;
+  const cacheKey = referenceCacheKey("items", variant);
+  if (!options?.fresh) {
+    const cached = getFreshReferenceCache<ItemOut[]>(
+      cacheKey,
+      REFERENCE_STALE_MS.items
+    );
+    if (cached) return cached;
+  }
+
+  return withReferenceInflight(cacheKey, async () => {
+    if (!options?.fresh) {
+      const cached = getFreshReferenceCache<ItemOut[]>(
+        cacheKey,
+        REFERENCE_STALE_MS.items
+      );
+      if (cached) return cached;
+    }
+    const params = new URLSearchParams();
+    if (options?.includeArchived) params.set("include_archived", "true");
+    if (options?.includeClosed) params.set("include_closed", "true");
+    const qs = params.toString();
+    const res = await authFetch(`${API_BASE}/items${qs ? `?${qs}` : ""}`);
+    if (!res.ok) throw new Error(await readError(res));
+    const raw = (await res.json()) as unknown[];
+    const mapped = raw.map(mapItemFromApi);
+    setReferenceCache(cacheKey, mapped);
+    return mapped;
+  });
 }
 
 export async function fetchItemTransactionCounts(): Promise<Record<string, number>> {
@@ -1084,14 +1126,39 @@ export async function fetchBanks(query?: string): Promise<BankOut[]> {
 export async function fetchCounterparties(options?: {
   include_deleted?: boolean;
   deleted_only?: boolean;
+  /** Игнорировать кэш и сходить в сеть. */
+  fresh?: boolean;
 }): Promise<CounterpartyOut[]> {
-  const params = new URLSearchParams();
-  if (options?.include_deleted) params.set("include_deleted", "true");
-  if (options?.deleted_only) params.set("deleted_only", "true");
-  const qs = params.toString();
-  const res = await authFetch(`${API_BASE}/counterparties${qs ? `?${qs}` : ""}`);
-  if (!res.ok) throw new Error(await readError(res));
-  return res.json();
+  const variant = `deleted=${options?.include_deleted ? 1 : 0}&only=${options?.deleted_only ? 1 : 0}`;
+  const cacheKey = referenceCacheKey("counterparties", variant);
+  if (!options?.fresh) {
+    const cached = getFreshReferenceCache<CounterpartyOut[]>(
+      cacheKey,
+      REFERENCE_STALE_MS.counterparties
+    );
+    if (cached) return cached;
+  }
+
+  return withReferenceInflight(cacheKey, async () => {
+    if (!options?.fresh) {
+      const cached = getFreshReferenceCache<CounterpartyOut[]>(
+        cacheKey,
+        REFERENCE_STALE_MS.counterparties
+      );
+      if (cached) return cached;
+    }
+    const params = new URLSearchParams();
+    if (options?.include_deleted) params.set("include_deleted", "true");
+    if (options?.deleted_only) params.set("deleted_only", "true");
+    const qs = params.toString();
+    const res = await authFetch(
+      `${API_BASE}/counterparties${qs ? `?${qs}` : ""}`
+    );
+    if (!res.ok) throw new Error(await readError(res));
+    const data = (await res.json()) as CounterpartyOut[];
+    setReferenceCache(cacheKey, data);
+    return data;
+  });
 }
 
 export type FetchCounterpartiesPageParams = {
@@ -1176,6 +1243,7 @@ export async function createCounterparty(
     body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("counterparties");
   return res.json();
 }
 
@@ -1188,6 +1256,7 @@ export async function updateCounterparty(
     body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("counterparties");
   return res.json();
 }
 
@@ -1200,6 +1269,7 @@ export async function updateCounterpartySynonyms(
     body: JSON.stringify({ synonyms }),
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("counterparties");
   return res.json();
 }
 
@@ -1212,6 +1282,7 @@ export async function addCounterpartySynonyms(
     body: JSON.stringify({ add }),
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("counterparties");
   return res.json();
 }
 
@@ -1220,6 +1291,7 @@ export async function deleteCounterparty(id: number): Promise<void> {
     method: "DELETE",
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("counterparties");
 }
 
 export async function updateCounterpartyDeletedAt(
@@ -1232,6 +1304,7 @@ export async function updateCounterpartyDeletedAt(
     body: JSON.stringify({ deleted_date }),
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("counterparties");
   return res.json();
 }
 
@@ -1246,6 +1319,7 @@ export async function uploadCounterpartyLogo(
     body: formData,
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("counterparties");
   return res.json();
 }
 
@@ -1260,6 +1334,7 @@ export async function uploadCounterpartyPhoto(
     body: formData,
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("counterparties");
   return res.json();
 }
 
@@ -1365,19 +1440,103 @@ export async function fetchMarketInstrumentDividends(
 
 export async function fetchCategories(options?: {
   includeArchived?: boolean;
+  /** @deprecated Используйте fresh. */
   noCache?: boolean;
+  /** Игнорировать memory-кэш; ETag/304 всё ещё используются. */
+  fresh?: boolean;
 }): Promise<CategoryNode[]> {
-  const params = new URLSearchParams();
-  if (options?.includeArchived === false) {
-    params.set("include_archived", "false");
-  }
-  const qs = params.toString();
-  const res = await authFetch(
-    `${API_BASE}/categories${qs ? `?${qs}` : ""}`,
-    options?.noCache ? { cache: "no-store" } : undefined
+  const includeArchived = options?.includeArchived === true;
+  const forceNetwork = Boolean(options?.fresh || options?.noCache);
+  const cacheKey = referenceCacheKey(
+    "categories",
+    `archived=${includeArchived ? 1 : 0}`
   );
-  if (!res.ok) throw new Error(await readError(res));
-  return res.json();
+
+  if (!forceNetwork) {
+    const cached = getFreshReferenceCache<CategoryNode[]>(
+      cacheKey,
+      REFERENCE_STALE_MS.categories
+    );
+    if (cached) return cached;
+  }
+
+  return withReferenceInflight(cacheKey, async () => {
+    if (!forceNetwork) {
+      const cached = getFreshReferenceCache<CategoryNode[]>(
+        cacheKey,
+        REFERENCE_STALE_MS.categories
+      );
+      if (cached) return cached;
+    }
+
+    // Подтянуть localStorage в memory (после reload) с fetchedAt=0 → сразу ETag-revalidate.
+    let peeked = peekReferenceCache<CategoryNode[]>(cacheKey);
+    if (!peeked && includeArchived === false) {
+      const stored = readStoredCategories();
+      const storedEtag = readStoredCategoriesEtag();
+      if (stored?.length) {
+        setReferenceCache(
+          cacheKey,
+          stored as CategoryNode[],
+          storedEtag ?? undefined,
+          0
+        );
+        peeked = peekReferenceCache<CategoryNode[]>(cacheKey);
+      }
+    }
+
+    const params = new URLSearchParams();
+    params.set("include_archived", includeArchived ? "true" : "false");
+    const qs = params.toString();
+    const headers = new Headers();
+    const etag = peeked?.etag ?? (includeArchived === false ? readStoredCategoriesEtag() : null);
+    if (etag) headers.set("If-None-Match", etag);
+
+    const res = await authFetch(`${API_BASE}/categories?${qs}`, {
+      cache: "no-store",
+      headers,
+    });
+
+    if (res.status === 304) {
+      const fallback =
+        peeked?.data ??
+        (includeArchived === false
+          ? (readStoredCategories() as CategoryNode[] | null)
+          : null);
+      if (fallback) {
+        setReferenceCache(cacheKey, fallback, etag ?? undefined);
+        return fallback;
+      }
+      // Неожиданный 304 без локальной копии — повторим без ETag.
+      const retry = await authFetch(`${API_BASE}/categories?${qs}`, {
+        cache: "no-store",
+      });
+      if (!retry.ok) throw new Error(await readError(retry));
+      const data = (await retry.json()) as CategoryNode[];
+      const nextEtag = retry.headers.get("ETag");
+      setReferenceCache(cacheKey, data, nextEtag ?? undefined);
+      if (!includeArchived) {
+        writeStoredCategories(data);
+        writeStoredCategoriesEtag(nextEtag);
+      }
+      return data;
+    }
+
+    if (!res.ok) throw new Error(await readError(res));
+    const data = (await res.json()) as CategoryNode[];
+    const nextEtag = res.headers.get("ETag");
+    setReferenceCache(cacheKey, data, nextEtag ?? undefined);
+    if (!includeArchived) {
+      writeStoredCategories(data);
+      writeStoredCategoriesEtag(nextEtag);
+    }
+    return data;
+  });
+}
+
+function invalidateCategoriesCache() {
+  invalidateReferenceCache("categories");
+  writeStoredCategoriesEtag(null);
 }
 
 export async function createCategory(payload: CategoryCreate): Promise<CategoryNode> {
@@ -1386,6 +1545,7 @@ export async function createCategory(payload: CategoryCreate): Promise<CategoryN
     body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateCategoriesCache();
   return res.json();
 }
 
@@ -1398,6 +1558,7 @@ export async function updateCategoryScope(
     body: JSON.stringify({ scope }),
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateCategoriesCache();
   return res.json();
 }
 
@@ -1418,6 +1579,7 @@ export async function updateCategoryVisibility(
     body: JSON.stringify({ enabled }),
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateCategoriesCache();
   return res.json();
 }
 
@@ -1430,6 +1592,7 @@ export async function updateCategoryIcon(
     body: JSON.stringify({ icon_name: iconName }),
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateCategoriesCache();
   return res.json();
 }
 
@@ -1444,6 +1607,7 @@ export async function uploadCategoryPhoto(
     body: formData,
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateCategoriesCache();
   return res.json();
 }
 
@@ -1456,6 +1620,7 @@ export async function updateCategorySynonyms(
     body: JSON.stringify({ synonyms }),
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateCategoriesCache();
   return res.json();
 }
 
@@ -1468,6 +1633,7 @@ export async function addCategorySynonyms(
     body: JSON.stringify({ add }),
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateCategoriesCache();
   return res.json();
 }
 
@@ -1486,6 +1652,7 @@ export async function deleteCategory(
     method: "DELETE",
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateCategoriesCache();
 }
 
 export async function updateCategoryArchivedAt(
@@ -1498,6 +1665,7 @@ export async function updateCategoryArchivedAt(
     body: JSON.stringify({ archived_date }),
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateCategoriesCache();
   return res.json();
 }
 
@@ -1507,6 +1675,7 @@ export async function createItem(payload: ItemCreate): Promise<ItemOut> {
     body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("items");
   return mapItemFromApi(await res.json());
 }
 
@@ -1525,6 +1694,7 @@ export async function updateItem(
     body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("items");
   return mapItemFromApi(await res.json());
 }
 
@@ -1537,6 +1707,7 @@ export async function addItemSynonyms(
     body: JSON.stringify({ add }),
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("items");
   return mapItemFromApi(await res.json());
 }
 
@@ -1548,16 +1719,18 @@ export async function uploadItemPhoto(itemId: number, file: File): Promise<ItemO
     body: formData,
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("items");
   return mapItemFromApi(await res.json());
 }
 
 export async function archiveItem(id: number): Promise<ItemOut> {
-    const res = await authFetch(`${API_BASE}/items/${id}/archive`, {
-      method: "PATCH",
-    });
-    if (!res.ok) throw new Error(await readError(res));
-    return mapItemFromApi(await res.json());
-  }
+  const res = await authFetch(`${API_BASE}/items/${id}/archive`, {
+    method: "PATCH",
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("items");
+  return mapItemFromApi(await res.json());
+}
 
 export async function closeItem(
   id: number,
@@ -1582,6 +1755,7 @@ export async function closeItem(
     body: JSON.stringify(bodyPayload),
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("items");
   return mapItemFromApi(await res.json());
 }
 
@@ -1595,6 +1769,7 @@ export async function updateItemClosedAt(
     body: JSON.stringify({ closing_date }),
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("items");
   return mapItemFromApi(await res.json());
 }
 
@@ -1608,6 +1783,7 @@ export async function updateItemArchivedAt(
     body: JSON.stringify({ archived_date }),
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("items");
   return mapItemFromApi(await res.json());
 }
 
@@ -1714,6 +1890,7 @@ export async function createItemMarketValue(
     body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("items");
   return res.json();
 }
 
@@ -1727,6 +1904,7 @@ export async function updateItemMarketValue(
     body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("items");
   return res.json();
 }
 
@@ -1735,6 +1913,7 @@ export async function deleteItemMarketValue(itemId: number, mvId: number): Promi
     method: "DELETE",
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("items");
 }
 
 export async function fetchItemBalanceAt(
@@ -1766,6 +1945,7 @@ export async function createBalanceCheckpoint(
     body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("items");
   return res.json();
 }
 
@@ -1783,6 +1963,7 @@ export async function updateBalanceCheckpoint(
     }
   );
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("items");
   return res.json();
 }
 
@@ -1795,6 +1976,7 @@ export async function deleteBalanceCheckpoint(
     { method: "DELETE" }
   );
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("items");
 }
 
 export async function fetchBalanceCheckpointsForItems(
@@ -1905,11 +2087,9 @@ async function readError(res: Response) {
   return trimmed;
 }
 
+/** @deprecated Предпочитайте fetchAllTransactionsPaged с фильтрами (date_from / item_ids / type). */
 export async function fetchTransactions(): Promise<TransactionOut[]> {
-  const res = await authFetch(`${API_BASE}/transactions`);
-  if (!res.ok) throw new Error(await readError(res));
-  const raw = await res.json() as unknown[];
-  return raw.map(mapTransactionFromApi);
+  return fetchAllTransactionsPaged({});
 }
 
 export type DashboardCashflowMonth = {
@@ -2011,6 +2191,35 @@ function appendTransactionListFilters(
   options.transfer_destination_item_ids?.forEach((value) =>
     params.append("transfer_destination_item_ids", String(value))
   );
+  options.parent_transaction_ids?.forEach((value) =>
+    params.append("parent_transaction_ids", String(value))
+  );
+}
+
+/**
+ * Собирает все страницы /transactions/page с фильтрами.
+ * Вместо fetchTransactions() — всегда передавайте date_from / item_ids / type и т.п.
+ */
+export async function fetchAllTransactionsPaged(
+  options: Omit<FetchTransactionsPageParams, "limit" | "cursor"> & {
+    pageSize?: number;
+  } = {}
+): Promise<TransactionOut[]> {
+  const { pageSize = 500, ...filters } = options;
+  const items: TransactionOut[] = [];
+  let cursor: string | null = null;
+  for (;;) {
+    const page = await fetchTransactionsPage({
+      ...filters,
+      limit: pageSize,
+      cursor,
+    });
+    items.push(...page.items);
+    if (!page.has_more || !page.next_cursor) break;
+    cursor = page.next_cursor;
+    if (items.length >= 100_000) break;
+  }
+  return items;
 }
 
 export async function fetchTransactionsPage(
@@ -2050,10 +2259,7 @@ export async function fetchTransactionFilterFacets(
 }
 
 export async function fetchDeletedTransactions(): Promise<TransactionOut[]> {
-  const res = await authFetch(`${API_BASE}/transactions/deleted`);
-  if (!res.ok) throw new Error(await readError(res));
-  const raw = await res.json() as unknown[];
-  return raw.map(mapTransactionFromApi);
+  return fetchAllTransactionsPaged({ deleted_only: true });
 }
 
 export async function splitTransaction(
@@ -2103,6 +2309,7 @@ export async function createTransaction(
     body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("items");
   const raw = await res.json();
   return mapTransactionFromApi(raw);
 }
@@ -2127,6 +2334,7 @@ export async function createDebtsTransaction(
     body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("items");
   const raw = await res.json();
   return mapTransactionFromApi(raw);
 }
@@ -2141,6 +2349,7 @@ export async function createTheyPaidForMeTransaction(
     body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("items");
   const raw = await res.json();
   return mapTransactionFromApi(raw);
 }
@@ -2150,6 +2359,7 @@ export async function deleteTransaction(id: number): Promise<void> {
     method: "DELETE",
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("items");
 }
 
 export async function updateTransaction(
@@ -2163,6 +2373,7 @@ export async function updateTransaction(
     body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("items");
   const raw = await res.json();
   return mapTransactionFromApi(raw);
 }
@@ -2176,6 +2387,7 @@ export async function updateTransactionStatus(
     body: JSON.stringify({ status }),
   });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("items");
   const raw = await res.json();
   return mapTransactionFromApi(raw);
 }

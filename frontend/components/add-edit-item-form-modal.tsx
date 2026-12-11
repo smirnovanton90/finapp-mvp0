@@ -109,6 +109,10 @@ export type AddEditItemFormModalProps = {
   transactionsForEdit?: TransactionOut[];
   /** Если передано, модалка не подгружает список сама (например со страницы «Активы»). */
   items?: ItemOut[];
+  /** Кол-во транзакций по активам — для сортировки селекторов. */
+  itemCounts?: Map<number, number> | Record<number, number>;
+  /** Кол-во транзакций по контрагентам — для сортировки селекторов. */
+  counterpartyCounts?: Map<number, number> | Record<number, number>;
   /** На телефоне создание открывается как полноэкранный пошаговый сценарий. */
   mobileCreateWizard?: boolean;
 };
@@ -124,6 +128,8 @@ export function AddEditItemFormModal({
   askConfirm,
   transactionsForEdit = [],
   items: itemsProp,
+  itemCounts,
+  counterpartyCounts,
   mobileCreateWizard = false,
 }: AddEditItemFormModalProps) {
   const { accountingStartDate } = useAccountingStart();
@@ -2594,6 +2600,7 @@ export function AddEditItemFormModal({
                         setCreateCounterpartyDraftName(draft);
                         setCreateCounterpartyOpen(true);
                       }}
+                      counterpartyCounts={counterpartyCounts}
                     />
                   </FormField>
                 )}
@@ -2658,6 +2665,7 @@ export function AddEditItemFormModal({
                       getItemTypeLabel={(it) => (it.name || "") + (it.account_last7 ? ` ***${it.account_last7}` : "")}
                       getCounterpartyForItemId={getCounterpartyForItemId}
                       apiBase={API_BASE}
+                      itemCounts={itemCounts}
                     />
                   </div>
                 )}
@@ -2718,7 +2726,7 @@ export function AddEditItemFormModal({
                           <span className="text-muted-foreground"><Info className="h-4 w-4" /></span>
                         </Tooltip>
                       </div>
-                      <ItemSelector items={items.filter((it) => it.kind === "ASSET" && it.currency_code === currencyCode)} selectedIds={openingCounterpartyId ? [Number(openingCounterpartyId)] : []} onChange={(ids) => setOpeningCounterpartyId(ids[0] != null ? String(ids[0]) : "")} selectionMode="single" placeholder="Не выбирать" getItemTypeLabel={(it) => (it.name || "") + " " + (it.currency_code || "")} getCounterpartyForItemId={getCounterpartyForItemId} apiBase={API_BASE} />
+                      <ItemSelector items={items.filter((it) => it.kind === "ASSET" && it.currency_code === currencyCode)} selectedIds={openingCounterpartyId ? [Number(openingCounterpartyId)] : []} onChange={(ids) => setOpeningCounterpartyId(ids[0] != null ? String(ids[0]) : "")} selectionMode="single" placeholder="Не выбирать" getItemTypeLabel={(it) => (it.name || "") + " " + (it.currency_code || "")} getCounterpartyForItemId={getCounterpartyForItemId} apiBase={API_BASE} itemCounts={itemCounts} />
                     </div>
                   )}
                 </div>
@@ -2797,7 +2805,7 @@ export function AddEditItemFormModal({
                                 <span className="text-muted-foreground"><Info className="h-4 w-4" /></span>
                               </Tooltip>
                             </div>
-                            <ItemSelector items={items.filter((it) => it.kind === "ASSET" && it.currency_code === currencyCode)} selectedIds={openingCounterpartyId ? [Number(openingCounterpartyId)] : []} onChange={(ids) => setOpeningCounterpartyId(ids[0] != null ? String(ids[0]) : "")} selectionMode="single" placeholder="Не выбирать" getItemTypeLabel={(it) => (it.name || "") + " " + (it.currency_code || "")} getCounterpartyForItemId={getCounterpartyForItemId} apiBase={API_BASE} />
+                            <ItemSelector items={items.filter((it) => it.kind === "ASSET" && it.currency_code === currencyCode)} selectedIds={openingCounterpartyId ? [Number(openingCounterpartyId)] : []} onChange={(ids) => setOpeningCounterpartyId(ids[0] != null ? String(ids[0]) : "")} selectionMode="single" placeholder="Не выбирать" getItemTypeLabel={(it) => (it.name || "") + " " + (it.currency_code || "")} getCounterpartyForItemId={getCounterpartyForItemId} apiBase={API_BASE} itemCounts={itemCounts} />
                           </div>
                         )}
                       </div>
@@ -2963,7 +2971,7 @@ export function AddEditItemFormModal({
                                 <span className="text-muted-foreground"><Info className="h-4 w-4" /></span>
                               </Tooltip>
                             </div>
-                            <ItemSelector items={items.filter((it) => it.kind === "ASSET" && it.currency_code === currencyCode)} selectedIds={openingCounterpartyId ? [Number(openingCounterpartyId)] : []} onChange={(ids) => setOpeningCounterpartyId(ids[0] != null ? String(ids[0]) : "")} selectionMode="single" placeholder="Не выбирать" getItemTypeLabel={(it) => (it.name || "") + " " + (it.currency_code || "")} getCounterpartyForItemId={getCounterpartyForItemId} apiBase={API_BASE} />
+                            <ItemSelector items={items.filter((it) => it.kind === "ASSET" && it.currency_code === currencyCode)} selectedIds={openingCounterpartyId ? [Number(openingCounterpartyId)] : []} onChange={(ids) => setOpeningCounterpartyId(ids[0] != null ? String(ids[0]) : "")} selectionMode="single" placeholder="Не выбирать" getItemTypeLabel={(it) => (it.name || "") + " " + (it.currency_code || "")} getCounterpartyForItemId={getCounterpartyForItemId} apiBase={API_BASE} itemCounts={itemCounts} />
                           </div>
                         )}
                       </div>
@@ -3329,7 +3337,7 @@ export function AddEditItemFormModal({
                       {!interestToSameAccount && (
                         <div className="min-w-0">
                           <FormField label="Куда зачисляются проценты" required={showInterestFields && !interestToSameAccount}>
-                            <ItemSelector items={items.filter((it) => it.kind === "ASSET")} selectedIds={interestPayoutAccountId ? [Number(interestPayoutAccountId)] : []} onChange={(ids) => setInterestPayoutAccountId(ids[0] != null ? String(ids[0]) : "")} selectionMode="single" placeholder="Выберите счет" getItemTypeLabel={(it) => (it.name || "") + " " + (it.currency_code || "")} getCounterpartyForItemId={getCounterpartyForItemId} apiBase={API_BASE} />
+                            <ItemSelector items={items.filter((it) => it.kind === "ASSET")} selectedIds={interestPayoutAccountId ? [Number(interestPayoutAccountId)] : []} onChange={(ids) => setInterestPayoutAccountId(ids[0] != null ? String(ids[0]) : "")} selectionMode="single" placeholder="Выберите счет" getItemTypeLabel={(it) => (it.name || "") + " " + (it.currency_code || "")} getCounterpartyForItemId={getCounterpartyForItemId} apiBase={API_BASE} itemCounts={itemCounts} />
                           </FormField>
                         </div>
                       )}
@@ -3357,7 +3365,7 @@ export function AddEditItemFormModal({
                       <SelectField label="Тип погашения" value={repaymentType} onValueChange={(v) => setRepaymentType(v as RepaymentType)} options={[{ value: "ANNUITY", label: "Аннуитет" }, { value: "DIFFERENTIATED", label: "Дифференцированный" }]} placeholder="Не выбрано" required={isCreditLiabilityWithPlan} />
                       <div className="min-w-0">
                         <FormField label="Откуда погашается" required={isCreditLiabilityWithPlan}>
-                          <ItemSelector items={items.filter((it) => REPAYMENT_ACCOUNT_TYPE_CODES.includes(it.type_code))} selectedIds={repaymentAccountId ? [Number(repaymentAccountId)] : []} onChange={(ids) => setRepaymentAccountId(ids[0] != null ? String(ids[0]) : "")} selectionMode="single" placeholder="Выберите счет" getItemTypeLabel={(it) => (it.name || "") + " " + (it.currency_code || "")} getCounterpartyForItemId={getCounterpartyForItemId} apiBase={API_BASE} />
+                          <ItemSelector items={items.filter((it) => REPAYMENT_ACCOUNT_TYPE_CODES.includes(it.type_code))} selectedIds={repaymentAccountId ? [Number(repaymentAccountId)] : []} onChange={(ids) => setRepaymentAccountId(ids[0] != null ? String(ids[0]) : "")} selectionMode="single" placeholder="Выберите счет" getItemTypeLabel={(it) => (it.name || "") + " " + (it.currency_code || "")} getCounterpartyForItemId={getCounterpartyForItemId} apiBase={API_BASE} itemCounts={itemCounts} />
                         </FormField>
                       </div>
                       <TextField label="Процентная ставка" value={interestRate} onChange={(e) => setInterestRate(e.target.value)} placeholder="Например: 8,5" required={isCreditLiabilityWithPlan} />

@@ -2225,6 +2225,14 @@ export default function IncomeExpenseDynamicsPage() {
     () => buildCounterpartyTransactionCounts(chartTxList),
     [chartTxList]
   );
+  const categoryTxCountsById = useMemo(() => {
+    const map = new Map<number, number>();
+    chartTxList.forEach((tx) => {
+      if (tx.category_id == null) return;
+      map.set(tx.category_id, (map.get(tx.category_id) ?? 0) + 1);
+    });
+    return map;
+  }, [chartTxList]);
   const selectableCounterparties = useMemo(
     () => counterparties.filter((cp) => !cp.deleted_at),
     [counterparties]
@@ -2455,6 +2463,7 @@ export default function IncomeExpenseDynamicsPage() {
                 selectionMode="multi"
                 placeholder="Поиск категории"
                 showChips={true}
+                categoryCounts={categoryTxCountsById}
               />
             </FilterSection>
           </div>

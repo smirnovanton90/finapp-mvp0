@@ -35,9 +35,12 @@ import {
   deleteTransaction,
   fetchCategories,
   fetchCounterparties,
+  fetchCounterpartyTransactionCounts,
   fetchItems,
+  fetchItemTransactionCounts,
   fetchTransaction,
-  fetchTransactions,
+  fetchTransactionFilterFacets,
+  fetchAllTransactionsPaged,
   updateTransactionStatus,
   type AssetLinkType,
   type CounterpartyOut,
@@ -182,6 +185,9 @@ export default function TransactionDetailPage() {
   const [items, setItems] = useState<ItemOut[]>([]);
   const [counterparties, setCounterparties] = useState<CounterpartyOut[]>([]);
   const [categories, setCategories] = useState<CategoryNode[]>([]);
+  const [itemTxCounts, setItemTxCounts] = useState<Map<number, number>>(new Map());
+  const [counterpartyTxCounts, setCounterpartyTxCounts] = useState<Map<number, number>>(new Map());
+  const [categoryTxCounts, setCategoryTxCounts] = useState<Map<number, number>>(new Map());
   const [splitParts, setSplitParts] = useState<TransactionOut[]>([]);
   const [parentTx, setParentTx] = useState<TransactionOut | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -199,24 +205,47 @@ export default function TransactionDetailPage() {
       return;
     }
     try {
-      const [transaction, loadedItems, loadedCounterparties, loadedCategories] = await Promise.all([
+      const [
+        transaction,
+        loadedItems,
+        loadedCounterparties,
+        loadedCategories,
+        itemCounts,
+        counterpartyCounts,
+        categoryFacets,
+      ] = await Promise.all([
         fetchTransaction(id),
         fetchItems({ includeArchived: true, includeClosed: true }),
         fetchCounterparties({ include_deleted: true }),
         fetchCategories(),
+        fetchItemTransactionCounts().catch(() => ({}) as Record<string, number>),
+        fetchCounterpartyTransactionCounts().catch(() => ({}) as Record<string, number>),
+        fetchTransactionFilterFacets({}).catch(() => ({ categories: [] as { id: number; count: number }[] })),
       ]);
       setTx(transaction);
       setItems(loadedItems);
       setCounterparties(loadedCounterparties);
       setCategories(loadedCategories);
 
+      const itemMap = new Map<number, number>();
+      Object.entries(itemCounts).forEach(([key, count]) => itemMap.set(Number(key), count));
+      setItemTxCounts(itemMap);
+      const counterpartyMap = new Map<number, number>();
+      Object.entries(counterpartyCounts).forEach(([key, count]) =>
+        counterpartyMap.set(Number(key), count)
+      );
+      setCounterpartyTxCounts(counterpartyMap);
+      const categoryMap = new Map<number, number>();
+      categoryFacets.categories?.forEach((row) => {
+        if (row.count > 0) categoryMap.set(row.id, row.count);
+      });
+      setCategoryTxCounts(categoryMap);
+
       if (transaction.is_split_parent) {
-        const all = await fetchTransactions();
-        setSplitParts(
-          all
-            .filter((part) => part.parent_transaction_id === transaction.id && !part.deleted_at)
-            .sort((a, b) => a.id - b.id)
-        );
+        const parts = await fetchAllTransactionsPaged({
+          parent_transaction_ids: [transaction.id],
+        });
+        setSplitParts(parts.sort((a, b) => a.id - b.id));
         setParentTx(null);
       } else if (transaction.parent_transaction_id != null) {
         try {
@@ -764,6 +793,9 @@ export default function TransactionDetailPage() {
         categoryNodes={categories}
         counterparties={counterparties}
         getCounterparty={getItemCounterpartyForFlow}
+        itemTxCounts={itemTxCounts}
+        counterpartyTxCounts={counterpartyTxCounts}
+        categoryTxCounts={categoryTxCounts}
         onClose={() => setEditScreenOpen(false)}
         onSaved={async (updated) => {
           setTx(updated);
@@ -777,6 +809,9 @@ export default function TransactionDetailPage() {
         categoryNodes={categories}
         counterparties={counterparties}
         getCounterparty={getItemCounterpartyForFlow}
+        itemTxCounts={itemTxCounts}
+        counterpartyTxCounts={counterpartyTxCounts}
+        categoryTxCounts={categoryTxCounts}
         onClose={() => setCreateFromScreenOpen(false)}
         onCreated={(created) => {
           router.push(`/transactions/${created.id}`);
@@ -787,6 +822,7 @@ export default function TransactionDetailPage() {
         tx={tx}
         items={items}
         categoryNodes={categories}
+        categoryTxCounts={categoryTxCounts}
         onClose={() => setSplitScreenOpen(false)}
         onSaved={async () => {
           await load();
@@ -800,6 +836,9 @@ export default function TransactionDetailPage() {
         categoryNodes={categories}
         counterparties={counterparties}
         getCounterparty={getItemCounterpartyForFlow}
+        itemTxCounts={itemTxCounts}
+        counterpartyTxCounts={counterpartyTxCounts}
+        categoryTxCounts={categoryTxCounts}
         onClose={() => setEditingField(null)}
         onSaved={async (updated) => {
           setTx(updated);

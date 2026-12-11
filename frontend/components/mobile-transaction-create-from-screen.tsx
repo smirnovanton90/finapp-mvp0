@@ -82,6 +82,9 @@ export function MobileTransactionCreateFromScreen({
   categoryNodes,
   counterparties,
   getCounterparty,
+  itemTxCounts,
+  counterpartyTxCounts,
+  categoryTxCounts,
   onClose,
   onCreated,
 }: {
@@ -91,6 +94,9 @@ export function MobileTransactionCreateFromScreen({
   categoryNodes: CategoryNode[];
   counterparties: CounterpartyOut[];
   getCounterparty?: (item: ItemOut) => CounterpartyOut | null;
+  itemTxCounts?: Map<number, number>;
+  counterpartyTxCounts?: Map<number, number>;
+  categoryTxCounts?: Map<number, number>;
   onClose: () => void;
   onCreated: (tx: TransactionOut) => void | Promise<void>;
 }) {
@@ -118,14 +124,7 @@ export function MobileTransactionCreateFromScreen({
     [counterparties]
   );
   const selectableCounterparties = useMemo(
-    () =>
-      [...counterparties]
-        .filter((c) => !c.deleted_at)
-        .sort((a, b) =>
-          buildCounterpartyName(a).localeCompare(buildCounterpartyName(b), "ru", {
-            sensitivity: "base",
-          })
-        ),
+    () => counterparties.filter((c) => !c.deleted_at),
     [counterparties]
   );
 
@@ -313,6 +312,7 @@ export function MobileTransactionCreateFromScreen({
             value={primaryItem}
             onChange={(item) => setPrimaryItemId(item.id)}
             getCounterparty={getCounterparty}
+            itemTxCounts={itemTxCounts}
             placeholder={isTransfer ? "Откуда списать" : "Актив"}
             searchPlaceholder={isTransfer ? "Откуда списать" : "Актив"}
             ariaLabel={isTransfer ? "Откуда списать" : "Актив"}
@@ -326,6 +326,7 @@ export function MobileTransactionCreateFromScreen({
               value={destinationItem}
               onChange={(item) => setCounterpartyItemId(item.id)}
               getCounterparty={getCounterparty}
+              itemTxCounts={itemTxCounts}
               placeholder="Куда зачислить"
               searchPlaceholder="Куда зачислить"
               ariaLabel="Куда зачислить"
@@ -341,6 +342,7 @@ export function MobileTransactionCreateFromScreen({
                 direction={categoryDirection}
                 disabled={saving}
                 autoOpen={false}
+                categoryCounts={categoryTxCounts}
               />
             </FieldBlock>
 
@@ -350,6 +352,7 @@ export function MobileTransactionCreateFromScreen({
                 options={selectableCounterparties}
                 getOptionLabel={buildCounterpartyName}
                 getOptionKey={(c) => c.id}
+                getOptionCount={(c) => counterpartyTxCounts?.get(c.id) ?? 0}
                 onSelect={(c) => setCounterpartyId(c.id)}
                 onClear={() => setCounterpartyId(null)}
                 placeholder="Контрагент"

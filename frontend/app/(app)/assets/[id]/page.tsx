@@ -50,12 +50,14 @@ import {
   createBalanceCheckpoint,
   updateBalanceCheckpoint,
   deleteBalanceCheckpoint,
-  fetchTransactions,
+  fetchAllTransactionsPaged,
   fetchTransactionsPage,
   fetchCounterparties,
+  fetchCounterpartyTransactionCounts,
   fetchCategories,
   fetchFxRatesBatch,
   fetchCurrencies,
+  fetchItemTransactionCounts,
   uploadItemPhoto,
   updateItem,
   archiveItem,
@@ -330,6 +332,8 @@ export default function AssetDetailPage() {
   const [editMarketValueModalOpen, setEditMarketValueModalOpen] = useState(false);
   const [allItems, setAllItems] = useState<ItemOut[]>([]);
   const [counterparties, setCounterparties] = useState<CounterpartyOut[]>([]);
+  const [itemTxCounts, setItemTxCounts] = useState<Map<number, number>>(new Map());
+  const [counterpartyTxCounts, setCounterpartyTxCounts] = useState<Map<number, number>>(new Map());
   const [quantityHistoryTx, setQuantityHistoryTx] = useState<TransactionOut[]>([]);
   const [loadingQuantityHistory, setLoadingQuantityHistory] = useState(false);
   const [quantityHistoryError, setQuantityHistoryError] = useState<string | null>(null);
@@ -479,22 +483,30 @@ export default function AssetDetailPage() {
 
   const loadItemsAndCounterparties = useCallback(async () => {
     try {
-      const [itemsRes, cpRes] = await Promise.all([
+      const [itemsRes, cpRes, itemCounts, cpCounts] = await Promise.all([
         fetchItems(),
         fetchCounterparties(),
+        fetchItemTransactionCounts().catch(() => ({}) as Record<string, number>),
+        fetchCounterpartyTransactionCounts().catch(() => ({}) as Record<string, number>),
       ]);
       setAllItems(itemsRes);
       setCounterparties(cpRes);
+      const itemMap = new Map<number, number>();
+      Object.entries(itemCounts).forEach(([key, count]) => itemMap.set(Number(key), count));
+      setItemTxCounts(itemMap);
+      const cpMap = new Map<number, number>();
+      Object.entries(cpCounts).forEach(([key, count]) => cpMap.set(Number(key), count));
+      setCounterpartyTxCounts(cpMap);
     } catch {
       // ignore
     }
   }, []);
 
   useEffect(() => {
-    if (buySellModalOpen && item?.instrument_id) {
+    if ((buySellModalOpen && item?.instrument_id) || editScreenOpen) {
       loadItemsAndCounterparties();
     }
-  }, [buySellModalOpen, item?.instrument_id, loadItemsAndCounterparties]);
+  }, [buySellModalOpen, item?.instrument_id, editScreenOpen, loadItemsAndCounterparties]);
 
   useEffect(() => {
     const needsCounterparties =
@@ -705,7 +717,29 @@ export default function AssetDetailPage() {
     if (!silent) setLoadingDynamics(true);
     const dateEnd = todayDateKey();
     const dateStart = item.open_date ?? dateEnd;
-    Promise.all([fetchTransactions(), fetchCategories(), fetchItems(), fetchCounterparties()])
+    const txFilters = {
+      include_deleted: true as const,
+      date_from: dateStart,
+      date_to: dateEnd,
+    };
+    Promise.all([
+      // Операции, где актив участвует как счёт / related / назначение перевода.
+      Promise.all([
+        fetchAllTransactionsPaged({ ...txFilters, item_ids: [item.id] }),
+        fetchAllTransactionsPaged({ ...txFilters, related_item_ids: [item.id] }),
+        fetchAllTransactionsPaged({
+          ...txFilters,
+          transfer_destination_item_ids: [item.id],
+        }),
+      ]).then((chunks) => {
+        const byId = new Map<number, (typeof chunks)[0][number]>();
+        chunks.flat().forEach((tx) => byId.set(tx.id, tx));
+        return Array.from(byId.values());
+      }),
+      fetchCategories(),
+      fetchItems(),
+      fetchCounterparties(),
+    ])
       .then(([txs, cats, itemsRes, cpRes]) => {
         if (cancelled) return;
         setDynamicsTxs(txs);
@@ -787,7 +821,7 @@ export default function AssetDetailPage() {
       .sort((a, b) => a.name.localeCompare(b.name, "ru"));
   }, [allItems, item?.id]);
   /**
-   * `fetchTransactions()` в этом экране используется и для отображения удалённых операций (для истории),
+   * Динамика грузит операции актива с include_deleted (для истории),
    * но для расчётов динамики/потоков/сальдо удалённые операции учитывать нельзя.
    */
   const dynamicsTxsActive = useMemo(
@@ -4786,6 +4820,8 @@ export default function AssetDetailPage() {
               counterparties={counterparties}
               items={allItems}
               marketValues={marketValues}
+              itemTxCounts={itemTxCounts}
+              counterpartyTxCounts={counterpartyTxCounts}
               onClose={() => setEditScreenOpen(false)}
               onSaved={async (updated) => {
                 setItem(updated);

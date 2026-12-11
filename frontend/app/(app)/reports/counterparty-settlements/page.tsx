@@ -7,7 +7,7 @@ import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import {
   fetchCounterparties,
   fetchItems,
-  fetchTransactions,
+  fetchAllTransactionsPaged,
   fetchFxRatesBatch,
   API_BASE,
   CounterpartyOut,
@@ -395,6 +395,14 @@ export default function CounterpartySettlementsPage() {
   const [error, setError] = useState<string | null>(null);
   const [fxRatesByDate, setFxRatesByDate] = useState<Record<string, FxRateOut[]>>({});
 
+  const defaultStartKey = getRelativeDateKey(-30);
+  const defaultEndKey = getRelativeDateKey(0);
+
+  const rangeStartKey = rangeStart || defaultStartKey;
+  const rangeEndKey = rangeEnd || defaultEndKey;
+  const rangeEndResolved =
+    !rangeEndKey || rangeEndKey < rangeStartKey ? rangeStartKey : rangeEndKey;
+
   useEffect(() => {
     if (!session) return;
     let active = true;
@@ -403,7 +411,10 @@ export default function CounterpartySettlementsPage() {
     Promise.all([
       fetchCounterparties(),
       fetchItems({ includeClosed: true }),
-      fetchTransactions(),
+      fetchAllTransactionsPaged({
+        date_from: rangeStartKey,
+        date_to: rangeEndResolved,
+      }),
     ])
       .then(([cpData, itemsData, txData]) => {
         if (!active) return;
@@ -423,13 +434,16 @@ export default function CounterpartySettlementsPage() {
     return () => {
       active = false;
     };
-  }, [session]);
+  }, [session, rangeStartKey, rangeEndResolved]);
 
   usePullToRefresh(async () => {
     const [cpData, itemsData, txData] = await Promise.all([
       fetchCounterparties(),
       fetchItems({ includeClosed: true }),
-      fetchTransactions(),
+      fetchAllTransactionsPaged({
+        date_from: rangeStartKey,
+        date_to: rangeEndResolved,
+      }),
     ]);
     setCounterparties(cpData);
     setItems(itemsData);
@@ -440,14 +454,6 @@ export default function CounterpartySettlementsPage() {
     () => buildCounterpartyTransactionCounts(transactions),
     [transactions]
   );
-
-  const defaultStartKey = getRelativeDateKey(-30);
-  const defaultEndKey = getRelativeDateKey(0);
-
-  const rangeStartKey = rangeStart || defaultStartKey;
-  const rangeEndKey = rangeEnd || defaultEndKey;
-  const rangeEndResolved =
-    !rangeEndKey || rangeEndKey < rangeStartKey ? rangeStartKey : rangeEndKey;
 
   const selectedId = selectedCounterpartyIds[0] ?? null;
   const debtItemsForSelected = useMemo(() => {

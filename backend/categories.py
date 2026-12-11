@@ -442,7 +442,12 @@ def get_category_photo(
     if not category.photo_data:
         raise HTTPException(status_code=404, detail="Photo not found.")
     media_type = category.photo_mime or "application/octet-stream"
-    return FastAPIResponse(content=category.photo_data, media_type=media_type)
+    # Браузерный HTTP-кэш; обновление через ?t=photo_updated_at на клиенте.
+    return FastAPIResponse(
+        content=category.photo_data,
+        media_type=media_type,
+        headers={"Cache-Control": "public, max-age=86400, stale-while-revalidate=604800"},
+    )
 
 
 @router.post("/{category_id}/photo", response_model=CategoryOut)

@@ -26,6 +26,7 @@ export type CategoryMaps = {
 
 const LEGACY_CATEGORY_STORAGE_KEY = "finapp.categories.v1";
 export const CATEGORY_STORAGE_KEY = "finapp.categories.v2";
+export const CATEGORY_ETAG_STORAGE_KEY = "finapp.categories.etag.v2";
 
 function createId() {
   return Math.floor(Math.random() * 1_000_000_000) + Date.now();
@@ -290,6 +291,28 @@ export function readStoredCategories(): CategoryNode[] | null {
 export function writeStoredCategories(nodes: CategoryNode[]) {
   if (typeof window === "undefined") return;
   window.localStorage.setItem(CATEGORY_STORAGE_KEY, JSON.stringify(nodes));
+}
+
+export function readStoredCategoriesEtag(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage.getItem(CATEGORY_ETAG_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function writeStoredCategoriesEtag(etag: string | null) {
+  if (typeof window === "undefined") return;
+  try {
+    if (!etag) {
+      window.localStorage.removeItem(CATEGORY_ETAG_STORAGE_KEY);
+      return;
+    }
+    window.localStorage.setItem(CATEGORY_ETAG_STORAGE_KEY, etag);
+  } catch {
+    // private mode / quota
+  }
 }
 
 function matchesScope(scope: CategoryScope, direction?: "INCOME" | "EXPENSE") {

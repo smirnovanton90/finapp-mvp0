@@ -36,7 +36,7 @@ import {
   fetchCategories,
   fetchGoals,
   fetchGoalProgress,
-  fetchTransactions,
+  fetchAllTransactionsPaged,
   fetchCounterparties,
   GoalCreate,
   GoalOut,
@@ -364,7 +364,7 @@ export default function GoalsPage() {
   useEffect(() => {
     if (!session || filterCounterpartyIds.length === 0 || txs.length > 0) return;
     let cancelled = false;
-    fetchTransactions()
+    fetchAllTransactionsPaged({ counterparty_ids: filterCounterpartyIds })
       .then((data) => {
         if (!cancelled) setTxs(data);
       })
@@ -374,7 +374,7 @@ export default function GoalsPage() {
     return () => {
       cancelled = true;
     };
-  }, [session, filterCounterpartyIds.length, txs.length]);
+  }, [session, filterCounterpartyIds.join(","), txs.length]);
 
   useEffect(() => {
     if (period !== "CUSTOM") return;

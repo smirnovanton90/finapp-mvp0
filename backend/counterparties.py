@@ -788,7 +788,11 @@ def get_counterparty_logo(
     if not counterparty or not counterparty.logo_data:
         raise HTTPException(status_code=404, detail="Logo not found.")
     media_type = counterparty.logo_mime or "application/octet-stream"
-    return Response(content=counterparty.logo_data, media_type=media_type)
+    return Response(
+        content=counterparty.logo_data,
+        media_type=media_type,
+        headers={"Cache-Control": "public, max-age=86400, stale-while-revalidate=604800"},
+    )
 
 
 @router.post("/{counterparty_id}/logo", response_model=CounterpartyOut)
@@ -848,7 +852,11 @@ def get_counterparty_photo(
     if not counterparty or not counterparty.photo_data:
         raise HTTPException(status_code=404, detail="Photo not found.")
     media_type = counterparty.photo_mime or "application/octet-stream"
-    return Response(content=counterparty.photo_data, media_type=media_type)
+    return Response(
+        content=counterparty.photo_data,
+        media_type=media_type,
+        headers={"Cache-Control": "public, max-age=86400, stale-while-revalidate=604800"},
+    )
 
 
 @router.post("/{counterparty_id}/photo", response_model=CounterpartyOut)

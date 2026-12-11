@@ -65,6 +65,8 @@ type CategorySelectorProps = {
   onAddCategory?: () => void;
   /** Базовый URL API для отображения загруженных фото категорий. По умолчанию API_BASE. */
   apiBase?: string;
+  /** Кол-во связанных транзакций по categoryId — сортировка списка по убыванию. */
+  categoryCounts?: Map<number, number> | Record<number, number>;
 };
 
 const DEFAULT_EMPTY_MESSAGE = "Нет категорий.";
@@ -202,6 +204,7 @@ export function CategorySelector({
   showChips = true,
   onAddCategory,
   apiBase = API_BASE,
+  categoryCounts,
 }: CategorySelectorProps) {
   const isDesktop = useIsDesktop();
   const [query, setQuery] = useState("");
@@ -222,15 +225,30 @@ export function CategorySelector({
     [categoryNodes]
   );
 
-  const categoryPaths = useMemo(
-    () =>
-      buildCategoryPaths(categoryNodes, direction, {
-        includeArchived,
-        includeDisabled,
-        maxDepth,
-      }),
-    [categoryNodes, direction, includeArchived, includeDisabled, maxDepth]
-  );
+  const countById = useMemo(() => {
+    if (!categoryCounts) return new Map<number, number>();
+    if (categoryCounts instanceof Map) return categoryCounts;
+    const map = new Map<number, number>();
+    Object.entries(categoryCounts).forEach(([key, value]) => {
+      map.set(Number(key), Number(value));
+    });
+    return map;
+  }, [categoryCounts]);
+
+  const categoryPaths = useMemo(() => {
+    const paths = buildCategoryPaths(categoryNodes, direction, {
+      includeArchived,
+      includeDisabled,
+      maxDepth,
+    });
+    if (countById.size === 0) return paths;
+    return [...paths].sort((a, b) => {
+      const countA = a.categoryId != null ? countById.get(a.categoryId) ?? 0 : 0;
+      const countB = b.categoryId != null ? countById.get(b.categoryId) ?? 0 : 0;
+      if (countA !== countB) return countB - countA;
+      return a.label.localeCompare(b.label, "ru", { sensitivity: "base" });
+    });
+  }, [categoryNodes, direction, includeArchived, includeDisabled, maxDepth, countById]);
 
   const normalizedQuery = useMemo(() => normalizeCategory(query), [query]);
   const filteredPaths = useMemo(() => {

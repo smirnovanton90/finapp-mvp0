@@ -185,6 +185,7 @@ export interface MobileAddTransactionWizardProps {
   industries: CounterpartyIndustryOut[];
   itemTxCounts: Map<number, number>;
   counterpartyTxCounts: Map<number, number>;
+  categoryTxCounts?: Map<number, number>;
   accountingStartDate: string | null;
   onCreateSuccess: () => void;
 }
@@ -199,6 +200,7 @@ export function MobileAddTransactionWizard({
   industries,
   itemTxCounts,
   counterpartyTxCounts,
+  categoryTxCounts,
   accountingStartDate,
   onCreateSuccess,
 }: MobileAddTransactionWizardProps) {
@@ -1254,6 +1256,8 @@ export function MobileAddTransactionWizard({
             getItemCounterparty={getItemCounterparty}
             counterpartiesById={counterpartiesById}
             itemTxCounts={itemTxCounts}
+            counterpartyTxCounts={counterpartyTxCounts}
+            categoryTxCounts={categoryTxCounts}
           />
         )}
 
@@ -1798,6 +1802,7 @@ export function MobileAddTransactionWizard({
               options={categoryOptionsForOverlay}
               getOptionLabel={(opt) => opt.label}
               getOptionKey={(opt) => opt.id}
+              getOptionCount={(opt) => categoryTxCounts?.get(opt.id) ?? 0}
               onSelect={(opt) => {
                 applyCategorySelection(opt.path[0], opt.path[1], opt.path[2]);
                 advanceFromStepAfterSelect(6);
@@ -2124,6 +2129,7 @@ export function MobileAddTransactionWizard({
                               options={categoryOptionsForOverlay}
                               getOptionLabel={(opt) => opt.label}
                               getOptionKey={(opt) => opt.id}
+                              getOptionCount={(opt) => categoryTxCounts?.get(opt.id) ?? 0}
                               onSelect={(opt) => {
                                 const next = [...splitParts];
                                 next[idx] = { ...next[idx], categoryId: opt.id };

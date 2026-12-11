@@ -20,6 +20,7 @@ import {
   MobilePullToRefreshScroll,
 } from "@/components/mobile-pull-to-refresh";
 import { MobileWizardOpenProvider, useMobileWizardOpen } from "@/components/mobile-wizard-open-context";
+import { MobileSectionsTrayProvider } from "@/components/mobile-sections-tray-context";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import { useVisualViewportFrame } from "@/hooks/use-visual-viewport-frame";
 
@@ -316,7 +317,9 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (
     <MobileWizardOpenProvider>
-      <AppLayoutInner>{children}</AppLayoutInner>
+      <MobileSectionsTrayProvider>
+        <AppLayoutInner>{children}</AppLayoutInner>
+      </MobileSectionsTrayProvider>
     </MobileWizardOpenProvider>
   );
 }

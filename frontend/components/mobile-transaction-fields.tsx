@@ -7,7 +7,7 @@ import { MobileSearchSelectOverlay } from "@/components/mobile-search-select-ove
 import { MobileAssetSearchOption } from "@/components/mobile-search-option-card";
 import { AssetItemIcon } from "@/components/asset-item-icon";
 import { DateInput } from "@/components/ui/date-input";
-import { API_BASE, type ItemOut, type TransactionOut } from "@/lib/api";
+import { API_BASE, type CounterpartyOut, type ItemOut, type TransactionOut } from "@/lib/api";
 import type { CategoryNode } from "@/lib/categories";
 import { ACTIVE_TEXT_DARK } from "@/lib/colors";
 import { formatRubInput, normalizeRubOnBlur } from "@/lib/format-rub";
@@ -130,6 +130,7 @@ export function TxItemField({
   onChange,
   onClear,
   itemTxCounts,
+  getCounterparty,
   placeholder = "Актив",
   searchPlaceholder = "Поиск актива",
   ariaLabel = "Актив",
@@ -140,11 +141,15 @@ export function TxItemField({
   onChange: (item: ItemOut) => void;
   onClear?: () => void;
   itemTxCounts?: Map<number, number>;
+  /** Контрагент актива — для той же иконки, что в карточках/фильтрах. */
+  getCounterparty?: (item: ItemOut) => CounterpartyOut | null;
   placeholder?: string;
   searchPlaceholder?: string;
   ariaLabel?: string;
   autoOpen?: boolean;
 }) {
+  const resolveCounterparty = (item: ItemOut) => getCounterparty?.(item) ?? null;
+
   return (
     <MobileSearchSelectOverlay
       autoOpen={autoOpen}
@@ -172,13 +177,24 @@ export function TxItemField({
       )}
       renderTriggerContent={(item) => (
         <>
-          <AssetItemIcon item={item} counterparty={null} apiBase={API_BASE} size={20} />
+          <AssetItemIcon
+            item={item}
+            counterparty={resolveCounterparty(item)}
+            apiBase={API_BASE}
+            size={20}
+            fallbackIconColor={ACTIVE_TEXT_DARK}
+          />
           <span className="truncate" style={{ color: ACTIVE_TEXT_DARK }}>
             {item.name}
           </span>
         </>
       )}
-      renderOption={(item) => <MobileAssetSearchOption item={item} />}
+      renderOption={(item) => (
+        <MobileAssetSearchOption
+          item={item}
+          counterparty={resolveCounterparty(item)}
+        />
+      )}
     />
   );
 }

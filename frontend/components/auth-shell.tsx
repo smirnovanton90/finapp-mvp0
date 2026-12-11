@@ -34,7 +34,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
           <BrandIcon
             priority
             alt=""
-            className="size-[56px] rounded-[14px] md:size-[88px] md:rounded-[22px]"
+            className="size-[56px] md:size-[88px]"
           />
           <h1 className="text-[40px] font-bold leading-none text-white md:text-[76px]">
             ФИНАТИК

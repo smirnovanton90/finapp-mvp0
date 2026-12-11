@@ -127,6 +127,11 @@ export function addIconPath(): string {
   return `${IMAGES_BASE}/navigation/add.png`;
 }
 
+/** 3D-иконка меню разделов (сетка). */
+export function menuIconPath(): string {
+  return `${IMAGES_BASE}/navigation/menu.png`;
+}
+
 /** 3D-иконка типа транзакции: фактическая / плановая. */
 export function transactionTypeIconPath(type: "ACTUAL" | "PLANNED"): string {
   return type === "ACTUAL"

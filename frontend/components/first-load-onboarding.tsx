@@ -178,7 +178,7 @@ export function FirstLoadOnboarding() {
               <BrandIcon
                 alt=""
                 priority
-                className="size-[56px] rounded-[14px]"
+                className="size-[56px]"
               />
               <h1
                 className="text-[48px] font-semibold max-w-md"

@@ -30,7 +30,7 @@ export function BrandIcon({
       height={128}
       priority={priority}
       unoptimized
-      className={cn("shrink-0 rounded-[22%] object-cover", className)}
+      className={cn("shrink-0 object-contain", className)}
       aria-hidden={alt === "" ? true : undefined}
     />
   );

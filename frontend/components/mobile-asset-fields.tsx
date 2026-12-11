@@ -316,11 +316,13 @@ export function AssetBalanceField({
   value,
   onChange,
   onSubmit,
+  currencyCode = "RUB",
   autoFocus = true,
 }: {
   value: string;
   onChange: (value: string) => void;
   onSubmit?: () => void;
+  currencyCode?: string;
   autoFocus?: boolean;
 }) {
   return (
@@ -329,7 +331,7 @@ export function AssetBalanceField({
       onChange={(next) => onChange(formatRubInput(next))}
       autoFocus={autoFocus}
       showSearchIcon={false}
-      leading={<CurrencyChip code="RUB" />}
+      leading={<CurrencyChip code={currencyCode} />}
       inputClassName="!pl-16"
       inputMode="decimal"
       placeholder="0"
@@ -356,6 +358,7 @@ export function buildAssetPreviewItem({
   openDate,
   balanceCents,
   fundingSourceItemId,
+  balanceRubCents,
 }: {
   kind: ItemKind;
   typeCode: string;
@@ -364,9 +367,17 @@ export function buildAssetPreviewItem({
   openDate: string;
   balanceCents: number;
   fundingSourceItemId: number | null;
+  /** Рублёвый эквивалент начального баланса (если известен курс). */
+  balanceRubCents?: number | null;
 }): ItemOut {
   const primaryValueKind = getDefaultPrimaryValueKind(typeCode, kind);
   const amount = Number.isFinite(balanceCents) && balanceCents >= 0 ? balanceCents : 0;
+  const rub =
+    balanceRubCents != null && Number.isFinite(balanceRubCents)
+      ? Math.max(0, Math.round(balanceRubCents))
+      : currencyCode === "RUB"
+        ? amount
+        : null;
   return {
     id: -1,
     kind,
@@ -396,9 +407,9 @@ export function buildAssetPreviewItem({
     face_value_cents: null,
     quantity_units: null,
     initial_balance_minor: amount,
-    current_value_rub: currencyCode === "RUB" ? amount : 0,
+    current_value_rub: rub ?? 0,
     balance_currency_cents: amount,
-    balance_rub_cents: currencyCode === "RUB" ? amount : null,
+    balance_rub_cents: rub,
     start_date: openDate,
     history_status: "NEW",
     created_at: new Date().toISOString(),
@@ -459,12 +470,16 @@ export function AssetConfirmPreview({
   openingTx,
   openingTxNote,
   itemsById,
+  rate,
+  rubEquivalent,
 }: {
   item: ItemOut;
   /** Автотранзакция на начальный баланс, если источник средств не выбран. */
   openingTx?: TransactionOut | null;
   openingTxNote?: string | null;
   itemsById?: Map<number, ItemOut>;
+  rate?: number | null;
+  rubEquivalent?: number | null;
 }) {
   const emptyLookup = useMemo(() => buildCategoryLookup([]), []);
   const map = useMemo(() => {
@@ -474,6 +489,12 @@ export function AssetConfirmPreview({
   }, [item, itemsById]);
   const categoryLabel =
     openingTx?.direction === "EXPENSE" ? "Прочие расходы" : "Прочие доходы";
+  const resolvedRub =
+    rubEquivalent ??
+    item.balance_rub_cents ??
+    (item.currency_code === "RUB"
+      ? item.balance_currency_cents ?? item.initial_balance_minor ?? null
+      : null);
 
   return (
     <div className="flex flex-col gap-5">
@@ -492,6 +513,8 @@ export function AssetConfirmPreview({
                 it.balance_currency_cents ?? it.initial_balance_minor ?? 0
               }
               showRubEquivalent={item.currency_code !== "RUB"}
+              rate={rate}
+              rubEquivalent={resolvedRub}
             />
           </TableBody>
         </Table>

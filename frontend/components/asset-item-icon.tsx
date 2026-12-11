@@ -10,11 +10,11 @@ import { TYPE_ICON_BY_CODE } from "@/lib/asset-icons";
 import { getItemPhotoUrl } from "@/lib/item-utils";
 
 /**
- * Иконка актива по приоритету:
- * 1. Иконка контрагента (если есть)
- * 2. Фото актива (если пользователь загрузил)
- * 3. 3D иконка актива
- * 4. 2D иконка актива (Lucide)
+ * Иконка актива/пассива — та же логика, что у мобильных карточек (AssetCard tableRow):
+ * 1. Фото актива (если пользователь загрузил)
+ * 2. Иконка контрагента (банк и т.п.)
+ * 3. 3D иконка вида
+ * 4. 2D иконка вида (Lucide)
  */
 export function AssetItemIcon({
   item,
@@ -53,7 +53,24 @@ export function AssetItemIcon({
     showFallbackIcon: showCounterpartyFallback,
   } = useCounterpartyImage(counterparty, apiBase);
 
-  // 1. Контрагент
+  // 1. Фото актива
+  if (itemPhotoUrl && !photoError) {
+    return (
+      <CardIcon
+        src={itemPhotoUrl}
+        alt={alt}
+        fallbackIcon={TypeIcon ?? undefined}
+        size={size}
+        shadow={shadow}
+        className={className}
+        fallbackIconColor={fallbackIconColor}
+        objectFit="cover"
+        onError={() => setPhotoError(true)}
+      />
+    );
+  }
+
+  // 2. Контрагент (логотип банка и т.п.)
   if (counterparty && apiBase) {
     const FallbackIcon = counterparty.entity_type === "PERSON" ? User : Building2;
     return (
@@ -71,24 +88,7 @@ export function AssetItemIcon({
     );
   }
 
-  // 2. Фото актива (загруженное пользователем)
-  if (itemPhotoUrl && !photoError) {
-    return (
-      <CardIcon
-        src={itemPhotoUrl}
-        alt={alt}
-        fallbackIcon={TypeIcon ?? undefined}
-        size={size}
-        shadow={shadow}
-        className={className}
-        fallbackIconColor={fallbackIconColor}
-        objectFit={objectFit}
-        onError={() => setPhotoError(true)}
-      />
-    );
-  }
-
-  // 3. 3D иконка актива
+  // 3. 3D иконка вида
   if (icon3dPath) {
     return (
       <CardIcon
@@ -105,7 +105,7 @@ export function AssetItemIcon({
     );
   }
 
-  // 4. 2D иконка актива
+  // 4. 2D иконка вида
   if (TypeIcon) {
     return (
       <CardIcon

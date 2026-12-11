@@ -1087,7 +1087,7 @@ export function MobileAddTransactionWizard({
       aria-modal
       aria-label={`Добавить транзакцию — ${progressTitle || stepTitles[step] || ""}`}
     >
-      <header className="relative flex min-h-12 shrink-0 items-center justify-end px-5 py-2">
+      <header className="relative flex shrink-0 items-start justify-end p-5 pb-2">
         <IconButton
           type="button"
           aria-label="Закрыть"

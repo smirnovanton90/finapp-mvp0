@@ -495,46 +495,20 @@ export function AssetCard({
         </TableCell>
         <TableCell className="min-w-0 py-2 pl-2 pr-2 align-middle">
           <div className="flex flex-col gap-1">
-            {/* Сумма над названием, чип после суммы, шрифт суммы крупнее */}
-            {showRubEquivalent ? (
-              <>
-                <span className="inline-flex items-center gap-1.5 flex-wrap">
-                  <span className="text-[24px] font-bold leading-7 tracking-[-0.4px] tabular-nums" style={{ color: amountColor }}>
-                    {rubEquivalent != null
-                      ? isAsset
-                        ? hasNegativeBalance
-                          ? `-${formatAmount(Math.abs(rubEquivalent))}`
-                          : formatAmount(rubEquivalent)
-                        : `-${formatAmount(Math.abs(rubEquivalent))}`
-                      : "-"}
-                  </span>
-                  <CurrencyChip code="RUB" />
-                </span>
-                {currencyCode && currencyCode !== "RUB" && (
-                  <span className="inline-flex items-center gap-1.5 flex-wrap text-base" style={{ color: amountColor }}>
-                    <span className="tabular-nums">
-                      {isAsset
-                        ? hasNegativeBalance
-                          ? `-${formatAmount(Math.abs(displayBalanceCents))}`
-                          : formatAmount(displayBalanceCents)
-                        : `-${formatAmount(Math.abs(displayBalanceCents))}`}
-                    </span>
-                    <CurrencyChip code={currencyCode} />
-                  </span>
-                )}
-              </>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 flex-wrap">
-                <span className="text-[24px] font-bold leading-7 tracking-[-0.4px] tabular-nums" style={{ color: amountColor }}>
-                  {isAsset
-                    ? hasNegativeBalance
-                      ? `-${formatAmount(Math.abs(displayBalanceCents))}`
-                      : formatAmount(displayBalanceCents)
-                    : `-${formatAmount(Math.abs(displayBalanceCents))}`}
-                </span>
-                <CurrencyChip code={currencyCode || "RUB"} />
+            {/* Крупно — сумма в валюте актива; рубли (если нужны) — справа. */}
+            <span className="inline-flex items-center gap-1.5 flex-wrap">
+              <span
+                className="text-[24px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
+                style={{ color: amountColor }}
+              >
+                {isAsset
+                  ? hasNegativeBalance
+                    ? `-${formatAmount(Math.abs(displayBalanceCents))}`
+                    : formatAmount(displayBalanceCents)
+                  : `-${formatAmount(Math.abs(displayBalanceCents))}`}
               </span>
-            )}
+              <CurrencyChip code={currencyCode || "RUB"} />
+            </span>
             <span
               className="text-base font-normal break-words whitespace-normal line-clamp-2"
               style={{ color: PLACEHOLDER_COLOR_DARK }}
@@ -549,7 +523,25 @@ export function AssetCard({
             />
           </div>
         </TableCell>
-        {dailyPrimaryValueRubCents != null && (
+        {showRubEquivalent && currencyCode && currencyCode !== "RUB" ? (
+          <TableCell className="w-[7.5rem] py-2 pl-1 pr-2 align-middle text-right">
+            <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+              <span
+                className="text-sm font-medium tabular-nums"
+                style={{ color: PLACEHOLDER_COLOR_DARK }}
+              >
+                {rubEquivalent != null
+                  ? isAsset
+                    ? hasNegativeBalance
+                      ? `-${formatAmount(Math.abs(rubEquivalent))}`
+                      : formatAmount(rubEquivalent)
+                    : `-${formatAmount(Math.abs(rubEquivalent))}`
+                  : "—"}
+              </span>
+              <CurrencyChip code="RUB" />
+            </div>
+          </TableCell>
+        ) : dailyPrimaryValueRubCents != null ? (
           <TableCell className="w-[72px] py-2 pl-0 pr-2 align-middle">
             {dailyPrimaryValueRubCents.length > 1 ? (
               <AssetCardMiniChart
@@ -559,7 +551,7 @@ export function AssetCard({
               />
             ) : null}
           </TableCell>
-        )}
+        ) : null}
       </TableRow>
     );
   }

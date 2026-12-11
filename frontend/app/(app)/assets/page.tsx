@@ -59,7 +59,6 @@ import { CollapsibleFormSection } from "@/components/ui/collapsible-form-section
 import { TextField, DateField, SelectField, FormField } from "@/components/ui/form-field";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
-import { buildItemDailyPrimaryValueRubCents } from "@/lib/item-daily-value";
 import {
   assetsFiltersStorageKey,
   clearAssetsFilters,
@@ -116,7 +115,6 @@ import {
   fetchMarketInstrumentDetails,
   fetchMarketInstrumentPrice,
   fetchMarketInstrumentPrices,
-  fetchDashboardTransactions,
   fetchTransactionsPage,
   fetchTransactionChains,
   fetchItemCosts,
@@ -649,7 +647,6 @@ export default function Page() {
   const [items, setItems] = useState<ItemOut[]>([]);
   const [currencies, setCurrencies] = useState<CurrencyOut[]>([]);
   const [fxRates, setFxRates] = useState<FxRateOut[]>([]);
-  const [chartTxs, setChartTxs] = useState<TransactionOut[]>([]);
   const [editTxs, setEditTxs] = useState<TransactionOut[]>([]);
   const [itemTxCounts, setItemTxCounts] = useState<Map<number, number>>(new Map());
   const [counterpartyTxCounts, setCounterpartyTxCounts] = useState<Map<number, number>>(new Map());
@@ -3399,44 +3396,6 @@ export default function Page() {
     />
   );
 
-  // Мини-график основной стоимости за 30 дней (только для мобильной версии)
-  const itemDailyPrimaryValueByItemId = useMemo(() => {
-    if (isDesktop) return new Map<number, { date: string; valueRubCents: number }[]>();
-    const map = new Map<number, { date: string; valueRubCents: number }[]>();
-    visibleItems.forEach((item) => {
-      const rate = rateByCode[item.currency_code ?? "RUB"] ?? 1;
-      const series = buildItemDailyPrimaryValueRubCents(
-        item,
-        chartTxs,
-        accountingStartDate,
-        rate,
-        { days: 30 }
-      );
-      map.set(item.id, series);
-    });
-    return map;
-  }, [isDesktop, visibleItems, chartTxs, accountingStartDate, rateByCode]);
-
-  useEffect(() => {
-    if (isDesktop || sessionStatus !== "authenticated") return;
-    const start = new Date();
-    start.setDate(start.getDate() - 30);
-    const month = String(start.getMonth() + 1).padStart(2, "0");
-    const day = String(start.getDate()).padStart(2, "0");
-    const dateFrom = `${start.getFullYear()}-${month}-${day}`;
-    let cancelled = false;
-    fetchDashboardTransactions(dateFrom)
-      .then((data) => {
-        if (!cancelled) setChartTxs(data);
-      })
-      .catch(() => {
-        if (!cancelled) setChartTxs([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [isDesktop, sessionStatus]);
-
   // Данные costs по активу (как на странице актива [id]) — только для мобильной версии, по активам с небалансовой основной стоимостью
   const [itemCostsByItemId, setItemCostsByItemId] = useState<Map<number, ItemCostsOut>>(new Map());
 
@@ -3484,18 +3443,12 @@ export default function Page() {
   }, [isDesktop, itemCostsByItemId, itemsById, rateByCode]);
 
   usePullToRefresh(async () => {
-    const start = new Date();
-    start.setDate(start.getDate() - 30);
-    const month = String(start.getMonth() + 1).padStart(2, "0");
-    const day = String(start.getDate()).padStart(2, "0");
-    const dateFrom = `${start.getFullYear()}-${month}-${day}`;
     await Promise.all([
       loadItems(true),
       loadCounts(),
       loadCurrencies(),
       loadFxRates(),
       loadCounterparties(),
-      fetchDashboardTransactions(dateFrom).then(setChartTxs).catch(() => undefined),
     ]);
   });
 
@@ -3530,7 +3483,9 @@ export default function Page() {
       <MobileAddAssetWizard
         open={isCreateOpen && !isDesktop && editingItem === null}
         currencies={currencies}
+        fxRates={fxRates}
         items={items}
+        counterparties={counterparties}
         itemTxCounts={itemTxCounts}
         onClose={() => setIsCreateOpen(false)}
         onSuccess={async () => {
@@ -4095,7 +4050,6 @@ export default function Page() {
                                         onBuySell={(item) => setBuySellAsset(item)}
                                         getItemDisplayBalanceCents={getItemDisplayBalanceCents}
                                         onNavigate={(it) => router.push(`/assets/${it.id}`)}
-                                        dailyPrimaryValueRubCents={itemDailyPrimaryValueByItemId.get(item.id)}
                                         totalIncomeCents={itemIncomeExpenseCentsByItemId.get(item.id)?.incomeCents}
                                         totalExpenseCents={itemIncomeExpenseCentsByItemId.get(item.id)?.expenseCents}
                                       />

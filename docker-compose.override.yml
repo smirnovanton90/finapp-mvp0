@@ -1,0 +1,5 @@
+# Local override: Windows PostgreSQL 14 already listens on 5432.
+services:
+  db:
+    ports: !override
+      - "5433:5432"

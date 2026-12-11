@@ -7,9 +7,11 @@ import { useSession } from "next-auth/react";
 import { User } from "lucide-react";
 import { fetchUserMe, fetchUserPhotoAsBlob } from "@/lib/api";
 import { MobileSearchField } from "@/components/mobile-search-field";
+import { useMobileSectionsTray } from "@/components/mobile-sections-tray-context";
 import { SearchIcon } from "@/components/search-icon";
 import { ACCENT, MODAL_BG } from "@/lib/colors";
-import { addIconPath } from "@/lib/image-paths";
+import { addIconPath, menuIconPath } from "@/lib/image-paths";
+import { triggerHaptic } from "@/lib/haptic";
 
 export function MobileProfileHeader({
   searchOpen = false,
@@ -84,6 +86,8 @@ export function MobileProfileHeader({
   const displayName = firstName || sessionName;
   const avatarLetter = displayName.slice(0, 1).toUpperCase();
   const searchActive = searchOpen || searchValue.trim().length > 0;
+  const sectionsTray = useMobileSectionsTray();
+  const trayOpen = sectionsTray?.open ?? false;
 
   return (
     <header data-screen-header className="sticky top-0 z-30 -mx-4 bg-black px-4 pb-2 pt-4">
@@ -105,6 +109,26 @@ export function MobileProfileHeader({
           {displayName || "Профиль"}
         </p>
         {trailing}
+        {sectionsTray ? (
+          <button
+            type="button"
+            aria-label="Открыть меню разделов"
+            aria-expanded={trayOpen}
+            aria-haspopup="dialog"
+            onPointerDown={() => triggerHaptic()}
+            onClick={() => sectionsTray.openTray()}
+            className="inline-flex size-9 shrink-0 items-center justify-center bg-transparent active:scale-95"
+          >
+            <Image
+              src={menuIconPath()}
+              width={36}
+              height={36}
+              alt=""
+              unoptimized
+              className="size-9 object-contain"
+            />
+          </button>
+        ) : null}
         {showSearch && onToggleSearch && onSearchChange ? (
           <button
             type="button"

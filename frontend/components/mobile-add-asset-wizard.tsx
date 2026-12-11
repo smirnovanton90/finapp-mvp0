@@ -24,7 +24,15 @@ import {
   getDefaultPrimaryValueKind,
   getTodayDateKey,
 } from "@/lib/asset-item-form-constants";
-import { createItem, type CurrencyOut, type ItemKind, type ItemOut } from "@/lib/api";
+import {
+  createItem,
+  type CounterpartyOut,
+  type CurrencyOut,
+  type FxRateOut,
+  type ItemKind,
+  type ItemOut,
+} from "@/lib/api";
+import { minorToRubCents } from "@/lib/amount-rub";
 import { parseRubToCents } from "@/lib/format-rub";
 import { useWizardSelectionPause } from "@/hooks/use-wizard-selection-pause";
 
@@ -57,14 +65,19 @@ export function MobileAddAssetWizard({
   onClose,
   onSuccess,
   currencies,
+  fxRates = [],
   items,
+  counterparties = [],
   itemTxCounts,
 }: {
   open: boolean;
   onClose: () => void;
   onSuccess: (item: ItemOut) => void | Promise<void>;
   currencies: CurrencyOut[];
+  /** Курсы для рублёвого эквивалента на шаге подтверждения. */
+  fxRates?: FxRateOut[];
   items: ItemOut[];
+  counterparties?: CounterpartyOut[];
   /** Число транзакций по активу — для сортировки поиска по убыванию. */
   itemTxCounts?: Map<number, number>;
 }) {
@@ -112,6 +125,28 @@ export function MobileAddAssetWizard({
   );
   const isLiability = kind === "LIABILITY";
   const openingAmountCents = balance.trim() ? parseRubToCents(balance) : 0;
+  const fxRateByCode = useMemo(() => {
+    const map: Record<string, number> = { RUB: 1 };
+    fxRates.forEach((rate) => {
+      map[rate.char_code] = rate.rate;
+    });
+    return map;
+  }, [fxRates]);
+  const openingFxRate =
+    currencyCode === "RUB" ? 1 : fxRateByCode[currencyCode] ?? null;
+  const openingRubCents = minorToRubCents(
+    Number.isFinite(openingAmountCents) ? Math.max(0, openingAmountCents) : 0,
+    currencyCode,
+    openingFxRate
+  );
+  const counterpartiesById = useMemo(
+    () => new Map(counterparties.map((cp) => [cp.id, cp])),
+    [counterparties]
+  );
+  const getItemCounterparty = (item: ItemOut) =>
+    item.counterparty_id != null
+      ? counterpartiesById.get(item.counterparty_id) ?? null
+      : null;
   const fundingSourceItems = useMemo(
     () =>
       items.filter(
@@ -160,6 +195,7 @@ export function MobileAddAssetWizard({
           openDate,
           balanceCents: Number.isFinite(openingAmountCents) ? Math.max(0, openingAmountCents) : 0,
           fundingSourceItemId,
+          balanceRubCents: openingRubCents,
         })
       : null;
 
@@ -354,7 +390,12 @@ export function MobileAddAssetWizard({
         />
       )}
       {step.key === "balance" && (
-        <AssetBalanceField value={balance} onChange={setBalance} onSubmit={() => void goNext()} />
+        <AssetBalanceField
+          value={balance}
+          onChange={setBalance}
+          onSubmit={() => void goNext()}
+          currencyCode={currencyCode}
+        />
       )}
       {step.key === "date" && (
         <AssetDateField
@@ -377,6 +418,7 @@ export function MobileAddAssetWizard({
           onChange={(item) => setFundingSourceItemId(item.id)}
           onClear={() => setFundingSourceItemId(null)}
           itemTxCounts={itemTxCounts}
+          getCounterparty={getItemCounterparty}
           placeholder="Актив"
           searchPlaceholder="Поиск актива"
           ariaLabel="Источник средств"
@@ -388,6 +430,8 @@ export function MobileAddAssetWizard({
           openingTx={openingTx}
           openingTxNote={openingTxNote}
           itemsById={new Map(items.map((it) => [it.id, it]))}
+          rate={openingFxRate}
+          rubEquivalent={openingRubCents}
         />
       )}
     </MobileFieldFlowShell>

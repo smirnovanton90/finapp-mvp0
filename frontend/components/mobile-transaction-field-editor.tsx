@@ -14,6 +14,7 @@ import {
 } from "@/components/mobile-transaction-fields";
 import {
   updateTransaction,
+  type CounterpartyOut,
   type ItemOut,
   type TransactionCreate,
   type TransactionOut,
@@ -78,6 +79,7 @@ export function MobileTransactionFieldEditor({
   tx,
   items,
   categoryNodes,
+  getCounterparty,
   onClose,
   onSaved,
 }: {
@@ -86,6 +88,7 @@ export function MobileTransactionFieldEditor({
   tx: TransactionOut | null;
   items: ItemOut[];
   categoryNodes: CategoryNode[];
+  getCounterparty?: (item: ItemOut) => CounterpartyOut | null;
   onClose: () => void;
   onSaved: (tx: TransactionOut) => void | Promise<void>;
 }) {
@@ -228,6 +231,7 @@ export function MobileTransactionFieldEditor({
           items={editableItems}
           value={primaryItem}
           onChange={(item) => setPrimaryItemId(item.id)}
+          getCounterparty={getCounterparty}
         />
       )}
       {field === "comment" && <TxCommentField value={comment} onChange={setComment} />}

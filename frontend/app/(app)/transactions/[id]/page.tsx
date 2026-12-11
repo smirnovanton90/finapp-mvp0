@@ -1115,6 +1115,11 @@ export default function TransactionDetailPage() {
           tx={tx}
           items={items}
           categoryNodes={categories}
+          getCounterparty={(item) =>
+            item.counterparty_id != null
+              ? counterpartiesById.get(item.counterparty_id) ?? null
+              : null
+          }
           onClose={() => setEditingField(null)}
           onSaved={async (updated) => {
             setTx(updated);

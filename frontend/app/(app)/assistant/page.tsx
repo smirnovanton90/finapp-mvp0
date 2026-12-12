@@ -21,6 +21,7 @@ import {
   Image as ImageIcon,
 } from "lucide-react";
 
+import { AppLoadingScreen } from "@/components/app-loading-screen";
 import { AiChatComposerInput } from "@/components/ai-chat-composer-input";
 import { AiChatHistoryStack } from "@/components/ai-chat-history-stack";
 import { AiChatMarkdown } from "@/components/ai-chat-markdown";
@@ -1218,11 +1219,7 @@ function AssistantPageInner() {
   );
 
   if (status === "loading" || loading) {
-    return (
-      <div className={cn(CONTENT_WIDTH_CLASS, "pt-[30px] px-0 md:px-4")} style={{ color: PLACEHOLDER_COLOR_DARK }}>
-        <p className="text-base font-normal">Загрузка…</p>
-      </div>
-    );
+    return <AppLoadingScreen />;
   }
 
   return (
@@ -1267,14 +1264,7 @@ function AssistantPageInner() {
 export default function AssistantPage() {
   return (
     <Suspense
-      fallback={
-        <div
-          className={cn(CONTENT_WIDTH_CLASS, "pt-[30px] px-0 md:px-4")}
-          style={{ color: PLACEHOLDER_COLOR_DARK }}
-        >
-          <p className="text-base font-normal">Загрузка…</p>
-        </div>
-      }
+      fallback={<AppLoadingScreen />}
     >
       <AssistantPageInner />
     </Suspense>

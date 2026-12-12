@@ -24,8 +24,8 @@ import { MobileTransactionEditScreen } from "@/components/mobile-transaction-edi
 import { MobileTransactionFieldEditor } from "@/components/mobile-transaction-field-editor";
 import { type TransactionFieldId } from "@/components/mobile-transaction-fields";
 import { MobileTransactionSplitScreen } from "@/components/mobile-transaction-split-screen";
+import { AppLoadingScreen } from "@/components/app-loading-screen";
 import { TransactionMobileCard } from "@/components/transaction-mobile-card";
-import { Skeleton } from "@/components/ui/skeleton";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { useCounterpartyImage } from "@/hooks/use-counterparty-image";
 import { useCategoryImage } from "@/hooks/use-category-icon";
@@ -344,131 +344,7 @@ export default function TransactionDetailPage() {
   }
 
   if (!tx) {
-    const actionPlaceholders = [0, 1, 2, 3];
-    const actionsSkeleton = (
-      <div className="flex w-full flex-col items-center gap-3 px-1">
-        <div className="flex flex-wrap items-start justify-center gap-3">
-          {actionPlaceholders.map((key) => (
-            <div key={key} className="flex w-14 flex-col items-center gap-1.5">
-              <Skeleton className="size-12 rounded-[9px]" />
-              <Skeleton className="h-3 w-10 rounded-[4px]" />
-            </div>
-          ))}
-        </div>
-      </div>
-    );
-
-    if (!isDesktop) {
-      return (
-        <main className="w-full max-w-none min-h-screen px-0 pb-28 pt-0" aria-busy>
-          <div className="relative mx-auto flex w-full flex-col">
-            <div
-              data-screen-header
-              className="pointer-events-none relative flex flex-col gap-5 px-4 pb-10 w-screen max-w-none ml-[calc(-50vw+50%)]"
-              style={{
-                paddingTop: "calc(env(safe-area-inset-top, 0px) + 28px)",
-              }}
-            >
-              <div
-                aria-hidden
-                className="pointer-events-none absolute inset-x-0 top-0 z-0 overflow-hidden"
-                style={{
-                  bottom: "-72px",
-                  background:
-                    "linear-gradient(180deg, #000000 0%, #0a0a12 28%, #12121e 52%, #050508 78%, #000000 100%)",
-                }}
-              />
-              <div className="relative z-10 flex items-center justify-center">
-                <div className="absolute left-0 top-1/2 -translate-y-1/2">
-                  <Skeleton className="size-9 rounded-lg" />
-                </div>
-                <Skeleton className="h-4 w-36 rounded-[4px]" />
-              </div>
-              <div className="relative z-10 flex flex-col items-center px-2 text-center">
-                <Skeleton circle className="size-20" />
-                <Skeleton className="mt-3 h-[26px] w-44 rounded-[4px]" />
-                <div className="mt-3 flex items-center justify-center gap-2">
-                  <Skeleton className="h-7 w-28 rounded-[4px]" />
-                  <Skeleton className="h-6 w-11 rounded-[6px]" />
-                </div>
-                <div className="mt-2.5 flex items-center justify-center gap-2">
-                  <Skeleton className="h-6 w-28 rounded-full" />
-                  <Skeleton className="h-6 w-32 rounded-full" />
-                </div>
-              </div>
-            </div>
-
-            <div className="relative z-10 -mt-4 flex w-full flex-col gap-4">
-              {actionsSkeleton}
-
-              <section
-                className={cn(surfaceClass, "flex min-h-[60px] items-center gap-3 px-4 py-3")}
-                style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
-              >
-                <Skeleton className="size-9 shrink-0 rounded-[8px]" />
-                <div className="min-w-0 flex-1 space-y-2">
-                  <Skeleton className="h-3 w-2/5 rounded-[4px]" />
-                  <Skeleton className="h-4 w-3/5 rounded-[4px]" />
-                </div>
-              </section>
-
-              <section
-                className={cn(surfaceClass, "flex flex-col gap-3 px-4 py-4")}
-                style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
-              >
-                <Skeleton className="h-5 w-16 rounded-[4px]" />
-                <div className="flex items-center gap-3">
-                  <Skeleton className="size-9 shrink-0 rounded-[8px]" />
-                  <Skeleton className="h-4 w-2/5 rounded-[4px]" />
-                </div>
-              </section>
-
-              <section
-                className={cn(surfaceClass, "flex items-center gap-3 px-4 py-4")}
-                style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
-              >
-                <Skeleton className="size-9 shrink-0 rounded-[8px]" />
-                <Skeleton className="h-4 w-1/2 rounded-[4px]" />
-              </section>
-
-              <div className="flex justify-center px-1">
-                <Skeleton className="h-4 w-40 rounded-[4px]" />
-              </div>
-            </div>
-          </div>
-        </main>
-      );
-    }
-
-    return (
-      <main className={cn("min-h-screen py-8", CONTENT_WIDTH_CLASS)} aria-busy>
-        <div className="mx-auto max-w-3xl space-y-6">
-          <div className="flex items-center justify-between">
-            <Skeleton className="size-9 rounded-lg" />
-          </div>
-          <div className="flex flex-col items-center text-center">
-            <Skeleton circle className="size-24" />
-            <Skeleton className="mt-4 h-7 w-48 rounded-[4px]" />
-            <Skeleton className="mt-2 h-4 w-36 rounded-[4px]" />
-            <div className="mt-5 flex items-center gap-2">
-              <Skeleton className="h-9 w-32 rounded-[4px]" />
-              <Skeleton className="h-6 w-11 rounded-[6px]" />
-            </div>
-            <div className="mt-3 flex items-center gap-2">
-              <Skeleton className="h-6 w-28 rounded-full" />
-              <Skeleton className="h-6 w-32 rounded-full" />
-            </div>
-          </div>
-          {actionsSkeleton}
-          <Skeleton className="h-[60px] w-full rounded-lg" />
-          <Skeleton className="h-28 w-full rounded-lg" />
-          <Skeleton className="h-16 w-full rounded-lg" />
-          <div className="flex justify-center">
-            <Skeleton className="h-4 w-40 rounded-[4px]" />
-          </div>
-        </div>
-      </main>
-    );
+    return <AppLoadingScreen />;
   }
 
   const isIncome = tx.direction === "INCOME";

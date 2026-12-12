@@ -27,6 +27,7 @@ import {
   CalendarCheck,
   type LucideProps,
 } from "lucide-react";
+import { AppLoadingScreen } from "@/components/app-loading-screen";
 import { Button } from "@/components/ui/button";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { IconButton } from "@/components/ui/icon-button";
@@ -2399,11 +2400,7 @@ export default function AssetDetailPage() {
   }, [checkpoints, displayTimezone]);
 
   if (loading && !item) {
-    return (
-      <main className={`min-h-screen px-8 py-8 box-border ${CONTENT_WIDTH_CLASS}`}>
-        <div className="w-full" style={{ color: PLACEHOLDER_COLOR_DARK }}>Загрузка...</div>
-      </main>
-    );
+    return <AppLoadingScreen />;
   }
 
   if (error && !item) {

@@ -1,6 +1,6 @@
 "use client";
 
-import Image from "next/image";
+import { AppLoadingScreen } from "@/components/app-loading-screen";
 import { Sidebar } from "@/components/ui/sidebar";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { AppHeader } from "@/components/app-header";
@@ -165,10 +165,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
         }}
         aria-hidden
       />
-      <div role="status" className="relative z-10 text-muted-foreground flex flex-col items-center gap-3">
-        <Image src="/images/brand/loading-hourglass.png" width={64} height={64} alt="" loading="eager" unoptimized />
-        Загрузка…
-      </div>
+      <AppLoadingScreen compact className="relative z-10" />
     </div>
   );
 

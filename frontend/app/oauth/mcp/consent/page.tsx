@@ -30,6 +30,7 @@ import {
   RED,
   SIDEBAR_TEXT_INACTIVE,
 } from "@/lib/colors";
+import { AppLoadingScreen } from "@/components/app-loading-screen";
 import { APP_BG_START } from "@/lib/gradients";
 import {
   decideMcpOAuthConsent,
@@ -53,7 +54,7 @@ function LoadingScreen({ label = "Загрузка…" }: { label?: string }) {
       className="flex min-h-dvh items-center justify-center"
       style={{ background: APP_BG_START }}
     >
-      <p className="text-white/70">{label}</p>
+      <AppLoadingScreen compact label={label} className="text-white/70" />
     </div>
   );
 }

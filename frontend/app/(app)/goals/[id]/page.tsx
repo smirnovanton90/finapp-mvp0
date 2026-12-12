@@ -16,8 +16,8 @@ import {
   type GoalFieldId,
 } from "@/components/mobile-goal-fields";
 import { TappableField } from "@/components/mobile-tappable-field";
+import { AppLoadingScreen } from "@/components/app-loading-screen";
 import { IconButton } from "@/components/ui/icon-button";
-import { Skeleton } from "@/components/ui/skeleton";
 import { useAccountingStart } from "@/components/accounting-start-context";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import {
@@ -79,47 +79,6 @@ function heroDateTimeLabel(value: string) {
     minute: "2-digit",
   });
   return `${dayMonth}, ${time}`;
-}
-
-function MobileSkeleton() {
-  return (
-    <main className="w-full max-w-none min-h-screen px-0 pb-28 pt-0">
-      <div className="relative mx-auto flex w-full flex-col">
-        <div
-          data-screen-header
-          className="relative flex w-screen max-w-none flex-col gap-5 px-4 pb-10 ml-[calc(-50vw+50%)]"
-          style={{ paddingTop: "calc(env(safe-area-inset-top, 0px) + 28px)" }}
-        >
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-x-0 top-0 z-0 overflow-hidden"
-            style={{
-              bottom: "-72px",
-              background:
-                "linear-gradient(180deg, #000000 0%, #0a0a12 28%, #12121e 52%, #050508 78%, #000000 100%)",
-            }}
-          />
-          <div className="relative z-10 flex items-center justify-center">
-            <div className="absolute left-0 top-1/2 -translate-y-1/2">
-              <Skeleton className="size-9 rounded-lg" />
-            </div>
-            <Skeleton className="h-4 w-36 rounded-[4px]" />
-          </div>
-          <div className="relative z-10 flex flex-col items-center px-2">
-            <Skeleton circle className="size-20" />
-            <Skeleton className="mt-3 h-6 w-44 rounded-[4px]" />
-            <Skeleton className="mt-3 h-7 w-40 rounded-[4px]" />
-            <Skeleton className="mt-2.5 h-4 w-28 rounded-[4px]" />
-          </div>
-        </div>
-        <div className="relative z-10 -mt-4 flex w-full flex-col gap-6 px-4">
-          <Skeleton className="h-24 w-full rounded-lg" />
-          <Skeleton className="h-28 w-full rounded-lg" />
-          <Skeleton className="h-20 w-full rounded-lg" />
-        </div>
-      </div>
-    </main>
-  );
 }
 
 export default function GoalDetailPage() {
@@ -304,22 +263,7 @@ export default function GoalDetailPage() {
   }
 
   if (loading || !goal) {
-    return isDesktop ? (
-      <main className={cn("min-h-screen py-8", CONTENT_WIDTH_CLASS)}>
-        <div className="mx-auto max-w-3xl space-y-6">
-          <Skeleton className="size-9 rounded-lg" />
-          <div className="flex flex-col items-center">
-            <Skeleton circle className="size-24" />
-            <Skeleton className="mt-4 h-7 w-48 rounded-[4px]" />
-            <Skeleton className="mt-5 h-9 w-40 rounded-[4px]" />
-          </div>
-          <Skeleton className="h-24 w-full rounded-lg" />
-          <Skeleton className="h-28 w-full rounded-lg" />
-        </div>
-      </main>
-    ) : (
-      <MobileSkeleton />
-    );
+    return <AppLoadingScreen />;
   }
 
   const canEditFields = !isDesktop && !isDeleted;

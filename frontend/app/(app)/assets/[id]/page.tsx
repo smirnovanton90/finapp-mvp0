@@ -2382,6 +2382,22 @@ export default function AssetDetailPage() {
     }
   };
 
+  const costChartCheckpointsByDate = useMemo(() => {
+    const map = new Map<string, Array<{ id: number; checkpoint_at: string; status: "OK" | "MISMATCH"; stated_balance_cents: number; computed_balance_cents: number }>>();
+    for (const cp of checkpoints) {
+      const dateKey = dateKeyInTimezone(new Date(cp.checkpoint_at), displayTimezone);
+      if (!map.has(dateKey)) map.set(dateKey, []);
+      map.get(dateKey)!.push({
+        id: cp.id,
+        checkpoint_at: cp.checkpoint_at,
+        status: cp.status === "OK" ? "OK" : "MISMATCH",
+        stated_balance_cents: cp.stated_balance_cents,
+        computed_balance_cents: cp.computed_balance_cents,
+      });
+    }
+    return map;
+  }, [checkpoints, displayTimezone]);
+
   if (loading && !item) {
     return (
       <main className={`min-h-screen px-8 py-8 box-border ${CONTENT_WIDTH_CLASS}`}>
@@ -2677,22 +2693,6 @@ export default function AssetDetailPage() {
         </div>
       </div>
     ) : null;
-
-  const costChartCheckpointsByDate = useMemo(() => {
-    const map = new Map<string, Array<{ id: number; checkpoint_at: string; status: "OK" | "MISMATCH"; stated_balance_cents: number; computed_balance_cents: number }>>();
-    for (const cp of checkpoints) {
-      const dateKey = dateKeyInTimezone(new Date(cp.checkpoint_at), displayTimezone);
-      if (!map.has(dateKey)) map.set(dateKey, []);
-      map.get(dateKey)!.push({
-        id: cp.id,
-        checkpoint_at: cp.checkpoint_at,
-        status: cp.status === "OK" ? "OK" : "MISMATCH",
-        stated_balance_cents: cp.stated_balance_cents,
-        computed_balance_cents: cp.computed_balance_cents,
-      });
-    }
-    return map;
-  }, [checkpoints, displayTimezone]);
 
   type CostSectionRowKey = "balance" | "market" | "acquisition" | "invested";
   const renderCostSectionExpandedContent = (opts: {

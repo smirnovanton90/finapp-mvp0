@@ -240,17 +240,27 @@
   }
 
   /*
-    Standalone / мобильный PWA (как ПОРАКУПИТЬ):
+    Standalone / мобильный PWA:
     canvas (#000) + body pinned fixed — иначе iOS после клавиатуры
     скроллит документ и «залипает» низ (меню/композер в воздухе).
+
+    Важно: height должен быть 100vh, НЕ 100% / 100dvh и без inset:0.
+    На iOS Home Screen при black-translucent + viewport-fit=cover
+    viewport при старте короче экрана ровно на safe-area-inset-top;
+    100dvh/100% закрепляют эту короткую высоту → чёрная полоса снизу.
+    100vh (= полный экран) заставляет iOS за ~1с вырастить chrome.
+    См. https://github.com/LivingSparks10/ios-pwa-status-bar-gap
   */
-  @media all and (display-mode: standalone) {
+  @media all and (display-mode: standalone),
+    all and (display-mode: fullscreen) {
     html,
     body {
       position: fixed;
-      inset: 0;
+      top: 0;
+      left: 0;
       width: 100%;
-      height: 100%;
+      height: 100vh;
+      min-height: 100vh;
       overflow: hidden;
       overscroll-behavior: none;
       background-color: #000000;
@@ -259,9 +269,11 @@
   html.standalone-pwa,
   html.standalone-pwa body {
     position: fixed;
-    inset: 0;
+    top: 0;
+    left: 0;
     width: 100%;
-    height: 100%;
+    height: 100vh;
+    min-height: 100vh;
     overflow: hidden;
     overscroll-behavior: none;
     background-color: #000000;

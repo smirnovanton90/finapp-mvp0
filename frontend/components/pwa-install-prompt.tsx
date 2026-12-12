@@ -13,8 +13,10 @@ import { warmAllKnownMedia } from "@/lib/media-cache";
  */
 export function PwaInstallPrompt() {
   useEffect(() => {
+    // iOS иногда отдаёт display-mode: fullscreen, а не standalone.
     const standalone =
       window.matchMedia("(display-mode: standalone)").matches ||
+      window.matchMedia("(display-mode: fullscreen)").matches ||
       (window.navigator as { standalone?: boolean }).standalone === true;
     if (standalone) {
       document.documentElement.classList.add("standalone-pwa");

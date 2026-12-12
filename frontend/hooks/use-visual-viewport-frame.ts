@@ -49,8 +49,9 @@ export function useVisualViewportFrame(
 
     const applyFullScreen = () => {
       resetDocumentScroll();
-      // inset fill: оболочка совпадает с fixed html/body (standalone) / layout viewport.
-      // Не используем innerHeight — на iOS он отстаёт и оставляет чёрный зазор под меню.
+      // inset fill после того, как iOS дорастил PWA chrome до полного экрана.
+      // Не используем innerHeight — на старте он короче на safe-area-inset-top
+      // и закрепляет чёрную полосу снизу (нужен root height:100vh в globals.css).
       el.style.top = "0px";
       el.style.bottom = "0px";
       el.style.height = "";
@@ -114,6 +115,12 @@ export function useVisualViewportFrame(
     };
 
     sync();
+    // iOS PWA: после старта chrome дорастает до 100vh за ~0.4–0.9с — догоняем оболочку.
+    for (const ms of [400, 700, 1000]) {
+      retryTimers.push(setTimeout(() => {
+        if (!isEditableTarget(document.activeElement)) applyFullScreen();
+      }, ms));
+    }
     window.visualViewport?.addEventListener("resize", sync);
     window.visualViewport?.addEventListener("scroll", sync);
     window.addEventListener("resize", sync);

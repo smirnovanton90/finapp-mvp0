@@ -188,7 +188,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
           // Клавиатура: interactive-widget=overlays-content — оболочку не сжимаем.
           isDesktop
             ? "relative flex h-dvh max-h-dvh flex-col"
-            : "fixed inset-0 z-[1] flex flex-col overscroll-none"
+            : "z-[1] flex flex-col overscroll-none"
         )}
         style={
           !isDesktop

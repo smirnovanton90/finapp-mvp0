@@ -1,5 +1,5 @@
 // PWA service worker: installability + Web Share Target + media cache on device.
-const CACHE_NAME = "finatik-v7";
+const CACHE_NAME = "finatik-v8";
 const SHARE_DB = "finatik-share-target";
 const SHARE_STORE = "pending";
 const SHARE_KEY = "latest";

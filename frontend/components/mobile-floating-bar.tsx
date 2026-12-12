@@ -8,7 +8,7 @@ import { useSidebar } from "@/components/ui/sidebar-context";
 import { useMobileSectionsTray } from "@/components/mobile-sections-tray-context";
 import { useMobileKeyboardOpen } from "@/hooks/use-mobile-keyboard-open";
 import { useStableSafeAreaBottom } from "@/hooks/use-stable-safe-area-bottom";
-import { resetDocumentScroll } from "@/lib/ios-viewport";
+import { lockMobileShellFullHeight, resetDocumentScroll } from "@/lib/ios-viewport";
 import { cn } from "@/lib/utils";
 import { ACCENT, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
 import { APP_NAV_BY_HREF } from "@/lib/app-nav";
@@ -107,13 +107,25 @@ export function MobileFloatingBar() {
 
   useEffect(() => {
     if (wasKeyboardOpen.current && !keyboardOpen) {
-      resetDocumentScroll();
-      setMountKey((k) => k + 1);
       wasKeyboardOpen.current = false;
-      const timers = [50, 150, 350, 600].map((ms) =>
-        window.setTimeout(resetDocumentScroll, ms)
+      const shell = document.querySelector<HTMLElement>("[data-mobile-app-shell]");
+      const relock = () => {
+        resetDocumentScroll();
+        lockMobileShellFullHeight(shell);
+      };
+      relock();
+      // Remount панели после того, как iOS успеет вернуть полный viewport.
+      const remountTimer = window.setTimeout(() => {
+        relock();
+        setMountKey((k) => k + 1);
+      }, 400);
+      const timers = [50, 150, 350, 600, 1000].map((ms) =>
+        window.setTimeout(relock, ms)
       );
-      return () => timers.forEach(clearTimeout);
+      return () => {
+        window.clearTimeout(remountTimer);
+        timers.forEach(clearTimeout);
+      };
     }
     wasKeyboardOpen.current = keyboardOpen;
   }, [keyboardOpen]);

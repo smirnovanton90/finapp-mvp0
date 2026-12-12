@@ -19,3 +19,31 @@ export function resetDocumentScroll(): void {
   document.documentElement.scrollTop = 0;
   document.body.scrollTop = 0;
 }
+
+/**
+ * Растягивает мобильную оболочку на полный экран через 100vh.
+ * На iOS PWA после клавиатуры inset:0 / 100% залипают на коротком viewport —
+ * 100vh при этом часто остаётся полным и «выращивает» chrome обратно.
+ * Стили оставляем (не снимаем) — иначе панель снова окажется в воздухе.
+ */
+export function lockMobileShellFullHeight(el: HTMLElement | null): void {
+  if (!el) return;
+  resetDocumentScroll();
+  el.style.position = "fixed";
+  el.style.top = "0px";
+  el.style.left = "0px";
+  el.style.right = "0px";
+  el.style.bottom = "auto";
+  el.style.width = "100%";
+  el.style.height = "100vh";
+  el.style.minHeight = "100vh";
+  el.style.maxHeight = "none";
+  el.style.transform = "";
+
+  const root = document.documentElement;
+  const body = document.body;
+  root.style.height = "100vh";
+  root.style.minHeight = "100vh";
+  body.style.height = "100vh";
+  body.style.minHeight = "100vh";
+}

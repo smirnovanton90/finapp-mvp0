@@ -240,17 +240,17 @@
   }
 
   /*
-    Мобильная оболочка / PWA — как .mobile-nav-root в ПОРАКУПИТЬ:
-    html/body НЕ position:fixed (иначе на iOS Home Screen снизу чёрная полоса
-    на высоту status bar). Высота 100% + overflow:hidden; экран заполняет
-    [data-mobile-app-shell] { position:fixed; inset:0 }.
-    Нижнее меню — position:fixed к viewport (не absolute внутри shell).
+    Мобильная оболочка / PWA:
+    100vh (не 100% / inset:0) — на iOS Home Screen 100% залипает короче экрана
+    после клавиатуры → чёрная полоса и панель «в воздухе».
+    Оболочка: top/left/width + height:100vh (bottom:auto).
   */
   html:has([data-mobile-app-shell]),
   body:has([data-mobile-app-shell]),
   html.standalone-pwa,
   html.standalone-pwa body {
-    height: 100%;
+    height: 100vh;
+    min-height: 100vh;
     overflow: hidden;
     overscroll-behavior: none;
     background-color: #000000;
@@ -259,11 +259,24 @@
     all and (display-mode: fullscreen) {
     html,
     body {
-      height: 100%;
+      height: 100vh;
+      min-height: 100vh;
       overflow: hidden;
       overscroll-behavior: none;
       background-color: #000000;
     }
+  }
+
+  [data-mobile-app-shell] {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: auto;
+    width: 100%;
+    height: 100vh;
+    min-height: 100vh;
+    max-height: none;
   }
 
   /* Как html.modal-open в ПОРАКУПИТЬ — без position:fixed на body. */

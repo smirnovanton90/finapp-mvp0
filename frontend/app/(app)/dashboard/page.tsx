@@ -287,7 +287,7 @@ type CashflowBucketGroup = {
   label: string;
   color: string;
   total: number;
-  categories: { label: string; value: number }[];
+  categories: { label: string; value: number; planned?: number }[];
 };
 
 const INCOME_SEGMENT_COLORS: Record<CashflowBucket, string> = {

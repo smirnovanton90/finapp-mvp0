@@ -883,7 +883,7 @@ export default function AssetDetailPage() {
       };
       // Плановые часто в будущем — для плашки не режем date_to.
       const plannedFilters = {
-        transaction_type: ["PLANNED"] as const,
+        transaction_type: ["PLANNED" as const],
         date_from: dateStart,
       };
       Promise.all([

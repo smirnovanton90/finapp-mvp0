@@ -577,7 +577,14 @@ export function PlanSummaryCard({
         overdue_amount_minor: overdueAmount,
         upcoming_amount_minor: upcomingAmount,
       }}
-      onMetricClick={onMetricClick}
+      onMetricClick={
+        onMetricClick
+          ? (filter) => {
+              if (filter === "total") return;
+              onMetricClick(filter);
+            }
+          : undefined
+      }
     />
   );
 

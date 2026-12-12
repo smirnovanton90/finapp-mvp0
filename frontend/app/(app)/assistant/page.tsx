@@ -29,7 +29,7 @@ import { MobileProfileHeader } from "@/components/mobile-profile-header";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { Button } from "@/components/ui/button";
 import { useSidebar } from "@/components/ui/sidebar-context";
-import { useMobileKeyboardOpen } from "@/hooks/use-mobile-keyboard-open";
+import { useKeyboardOverlap } from "@/hooks/use-keyboard-overlap";
 import { useStableSafeAreaBottom } from "@/hooks/use-stable-safe-area-bottom";
 import {
   AiConnectionOut,
@@ -486,8 +486,10 @@ function UserChatMessage({ message }: { message: AiMessageOut }) {
 function AssistantPageInner() {
   const { status } = useSession();
   const { isDesktop } = useSidebar();
-  const keyboardOpen = useMobileKeyboardOpen();
+  const keyboardOverlap = useKeyboardOverlap(!isDesktop);
   const safeBottom = useStableSafeAreaBottom();
+  const safeBottomCss =
+    safeBottom == null ? "env(safe-area-inset-bottom, 0px)" : `${safeBottom}px`;
   const router = useRouter();
   const searchParams = useSearchParams();
   const [connection, setConnection] = useState<AiConnectionOut | null>(null);
@@ -1205,15 +1207,14 @@ function AssistantPageInner() {
         style={
           !isDesktop
             ? {
-                // Без клавиатуры — место под меню.
-                // С клавиатурой оболочка уже сжата под visualViewport — только небольшой отступ.
-                paddingBottom: keyboardOpen
-                  ? "12px"
-                  : `calc(6.25rem + ${
-                      safeBottom == null
-                        ? "env(safe-area-inset-bottom, 0px)"
-                        : `${safeBottom}px`
-                    })`,
+                // Без клавиатуры — место под нижней панелью.
+                // С клавиатурой оболочку не сжимаем: поднимаем только композер
+                // (панель остаётся под клавиатурой и не «прыгает» после blur).
+                marginBottom: keyboardOverlap > 0 ? keyboardOverlap : 0,
+                paddingBottom:
+                  keyboardOverlap > 0
+                    ? "12px"
+                    : `calc(5.5rem + ${safeBottomCss})`,
               }
             : undefined
         }

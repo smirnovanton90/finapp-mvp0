@@ -9,7 +9,7 @@ import { ACTIVE_TEXT_DARK } from "@/lib/colors";
  * Высота нижней панели + отступ как у .bottom-nav в ПОРАКУПИТЬ.
  */
 const BAR_HEIGHT_PX = 64;
-const BAR_FLOAT_GAP = "calc(0.875rem + env(safe-area-inset-bottom, 0px))";
+const BAR_FLOAT_GAP = "env(safe-area-inset-bottom, 0px)";
 const SHEET_MAX_HEIGHT_PX = 280;
 const SWIPE_CLOSE_THRESHOLD_PX = 50;
 

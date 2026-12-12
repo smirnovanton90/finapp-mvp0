@@ -6,7 +6,6 @@ import Image from "next/image";
 import type { MouseEvent } from "react";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { useMobileSectionsTray } from "@/components/mobile-sections-tray-context";
-import { useMobileKeyboardOpen } from "@/hooks/use-mobile-keyboard-open";
 import { useStableSafeAreaBottom } from "@/hooks/use-stable-safe-area-bottom";
 import { cn } from "@/lib/utils";
 import { ACCENT, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
@@ -82,10 +81,8 @@ function NavButton({
 }
 
 /**
- * Нижняя навигация как .bottom-nav в ПОРАКУПИТЬ:
- * position:fixed к viewport + gap + safe-area (не absolute внутри shell).
- * safe-area — стабильный кэш (не живой env после клавиатуры).
- * При клавиатуре скрывается.
+ * Нижняя навигация: fixed к низу экрана, иконки над home indicator.
+ * Не скрываем при клавиатуре — остаётся под ней; композер ИИ поднимается отдельно.
  *
  * Порядок: Дэшборд · Активы · Меню разделов (центр, крупнее) · Транзакции · ИИ
  */
@@ -93,18 +90,11 @@ export function MobileFloatingBar() {
   const pathname = usePathname();
   const { isDesktop } = useSidebar();
   const sectionsTray = useMobileSectionsTray();
-  const keyboardOpen = useMobileKeyboardOpen();
   const safeBottom = useStableSafeAreaBottom();
   const safeBottomCss =
     safeBottom == null ? "env(safe-area-inset-bottom, 0px)" : `${safeBottom}px`;
-  const bottomInset = `calc(0.875rem + ${safeBottomCss})`;
-  // Поиск в шапке (MobileSearchField) не должен прятать нижнюю навигацию.
-  const keepBarForSearch =
-    typeof document !== "undefined" &&
-    document.activeElement instanceof HTMLElement &&
-    Boolean(document.activeElement.closest("[data-keep-mobile-bar]"));
 
-  if (isDesktop || (keyboardOpen && !keepBarForSearch)) return null;
+  if (isDesktop) return null;
 
   const isAssets = isPathActive(pathname, ASSETS.href);
   const isDashboard = isPathActive(pathname, DASHBOARD.href);
@@ -124,7 +114,7 @@ export function MobileFloatingBar() {
         <div
           className="pointer-events-none fixed inset-x-0 bottom-0 z-20"
           style={{
-            height: `calc(8.5rem + ${safeBottomCss})`,
+            height: `calc(7.5rem + ${safeBottomCss})`,
             background:
               "linear-gradient(to top, #000000 0%, #000000 42%, rgba(0, 0, 0, 0.88) 58%, rgba(0, 0, 0, 0.45) 78%, transparent 100%)",
           }}
@@ -133,12 +123,15 @@ export function MobileFloatingBar() {
       ) : null}
       <nav
         className={cn(
-          "fixed z-30 flex min-h-16 flex-col justify-center px-3 pb-1",
+          "fixed bottom-0 z-30 flex min-h-16 flex-col justify-center px-3 pt-1",
           "left-[calc(0.75rem+env(safe-area-inset-left,0px))]",
           "right-[calc(0.75rem+env(safe-area-inset-right,0px))]",
           "rounded-[12px] border-0 shadow-none outline-none"
         )}
-        style={{ backgroundColor: "transparent", bottom: bottomInset }}
+        style={{
+          backgroundColor: "transparent",
+          paddingBottom: safeBottomCss,
+        }}
         aria-label="Основная навигация"
       >
         <div className="relative grid grid-cols-5 items-stretch rounded-xl">

@@ -336,13 +336,10 @@ def _create_income_expense(
 def _resolve_closing_date(
     item: Item,
     deposit_end_date: date | None,
-    plan_settings,
 ) -> date | None:
-    """Дата закрытия позиции для плановой транзакции закрытия. Для облигаций/акций plan_end_date — это «планировать купоны/дивиденды до», не дата закрытия."""
+    """Дата закрытия для плановой транзакции закрытия вклада."""
     if item.type_code == "deposit":
         return deposit_end_date
-    if plan_settings and plan_settings.loan_end_date:
-        return plan_settings.loan_end_date
     return None
 
 
@@ -355,8 +352,8 @@ def create_opening_transactions(
     quantity_lots: int | None,
     quantity_units: float | None = None,
     deposit_end_date: date | None = None,
-    plan_settings=None,
     opening_comment_override: str | None = None,
+    **_deprecated,
 ) -> None:
     # Не создаем транзакции открытия, если дата открытия равна дате начала учета
     # Транзакции открытия создаются только для активов/обязательств с типом "Новый" (позже даты начала учета)
@@ -440,14 +437,8 @@ def create_opening_transactions(
                 counterparty_id=item.counterparty_id,
             )
 
-        closing_date = _resolve_closing_date(item, deposit_end_date, plan_settings)
-        # Для вклада при включённом плане плановых транзакций закрытие создаётся в item_plan_service — не дублируем
-        plan_closing = (
-            item.type_code == "deposit"
-            and plan_settings
-            and getattr(plan_settings, "enabled", False)
-        )
-        if closing_date and not plan_closing:
+        closing_date = _resolve_closing_date(item, deposit_end_date)
+        if closing_date:
             _create_transfer(
                 db=db,
                 user=user,

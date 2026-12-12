@@ -62,9 +62,7 @@ class User(Base):
     items: Mapped[list["Item"]] = relationship(back_populates="user")
 
     transactions: Mapped[list["Transaction"]] = relationship(back_populates="user")
-    transaction_chains: Mapped[list["TransactionChain"]] = relationship(
-        back_populates="user"
-    )
+    plans: Mapped[list["Plan"]] = relationship(back_populates="user")
     limits: Mapped[list["Goal"]] = relationship(back_populates="user")
     categories: Mapped[list["Category"]] = relationship(back_populates="owner")
     category_states: Mapped[list["UserCategoryState"]] = relationship(
@@ -843,12 +841,6 @@ class Item(Base):
         DateTime(timezone=True), nullable=True
     )
 
-    plan_settings: Mapped[Optional["ItemPlanSettings"]] = relationship(
-        back_populates="item",
-        uselist=False,
-        cascade="all, delete-orphan",
-        foreign_keys="ItemPlanSettings.item_id",
-    )
     market_values: Mapped[list["ItemMarketValue"]] = relationship(
         back_populates="item",
         cascade="all, delete-orphan",
@@ -943,79 +935,48 @@ class ItemBalanceCheckpoint(Base):
     )
 
 
-class ItemPlanSettings(Base):
-    __tablename__ = "item_plan_settings"
+class Plan(Base):
+    """План — сущность-контейнер для плановых и фактических транзакций (без recurrence)."""
+
+    __tablename__ = "plans"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
 
-    item_id: Mapped[int] = mapped_column(
-        BigInteger, ForeignKey("items.id"), nullable=False, unique=True
-    )
-    item: Mapped["Item"] = relationship(back_populates="plan_settings", foreign_keys=[item_id])
+    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=False)
+    user: Mapped["User"] = relationship(back_populates="plans")
 
-    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
-    first_payout_rule: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    plan_end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
-    loan_end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    direction: Mapped[str] = mapped_column(
+        String(20), nullable=False, server_default="EXPENSE"
+    )  # INCOME | EXPENSE
+    source: Mapped[str] = mapped_column(String(20), nullable=False, server_default="MANUAL")
 
-    repayment_frequency: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    repayment_weekly_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    repayment_monthly_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    repayment_monthly_rule: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    repayment_interval_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    repayment_account_id: Mapped[int | None] = mapped_column(
-        BigInteger, ForeignKey("items.id"), nullable=True
+    photo_mime: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    photo_data: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    photo_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
-    repayment_account: Mapped[Optional["Item"]] = relationship(
-        foreign_keys=[repayment_account_id]
+
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
     )
-    repayment_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    payment_amount_kind: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    payment_amount_rub: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    first_payment_interest_only: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
-    skip_first_payment: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
-    shift_weekend_payment_to_workday: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default="true"
-    )
+
+    transactions: Mapped[list["Transaction"]] = relationship(back_populates="plan")
 
     __table_args__ = (
         CheckConstraint(
-            "(first_payout_rule is null) or (first_payout_rule in ('OPEN_DATE','MONTH_END','SHIFT_ONE_MONTH'))",
-            name="ck_item_plan_settings_first_payout_rule",
+            "source in ('AI','MANUAL')",
+            name="ck_plans_source",
         ),
         CheckConstraint(
-            "(repayment_frequency is null) or (repayment_frequency in ('DAILY','WEEKLY','MONTHLY','REGULAR'))",
-            name="ck_item_plan_settings_repayment_frequency",
-        ),
-        CheckConstraint(
-            "(repayment_weekly_day is null) or (repayment_weekly_day between 0 and 6)",
-            name="ck_item_plan_settings_weekly_day_range",
-        ),
-        CheckConstraint(
-            "(repayment_monthly_day is null) or (repayment_monthly_day between 1 and 31)",
-            name="ck_item_plan_settings_monthly_day_range",
-        ),
-        CheckConstraint(
-            "(repayment_monthly_rule is null) or (repayment_monthly_rule in ('FIRST_DAY','LAST_DAY'))",
-            name="ck_item_plan_settings_monthly_rule",
-        ),
-        CheckConstraint(
-            "(repayment_interval_days is null) or (repayment_interval_days >= 1)",
-            name="ck_item_plan_settings_interval_days",
-        ),
-        CheckConstraint(
-            "(repayment_type is null) or (repayment_type in ('ANNUITY','DIFFERENTIATED'))",
-            name="ck_item_plan_settings_repayment_type",
-        ),
-        CheckConstraint(
-            "(payment_amount_kind is null) or (payment_amount_kind in ('TOTAL','PRINCIPAL'))",
-            name="ck_item_plan_settings_payment_amount_kind",
-        ),
-        CheckConstraint(
-            "(payment_amount_rub is null) or (payment_amount_rub >= 0)",
-            name="ck_item_plan_settings_payment_amount_non_negative",
+            "direction in ('INCOME','EXPENSE')",
+            name="ck_plans_direction",
         ),
     )
+
+
 class Transaction(Base):
     __tablename__ = "transactions"
 
@@ -1024,10 +985,18 @@ class Transaction(Base):
     user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=False)
     user: Mapped["User"] = relationship(back_populates="transactions")
 
-    chain_id: Mapped[int | None] = mapped_column(
-        BigInteger, ForeignKey("transaction_chains.id"), nullable=True
+    plan_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("plans.id"), nullable=True
     )
-    chain: Mapped[Optional["TransactionChain"]] = relationship(back_populates="transactions")
+    plan: Mapped[Optional["Plan"]] = relationship(
+        back_populates="transactions", foreign_keys=[plan_id]
+    )
+    realizes_planned_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("transactions.id"), nullable=True
+    )
+    realizes_planned: Mapped[Optional["Transaction"]] = relationship(
+        foreign_keys=[realizes_planned_id], remote_side="Transaction.id"
+    )
 
     transaction_date: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     timezone: Mapped[str] = mapped_column(
@@ -1117,8 +1086,8 @@ class Transaction(Base):
         return self.amount_primary_minor
 
     @property
-    def chain_name(self) -> str | None:
-        return self.chain.name if self.chain else None
+    def plan_name(self) -> str | None:
+        return self.plan.name if self.plan else None
 
     __table_args__ = (
         CheckConstraint("direction in ('INCOME','EXPENSE','TRANSFER')", name="ck_transactions_direction"),
@@ -1136,131 +1105,13 @@ class Transaction(Base):
             "(asset_link_type is null) or (asset_link_type in ('ASSET_PURCHASE','ASSET_INVESTMENT','ASSET_EXPENSE','ASSET_SALE','ASSET_INCOME'))",
             name="ck_transactions_asset_link_type",
         ),
-    )
-
-
-class TransactionChain(Base):
-    __tablename__ = "transaction_chains"
-
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-
-    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=False)
-    user: Mapped["User"] = relationship(back_populates="transaction_chains")
-
-    name: Mapped[str] = mapped_column(String(200), nullable=False)
-    start_date: Mapped[date] = mapped_column(Date, nullable=False)
-    end_date: Mapped[date] = mapped_column(Date, nullable=False)
-    frequency: Mapped[str] = mapped_column(String(20), nullable=False)
-    weekly_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    monthly_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    monthly_rule: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    interval_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
-
-    source: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    purpose: Mapped[str | None] = mapped_column(String(20), nullable=True)
-
-    primary_item_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("items.id"), nullable=False)
-    primary_item: Mapped["Item"] = relationship(foreign_keys=[primary_item_id])
-
-    primary_card_item_id: Mapped[int | None] = mapped_column(
-        BigInteger, ForeignKey("items.id"), nullable=True
-    )
-    primary_card_item: Mapped[Optional["Item"]] = relationship(
-        foreign_keys=[primary_card_item_id]
-    )
-
-    counterparty_item_id: Mapped[int | None] = mapped_column(
-        BigInteger, ForeignKey("items.id"), nullable=True
-    )
-    counterparty_item: Mapped[Optional["Item"]] = relationship(
-        foreign_keys=[counterparty_item_id]
-    )
-    counterparty_card_item_id: Mapped[int | None] = mapped_column(
-        BigInteger, ForeignKey("items.id"), nullable=True
-    )
-    counterparty_card_item: Mapped[Optional["Item"]] = relationship(
-        foreign_keys=[counterparty_card_item_id]
-    )
-    counterparty_id: Mapped[int | None] = mapped_column(
-        BigInteger, ForeignKey("counterparties.id"), nullable=True
-    )
-    counterparty: Mapped[Optional["Counterparty"]] = relationship(
-        foreign_keys=[counterparty_id]
-    )
-
-    amount_rub: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    amount_counterparty: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    amount_is_variable: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default="false"
-    )
-    amount_min_rub: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    amount_max_rub: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-
-    direction: Mapped[str] = mapped_column(String(20), nullable=False)
-
-    category_id: Mapped[int | None] = mapped_column(
-        BigInteger, ForeignKey("categories.id"), nullable=True
-    )
-    category: Mapped[Optional["Category"]] = relationship()
-
-    comment: Mapped[str | None] = mapped_column(Text, nullable=True)
-
-    related_item_id: Mapped[int | None] = mapped_column(
-        BigInteger, ForeignKey("items.id"), nullable=True
-    )
-    related_item: Mapped[Optional["Item"]] = relationship(
-        foreign_keys=[related_item_id]
-    )
-
-    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), nullable=False
-    )
-
-    transactions: Mapped[list["Transaction"]] = relationship(back_populates="chain")
-
-    __table_args__ = (
-        CheckConstraint(
-            "frequency in ('DAILY','WEEKLY','MONTHLY','REGULAR')",
-            name="ck_transaction_chains_frequency",
-        ),
-        CheckConstraint(
-            "direction in ('INCOME','EXPENSE','TRANSFER')",
-            name="ck_transaction_chains_direction",
-        ),
-        CheckConstraint("amount_rub >= 0", name="ck_transaction_chains_amount_non_negative"),
-        CheckConstraint(
-            "(source is null) or (source in ('AUTO_ITEM','MANUAL'))",
-            name="ck_transaction_chains_source",
-        ),
-        CheckConstraint(
-            "(purpose is null) or (purpose in ('INTEREST','PRINCIPAL'))",
-            name="ck_transaction_chains_purpose",
-        ),
-        CheckConstraint(
-            "(amount_min_rub is null) or (amount_min_rub >= 0)",
-            name="ck_transaction_chains_amount_min_non_negative",
-        ),
-        CheckConstraint(
-            "(amount_max_rub is null) or (amount_max_rub >= 0)",
-            name="ck_transaction_chains_amount_max_non_negative",
-        ),
-        CheckConstraint(
-            "(weekly_day is null) or (weekly_day between 0 and 6)",
-            name="ck_transaction_chains_weekly_day_range",
-        ),
-        CheckConstraint(
-            "(monthly_day is null) or (monthly_day between 1 and 31)",
-            name="ck_transaction_chains_monthly_day_range",
-        ),
-        CheckConstraint(
-            "(monthly_rule is null) or (monthly_rule in ('FIRST_DAY','LAST_DAY'))",
-            name="ck_transaction_chains_monthly_rule",
-        ),
-        CheckConstraint(
-            "(interval_days is null) or (interval_days >= 1)",
-            name="ck_transaction_chains_interval_days",
+        # 1:1 план↔факт: одна PLANNED — не больше одной ACTUAL.
+        Index(
+            "uq_transactions_realizes_planned_id",
+            "realizes_planned_id",
+            unique=True,
+            postgresql_where=text("realizes_planned_id IS NOT NULL"),
+            sqlite_where=text("realizes_planned_id IS NOT NULL"),
         ),
     )
 

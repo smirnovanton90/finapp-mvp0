@@ -3,20 +3,22 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import Image from "next/image";
+import type { MouseEvent } from "react";
 import { useSidebar } from "@/components/ui/sidebar-context";
+import { useMobileSectionsTray } from "@/components/mobile-sections-tray-context";
 import { useMobileKeyboardOpen } from "@/hooks/use-mobile-keyboard-open";
 import { useStableSafeAreaBottom } from "@/hooks/use-stable-safe-area-bottom";
 import { cn } from "@/lib/utils";
 import { ACCENT, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
 import { APP_NAV_BY_HREF } from "@/lib/app-nav";
 import { requestAssistantHome } from "@/lib/assistant-home";
+import { menuIconPath } from "@/lib/image-paths";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { triggerHaptic } from "@/lib/haptic";
 
 const DASHBOARD = APP_NAV_BY_HREF["/dashboard"];
 const ASSETS = APP_NAV_BY_HREF["/assets"];
 const TRANSACTIONS = APP_NAV_BY_HREF["/transactions"];
-const GOALS = APP_NAV_BY_HREF["/goals"];
 const ASSISTANT = APP_NAV_BY_HREF["/assistant"];
 
 function isPathActive(pathname: string | null, href: string) {
@@ -29,12 +31,14 @@ function NavButton({
   label,
   active,
   className,
+  onClick,
 }: {
   href: string;
   icon: string;
   label: string;
   active: boolean;
   className?: string;
+  onClick?: (e: MouseEvent<HTMLAnchorElement>) => void;
 }) {
   const color = active ? ACCENT : PLACEHOLDER_COLOR_DARK;
   return (
@@ -49,6 +53,7 @@ function NavButton({
         )}
         style={{ color }}
         onPointerDown={() => triggerHaptic()}
+        onClick={onClick}
       >
         {active ? (
           <span
@@ -81,11 +86,12 @@ function NavButton({
  * absolute внутри fixed-оболочки; safe-area — стабильный кэш (не живой env после клавиатуры).
  * При клавиатуре скрывается.
  *
- * Порядок: Дэшборд · Активы · ИИ (центр) · Транзакции · Цели
+ * Порядок: Дэшборд · Активы · Меню разделов (центр, крупнее) · Транзакции · ИИ
  */
 export function MobileFloatingBar() {
   const pathname = usePathname();
   const { isDesktop } = useSidebar();
+  const sectionsTray = useMobileSectionsTray();
   const keyboardOpen = useMobileKeyboardOpen();
   const safeBottom = useStableSafeAreaBottom();
   const safeBottomCss =
@@ -103,7 +109,7 @@ export function MobileFloatingBar() {
   const isDashboard = isPathActive(pathname, DASHBOARD.href);
   const isAssistant = isPathActive(pathname, ASSISTANT.href);
   const isTransactions = isPathActive(pathname, TRANSACTIONS.href);
-  const isGoals = isPathActive(pathname, GOALS.href);
+  const trayOpen = sectionsTray?.open ?? false;
 
   const centerButtonClass = cn(
     "relative flex h-14 w-14 shrink-0 items-center justify-center mx-1 rounded-xl",
@@ -149,20 +155,16 @@ export function MobileFloatingBar() {
           />
           <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
             <MobileTapScale>
-              <Link
-                href={ASSISTANT.href}
-                aria-label={ASSISTANT.shortLabel}
-                aria-current={isAssistant ? "page" : undefined}
+              <button
+                type="button"
+                aria-label="Открыть меню разделов"
+                aria-expanded={trayOpen}
+                aria-haspopup="dialog"
                 className={centerButtonClass}
                 onPointerDown={() => triggerHaptic()}
-                onClick={(e) => {
-                  // Уже на ИИ (открыт чат) — сброс на главный экран, а не no-op того же роута.
-                  if (!isAssistant) return;
-                  e.preventDefault();
-                  requestAssistantHome();
-                }}
+                onClick={() => sectionsTray?.openTray()}
               >
-                {isAssistant ? (
+                {trayOpen ? (
                   <span
                     aria-hidden
                     className="pointer-events-none absolute inset-1 rounded-xl"
@@ -173,21 +175,15 @@ export function MobileFloatingBar() {
                     }}
                   />
                 ) : null}
-                <picture className="relative z-[1] flex">
-                  <source
-                    media="(prefers-reduced-motion: no-preference)"
-                    srcSet="/images/navigation/assistant-blink.webp"
-                  />
-                  <Image
-                    src={ASSISTANT.iconSrc}
-                    width={44}
-                    height={44}
-                    alt=""
-                    unoptimized
-                    className="size-11"
-                  />
-                </picture>
-              </Link>
+                <Image
+                  src={menuIconPath()}
+                  width={44}
+                  height={44}
+                  alt=""
+                  unoptimized
+                  className="relative z-[1] size-11 object-contain"
+                />
+              </button>
             </MobileTapScale>
           </div>
           <NavButton
@@ -198,10 +194,15 @@ export function MobileFloatingBar() {
             className="col-start-4"
           />
           <NavButton
-            href={GOALS.href}
-            icon={GOALS.iconSrc}
-            label={GOALS.shortLabel}
-            active={!!isGoals}
+            href={ASSISTANT.href}
+            icon={ASSISTANT.iconSrc}
+            label={ASSISTANT.shortLabel}
+            active={!!isAssistant}
+            onClick={(e) => {
+              if (!isAssistant) return;
+              e.preventDefault();
+              requestAssistantHome();
+            }}
           />
         </div>
       </nav>

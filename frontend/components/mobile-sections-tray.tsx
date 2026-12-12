@@ -18,8 +18,7 @@ import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { triggerHaptic } from "@/lib/haptic";
 
 /**
- * Верхняя шторка со всеми разделами: открывается кнопкой в шапке
- * с той же slide-анимацией, что у визарда добавления.
+ * Шторка со всеми разделами: выезжает снизу (кнопка в нижней панели).
  */
 export function MobileSectionsTray() {
   const pathname = usePathname();
@@ -30,7 +29,11 @@ export function MobileSectionsTray() {
   const open = tray?.open ?? false;
   const setOpen = tray?.setOpen;
   const panelId = useId();
-  const { shouldRender, panelClassName, durationMs } = useMobileSheetSlide(open);
+  const { shouldRender, panelClassName, durationMs } = useMobileSheetSlide(
+    open,
+    320,
+    "bottom"
+  );
 
   useEffect(() => {
     setOpen?.(false);

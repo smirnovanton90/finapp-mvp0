@@ -96,7 +96,7 @@ export function MobileFilterSearchOverlay<T>({
       role="dialog"
     >
       <header
-        className="flex shrink-0 items-center gap-2 px-3 py-2 transition-[transform,opacity] duration-300 ease-out"
+        className="flex shrink-0 items-center gap-2 px-4 pt-4 pb-3 transition-[transform,opacity] duration-300 ease-out"
         style={{
           transform: headerVisible ? "translateY(0)" : "translateY(80px)",
           opacity: headerVisible ? 1 : 0.6,
@@ -126,7 +126,7 @@ export function MobileFilterSearchOverlay<T>({
       </header>
 
       <div
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3"
         style={{ WebkitOverflowScrolling: "touch" }}
       >
         {filteredOptions.length === 0 ? (

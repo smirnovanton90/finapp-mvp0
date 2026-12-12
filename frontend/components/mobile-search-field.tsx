@@ -2,7 +2,6 @@
 
 import React, { useState, forwardRef, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import Image from "next/image";
-import { Input } from "@/components/ui/input";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { SearchIcon } from "@/components/search-icon";
 import { ACCENT_FILL_LIGHT, ACCENT_FILL_MEDIUM, ACTIVE_TEXT_DARK } from "@/lib/colors";
@@ -32,6 +31,10 @@ export interface MobileSearchFieldProps {
   showSearchIcon?: boolean;
   /** Кастомный элемент слева вместо лупы (например CurrencyChip у суммы). */
   leading?: ReactNode;
+  /**
+   * @deprecated Больше не нужен: leading в потоке, отступ от реальной ширины.
+   */
+  leadingWide?: boolean;
   /** Кастомный элемент справа перед кнопкой очистки. */
   trailing?: ReactNode;
   /** Подпись для кнопки очистки. */
@@ -75,6 +78,7 @@ export const MobileSearchField = forwardRef<
       noTapScale = false,
       showSearchIcon = true,
       leading,
+      leadingWide: _leadingWide = false,
       trailing,
       clearAriaLabel = "Очистить",
       autoFocus = false,
@@ -116,8 +120,7 @@ export const MobileSearchField = forwardRef<
 
     const hasValue = value.length > 0;
     const style = getMobileSearchFieldStyle(focused, hasValue);
-    const hasCustomLeading = Boolean(leading);
-    const hasLeading = hasCustomLeading || showSearchIcon;
+    const hasLeading = Boolean(leading) || showSearchIcon;
     const hasTrailing = Boolean(trailing);
     // Однострочный комментарий — по центру, как соседние поля; многострочный — сверху.
     const multilineSingleLine = multiline && !multilineExpanded;
@@ -151,7 +154,7 @@ export const MobileSearchField = forwardRef<
     }, [multiline, value]);
 
     const fieldClassName = cn(
-      "w-full text-base font-normal border-0 shadow-none outline-none focus-visible:ring-0 focus-visible:border-0 rounded-[9px] placeholder:text-[rgba(197,191,241,0.6)]",
+      "min-w-0 flex-1 text-base font-normal border-0 shadow-none outline-none focus-visible:ring-0 focus-visible:border-0 rounded-[9px] placeholder:text-[rgba(197,191,241,0.6)]",
       multiline
         ? cn(
             "min-h-12 resize-none overflow-y-auto whitespace-pre-wrap break-words",
@@ -160,8 +163,8 @@ export const MobileSearchField = forwardRef<
               : "py-2.5 leading-snug"
           )
         : "h-12 min-h-12 py-0",
-      // Чип валюты шире лупы — больше отступ слева.
-      hasCustomLeading ? "pl-16" : hasLeading ? "pl-10" : "pl-3",
+      // Leading в потоке — без «магического» pl под абсолютную иконку.
+      hasLeading ? "pl-0" : "pl-3",
       hasTrailing ? "pr-24" : "pr-10",
       inputClassName
     );
@@ -171,39 +174,44 @@ export const MobileSearchField = forwardRef<
       ...(multiline ? { minHeight: MULTILINE_MIN_HEIGHT_PX } : null),
     } as const;
 
+    const leadingNode = leading ? (
+      <span
+        className={cn(
+          "pointer-events-none flex shrink-0 items-center pl-3 pr-2",
+          multiline && !multilineSingleLine ? "pt-2.5" : null
+        )}
+      >
+        {leading}
+      </span>
+    ) : showSearchIcon ? (
+      <span
+        className={cn(
+          "pointer-events-none flex shrink-0 items-center pl-2.5 pr-2",
+          multiline && !multilineSingleLine ? "pt-3" : null
+        )}
+      >
+        <SearchIcon size={18} />
+      </span>
+    ) : null;
+
+    const focusField = () => {
+      if (disabled) return;
+      innerRef.current?.focus();
+    };
+
     const content = (
       <div
         className={cn(
-          "relative flex min-w-0 max-w-full overflow-hidden rounded-[9px] transition-[background-color,box-shadow] duration-200",
+          "relative flex min-w-0 max-w-full cursor-text overflow-hidden rounded-[9px] transition-[background-color,box-shadow] duration-200",
           multiline && !multilineSingleLine
             ? "items-start"
             : cn(MOBILE_FIELD_CONTROL_MIN_HEIGHT_CLASS, "items-center"),
           disabled && "opacity-60"
         )}
         style={style}
+        onClick={focusField}
       >
-        {leading ? (
-          <span
-            className={cn(
-              "pointer-events-none absolute left-3 flex items-center",
-              multiline && !multilineSingleLine
-                ? "top-2.5"
-                : "top-1/2 -translate-y-1/2"
-            )}
-          >
-            {leading}
-          </span>
-        ) : showSearchIcon ? (
-          <SearchIcon
-            size={18}
-            className={cn(
-              "pointer-events-none absolute left-2.5",
-              multiline && !multilineSingleLine
-                ? "top-3"
-                : "top-1/2 -translate-y-1/2"
-            )}
-          />
-        ) : null}
+        {leadingNode}
         {multiline ? (
           <textarea
             ref={setRefs as React.RefCallback<HTMLTextAreaElement>}
@@ -229,7 +237,7 @@ export const MobileSearchField = forwardRef<
             aria-label={ariaLabel}
           />
         ) : (
-          <Input
+          <input
             ref={setRefs as React.RefCallback<HTMLInputElement>}
             id={id}
             type={type}
@@ -269,7 +277,10 @@ export const MobileSearchField = forwardRef<
         {hasValue && !disabled && (
           <button
             type="button"
-            onClick={() => onChange("")}
+            onClick={(event) => {
+              event.stopPropagation();
+              onChange("");
+            }}
             className={cn(
               "absolute right-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-md touch-manipulation transition-colors duration-200",
               multiline && !multilineSingleLine

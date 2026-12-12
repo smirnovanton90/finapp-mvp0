@@ -12,11 +12,20 @@ export type PersistedTxFilters = {
   selectedRelatedItemIds: number[];
   selectedTransferDestinationItemIds: number[];
   selectedCategoryFilterKeys: string[];
-  chainIdFilter: number | null;
-  /** Несколько цепочек. В старых сохранениях поля нет — тогда используется chainIdFilter. */
+  /** @deprecated use planIdFilter */
+  chainIdFilter?: number | null;
+  planIdFilter: number | null;
+  /** Несколько планов. В старых сохранениях — selectedChainIds. */
   selectedChainIds?: number[];
-  chainMissing: boolean;
-  chainPresetFilter: "total" | "realized" | "overdue" | "upcoming" | "deleted" | null;
+  selectedPlanIds?: number[];
+  /** @deprecated use planMissing */
+  chainMissing?: boolean;
+  planMissing: boolean;
+  /** Фильтр связи план↔факт: нет связи / есть связь. */
+  realizeLinkFilter?: "missing" | "present" | null;
+  /** @deprecated use planPresetFilter */
+  chainPresetFilter?: "total" | "realized" | "overdue" | "upcoming" | "deleted" | null;
+  planPresetFilter: "total" | "realized" | "overdue" | "upcoming" | "deleted" | null;
   selectedCounterpartyIds: number[];
   counterpartyMissing: boolean;
   commentFilter: string;
@@ -43,6 +52,19 @@ export function loadTxFilters(key: string): PersistedTxFilters | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as PersistedTxFilters;
     if (!parsed || parsed.v !== 1) return null;
+    // migrate chain → plan fields
+    if (parsed.planIdFilter == null && parsed.chainIdFilter != null) {
+      parsed.planIdFilter = parsed.chainIdFilter;
+    }
+    if (parsed.selectedPlanIds == null && parsed.selectedChainIds) {
+      parsed.selectedPlanIds = parsed.selectedChainIds;
+    }
+    if (parsed.planMissing == null && parsed.chainMissing != null) {
+      parsed.planMissing = parsed.chainMissing;
+    }
+    if (parsed.planPresetFilter == null && parsed.chainPresetFilter != null) {
+      parsed.planPresetFilter = parsed.chainPresetFilter;
+    }
     return parsed;
   } catch {
     return null;

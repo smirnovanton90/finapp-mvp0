@@ -49,7 +49,7 @@ export const APP_NAV: AppNavItem[] = [
   {
     href: "/counterparties",
     label: "Контрагенты",
-    shortLabel: "Контакты",
+    shortLabel: "Контрагенты",
     iconSrc: "/images/navigation/contacts.png",
   },
   {

@@ -10,6 +10,7 @@ import {
   TxCounterpartyField,
   TxDateTimeFields,
   TxItemField,
+  TxPlanField,
   TxRelatedAssetField,
   buildTxDateTime,
   defaultAssetLinkTypeForDirection,
@@ -22,6 +23,7 @@ import {
   type AssetLinkType,
   type CounterpartyOut,
   type ItemOut,
+  type PlanOut,
   type TransactionCreate,
   type TransactionOut,
 } from "@/lib/api";
@@ -76,6 +78,8 @@ function buildPayload(tx: TransactionOut, patch: Partial<TransactionCreate>): Tr
     asset_link_type: tx.asset_link_type ?? null,
     parent_transaction_id: tx.parent_transaction_id,
     is_split_parent: tx.is_split_parent,
+    plan_id: tx.plan_id ?? null,
+    realizes_planned_id: tx.realizes_planned_id ?? null,
     ...patch,
   };
 }
@@ -87,6 +91,7 @@ export function MobileTransactionFieldEditor({
   items,
   categoryNodes,
   counterparties = [],
+  plans = [],
   getCounterparty,
   itemTxCounts,
   counterpartyTxCounts,
@@ -100,6 +105,7 @@ export function MobileTransactionFieldEditor({
   items: ItemOut[];
   categoryNodes: CategoryNode[];
   counterparties?: CounterpartyOut[];
+  plans?: PlanOut[];
   getCounterparty?: (item: ItemOut) => CounterpartyOut | null;
   itemTxCounts?: Map<number, number>;
   counterpartyTxCounts?: Map<number, number>;
@@ -116,6 +122,7 @@ export function MobileTransactionFieldEditor({
   const [counterpartyId, setCounterpartyId] = useState<number | null>(null);
   const [relatedItemId, setRelatedItemId] = useState<number | null>(null);
   const [assetLinkType, setAssetLinkType] = useState<AssetLinkType | null>(null);
+  const [planId, setPlanId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   // Держим последнее поле, чтобы шторка успела отыграть exit после field=null.
@@ -147,6 +154,7 @@ export function MobileTransactionFieldEditor({
     setCounterpartyId(tx.counterparty_id);
     setRelatedItemId(tx.related_item_id ?? null);
     setAssetLinkType(tx.asset_link_type ?? null);
+    setPlanId(tx.plan_id ?? null);
     setError(null);
     setSaving(false);
   }, [open, tx, field, categoryLookup]);
@@ -154,11 +162,19 @@ export function MobileTransactionFieldEditor({
   const activeField = field ?? cachedField;
   if (!activeField || !tx) return null;
 
-  const meta = TX_FIELD_META[activeField];
+  const meta =
+    activeField === "date" && tx.transaction_type === "PLANNED"
+      ? {
+          title: "Когда запланировано?",
+          description: "Дата и время плановой операции.",
+          editLabel: "Дата",
+        }
+      : TX_FIELD_META[activeField];
   const primaryItem =
     editableItems.find((item) => item.id === primaryItemId) ??
     items.find((item) => item.id === (primaryItemId ?? tx.primary_item_id)) ??
     null;
+  const selectedPlan = plans.find((plan) => plan.id === planId) ?? null;
   const selectedCounterparty =
     counterpartyId != null ? counterpartiesById.get(counterpartyId) ?? null : null;
   const relatedItem =
@@ -250,6 +266,8 @@ export function MobileTransactionFieldEditor({
       };
     } else if (activeField === "comment") {
       patch = { comment: comment.trim() || null };
+    } else if (activeField === "plan") {
+      patch = { plan_id: planId };
     }
 
     await applyPatch(patch);
@@ -335,6 +353,15 @@ export function MobileTransactionFieldEditor({
         />
       )}
       {activeField === "comment" && <TxCommentField value={comment} onChange={setComment} />}
+      {activeField === "plan" && (
+        <TxPlanField
+          plans={plans}
+          value={selectedPlan}
+          direction={tx.direction}
+          onChange={(plan) => setPlanId(plan.id)}
+          onClear={() => setPlanId(null)}
+        />
+      )}
     </MobileFieldFlowShell>
   );
 }

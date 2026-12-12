@@ -4,11 +4,17 @@ import { useEffect, useState } from "react";
 
 const DEFAULT_DURATION_MS = 320;
 
+export type MobileSheetSlideFrom = "top" | "bottom";
+
 /**
- * Enter/exit для fullscreen-шторки: опускается сверху (translateY).
+ * Enter/exit для fullscreen-шторки: сверху (`top`) или снизу (`bottom`).
  * Пока идёт exit, shouldRender остаётся true.
  */
-export function useMobileSheetSlide(open: boolean, durationMs = DEFAULT_DURATION_MS) {
+export function useMobileSheetSlide(
+  open: boolean,
+  durationMs = DEFAULT_DURATION_MS,
+  from: MobileSheetSlideFrom = "top"
+) {
   const [shouldRender, setShouldRender] = useState(open);
   const [entered, setEntered] = useState(false);
 
@@ -43,11 +49,13 @@ export function useMobileSheetSlide(open: boolean, durationMs = DEFAULT_DURATION
     return () => window.clearTimeout(t);
   }, [open, durationMs]);
 
+  const closedClass = from === "bottom" ? "translate-y-full" : "-translate-y-full";
+
   return {
     shouldRender,
     entered,
     /** Классы transform + transition для панели. */
-    panelClassName: entered ? "translate-y-0" : "-translate-y-full",
+    panelClassName: entered ? "translate-y-0" : closedClass,
     durationMs,
   };
 }

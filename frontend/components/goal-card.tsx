@@ -3,7 +3,6 @@
 import { transactionDateKey } from "@/lib/timezone";
 
 import React, { useState } from "react";
-import Image from "next/image";
 import { MoreVertical, Pencil, Trash2, ChevronDown, ChevronUp } from "lucide-react";
 import { IconButton } from "@/components/ui/icon-button";
 import {
@@ -30,8 +29,8 @@ import {
   TX_HEADER_EXPENSE_BG,
   TX_HEADER_INCOME_BG,
 } from "@/lib/colors";
+import { CommentChip } from "@/components/comment-chip";
 import { PINK_GRADIENT } from "@/lib/gradients";
-import { commentIconPath } from "@/lib/image-paths";
 import type { CategoryLookup } from "@/lib/categories";
 import { getGoalProgressColor } from "@/lib/goal-progress-color";
 import { formatAmount } from "@/lib/item-utils";
@@ -217,25 +216,6 @@ function amountInRange(
     sum += rub;
   }
   return sum;
-}
-
-function CommentChip({ text }: { text: string }) {
-  return (
-    <div
-      className="flex w-full min-w-0 items-center gap-2 rounded-[10px] px-3 py-2 text-sm font-normal leading-4 text-white"
-      style={{ backgroundColor: MODAL_BG }}
-    >
-      <Image
-        src={commentIconPath()}
-        alt=""
-        width={16}
-        height={16}
-        unoptimized
-        className="size-4 shrink-0 object-contain"
-      />
-      <span className="min-w-0 break-words">{text}</span>
-    </div>
-  );
 }
 
 export interface GoalCardProps {

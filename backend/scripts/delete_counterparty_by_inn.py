@@ -10,7 +10,7 @@ from sqlalchemy import delete, select, update
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from db import SessionLocal
-from models import Counterparty, Item, Transaction, TransactionChain
+from models import Counterparty, Item, Transaction
 
 
 def delete_by_inn(inn: str) -> None:
@@ -29,9 +29,6 @@ def delete_by_inn(inn: str) -> None:
         name = row.name
         session.execute(update(Item).where(Item.counterparty_id == cp_id).values(counterparty_id=None))
         session.execute(update(Transaction).where(Transaction.counterparty_id == cp_id).values(counterparty_id=None))
-        session.execute(
-            update(TransactionChain).where(TransactionChain.counterparty_id == cp_id).values(counterparty_id=None)
-        )
         session.execute(delete(Counterparty).where(Counterparty.id == cp_id))
         session.commit()
         print(f"Удалён контрагент: {name!r} (ИНН {inn}, id={cp_id}).")

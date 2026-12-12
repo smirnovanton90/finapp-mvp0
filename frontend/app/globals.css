@@ -774,6 +774,56 @@
   }
 }
 
+/* Карточка «Плановые операции»: мягкий бесшовный перелив в оранжево-жёлтой логике планирования. */
+@keyframes asset-plan-nav-shimmer {
+  from {
+    transform: translate3d(-50%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+.asset-plan-nav-shimmer {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background-color: #191732;
+}
+.asset-plan-nav-shimmer::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 0;
+  width: 400%;
+  pointer-events: none;
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 141, 40, 0.34) 0%,
+    rgba(255, 196, 60, 0.2) 12.5%,
+    rgba(255, 221, 45, 0.3) 25%,
+    rgba(255, 196, 60, 0.2) 37.5%,
+    rgba(255, 141, 40, 0.34) 50%,
+    rgba(255, 196, 60, 0.2) 62.5%,
+    rgba(255, 221, 45, 0.3) 75%,
+    rgba(255, 196, 60, 0.2) 87.5%,
+    rgba(255, 141, 40, 0.34) 100%
+  );
+  animation: asset-plan-nav-shimmer 14s linear infinite;
+  will-change: transform;
+}
+.asset-plan-nav-shimmer > * {
+  position: relative;
+  z-index: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .asset-plan-nav-shimmer::before {
+    animation: none;
+    transform: none;
+  }
+}
+
 /* Зачёркивание категории в бюджете: линия дорисовывается слева направо и уходит обратно справа. */
 .cashflow-strike {
   position: absolute;

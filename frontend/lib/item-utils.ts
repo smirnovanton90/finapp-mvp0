@@ -37,6 +37,14 @@ export function getItemPhotoUrl(
   return `${base}${qs}`;
 }
 
+/** URL фото плана с cache-busting — та же схема, что у активов. */
+export function getPlanPhotoUrl(
+  plan: { photo_url: string | null; photo_updated_at?: string | null } | null,
+  apiBase: string
+): string | null {
+  return getItemPhotoUrl(plan, apiBase);
+}
+
 export function normalizeItemSearch(value: string) {
   return value.trim().replace(/\s+/g, " ").toLocaleLowerCase("ru");
 }

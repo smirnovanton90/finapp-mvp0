@@ -32,7 +32,7 @@ import type {
   CounterpartyIndustryOut,
   CounterpartyOut,
   ItemOut,
-  TransactionChainOut,
+  PlanOut,
   TransactionOut,
 } from "@/lib/api";
 
@@ -80,7 +80,7 @@ export type FilterFacetLoading = {
   related: boolean;
   transfer: boolean;
   categories: boolean;
-  chains: boolean;
+  plans: boolean;
   counterparties: boolean;
 };
 
@@ -130,7 +130,7 @@ type CategoryFilterOption = {
   count: number;
 };
 
-type ChainFilterOption = {
+type PlanFilterOption = {
   id: number;
   name: string;
   count: number;
@@ -178,17 +178,20 @@ export type TransactionsMobileFiltersFormProps = {
   toggleCategoryFilterSelection: (path: { l1: string; l2: string; l3: string }) => void;
   resetCategoryFilters: () => void;
   categoryTxCounts?: Map<string, number>;
-  chains: TransactionChainOut[];
-  selectedChainIds: Set<number>;
-  setSelectedChainIds: (next: Set<number>) => void;
-  setChainPresetFilter: (
+  plans: PlanOut[];
+  selectedPlanIds: Set<number>;
+  setSelectedPlanIds: (next: Set<number>) => void;
+  setPlanPresetFilter: (
     preset: "total" | "realized" | "overdue" | "upcoming" | "deleted" | null
   ) => void;
-  chainMissing: boolean;
-  setChainMissing: (value: boolean) => void;
-  chainFilterResetKey: number;
-  setChainFilterResetKey: (value: number | ((prev: number) => number)) => void;
-  chainTxCounts?: Map<number, number>;
+  planMissing: boolean;
+  setPlanMissing: (value: boolean) => void;
+  /** Фильтр связи план↔факт: missing | present | null (все). */
+  realizeLinkFilter: "missing" | "present" | null;
+  setRealizeLinkFilter: (value: "missing" | "present" | null) => void;
+  planFilterResetKey: number;
+  setPlanFilterResetKey: (value: number | ((prev: number) => number)) => void;
+  planTxCounts?: Map<number, number>;
   selectableCounterparties: CounterpartyOut[];
   selectedCounterpartyIds: Set<number>;
   setSelectedCounterpartyIds: (next: Set<number>) => void;
@@ -288,15 +291,15 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
     props.selectedCategoryFilterKeys,
   ]);
 
-  const chainOptions = useMemo(() => {
-    const list: ChainFilterOption[] = [];
-    props.chains.forEach((chain) => {
-      if (chain.deleted_at) return;
-      const count = props.chainTxCounts?.get(chain.id) ?? 0;
-      if (count <= 0 && !props.selectedChainIds.has(chain.id)) return;
+  const planOptions = useMemo(() => {
+    const list: PlanFilterOption[] = [];
+    props.plans.forEach((plan) => {
+      if (plan.deleted_at) return;
+      const count = props.planTxCounts?.get(plan.id) ?? 0;
+      if (count <= 0 && !props.selectedPlanIds.has(plan.id)) return;
       list.push({
-        id: chain.id,
-        name: chain.name.trim() || `Цепочка #${chain.id}`,
+        id: plan.id,
+        name: plan.name.trim() || `План #${plan.id}`,
         count,
       });
     });
@@ -304,7 +307,7 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
       if (b.count !== a.count) return b.count - a.count;
       return a.name.localeCompare(b.name, "ru", { sensitivity: "base" });
     });
-  }, [props.chains, props.chainTxCounts, props.selectedChainIds]);
+  }, [props.plans, props.planTxCounts, props.selectedPlanIds]);
 
   const counterpartyOptions = useMemo(() => {
     return props.selectableCounterparties
@@ -659,52 +662,52 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
       </FilterSectionTitle>
 
       <FilterSectionTitle
-        title="Цепочка транзакций"
+        title="Планы"
         iconSrc="/images/transaction-type/planned.png"
-        showReset={props.selectedChainIds.size > 0 || props.chainMissing}
+        showReset={props.selectedPlanIds.size > 0 || props.planMissing}
         onReset={() => {
-          props.setSelectedChainIds(new Set());
-          props.setChainPresetFilter(null);
-          props.setChainMissing(false);
-          props.setChainFilterResetKey((k) => k + 1);
+          props.setSelectedPlanIds(new Set());
+          props.setPlanPresetFilter(null);
+          props.setPlanMissing(false);
+          props.setPlanFilterResetKey((k) => k + 1);
         }}
       >
         <div className="space-y-2">
           <div className="flex flex-wrap gap-2">
             <QuickFilterChip
-              label="Без цепочки"
-              active={props.chainMissing}
+              label="Без плана"
+              active={props.planMissing}
               onClick={() => {
-                const next = !props.chainMissing;
-                props.setChainMissing(next);
+                const next = !props.planMissing;
+                props.setPlanMissing(next);
                 if (next) {
-                  props.setSelectedChainIds(new Set());
-                  props.setChainPresetFilter(null);
+                  props.setSelectedPlanIds(new Set());
+                  props.setPlanPresetFilter(null);
                 }
               }}
             />
           </div>
-          <FacetChipSlot loading={props.facetLoading.chains}>
+          <FacetChipSlot loading={props.facetLoading.plans}>
           <PopularFilterChips
-            options={chainOptions}
+            options={planOptions}
             getOptionKey={(opt) => opt.id}
             getOptionLabel={(opt) => opt.name}
             getOptionCount={(opt) => opt.count}
-            selectedKeys={props.selectedChainIds}
+            selectedKeys={props.selectedPlanIds}
             onToggleKey={(key) => {
               const id = Number(key);
-              const next = toggleIdInSet(props.selectedChainIds, id);
-              props.setSelectedChainIds(next);
+              const next = toggleIdInSet(props.selectedPlanIds, id);
+              props.setSelectedPlanIds(next);
               if (next.size > 0) {
-                props.setChainPresetFilter("total");
-                props.setChainMissing(false);
+                props.setPlanPresetFilter("total");
+                props.setPlanMissing(false);
               } else {
-                props.setChainPresetFilter(null);
+                props.setPlanPresetFilter(null);
               }
             }}
-            otherLabel="Другие цепочки"
-            searchPlaceholder="Цепочка транзакций"
-            emptyMessage="Нет цепочек транзакций"
+            otherLabel="Другие планы"
+            searchPlaceholder="Поиск плана"
+            emptyMessage="Нет планов"
           />
           </FacetChipSlot>
         </div>
@@ -896,6 +899,34 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
             props.setShowPlannedUnrealized(planned);
           }}
         />
+      </FilterSectionTitle>
+
+      <FilterSectionTitle
+        title="Связь план и факт"
+        iconSrc="/images/transaction-type/planned.png"
+        showReset={props.realizeLinkFilter != null}
+        onReset={() => props.setRealizeLinkFilter(null)}
+      >
+        <div className="flex flex-wrap gap-2">
+          <QuickFilterChip
+            label="Без связи"
+            active={props.realizeLinkFilter === "missing"}
+            onClick={() =>
+              props.setRealizeLinkFilter(
+                props.realizeLinkFilter === "missing" ? null : "missing"
+              )
+            }
+          />
+          <QuickFilterChip
+            label="Есть связь"
+            active={props.realizeLinkFilter === "present"}
+            onClick={() =>
+              props.setRealizeLinkFilter(
+                props.realizeLinkFilter === "present" ? null : "present"
+              )
+            }
+          />
+        </div>
       </FilterSectionTitle>
 
       <FilterSectionTitle

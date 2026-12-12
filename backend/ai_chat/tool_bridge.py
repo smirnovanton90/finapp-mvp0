@@ -65,7 +65,8 @@ def _normalize_tx_payload(raw: Any) -> dict[str, Any]:
         if str(tx.get("transaction_type") or "").upper() in ("INCOME", "EXPENSE", "TRANSFER"):
             if "direction" not in tx:
                 tx["direction"] = str(tx["transaction_type"]).upper()
-        tx["transaction_type"] = "ACTUAL"
+        # plan_id implies PLANNED; otherwise default ACTUAL
+        tx["transaction_type"] = "PLANNED" if tx.get("plan_id") is not None else "ACTUAL"
 
     for junk in (
         "currency_code",
@@ -166,6 +167,40 @@ def openai_tool_definitions() -> list[dict[str, Any]]:
             ["goal_id"],
         ),
         _tool(
+            "get_plans",
+            "List Plans (containers for PLANNED txs: rent, salary, mortgage). NOT goals. "
+            "If message has plan_id — call get_plan(plan_id) first. Never use get_goals for plans.",
+            {
+                "include_deleted": {"type": "boolean"},
+            },
+        ),
+        _tool(
+            "get_plan",
+            "Get one Plan by id (NOT a goal — do not call get_goal for plan_id). "
+            "When message contains plan_id=N the plan already exists — use this tool, "
+            "then create_transactions with plan_id=N and transaction_type=PLANNED. "
+            "Do not create a duplicate plan.",
+            {"plan_id": {"type": "integer"}},
+            ["plan_id"],
+        ),
+        _tool(
+            "create_plan_with_transactions",
+            "Create a NEW Plan + PLANNED txs. Only for a brand-new plan. "
+            "If plan_id is already known, use create_transactions with that plan_id instead.",
+            {
+                "plan": {
+                    "type": "object",
+                    "additionalProperties": True,
+                    "description": "name, direction (INCOME|EXPENSE), comment?, source?",
+                },
+                "transactions": {
+                    "type": "array",
+                    "items": {"type": "object", "additionalProperties": True},
+                },
+            },
+            ["plan"],
+        ),
+        _tool(
             "get_transaction",
             "Get one transaction by id.",
             {"transaction_id": {"type": "integer"}, "include_image": {"type": "boolean"}},
@@ -208,7 +243,9 @@ def openai_tool_definitions() -> list[dict[str, Any]]:
             "Resolve primary_item_id and category_id via get_items / get_categories first. "
             "amount is ALWAYS minor units: 100 RUB = 10000. "
             "Required per item: primary_item_id, direction, amount, transaction_date. "
-            "transaction_type defaults to ACTUAL (not EXPENSE).",
+            "transaction_type defaults to ACTUAL (not EXPENSE). "
+            "Optional realizes_planned_id on ACTUAL links it 1:1 to a PLANNED id "
+            "(prefer link_actual_to_planned for existing txs).",
             {
                 "transactions": {
                     "type": "array",
@@ -240,6 +277,10 @@ def openai_tool_definitions() -> list[dict[str, Any]]:
                             "comment": {"type": "string"},
                             "counterparty_id": {"type": "integer"},
                             "counterparty_item_id": {"type": "integer"},
+                            "plan_id": {
+                                "type": "integer",
+                                "description": "Attach to existing Plan (from get_plan / get_plans)",
+                            },
                         },
                         "required": [
                             "primary_item_id",
@@ -292,12 +333,31 @@ def openai_tool_definitions() -> list[dict[str, Any]]:
         ),
         _tool(
             "update_transaction",
-            "Partial update one transaction.",
+            "Partial update one transaction (supports plan_id, realizes_planned_id). "
+            "For plan↔fact prefer link_actual_to_planned / unlink_actual_from_planned.",
             {
                 "tx_id": {"type": "integer"},
                 "patch": {"type": "object", "additionalProperties": True},
             },
             ["tx_id", "patch"],
+        ),
+        _tool(
+            "link_actual_to_planned",
+            "Link ACTUAL to PLANNED (plan↔fact, 1:1). Marks planned REALIZED. "
+            "Use when user asks to связать плановую с фактической.",
+            {
+                "actual_id": {"type": "integer"},
+                "planned_id": {"type": "integer"},
+            },
+            ["actual_id", "planned_id"],
+        ),
+        _tool(
+            "unlink_actual_from_planned",
+            "Remove plan↔fact link. Pass actual_id and/or planned_id.",
+            {
+                "actual_id": {"type": "integer"},
+                "planned_id": {"type": "integer"},
+            },
         ),
         _tool(
             "update_transactions",
@@ -634,6 +694,27 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
     def get_goal(db: Session, user: User, a: dict[str, Any]) -> Any:
         return services.get_goal(db, user, int(a["goal_id"]))
 
+    def get_plans(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return {
+            "plans": services.get_plans(
+                db,
+                user,
+                include_deleted=bool(a.get("include_deleted")),
+            )
+        }
+
+    def get_plan(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return {"ok": True, "plan": services.get_plan(db, user, int(a["plan_id"]))}
+
+    def create_plan_with_transactions(db: Session, user: User, a: dict[str, Any]) -> Any:
+        txs = [_normalize_tx_payload(x) for x in (a.get("transactions") or [])]
+        return services.create_plan_with_transactions_mcp(
+            db,
+            user,
+            a.get("plan") or {},
+            txs,
+        )
+
     def get_transaction(db: Session, user: User, a: dict[str, Any]) -> Any:
         return services.get_transaction(db, user, int(a["transaction_id"]))
 
@@ -718,6 +799,22 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
 
     def update_transaction(db: Session, user: User, a: dict[str, Any]) -> Any:
         return services.update_transaction_partial(db, user, int(a["tx_id"]), a.get("patch") or {})
+
+    def link_actual_to_planned(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.link_actual_to_planned_mcp(
+            db,
+            user,
+            actual_id=int(a["actual_id"]),
+            planned_id=int(a["planned_id"]),
+        )
+
+    def unlink_actual_from_planned(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.unlink_actual_from_planned_mcp(
+            db,
+            user,
+            actual_id=int(a["actual_id"]) if a.get("actual_id") is not None else None,
+            planned_id=int(a["planned_id"]) if a.get("planned_id") is not None else None,
+        )
 
     def update_transactions(db: Session, user: User, a: dict[str, Any]) -> Any:
         return services.update_transactions_batch(
@@ -904,6 +1001,9 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
         "get_category": get_category,
         "get_goals": get_goals,
         "get_goal": get_goal,
+        "get_plans": get_plans,
+        "get_plan": get_plan,
+        "create_plan_with_transactions": create_plan_with_transactions,
         "get_transaction": get_transaction,
         "search_transactions": search_transactions,
         "get_transaction_stats": get_transaction_stats,
@@ -916,6 +1016,8 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
         "create_loan_repayment": create_loan_repayment,
         "confirm_transactions": confirm_transactions,
         "update_transaction": update_transaction,
+        "link_actual_to_planned": link_actual_to_planned,
+        "unlink_actual_from_planned": unlink_actual_from_planned,
         "update_transactions": update_transactions,
         "delete_transaction": delete_transaction,
         "delete_transactions": delete_transactions,

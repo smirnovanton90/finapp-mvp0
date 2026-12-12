@@ -26,6 +26,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { PeriodRangeSheet } from "@/components/period-range-sheet";
+import { QuickFilterChip } from "@/components/quick-filter-chip";
 import {
   buildCategoryLookup,
   makeCategoryPathKey,
@@ -79,6 +80,25 @@ import {
   classifyCashflowBucket,
   type CashflowBucket,
 } from "@/lib/cashflow-buckets";
+
+/** Режим отображения сумм на дашборде: факт / план / сумма. */
+type DashboardViewMode = "fact" | "plan" | "fact_plan";
+
+const DASHBOARD_VIEW_MODE_OPTIONS = [
+  { value: "fact", label: "Ф", ariaLabel: "Факт" },
+  { value: "plan", label: "П", ariaLabel: "План" },
+  { value: "fact_plan", label: "Ф+П", ariaLabel: "Факт плюс план" },
+] as const;
+
+function cashflowAmountForMode(
+  value: number,
+  planned: number,
+  mode: DashboardViewMode
+) {
+  if (mode === "fact") return value;
+  if (mode === "plan") return planned;
+  return value + planned;
+}
 
 /** Подложка в стиле карточки актива: MODAL_BG, rounded-lg, без бордера. */
 const assetCardSurfaceClass =
@@ -293,6 +313,8 @@ type ChartPoint = {
 type DailyRow = {
   date: string;
   totalRubCents: number | null;
+  assetsRubCents: number | null;
+  liabilitiesRubCents: number | null;
 };
 
 type CategoryIcon = ComponentType<{ className?: string; strokeWidth?: number }>;
@@ -499,6 +521,16 @@ function formatLiabilityRub(valueInCents: number) {
   return `−${formatRub(valueInCents)}`;
 }
 
+function formatSignedRub(cents: number) {
+  return cents < 0 ? `−${formatRub(Math.abs(cents))}` : formatRub(cents);
+}
+
+/** Дельта плана: всегда с явным + или −. */
+function formatDeltaRub(cents: number) {
+  if (cents < 0) return `−${formatRub(Math.abs(cents))}`;
+  return `+${formatRub(cents)}`;
+}
+
 const ADVISOR_FOCUS_HINTS = [
   "expenses",
   "savings",
@@ -655,6 +687,20 @@ function formatMonthLabel(date: Date) {
     month: "long",
     year: "numeric",
   }).format(date);
+}
+
+/** «31 декабря»; год — только если не текущий. */
+function formatForecastDateLabel(dateKey: string) {
+  if (!dateKey) return "";
+  const date = parseDateKey(dateKey);
+  if (Number.isNaN(date.getTime())) return dateKey;
+  const currentYear = new Date().getFullYear();
+  if (date.getFullYear() === currentYear) {
+    return date.toLocaleDateString("ru-RU", { day: "numeric", month: "long" });
+  }
+  return date
+    .toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric" })
+    .replace(/\s*г\.?\s*$/i, "");
 }
 
 function getCurrentMonthRangeKeys(date: Date = new Date()) {
@@ -845,6 +891,8 @@ function buildCashflowBucketGroups(
 type CategoryBreakdownRow = {
   label: string;
   value: number;
+  /** Открытый план по категории до конца периода (ещё предстоит). */
+  planned?: number;
 };
 
 type CategoryBreakdown = {
@@ -879,10 +927,16 @@ function collapseCategoryRows(
 function categoryRows(
   direction: DashboardCashflowOut["income"] | null | undefined
 ): CategoryBreakdownRow[] {
-  return (direction?.categories ?? []).map((category) => ({
-    label: category.name,
-    value: category.rub_cents,
-  }));
+  return (direction?.categories ?? [])
+    .filter(
+      (category) =>
+        category.rub_cents > 0 || (category.planned_rub_cents ?? 0) > 0
+    )
+    .map((category) => ({
+      label: category.name,
+      value: category.rub_cents,
+      planned: category.planned_rub_cents ?? 0,
+    }));
 }
 
 function categoryTotalMap(
@@ -1301,7 +1355,9 @@ export default function DashboardPage() {
   const [expenseHover, setExpenseHover] = useState<CategorySegment | null>(null);
   const [mobileDetail, setMobileDetail] = useState<"structure" | null>(null);
   const [mobileDetailExpanded, setMobileDetailExpanded] = useState(false);
-  const showPlan = false;
+  const [viewMode, setViewMode] = useState<DashboardViewMode>("fact_plan");
+  /** Проекцию dailyRows всегда считаем с планом — нужна для режимов plan / fact_plan. */
+  const showPlan = true;
   const [cashflowExpanded, setCashflowExpanded] = useState({
     income: false,
     expense: false,
@@ -1317,6 +1373,10 @@ export default function DashboardPage() {
     () => getCurrentMonthRangeKeys().endKey
   );
   const [periodDialogOpen, setPeriodDialogOpen] = useState(false);
+  const [forecastDateKey, setForecastDateKey] = useState(
+    () => getCurrentMonthRangeKeys().endKey
+  );
+  const [forecastDialogOpen, setForecastDialogOpen] = useState(false);
   const chartRef = useRef<HTMLDivElement | null>(null);
   const [chartSize, setChartSize] = useState({ width: 240, height: 128 });
   const now = new Date();
@@ -1327,7 +1387,9 @@ export default function DashboardPage() {
     periodEndKey === currentMonthRange.endKey;
   const periodLabel = formatDashboardPeriodLabel(periodStartKey, periodEndKey);
   const rangeStartKey = periodStartKey;
-  const rangeEndKey = periodEndKey;
+  const rangeEndKey =
+    periodEndKey >= forecastDateKey ? periodEndKey : forecastDateKey;
+  const forecastDateLabel = formatForecastDateLabel(forecastDateKey);
   const previousMonthRange = getPreviousMonthRange(now);
   const previousMonthEndKey = toDateKey(previousMonthRange.end);
   const priorMonthRange = getPreviousMonthRange(previousMonthRange.start);
@@ -2049,6 +2111,8 @@ export default function DashboardPage() {
       };
 
       let totalRubCents: number | null = 0;
+      let assetsRubCents: number | null = 0;
+      let liabilitiesRubCents: number | null = 0;
       let missingRate = false;
 
       chartItems.forEach((item) => {
@@ -2072,16 +2136,27 @@ export default function DashboardPage() {
         } else {
           const rubValueCents = Math.round((withPlan / 100) * rate * 100);
           const effectiveKind = resolveItemEffectiveKind(item, withPlan);
-          const signedRub = effectiveKind === "LIABILITY" ? -rubValueCents : rubValueCents;
-          if (totalRubCents !== null) totalRubCents += signedRub;
+          if (effectiveKind === "LIABILITY") {
+            if (liabilitiesRubCents !== null) liabilitiesRubCents += rubValueCents;
+            if (totalRubCents !== null) totalRubCents -= rubValueCents;
+          } else {
+            if (assetsRubCents !== null) assetsRubCents += rubValueCents;
+            if (totalRubCents !== null) totalRubCents += rubValueCents;
+          }
         }
       });
 
-      if (missingRate) totalRubCents = null;
+      if (missingRate) {
+        totalRubCents = null;
+        assetsRubCents = null;
+        liabilitiesRubCents = null;
+      }
 
       rows.push({
         date: dateKey,
         totalRubCents,
+        assetsRubCents,
+        liabilitiesRubCents,
       });
     }
 
@@ -2204,6 +2279,40 @@ export default function DashboardPage() {
     return row?.totalRubCents ?? null;
   }, [dailyRows, netTotal, periodEndKey, showPlan, todayKey]);
 
+  const forecastRow = useMemo(
+    () => dailyRows.find((daily) => daily.date === forecastDateKey) ?? null,
+    [dailyRows, forecastDateKey]
+  );
+
+  const forecastNetTotal = forecastRow?.totalRubCents ?? null;
+  const forecastAssets = forecastRow?.assetsRubCents ?? null;
+  const forecastLiabilities = forecastRow?.liabilitiesRubCents ?? null;
+
+  const planNetDelta =
+    forecastNetTotal != null ? forecastNetTotal - netTotal : 0;
+  const planAssetsDelta =
+    forecastAssets != null ? forecastAssets - totalAssets : 0;
+  const planLiabilitiesDelta =
+    forecastLiabilities != null ? forecastLiabilities - totalLiabilities : 0;
+
+  const displayNetTotal = useMemo(() => {
+    if (viewMode === "fact") return netTotal;
+    if (viewMode === "plan") return planNetDelta;
+    return forecastNetTotal ?? netTotal;
+  }, [forecastNetTotal, netTotal, planNetDelta, viewMode]);
+
+  const displayAssets = useMemo(() => {
+    if (viewMode === "fact") return totalAssets;
+    if (viewMode === "plan") return planAssetsDelta;
+    return forecastAssets ?? totalAssets;
+  }, [forecastAssets, planAssetsDelta, totalAssets, viewMode]);
+
+  const displayLiabilities = useMemo(() => {
+    if (viewMode === "fact") return totalLiabilities;
+    if (viewMode === "plan") return planLiabilitiesDelta;
+    return forecastLiabilities ?? totalLiabilities;
+  }, [forecastLiabilities, planLiabilitiesDelta, totalLiabilities, viewMode]);
+
   const netTotalChangePercent = useMemo(() => {
     if (loading) return null;
     if (periodStartNetTotal === null || periodStartNetTotal === 0) return null;
@@ -2230,6 +2339,33 @@ export default function DashboardPage() {
       setPeriodEndKey(range.endKey);
     },
     []
+  );
+
+  const applyForecastDate = useCallback(
+    (range: { startKey: string; endKey: string }) => {
+      if (!range.endKey) return;
+      setForecastDateKey(range.endKey);
+    },
+    []
+  );
+
+  const viewModeSwitcher = (
+    <div
+      className="flex shrink-0 gap-1"
+      role="group"
+      aria-label="Режим сумм: факт, план или факт плюс план"
+    >
+      {DASHBOARD_VIEW_MODE_OPTIONS.map((option) => (
+        <QuickFilterChip
+          key={option.value}
+          label={option.label}
+          ariaLabel={option.ariaLabel}
+          active={viewMode === option.value}
+          onClick={() => setViewMode(option.value)}
+          className="h-9 min-w-9 justify-center px-2"
+        />
+      ))}
+    </div>
   );
 
   const chartData = useMemo(
@@ -2431,15 +2567,16 @@ export default function DashboardPage() {
 
   const mobileCashflowRows = (direction: "INCOME" | "EXPENSE") => {
     const groups = direction === "INCOME" ? incomeBucketGroups : expenseBucketGroups;
-    if (showPlan) {
-      return groups.flatMap((group) =>
-        group.categories.map((row) => ({ ...row, bucket: group.key }))
+    return (groups[0]?.categories ?? [])
+      .map((row) => ({
+        ...row,
+        bucket: "actual" as const,
+        planned: row.planned ?? 0,
+      }))
+      .filter(
+        (row) =>
+          cashflowAmountForMode(row.value, row.planned, viewMode) > 0
       );
-    }
-    return (groups[0]?.categories ?? []).map((row) => ({
-      ...row,
-      bucket: "actual" as const,
-    }));
   };
 
   const renderMobileCategoryRows = (direction: "income" | "expense") => {
@@ -2474,12 +2611,15 @@ export default function DashboardPage() {
             (configuredIconName ? CATEGORY_ICON_BY_NAME[configuredIconName] : undefined) ??
             topLevelIconByLabel.get(row.label) ??
             CATEGORY_ICON_FALLBACK;
+          const displayAmount = cashflowAmountForMode(
+            row.value,
+            row.planned,
+            viewMode
+          );
           const amountLabel =
             direction === "expense"
-              ? row.value === 0
-                ? formatRub(0)
-                : `−${formatRub(row.value)}`
-              : formatRub(row.value);
+              ? `−${formatRub(displayAmount)}`
+              : formatRub(displayAmount);
           return (
             <button
               key={`${row.bucket}-${row.label}`}
@@ -2526,12 +2666,16 @@ export default function DashboardPage() {
               <span className="relative shrink-0">
                 <span
                   className={cn(
-                    "block text-base font-medium leading-[18px] tabular-nums transition-[color,opacity] duration-300 motion-reduce:transition-none",
+                    "transition-[color,opacity] duration-300 motion-reduce:transition-none",
                     isExcluded ? "opacity-55" : "opacity-100"
                   )}
-                  style={{ color: amountColor }}
                 >
-                  {amountLabel}
+                  <span
+                    className="text-base font-medium leading-[18px] tabular-nums"
+                    style={{ color: amountColor }}
+                  >
+                    {amountLabel}
+                  </span>
                 </span>
                 <CashflowStrike on={isExcluded} delay />
               </span>
@@ -2555,7 +2699,18 @@ export default function DashboardPage() {
       (sum, row) => (excludedLabels.has(row.label) ? sum + row.value : sum),
       0
     );
-    const total = Math.max(0, fullTotal - excludedSum);
+    const excludedPlannedSum = rows.reduce(
+      (sum, row) =>
+        excludedLabels.has(row.label) ? sum + (row.planned ?? 0) : sum,
+      0
+    );
+    const factTotal = Math.max(0, fullTotal - excludedSum);
+    const plannedFull =
+      direction === "income"
+        ? (periodCashflow?.planned_income_rub_cents ?? 0)
+        : (periodCashflow?.planned_expense_rub_cents ?? 0);
+    const planTotal = Math.max(0, plannedFull - excludedPlannedSum);
+    const total = cashflowAmountForMode(factTotal, planTotal, viewMode);
     const sign = direction === "income" ? "+" : "−";
     const signColor = direction === "income" ? GREEN : RED;
     const headerBg = direction === "income" ? TX_HEADER_INCOME_BG : TX_HEADER_EXPENSE_BG;
@@ -2625,12 +2780,13 @@ export default function DashboardPage() {
     <>
       <main className="min-h-0 text-white/85 md:mx-auto md:max-w-[560px] md:px-2 md:pb-10">
         {!isDesktop ? (
-          <MobileProfileHeader showSearch={false} />
+          <MobileProfileHeader showSearch={false} trailing={viewModeSwitcher} />
         ) : (
           <header
             data-screen-header
-            className="flex flex-col items-center gap-2.5 px-1 pb-2 pt-8"
+            className="relative flex flex-col items-center gap-2.5 px-1 pb-2 pt-8"
           >
+            <div className="absolute right-1 top-8">{viewModeSwitcher}</div>
             <Link
               href="/cabinet"
               aria-label="Открыть личный кабинет"
@@ -2760,7 +2916,23 @@ export default function DashboardPage() {
                       Чистые активы
                     </h2>
                   </WidgetDragHandle>
-                  <p className="mt-1 text-sm leading-4 text-white/55">на текущий момент</p>
+                  {viewMode === "fact" ? (
+                    <p className="mt-1 text-sm leading-4 text-white/55">
+                      на текущий момент
+                    </p>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setForecastDialogOpen(true)}
+                      className="mt-1 block max-w-full truncate text-left text-sm leading-4 text-white/55 transition-opacity active:opacity-70"
+                      aria-label="Выбрать дату прогноза чистых активов"
+                    >
+                      прогноз на{" "}
+                      <span className="font-semibold" style={{ color: ACCENT }}>
+                        {forecastDateLabel}
+                      </span>
+                    </button>
+                  )}
                 </div>
               </div>
               <MobilePlusLink href="/assets?openCreate=1" label="Добавить актив" />
@@ -2783,9 +2955,9 @@ export default function DashboardPage() {
                   <MobileNumberSkeleton className="h-8 w-44" />
                 ) : (
                   <span className="block truncate text-[28px] font-semibold leading-8 tracking-[-0.6px] tabular-nums text-white/85">
-                    {netTotal < 0
-                      ? `−${formatRub(Math.abs(netTotal))}`
-                      : formatRub(netTotal)}
+                    {viewMode === "plan"
+                      ? formatDeltaRub(displayNetTotal)
+                      : formatSignedRub(displayNetTotal)}
                   </span>
                 )}
               </div>
@@ -2799,7 +2971,9 @@ export default function DashboardPage() {
                     <MobileNumberSkeleton className="mt-1 h-[18px] w-24" />
                   ) : (
                     <span className="mt-1 block text-base font-medium leading-[18px] tabular-nums text-white/90">
-                      {formatRub(totalAssets)}
+                      {viewMode === "plan"
+                        ? formatDeltaRub(displayAssets)
+                        : formatRub(displayAssets)}
                     </span>
                   )}
                 </div>
@@ -2809,7 +2983,9 @@ export default function DashboardPage() {
                     <MobileNumberSkeleton className="mt-1 h-[18px] w-20" />
                   ) : (
                     <span className="mt-1 block text-base font-medium leading-[18px] tabular-nums text-white/90">
-                      {formatLiabilityRub(totalLiabilities)}
+                      {viewMode === "plan"
+                        ? formatDeltaRub(displayLiabilities)
+                        : formatLiabilityRub(displayLiabilities)}
                     </span>
                   )}
                 </div>
@@ -2986,6 +3162,15 @@ export default function DashboardPage() {
       startKey={periodStartKey}
       endKey={periodEndKey}
       onApply={applyPeriodRange}
+    />
+
+    <PeriodRangeSheet
+      open={forecastDialogOpen}
+      onOpenChange={setForecastDialogOpen}
+      title="Прогноз на дату"
+      startKey={forecastDateKey}
+      endKey={forecastDateKey}
+      onApply={applyForecastDate}
     />
 
     </>

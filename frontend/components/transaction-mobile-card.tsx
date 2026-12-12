@@ -26,7 +26,12 @@ import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CardIcon } from "@/components/card-icon";
 import { CurrencyChip, type CurrencyChipTone } from "@/components/currency-chip";
 import { Skeleton } from "@/components/ui/skeleton";
-import { commentIconPath, counterpartyNoneIconPath, transferIconPath } from "@/lib/image-paths";
+import { CommentChip } from "@/components/comment-chip";
+import {
+  counterpartyNoneIconPath,
+  transactionTypeIconPath,
+  transferIconPath,
+} from "@/lib/image-paths";
 import { triggerHaptic } from "@/lib/haptic";
 import { cn } from "@/lib/utils";
 
@@ -230,6 +235,35 @@ function formatTxTime(value: string) {
   });
 }
 
+/** Дата без времени: текущий год — «14 декабря», иначе с годом. */
+function formatTxDateLabel(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const sameYear = date.getFullYear() === new Date().getFullYear();
+  const label = date.toLocaleDateString("ru-RU", {
+    day: "numeric",
+    month: "long",
+    ...(sameYear ? {} : { year: "numeric" }),
+  });
+  return label.replace(/\s*г\.?\s*$/i, "");
+}
+
+/**
+ * Подпись даты/времени над категорией.
+ * list — дата уже в заголовке группы, показываем только время (если не 00:00).
+ * standalone — дата и время.
+ */
+function formatTxHeaderDatetime(
+  value: string,
+  mode: "standalone" | "list"
+): string {
+  const time = formatTxTime(value);
+  if (mode === "list") return time;
+  const dateLabel = formatTxDateLabel(value);
+  if (dateLabel && time) return `${dateLabel}, ${time}`;
+  return dateLabel || time;
+}
+
 export type TransactionMobileCardTx = TransactionOut & { isDeleted?: boolean };
 
 function IconWell({
@@ -380,6 +414,24 @@ function CounterpartyMark({
   );
 }
 
+function TypeMark({ type }: { type: "ACTUAL" | "PLANNED" }) {
+  return (
+    <span
+      className="grid size-4 shrink-0 place-items-center"
+      aria-label={type === "ACTUAL" ? "Фактическая" : "Плановая"}
+    >
+      <Image
+        src={transactionTypeIconPath(type)}
+        width={16}
+        height={16}
+        alt=""
+        unoptimized
+        className="size-4 object-contain"
+      />
+    </span>
+  );
+}
+
 function StatusMark({
   confirmed,
   disabled,
@@ -408,25 +460,6 @@ function StatusMark({
         unoptimized
       />
     </button>
-  );
-}
-
-function CommentChip({ text }: { text: string }) {
-  return (
-    <div
-      className="flex w-full min-w-0 items-center gap-2 rounded-[10px] px-3 py-2 text-sm font-normal leading-4 text-white"
-      style={{ backgroundColor: MODAL_BG }}
-    >
-      <Image
-        src={commentIconPath()}
-        alt=""
-        width={16}
-        height={16}
-        unoptimized
-        className="size-4 shrink-0 object-contain"
-      />
-      <span className="min-w-0 break-words">{text}</span>
-    </div>
   );
 }
 
@@ -482,6 +515,7 @@ export function TransactionMobileCard({
   expanded,
   radius = "all",
   compact = false,
+  dateContext = "standalone",
 }: {
   tx: TransactionMobileCardTx;
   counterparty: CounterpartyOut | null;
@@ -506,6 +540,11 @@ export function TransactionMobileCard({
   radius?: CardRadius;
   /** Дочерняя в раскрытой разделённой транзакции: сумма в шапке, счёт и контрагент в ряд. */
   compact?: boolean;
+  /**
+   * standalone — дата+время над категорией (карточка вне дневных групп).
+   * list — только время: дата уже в заголовке секции списка.
+   */
+  dateContext?: "standalone" | "list";
 }) {
   const router = useRouter();
   const [pressed, setPressed] = useState(false);
@@ -549,13 +588,20 @@ export function TransactionMobileCard({
     (tx.direction === "TRANSFER" ? "Перевод" : "Без категории");
   const isIncome = tx.direction === "INCOME";
   const isTransfer = tx.direction === "TRANSFER";
-  const isPlanned = tx.transaction_type === "PLANNED" && tx.status !== "REALIZED";
-  const isConfirmed = tx.status === "CONFIRMED" || tx.status === "REALIZED";
+  // Плановая считается реализованной, когда есть связь с фактической (или статус REALIZED).
+  const isPlannedRealized =
+    tx.transaction_type === "PLANNED" &&
+    (tx.status === "REALIZED" || tx.realizing_actual_id != null);
+  const isPlanned = tx.transaction_type === "PLANNED" && !isPlannedRealized;
+  const isConfirmed =
+    isPlannedRealized ||
+    tx.status === "CONFIRMED" ||
+    tx.status === "REALIZED";
   const accountName = itemName(primaryDisplayId) || "Счёт не указан";
   const destinationName = itemName(counterpartyDisplayId) || "Счёт не указан";
   const counterpartyName = counterparty ? buildCounterpartyDisplayName(counterparty) : "";
   const commentText = tx.comment?.trim() || "";
-  const timeLabel = formatTxTime(tx.transaction_date);
+  const datetimeLabel = formatTxHeaderDatetime(tx.transaction_date, dateContext);
   const primaryCode = (primaryItem?.currency_code || "RUB").toUpperCase();
   const destinationCode = (counterpartyItem?.currency_code || primaryCode).toUpperCase();
   const tone = isIncome ? "income" : "expense";
@@ -783,24 +829,36 @@ export function TransactionMobileCard({
         ) : (
           <CategoryMark categoryId={tx.category_id} categoryLookup={categoryLookup} apiBase={apiBase} size={36} />
         )}
-        <p className="min-w-0 flex-1 truncate text-base font-semibold leading-[14px]" style={{ color: ACTIVE_TEXT_DARK }}>
-          {title}
-        </p>
+        <div className="min-w-0 flex-1">
+          {!compact && datetimeLabel ? (
+            <p
+              className="truncate text-[11px] font-normal leading-4"
+              style={{ color: MUTED }}
+            >
+              {datetimeLabel}
+            </p>
+          ) : null}
+          <p
+            className={cn(
+              "truncate text-base font-semibold",
+              !compact && datetimeLabel ? "mt-0.5 leading-[16px]" : "leading-[14px]"
+            )}
+            style={{ color: ACTIVE_TEXT_DARK }}
+          >
+            {title}
+          </p>
+        </div>
         {compact ? (
           <span className="shrink-0">
             <AmountWithChip text={signedAmount} color={amountColor} currency={primaryCode} tone={tone} />
           </span>
         ) : null}
+        <TypeMark type={tx.transaction_type === "PLANNED" ? "PLANNED" : "ACTUAL"} />
         <StatusMark
           confirmed={isConfirmed}
           disabled={!!tx.isDeleted || !!isConfirming}
           onConfirm={confirm}
         />
-        {!compact && timeLabel ? (
-          <p className="shrink-0 text-sm font-normal leading-4" style={{ color: MUTED }}>
-            {timeLabel}
-          </p>
-        ) : null}
       </div>
 
       <div
@@ -919,6 +977,7 @@ type TransactionMobileSplitShared = {
   onAddChild?: (tx: TransactionMobileCardTx, trigger?: HTMLElement | null) => void;
   actionsDisabled?: boolean;
   counterpartyFor: (tx: TransactionMobileCardTx) => CounterpartyOut | null;
+  dateContext?: "standalone" | "list";
 };
 
 /** Разделённая транзакция: тап по карточке — экран транзакции; тап по подложке — раскрыть/свернуть части. */

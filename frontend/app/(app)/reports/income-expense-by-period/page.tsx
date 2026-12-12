@@ -19,12 +19,10 @@ import {
   fetchCounterparties,
   fetchFxRates,
   fetchItems,
-  fetchTransactionChains,
   fetchTransactionsPage,
   FxRateOut,
   ItemOut,
   TransactionOut,
-  TransactionChainOut,
 } from "@/lib/api";
 import { minorToRubCents } from "@/lib/amount-rub";
 import { Label } from "@/components/ui/label";
@@ -1143,7 +1141,6 @@ export default function IncomeExpenseDynamicsPage() {
 
   const [items, setItems] = useState<ItemOut[]>([]);
   const [counterparties, setCounterparties] = useState<Awaited<ReturnType<typeof fetchCounterparties>>>([]);
-  const [chains, setChains] = useState<TransactionChainOut[]>([]);
   const [categoryNodes, setCategoryNodes] = useState<CategoryNode[]>([]);
   const [loading, setLoading] = useState(false);
   const [chartDataLoading, setChartDataLoading] = useState(false);
@@ -1178,9 +1175,9 @@ export default function IncomeExpenseDynamicsPage() {
   const [showDeleted, setShowDeleted] = useState(false);
   const [isCurrencyFilterOpen, setIsCurrencyFilterOpen] = useState(false);
   const [selectedCurrencyCodes, setSelectedCurrencyCodes] = useState<Set<string>>(() => new Set());
-  const [chainIdFilter, setChainIdFilter] = useState<number | null>(null);
-  const [chainPresetFilter, setChainPresetFilter] = useState<"total" | "realized" | "overdue" | "upcoming" | "deleted" | null>(null);
-  const [chainFilterResetKey, setChainFilterResetKey] = useState(0);
+  const [planIdFilter, setPlanIdFilter] = useState<number | null>(null);
+  const [planPresetFilter, setPlanPresetFilter] = useState<"total" | "realized" | "overdue" | "upcoming" | "deleted" | null>(null);
+  const [planFilterResetKey, setPlanFilterResetKey] = useState(0);
   const [itemFilterResetKey, setItemFilterResetKey] = useState(0);
   const [chartTxList, setChartTxList] = useState<TransactionOut[]>([]);
   const [chartRatesByDate, setChartRatesByDate] = useState<Record<string, FxRateOut[]>>({});
@@ -1209,14 +1206,12 @@ export default function IncomeExpenseDynamicsPage() {
       fetchItems({ includeClosed: true, includeArchived: true }),
       fetchCategories(),
       fetchCounterparties().catch(() => []),
-      fetchTransactionChains().catch(() => []),
     ])
-      .then(([itemsData, categoryData, counterpartiesData, chainsData]) => {
+      .then(([itemsData, categoryData, counterpartiesData]) => {
         if (!active) return;
         setItems(itemsData);
         setCategoryNodes(categoryData);
         setCounterparties(counterpartiesData);
-        setChains(chainsData ?? []);
       })
       .catch((e: unknown) => {
         if (!active) return;
@@ -1495,16 +1490,14 @@ export default function IncomeExpenseDynamicsPage() {
       chartDone,
       (async () => {
         try {
-          const [itemsData, categoryData, counterpartiesData, chainsData] = await Promise.all([
+          const [itemsData, categoryData, counterpartiesData] = await Promise.all([
             fetchItems({ includeClosed: true, includeArchived: true }),
             fetchCategories(),
             fetchCounterparties().catch(() => []),
-            fetchTransactionChains().catch(() => []),
           ]);
           setItems(itemsData);
           setCategoryNodes(categoryData);
           setCounterparties(counterpartiesData);
-          setChains(chainsData ?? []);
         } catch {
           // На экране остаются уже загруженные справочники.
         }
@@ -1527,8 +1520,8 @@ export default function IncomeExpenseDynamicsPage() {
     max_amount: undefined as number | undefined,
     include_deleted: false,
     deleted_only: false,
-    chainIdFilter: null as number | null,
-    chainPresetFilter: null as string | null,
+    planIdFilter: null as number | null,
+    planPresetFilter: null as string | null,
   });
   paramsRef.current = {
     date_from: dateFrom || rangeStartKey,
@@ -1544,8 +1537,8 @@ export default function IncomeExpenseDynamicsPage() {
     max_amount: maxAmount ?? undefined,
     include_deleted: includeDeleted,
     deleted_only: deletedOnly,
-    chainIdFilter: chainIdFilter,
-    chainPresetFilter: chainPresetFilter,
+    planIdFilter: planIdFilter,
+    planPresetFilter: planPresetFilter,
   };
 
   useEffect(() => {
@@ -1593,12 +1586,12 @@ export default function IncomeExpenseDynamicsPage() {
         }
         if (cancelled) return;
         let filtered = all;
-        const chainId = paramsRef.current.chainIdFilter;
-        const mode = paramsRef.current.chainPresetFilter ?? "total";
-        if (chainId != null) {
+        const planId = paramsRef.current.planIdFilter;
+        const mode = paramsRef.current.planPresetFilter ?? "total";
+        if (planId != null) {
           const todayKey = toDateKey(new Date());
           filtered = all
-            .filter((tx) => tx.transaction_type === "PLANNED" && tx.chain_id === chainId)
+            .filter((tx) => tx.transaction_type === "PLANNED" && tx.plan_id === planId)
             .filter((tx) => {
               if (mode === "deleted") return Boolean(tx.deleted_at);
               if (tx.deleted_at) return false;

@@ -25,7 +25,7 @@ import {
 import type {
   CounterpartyOut,
   ItemOut,
-  TransactionChainOut,
+  TransactionDirection,
 } from "@/lib/api";
 
 function countFromMap(
@@ -45,8 +45,8 @@ function toggleIdInSet(set: Set<number>, id: number) {
 }
 
 export type PlanningMobileFiltersFormProps = {
-  selectedDirections: Set<TransactionChainOut["direction"]>;
-  setSelectedDirections: (next: Set<TransactionChainOut["direction"]>) => void;
+  selectedDirections: Set<TransactionDirection>;
+  setSelectedDirections: (next: Set<TransactionDirection>) => void;
   filterAmountFrom: string;
   setFilterAmountFrom: (next: string | ((prev: string) => string)) => void;
   filterAmountTo: string;
@@ -69,10 +69,10 @@ export type PlanningMobileFiltersFormProps = {
   setCommentFilter: (next: string) => void;
   onlyWithOverdue: boolean;
   setOnlyWithOverdue: (next: boolean) => void;
-  showActiveChains: boolean;
-  setShowActiveChains: (next: boolean) => void;
-  showDeletedChains: boolean;
-  setShowDeletedChains: (next: boolean) => void;
+  showActivePlans: boolean;
+  setShowActivePlans: (next: boolean) => void;
+  showDeletedPlans: boolean;
+  setShowDeletedPlans: (next: boolean) => void;
 };
 
 export function PlanningMobileFiltersForm(props: PlanningMobileFiltersFormProps) {
@@ -149,15 +149,15 @@ export function PlanningMobileFiltersForm(props: PlanningMobileFiltersFormProps)
 
   const statusValue = useMemo(() => {
     const values: string[] = [];
-    if (props.showActiveChains) values.push("active");
-    if (props.showDeletedChains) values.push("deleted");
+    if (props.showActivePlans) values.push("active");
+    if (props.showDeletedPlans) values.push("deleted");
     return new Set(values);
-  }, [props.showActiveChains, props.showDeletedChains]);
+  }, [props.showActivePlans, props.showDeletedPlans]);
 
   return (
     <div className="space-y-7 pb-4">
       <FilterSectionTitle
-        title="Вид цепочки"
+        title="Вид"
         iconSrc="/images/dashboard-widgets/cashflow.png"
         showReset={props.selectedDirections.size > 0}
         onReset={() => props.setSelectedDirections(new Set())}
@@ -185,15 +185,15 @@ export function PlanningMobileFiltersForm(props: PlanningMobileFiltersFormProps)
           onChange={(next) =>
             props.setSelectedDirections(
               next instanceof Set
-                ? (next as Set<TransactionChainOut["direction"]>)
-                : new Set(next as TransactionChainOut["direction"][])
+                ? (next as Set<TransactionDirection>)
+                : new Set(next as TransactionDirection[])
             )
           }
         />
       </FilterSectionTitle>
 
       <FilterSectionTitle
-        title="Сумма цепочки"
+        title="Сумма"
         iconSrc="/images/assets/deposit.png"
         showReset={Boolean(props.filterAmountFrom || props.filterAmountTo)}
         onReset={() => {
@@ -376,10 +376,10 @@ export function PlanningMobileFiltersForm(props: PlanningMobileFiltersFormProps)
       <FilterSectionTitle
         title="Статус"
         iconSrc="/images/transaction-status/confirmed.png"
-        showReset={!props.showActiveChains || props.showDeletedChains}
+        showReset={!props.showActivePlans || props.showDeletedPlans}
         onReset={() => {
-          props.setShowActiveChains(true);
-          props.setShowDeletedChains(false);
+          props.setShowActivePlans(true);
+          props.setShowDeletedPlans(false);
         }}
       >
         <MobileFilterChips
@@ -391,8 +391,8 @@ export function PlanningMobileFiltersForm(props: PlanningMobileFiltersFormProps)
           value={statusValue}
           onChange={(next) => {
             const set = next instanceof Set ? next : new Set(next as string[]);
-            props.setShowActiveChains(set.has("active"));
-            props.setShowDeletedChains(set.has("deleted"));
+            props.setShowActivePlans(set.has("active"));
+            props.setShowDeletedPlans(set.has("deleted"));
           }}
         />
       </FilterSectionTitle>

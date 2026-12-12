@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from category_seed_data import CATEGORY_ICON_BY_L1, CATEGORY_ICON_BY_L2, CATEGORY_SEED
 from db import SessionLocal
-from models import Category, Goal, Transaction, TransactionChain, UserCategoryState
+from models import Category, Goal, Transaction, UserCategoryState
 
 # Устаревшие глобальные категории: удаляем после сидирования (переназначаем ссылки на новые).
 OBSOLETE_GLOBAL_ROOT_NAMES = ["Автомобиль", "Отпуска", "Электроника"]
@@ -128,10 +128,9 @@ def delete_obsolete_globals(session: Session) -> None:
         print("  Нет устаревших категорий для удаления.")
         return
 
-    # 3) Переназначить ссылки в транзакциях, цепочках, лимитах, целях
+    # 3) Переназначить ссылки в транзакциях и целях
     for old_id, repl_id in obsolete_to_replacement.items():
         session.execute(update(Transaction).where(Transaction.category_id == old_id).values(category_id=repl_id))
-        session.execute(update(TransactionChain).where(TransactionChain.category_id == old_id).values(category_id=repl_id))
         session.execute(update(Goal).where(Goal.category_id == old_id).values(category_id=repl_id))
     session.execute(delete(UserCategoryState).where(UserCategoryState.category_id.in_(all_obsolete_ids)))
 

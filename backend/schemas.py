@@ -7,16 +7,11 @@ ItemKind = Literal["ASSET", "LIABILITY"]
 ItemHistoryStatus = Literal["NEW", "HISTORICAL"]
 InterestPayoutOrder = Literal["END_OF_TERM", "MONTHLY"]
 CardKind = Literal["DEBIT", "CREDIT"]
-FirstPayoutRule = Literal["OPEN_DATE", "MONTH_END", "SHIFT_ONE_MONTH"]
-RepaymentType = Literal["ANNUITY", "DIFFERENTIATED"]
-PaymentAmountKind = Literal["TOTAL", "PRINCIPAL"]
 TransactionDirection = Literal["INCOME", "EXPENSE", "TRANSFER"]
 TransactionType = Literal["ACTUAL", "PLANNED"]
 TransactionStatus = Literal["CONFIRMED", "UNCONFIRMED", "REALIZED"]
-TransactionChainFrequency = Literal["DAILY", "WEEKLY", "MONTHLY", "REGULAR"]
-TransactionChainMonthlyRule = Literal["FIRST_DAY", "LAST_DAY"]
-TransactionChainSource = Literal["AUTO_ITEM", "MANUAL"]
-TransactionChainPurpose = Literal["INTEREST", "PRINCIPAL"]
+PlanSource = Literal["AI", "MANUAL"]
+PlanDirection = Literal["INCOME", "EXPENSE"]
 PrimaryValueKind = Literal["BALANCE", "ACQUISITION", "INVESTED", "MARKET"]
 AssetLinkType = Literal[
     "ASSET_PURCHASE",
@@ -275,84 +270,6 @@ class OnboardingStateUpdate(BaseModel):
     status: OnboardingStatus
 
 
-class ItemPlanSettingsBase(BaseModel):
-    enabled: bool = False
-    first_payout_rule: FirstPayoutRule | None = None
-    plan_end_date: date | None = None
-    loan_end_date: date | None = None
-    repayment_frequency: TransactionChainFrequency | None = None
-    repayment_weekly_day: int | None = Field(default=None, ge=0, le=6)
-    repayment_monthly_day: int | None = Field(default=None, ge=1, le=31)
-    repayment_monthly_rule: TransactionChainMonthlyRule | None = None
-    repayment_interval_days: int | None = Field(default=None, ge=1)
-    repayment_account_id: int | None = None
-    repayment_type: RepaymentType | None = None
-    payment_amount_kind: PaymentAmountKind | None = None
-    payment_amount_rub: int | None = Field(default=None, ge=0)
-    first_payment_interest_only: bool = False
-    skip_first_payment: bool = False
-    shift_weekend_payment_to_workday: bool = True
-
-    @model_validator(mode="after")
-    def validate_repayment_frequency_details(self) -> "ItemPlanSettingsBase":
-        if self.repayment_frequency is None:
-            if (
-                self.repayment_weekly_day is not None
-                or self.repayment_monthly_day is not None
-                or self.repayment_monthly_rule is not None
-                or self.repayment_interval_days is not None
-            ):
-                raise ValueError("repayment frequency details require repayment_frequency")
-            return self
-
-        if self.repayment_frequency == "WEEKLY":
-            if self.repayment_weekly_day is None:
-                raise ValueError("repayment_weekly_day is required for WEEKLY frequency")
-            if (
-                self.repayment_monthly_day is not None
-                or self.repayment_monthly_rule is not None
-                or self.repayment_interval_days is not None
-            ):
-                raise ValueError("monthly fields are not allowed for WEEKLY frequency")
-        elif self.repayment_frequency == "MONTHLY":
-            if self.repayment_weekly_day is not None:
-                raise ValueError("repayment_weekly_day is only allowed for WEEKLY frequency")
-            if (
-                self.repayment_monthly_day is not None
-                and self.repayment_monthly_rule is not None
-            ):
-                raise ValueError(
-                    "repayment_monthly_day and repayment_monthly_rule cannot be used together"
-                )
-            if self.repayment_monthly_day is None and self.repayment_monthly_rule is None:
-                raise ValueError(
-                    "repayment_monthly_day or repayment_monthly_rule is required for MONTHLY frequency"
-                )
-            if self.repayment_interval_days is not None:
-                raise ValueError("repayment_interval_days is not allowed for MONTHLY frequency")
-        elif self.repayment_frequency == "REGULAR":
-            if self.repayment_interval_days is None:
-                raise ValueError("repayment_interval_days is required for REGULAR frequency")
-            if (
-                self.repayment_weekly_day is not None
-                or self.repayment_monthly_day is not None
-                or self.repayment_monthly_rule is not None
-            ):
-                raise ValueError("weekly/monthly fields are not allowed for REGULAR frequency")
-        else:
-            if (
-                self.repayment_weekly_day is not None
-                or self.repayment_monthly_day is not None
-                or self.repayment_monthly_rule is not None
-                or self.repayment_interval_days is not None
-            ):
-                raise ValueError("weekly/monthly/interval fields are not allowed for DAILY frequency")
-
-        if self.payment_amount_rub is not None and self.payment_amount_kind is None:
-            raise ValueError("payment_amount_kind is required when payment_amount_rub is provided")
-        return self
-
-
 class OpeningDealCreate(BaseModel):
     """Одна сделка при открытии позиции: количество лотов и цена за единицу (копейки)."""
     quantity_lots: int = Field(..., ge=0)
@@ -397,7 +314,6 @@ class ItemCreate(BaseModel):
     commission_payment_item_id: int | None = None
     # Начальный остаток в валюте актива (минорные единицы: копейки/центы).
     initial_balance_minor: int
-    plan_settings: ItemPlanSettingsBase | None = None
     synonyms: list[str] | None = None
     primary_value_kind: PrimaryValueKind | None = None
     acquisition_value_rub: int | None = None
@@ -576,7 +492,6 @@ class ItemOut(BaseModel):
     created_at: datetime
     closed_at: datetime | None
     archived_at: datetime | None
-    plan_settings: ItemPlanSettingsBase | None = None
     photo_url: str | None = None
     photo_updated_at: datetime | None = None
     primary_value_kind: PrimaryValueKind | None = None
@@ -789,6 +704,8 @@ class TransactionCreate(TransactionBase):
     status: TransactionStatus | None = None
     parent_transaction_id: int | None = None
     is_split_parent: bool = False
+    plan_id: int | None = None
+    realizes_planned_id: int | None = None
 
     @model_validator(mode="after")
     def validate_direction_and_asset_link(self) -> "TransactionCreate":
@@ -874,8 +791,11 @@ class TransactionOut(TransactionBase):
     id: int
     status: TransactionStatus
     created_at: datetime
-    chain_id: int | None = None
-    chain_name: str | None = None
+    plan_id: int | None = None
+    plan_name: str | None = None
+    realizes_planned_id: int | None = None
+    # Для PLANNED: id фактической, которая реализует эту плановую.
+    realizing_actual_id: int | None = None
     primary_card_item_id: int | None = None
     counterparty_card_item_id: int | None = None
     deleted_at: datetime | None = None
@@ -936,7 +856,7 @@ class TransactionFilterFacetsOut(BaseModel):
     categories: list[IdCountOut] = []
     items: list[IdCountOut] = []
     counterparties: list[IdCountOut] = []
-    chains: list[IdCountOut] = []
+    plans: list[IdCountOut] = []
     related_items: list[IdCountOut] = []
     transfer_destinations: list[IdCountOut] = []
 
@@ -964,112 +884,71 @@ class TransactionSplitOut(BaseModel):
     parts: list[TransactionOut]
 
 
-class TransactionChainCreate(BaseModel):
+class PlanCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
-    start_date: date
-    end_date: date
-    frequency: TransactionChainFrequency
-    weekly_day: int | None = Field(default=None, ge=0, le=6)
-    monthly_day: int | None = Field(default=None, ge=1, le=31)
-    monthly_rule: TransactionChainMonthlyRule | None = None
-    interval_days: int | None = Field(default=None, ge=1)
-    primary_item_id: int
-    counterparty_item_id: int | None = None
-    counterparty_id: int | None = None
-    # Сумма в валюте счёта primary (минорные единицы). В API — amount_rub.
-    amount_primary_minor: int = Field(ge=0, validation_alias="amount_rub", serialization_alias="amount_rub")
-    amount_counterparty: int | None = Field(default=None, ge=0)
-    direction: TransactionDirection
-    category_id: int | None = None
     comment: str | None = None
-    related_item_id: int | None = None
-
-    @model_validator(mode="after")
-    def validate_frequency_details(self) -> "TransactionChainCreate":
-        if self.direction == "TRANSFER":
-            if self.category_id is not None:
-                raise ValueError("category_id is not allowed for TRANSFER")
-            if self.counterparty_id is not None:
-                raise ValueError("counterparty_id is not allowed for TRANSFER")
-            if self.related_item_id is not None:
-                raise ValueError("related_item_id is not allowed for TRANSFER")
-        else:
-            if self.category_id is None:
-                raise ValueError("category_id is required for INCOME/EXPENSE")
-
-        if self.start_date > self.end_date:
-            raise ValueError("start_date must not be later than end_date")
-
-        if self.frequency == "WEEKLY":
-            if self.weekly_day is None:
-                raise ValueError("weekly_day is required for WEEKLY frequency")
-            if (
-                self.monthly_day is not None
-                or self.monthly_rule is not None
-                or self.interval_days is not None
-            ):
-                raise ValueError("monthly fields are not allowed for WEEKLY frequency")
-        elif self.frequency == "MONTHLY":
-            if self.weekly_day is not None:
-                raise ValueError("weekly_day is only allowed for WEEKLY frequency")
-            if self.monthly_day is not None and self.monthly_rule is not None:
-                raise ValueError("monthly_day and monthly_rule cannot be used together")
-            if self.monthly_day is None and self.monthly_rule is None:
-                raise ValueError("monthly_day or monthly_rule is required for MONTHLY frequency")
-            if self.interval_days is not None:
-                raise ValueError("interval_days is not allowed for MONTHLY frequency")
-        elif self.frequency == "REGULAR":
-            if self.interval_days is None:
-                raise ValueError("interval_days is required for REGULAR frequency")
-            if (
-                self.weekly_day is not None
-                or self.monthly_day is not None
-                or self.monthly_rule is not None
-            ):
-                raise ValueError("weekly/monthly fields are not allowed for REGULAR frequency")
-        else:
-            if (
-                self.weekly_day is not None
-                or self.monthly_day is not None
-                or self.monthly_rule is not None
-                or self.interval_days is not None
-            ):
-                raise ValueError("weekly/monthly/interval fields are not allowed for DAILY frequency")
-
-        return self
+    direction: PlanDirection = "EXPENSE"
+    source: PlanSource = "MANUAL"
 
 
-class TransactionChainOut(BaseModel):
+class PlanUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    comment: str | None = None
+    direction: PlanDirection | None = None
+
+
+class PlanOut(BaseModel):
     id: int
     name: str
-    start_date: date
-    end_date: date
-    frequency: TransactionChainFrequency
-    weekly_day: int | None
-    monthly_day: int | None
-    monthly_rule: TransactionChainMonthlyRule | None
-    interval_days: int | None
-    primary_item_id: int
-    counterparty_item_id: int | None
-    primary_card_item_id: int | None = None
-    counterparty_card_item_id: int | None = None
-    counterparty_id: int | None
-    amount_rub: int
-    amount_counterparty: int | None
-    direction: TransactionDirection
-    category_id: int | None
-    comment: str | None
-    deleted_at: datetime | None
+    comment: str | None = None
+    direction: PlanDirection = "EXPENSE"
+    source: PlanSource = "MANUAL"
+    photo_url: str | None = None
+    photo_updated_at: datetime | None = None
+    deleted_at: datetime | None = None
     created_at: datetime
-    related_item_id: int | None = None
-    source: TransactionChainSource | None = None
-    purpose: TransactionChainPurpose | None = None
-    amount_is_variable: bool | None = None
-    amount_min_rub: int | None = None
-    amount_max_rub: int | None = None
+    total_count: int = 0
+    realized_count: int = 0
+    overdue_count: int = 0
+    upcoming_count: int = 0
+    planned_amount_minor: int = 0
+    # Сумма плановых (реализованные + просроченные) — знаменатель «Выполнение».
+    due_amount_minor: int = 0
+    overdue_amount_minor: int = 0
+    upcoming_amount_minor: int = 0
+    realized_amount_minor: int = 0
+    first_transaction_date: date | None = None
+    last_transaction_date: date | None = None
 
     class Config:
         from_attributes = True
+
+
+class PlanAttachTransactions(BaseModel):
+    transaction_ids: list[int] = Field(default_factory=list, min_length=1)
+
+
+class PlanAttachTransactionsOut(BaseModel):
+    plan: PlanOut
+    attached: int
+    transaction_ids: list[int]
+
+
+class PlanWithTransactionsCreate(BaseModel):
+    """Создание плана вместе с пакетом плановых транзакций (для ИИ / batch)."""
+
+    plan: PlanCreate
+    transactions: list[TransactionCreate] = Field(default_factory=list)
+
+
+class PlanWithTransactionsOut(BaseModel):
+    plan: PlanOut
+    transactions: list[TransactionOut] = Field(default_factory=list)
+
+
+class RealizePlannedOut(BaseModel):
+    planned: TransactionOut
+    actual: TransactionOut
 
 
 class LimitBase(BaseModel):
@@ -1499,6 +1378,9 @@ class DashboardCashflowCategoryOut(BaseModel):
     category_id: int | None = None
     name: str
     rub_cents: int
+    """Факт по категории за период."""
+    planned_rub_cents: int = 0
+    """Открытые PLANNED по категории до конца периода (ещё предстоит)."""
     months: list[DashboardCashflowMonthOut] = []
 
 
@@ -1512,6 +1394,17 @@ class DashboardCashflowOut(BaseModel):
 
     income: DashboardCashflowDirectionOut
     expense: DashboardCashflowDirectionOut
+    """Факт до сегодня (и REALIZED legacy) в периоде."""
+    planned_income_rub_cents: int = 0
+    """Открытые PLANNED доходы в периоде (ещё предстоит)."""
+    planned_expense_rub_cents: int = 0
+    """Открытые PLANNED расходы в периоде (ещё предстоит)."""
+    overdue_planned_expense_rub_cents: int = 0
+    """Просроченные открытые PLANNED расходы (дата < сегодня), пересекающиеся с периодом или до него в рамках периода."""
+    projected_income_rub_cents: int = 0
+    """Итог доходов за период: факт + остаток плана."""
+    projected_expense_rub_cents: int = 0
+    """Итог расходов за период: факт + остаток плана."""
 
 
 class GoalProgressPeriodOut(BaseModel):

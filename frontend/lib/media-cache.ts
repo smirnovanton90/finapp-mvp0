@@ -21,6 +21,7 @@ export function isUserMediaUrl(url: string): boolean {
     const path = u.pathname;
     return (
       /\/items\/\d+\/photo$/i.test(path) ||
+      /\/plans\/\d+\/photo$/i.test(path) ||
       /\/counterparties\/\d+\/(photo|logo)$/i.test(path) ||
       /\/categories\/\d+\/photo$/i.test(path)
     );

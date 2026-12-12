@@ -100,8 +100,9 @@ import {
   PINK_GRADIENT,
 } from "@/lib/gradients";
 import { TYPE_ICON_BY_CODE } from "@/lib/asset-icons";
-import { addIconPath, assetIconPath, checkpointIconPath, checkpointsSectionIconPath, closeIconPath, deleteIconPath, editIconPath, refreshIconPath, transactionsNavIconPath } from "@/lib/image-paths";
+import { addIconPath, assetIconPath, checkpointIconPath, checkpointsSectionIconPath, closeIconPath, deleteIconPath, editIconPath, refreshIconPath, transactionTypeIconPath, transactionsNavIconPath } from "@/lib/image-paths";
 import { CurrencyChip } from "@/components/currency-chip";
+import { CHIP_SHELL_CLASS } from "@/components/selection-chip";
 import { SynonymChipsRow } from "@/components/synonym-chip";
 import { LinkedBrokerageAccountsMeta } from "@/components/linked-brokerage-accounts-meta";
 import { CategoryIconImage } from "@/components/category-icon-image";
@@ -255,25 +256,6 @@ const INTEREST_PAYOUT_LABELS: Record<string, string> = {
   MONTHLY: "Ежемесячно",
 };
 
-const PLAN_FREQUENCY_LABELS: Record<string, string> = {
-  DAILY: "Ежедневно",
-  WEEKLY: "Еженедельно",
-  MONTHLY: "Ежемесячно",
-  REGULAR: "Регулярно",
-};
-
-const PLAN_WEEKDAY_LABELS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
-
-const PLAN_REPAYMENT_TYPE_LABELS: Record<string, string> = {
-  ANNUITY: "Аннуитетный",
-  DIFFERENTIATED: "Дифференцированный",
-};
-
-const PLAN_PAYMENT_KIND_LABELS: Record<string, string> = {
-  TOTAL: "Полная сумма платежа",
-  PRINCIPAL: "Только основной долг",
-};
-
 type DetailYields = {
   yieldAssetAnnualRub: number | null;
   yieldAssetAnnualCurrency: number | null;
@@ -282,11 +264,12 @@ type DetailYields = {
   hasMarketPrimary: boolean;
 };
 
-function formatContractRate(rate: number): string {
-  return `${new Intl.NumberFormat("ru-RU", {
-    minimumFractionDigits: 1,
+function formatAnnualRateChipLabel(rate: number): string {
+  const body = new Intl.NumberFormat("ru-RU", {
+    minimumFractionDigits: Number.isInteger(rate) ? 0 : 1,
     maximumFractionDigits: 1,
-  }).format(rate)}%`;
+  }).format(rate);
+  return `${body}% годовых`;
 }
 
 function formatYieldPercent(value: number): string {
@@ -307,32 +290,54 @@ function formatPlanDate(value: string): string {
   });
 }
 
-function formatPlanFrequency(ps: NonNullable<ItemOut["plan_settings"]>): string | null {
-  if (!ps.repayment_frequency) return null;
-  const base = PLAN_FREQUENCY_LABELS[ps.repayment_frequency] ?? ps.repayment_frequency;
-  if (ps.repayment_frequency === "WEEKLY" && ps.repayment_weekly_day != null) {
-    const day = PLAN_WEEKDAY_LABELS[ps.repayment_weekly_day];
-    return day ? `${base}, ${day}` : base;
-  }
-  if (ps.repayment_frequency === "MONTHLY" && ps.repayment_monthly_day != null) {
-    return `${base}, ${ps.repayment_monthly_day}-го`;
-  }
-  if (ps.repayment_frequency === "REGULAR" && ps.repayment_interval_days != null) {
-    return `Каждые ${ps.repayment_interval_days} дн.`;
-  }
-  return base;
+function formatLoanEndSummary(item: ItemOut): string | null {
+  if (!(AUTO_PLAN_LOAN_TYPES as readonly string[]).includes(item.type_code)) return null;
+  if (!item.deposit_end_date) return null;
+  return `до ${formatPlanDate(item.deposit_end_date)}`;
 }
 
-function DetailMetricRow({ label, children }: { label: string; children: ReactNode }) {
+function MobileAssetNavLink({
+  href,
+  shimmerClass,
+  iconSrc,
+  label,
+}: {
+  href: string;
+  shimmerClass: string;
+  iconSrc: string;
+  label: string;
+}) {
   return (
-    <div className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3">
-      <span className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+    <Link
+      href={href}
+      className={cn(
+        surfaceClass,
+        shimmerClass,
+        "flex w-full items-center gap-3 px-4 py-4 active:opacity-90"
+      )}
+    >
+      <NextImage
+        src={iconSrc}
+        alt=""
+        width={28}
+        height={28}
+        unoptimized
+        className="size-7 shrink-0 object-contain"
+        aria-hidden
+      />
+      <h3
+        className="min-w-0 flex-1 truncate text-lg font-medium"
+        style={{ color: ACTIVE_TEXT_DARK }}
+      >
         {label}
-      </span>
-      <span className="inline-flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 justify-self-end text-right">
-        {children}
-      </span>
-    </div>
+      </h3>
+      <ChevronRight
+        className="size-5 shrink-0"
+        strokeWidth={2}
+        style={{ color: PLACEHOLDER_COLOR_DARK }}
+        aria-hidden
+      />
+    </Link>
   );
 }
 
@@ -370,11 +375,9 @@ function YieldPercentValue({ value, code }: { value: number; code: string }) {
 function MobileAssetDetailCards({
   item,
   yields,
-  allItems,
 }: {
   item: ItemOut;
   yields: DetailYields | null;
-  allItems: ItemOut[];
 }) {
   const currencyCode = (item.currency_code ?? "RUB").toUpperCase();
   const isCurrencyAsset = currencyCode !== "RUB";
@@ -390,126 +393,61 @@ function MobileAssetDetailCards({
   const payoutLabel = item.interest_payout_order
     ? (INTEREST_PAYOUT_LABELS[item.interest_payout_order] ?? null)
     : null;
-  const showInterestCard = isInterestAsset && (item.interest_rate != null || payoutLabel != null);
 
-  const isLoanPlan = (AUTO_PLAN_LOAN_TYPES as readonly string[]).includes(item.type_code);
-  const ps = isLoanPlan || item.kind === "LIABILITY" ? (item.plan_settings ?? null) : null;
-  const frequencyLabel = ps ? formatPlanFrequency(ps) : null;
-  const repaymentTypeLabel = ps?.repayment_type
-    ? (PLAN_REPAYMENT_TYPE_LABELS[ps.repayment_type] ?? ps.repayment_type)
-    : null;
-  const paymentKindLabel = ps?.payment_amount_kind
-    ? (PLAN_PAYMENT_KIND_LABELS[ps.payment_amount_kind] ?? null)
-    : null;
-  const paymentAmount = ps?.payment_amount_rub != null && ps.payment_amount_rub > 0 ? ps.payment_amount_rub : null;
-  const endDate = ps?.loan_end_date ?? (isLoanPlan ? item.deposit_end_date : null);
-  const repaymentAccount =
-    ps?.repayment_account_id != null
-      ? allItems.find((candidate) => candidate.id === ps.repayment_account_id) ?? null
-      : null;
+  const isLoanType = (AUTO_PLAN_LOAN_TYPES as readonly string[]).includes(item.type_code);
   const loanRows: { label: string; value: ReactNode }[] = [];
-  if (isLoanPlan || item.kind === "LIABILITY") {
-    if (item.interest_rate != null) {
-      loanRows.push({ label: "Ставка", value: <DetailMetricValue>{formatContractRate(item.interest_rate)}</DetailMetricValue> });
-    }
-    if (isLoanPlan && item.deposit_term_days != null) {
-      loanRows.push({
-        label: "Срок",
-        value: <DetailMetricValue>{item.deposit_term_days} мес.</DetailMetricValue>,
-      });
-    }
-    if (endDate) {
-      loanRows.push({
-        label: "Дата окончания",
-        value: <DetailMetricValue>{formatPlanDate(endDate)}</DetailMetricValue>,
-      });
-    }
-    if (frequencyLabel) {
-      loanRows.push({ label: "Частота выплат", value: <DetailMetricValue>{frequencyLabel}</DetailMetricValue> });
-    }
-    if (repaymentTypeLabel) {
-      loanRows.push({ label: "Тип выплат", value: <DetailMetricValue>{repaymentTypeLabel}</DetailMetricValue> });
-    }
-    if (paymentKindLabel) {
-      loanRows.push({ label: "Состав платежа", value: <DetailMetricValue>{paymentKindLabel}</DetailMetricValue> });
-    }
-    if (paymentAmount != null) {
-      loanRows.push({
-        label: "Сумма платежа",
-        value: (
-          <span className="inline-flex items-center gap-1.5">
-            <DetailMetricValue>{formatAmount(paymentAmount)}</DetailMetricValue>
-            <CurrencyChip code={currencyCode} className="shrink-0" />
-          </span>
-        ),
-      });
-    }
-    if (repaymentAccount) {
-      loanRows.push({ label: "Счёт погашения", value: <DetailMetricValue>{repaymentAccount.name}</DetailMetricValue> });
-    }
-    if (ps?.first_payment_interest_only) {
-      loanRows.push({ label: "Первый платёж", value: <DetailMetricValue>Только проценты</DetailMetricValue> });
-    }
-    if (ps?.skip_first_payment) {
-      loanRows.push({ label: "Первый месяц", value: <DetailMetricValue>Пропущен</DetailMetricValue> });
-    }
-    if (ps?.shift_weekend_payment_to_workday) {
-      loanRows.push({ label: "Платёж в выходные", value: <DetailMetricValue>Перенос на рабочий день</DetailMetricValue> });
-    }
+  if (isLoanType && item.deposit_term_days != null) {
+    loanRows.push({
+      label: "Срок",
+      value: <DetailMetricValue>{item.deposit_term_days} мес.</DetailMetricValue>,
+    });
   }
 
-  if (!showRent && !showInv && !showInterestCard && loanRows.length === 0) return null;
+  const showInterestPayoutCard = isInterestAsset && payoutLabel != null;
+
+  if (!showRent && !showInv && !showInterestPayoutCard && loanRows.length === 0) return null;
+
+  const detailPlate = (
+    title: string,
+    value: ReactNode,
+    key?: string
+  ) => (
+    <section
+      key={key ?? title}
+      className={cn(surfaceClass, "flex flex-col gap-2 px-4 py-4")}
+      style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+    >
+      <h2 className="truncate text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+        {title}
+      </h2>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">{value}</div>
+    </section>
+  );
 
   return (
     <>
-      {showRent || showInv ? (
-        <section
-          className={cn(surfaceClass, "flex flex-col gap-3 px-4 py-4")}
-          style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
-        >
-          {showRent ? (
-            <DetailMetricRow label="Рентабельность">
+      {showRent
+        ? detailPlate(
+            "Рентабельность",
+            <>
               {rentRub != null ? <YieldPercentValue value={rentRub} code="RUB" /> : null}
               {rentCur != null ? <YieldPercentValue value={rentCur} code={currencyCode} /> : null}
-            </DetailMetricRow>
-          ) : null}
-          {showInv ? (
-            <DetailMetricRow label="Доходность вложений">
+            </>
+          )
+        : null}
+      {showInv
+        ? detailPlate(
+            "Доходность вложений",
+            <>
               {invRub != null ? <YieldPercentValue value={invRub} code="RUB" /> : null}
               {invCur != null ? <YieldPercentValue value={invCur} code={currencyCode} /> : null}
-            </DetailMetricRow>
-          ) : null}
-        </section>
-      ) : null}
-      {showInterestCard ? (
-        <section
-          className={cn(surfaceClass, "flex flex-col gap-3 px-4 py-4")}
-          style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
-        >
-          {item.interest_rate != null ? (
-            <DetailMetricRow label="Процентная ставка">
-              <DetailMetricValue>{formatContractRate(item.interest_rate)}</DetailMetricValue>
-            </DetailMetricRow>
-          ) : null}
-          {payoutLabel ? (
-            <DetailMetricRow label="Выплата процентов">
-              <DetailMetricValue>{payoutLabel}</DetailMetricValue>
-            </DetailMetricRow>
-          ) : null}
-        </section>
-      ) : null}
-      {loanRows.length > 0 ? (
-        <section
-          className={cn(surfaceClass, "flex flex-col gap-3 px-4 py-4")}
-          style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
-        >
-          {loanRows.map((row) => (
-            <DetailMetricRow key={row.label} label={row.label}>
-              {row.value}
-            </DetailMetricRow>
-          ))}
-        </section>
-      ) : null}
+            </>
+          )
+        : null}
+      {showInterestPayoutCard
+        ? detailPlate("Выплата процентов", <DetailMetricValue>{payoutLabel}</DetailMetricValue>)
+        : null}
+      {loanRows.map((row) => detailPlate(row.label, row.value, row.label))}
     </>
   );
 }
@@ -553,6 +491,8 @@ export default function AssetDetailPage() {
   const [costHistoryData, setCostHistoryData] = useState<ItemCostHistoryOut | null>(null);
   const [loadingCostHistory, setLoadingCostHistory] = useState(false);
   const [dynamicsTxs, setDynamicsTxs] = useState<TransactionOut[]>([]);
+  /** Есть плановые по активу (включая будущие даты — для плашки «Плановые операции»). */
+  const [hasPlannedOpsForAsset, setHasPlannedOpsForAsset] = useState(false);
   const [fxRatesByDate, setFxRatesByDate] = useState<Record<string, FxRateOut[]>>({});
   const [loadingDynamics, setLoadingDynamics] = useState(false);
   const [dynamicsRefreshKey, setDynamicsRefreshKey] = useState(0);
@@ -922,6 +862,7 @@ export default function AssetDetailPage() {
     if (!item?.id) {
       silentDynamicsRefreshRef.current = false;
       setDynamicsTxs([]);
+      setHasPlannedOpsForAsset(false);
       setFxRatesByDate({});
       return;
     }
@@ -940,6 +881,11 @@ export default function AssetDetailPage() {
         date_from: dateStart,
         date_to: dateEnd,
       };
+      // Плановые часто в будущем — для плашки не режем date_to.
+      const plannedFilters = {
+        transaction_type: ["PLANNED"] as const,
+        date_from: dateStart,
+      };
       Promise.all([
         // Операции, где актив участвует как счёт / related / назначение перевода.
         Promise.all([
@@ -954,13 +900,28 @@ export default function AssetDetailPage() {
           chunks.flat().forEach((tx) => byId.set(tx.id, tx));
           return Array.from(byId.values());
         }),
+        Promise.all([
+          fetchAllTransactionsPaged({ ...plannedFilters, item_ids: [itemId] }),
+          fetchAllTransactionsPaged({ ...plannedFilters, related_item_ids: [itemId] }),
+          fetchAllTransactionsPaged({
+            ...plannedFilters,
+            transfer_destination_item_ids: [itemId],
+          }),
+        ]).then((chunks) => {
+          const byId = new Map<number, (typeof chunks)[0][number]>();
+          chunks.flat().forEach((tx) => {
+            if (tx.deleted_at == null) byId.set(tx.id, tx);
+          });
+          return byId.size > 0;
+        }),
         fetchCategories(),
         fetchItems(),
         fetchCounterparties(),
       ])
-        .then(([txs, cats, itemsRes, cpRes]) => {
+        .then(([txs, hasPlanned, cats, itemsRes, cpRes]) => {
           if (cancelled) return;
           setDynamicsTxs(txs);
+          setHasPlannedOpsForAsset(hasPlanned);
           setCategories(cats ?? []);
           setAllItems(itemsRes ?? []);
           setCounterparties(cpRes ?? []);
@@ -978,6 +939,7 @@ export default function AssetDetailPage() {
         .catch(() => {
           if (!cancelled) {
             setDynamicsTxs([]);
+            setHasPlannedOpsForAsset(false);
             setFxRatesByDate({});
           }
         })
@@ -1098,6 +1060,7 @@ export default function AssetDetailPage() {
         return (b.created_at ?? "").localeCompare(a.created_at ?? "");
       });
   }, [item?.id, item?.kind, item?.currency_code, dynamicsTxsActive]);
+  const showPlannedNavCard = hasPlannedOpsForAsset;
   const checkpointsSortedDesc = useMemo(
     () => [...checkpoints].sort((a, b) => b.checkpoint_at.localeCompare(a.checkpoint_at)),
     [checkpoints]
@@ -2620,7 +2583,6 @@ export default function AssetDetailPage() {
         instrument_board_id: item.instrument_board_id ?? null,
         position_lots: item.position_lots ?? null,
         synonyms: item.synonyms ?? [],
-        plan_settings: item.plan_settings ?? null,
         primary_value_kind: overrides.primary_value_kind ?? item.primary_value_kind ?? null,
       };
       return payload;
@@ -3277,12 +3239,34 @@ export default function AssetDetailPage() {
                   {item.name}
                 </h1>
               </TappableField>
-              <span
-                className="mt-1 text-sm font-normal"
-                style={{ color: PLACEHOLDER_COLOR_DARK }}
-              >
-                {getItemTypeLabel(item)}
-              </span>
+              <div className="mt-1 flex max-w-full flex-wrap items-center justify-center gap-2">
+                <span
+                  className="text-sm font-normal"
+                  style={{ color: PLACEHOLDER_COLOR_DARK }}
+                >
+                  {getItemTypeLabel(item)}
+                </span>
+                {item.interest_rate != null ? (
+                  <span
+                    className={CHIP_SHELL_CLASS}
+                    style={{ backgroundColor: ACCENT, color: ACTIVE_TEXT_DARK }}
+                  >
+                    {formatAnnualRateChipLabel(item.interest_rate)}
+                  </span>
+                ) : null}
+              </div>
+              {(() => {
+                const loanPlanSummary = formatLoanEndSummary(item);
+                if (!loanPlanSummary) return null;
+                return (
+                  <span
+                    className="mt-1 max-w-[20rem] text-sm font-normal leading-snug"
+                    style={{ color: PLACEHOLDER_COLOR_DARK }}
+                  >
+                    {loanPlanSummary}
+                  </span>
+                );
+              })()}
               <LinkedBrokerageAccountsMeta
                 links={item.linked_brokerage_accounts}
                 counterpartiesById={counterpartiesById}
@@ -3611,7 +3595,25 @@ export default function AssetDetailPage() {
                 })()
               )}
 
-              <MobileAssetDetailCards item={item} yields={profitability} allItems={allItems} />
+              {txsForAssetBalance.length > 0 ? (
+                <MobileAssetNavLink
+                  href={`/transactions?item_id=${item.id}&openFilters=1`}
+                  shimmerClass="asset-tx-nav-shimmer"
+                  iconSrc={transactionsNavIconPath()}
+                  label="Транзакции"
+                />
+              ) : null}
+
+              {showPlannedNavCard ? (
+                <MobileAssetNavLink
+                  href={`/transactions?item_id=${item.id}&preset=planned&openFilters=1`}
+                  shimmerClass="asset-plan-nav-shimmer"
+                  iconSrc={transactionTypeIconPath("PLANNED")}
+                  label="Плановые операции"
+                />
+              ) : null}
+
+              <MobileAssetDetailCards item={item} yields={profitability} />
 
               {(isMoexItem(item) || isCryptoItem(item)) ? (() => {
                 const isCrypto = item.type_code === "crypto";
@@ -3664,38 +3666,6 @@ export default function AssetDetailPage() {
                   </section>
                 );
               })() : null}
-
-              {txsForAssetBalance.length > 0 ? (
-                <Link
-                  href={`/transactions?item_id=${item.id}&openFilters=1`}
-                  className={cn(
-                    surfaceClass,
-                    "asset-tx-nav-shimmer flex w-full items-center gap-3 px-4 py-4 active:opacity-90"
-                  )}
-                >
-                  <NextImage
-                    src={transactionsNavIconPath()}
-                    alt=""
-                    width={28}
-                    height={28}
-                    unoptimized
-                    className="size-7 shrink-0 object-contain"
-                    aria-hidden
-                  />
-                  <h3
-                    className="min-w-0 flex-1 truncate text-lg font-medium"
-                    style={{ color: ACTIVE_TEXT_DARK }}
-                  >
-                    Транзакции
-                  </h3>
-                  <ChevronRight
-                    className="size-5 shrink-0"
-                    strokeWidth={2}
-                    style={{ color: PLACEHOLDER_COLOR_DARK }}
-                    aria-hidden
-                  />
-                </Link>
-              ) : null}
 
               {linkedCards.length > 0 ? (
                 <section

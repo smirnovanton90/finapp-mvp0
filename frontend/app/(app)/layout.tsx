@@ -53,6 +53,10 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
   const isDashboardPage = pathname === "/dashboard" || pathname?.startsWith("/dashboard/");
   const isAssetsPageWithFilters = isAssetsPage && !isAssetDetailPage;
   const isFinancialPlanningPage = pathname === "/financial-planning" || pathname?.startsWith("/financial-planning/");
+  const isPlanDetailPage =
+    pathname?.startsWith("/financial-planning/") &&
+    (pathname.split("/").filter(Boolean).length === 2);
+  const isFinancialPlanningListPage = isFinancialPlanningPage && !isPlanDetailPage;
   const isGoalsPage = pathname === "/goals" || pathname?.startsWith("/goals/");
   const isGoalDetailPage =
     pathname?.startsWith("/goals/") && (pathname.split("/").filter(Boolean).length === 2);
@@ -61,7 +65,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
   const isCounterpartiesPage = pathname === "/counterparties" || pathname?.startsWith("/counterparties/");
   const isAssistantPage = pathname === "/assistant" || pathname?.startsWith("/assistant/");
   const isCabinetPage = pathname === "/cabinet" || pathname?.startsWith("/cabinet/");
-  const isSpecialPage = isTransactionsPage || isAssetsPageWithFilters || isFinancialPlanningPage || isGoalsPageWithFilters || isCategoriesPage || isCounterpartiesPage || isAssistantPage;
+  const isSpecialPage = isTransactionsPage || isAssetsPageWithFilters || isFinancialPlanningListPage || isGoalsPageWithFilters || isCategoriesPage || isCounterpartiesPage || isAssistantPage;
   const filtersOpen = isSpecialPage && !isFilterPanelCollapsed;
   const showFiltersStrip = isSpecialPage && !isCollapsed;
   const asidePadding = 20;
@@ -197,7 +201,10 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
                 // На карточке актива / цели / транзакции отступ safe-area задаёт сама шапка.
                 // Дэшборд / AI теперь используют MobileProfileHeader — safe-area на оболочке.
                 paddingTop:
-                  isAssetDetailPage || isGoalDetailPage || isTransactionDetailPage
+                  isAssetDetailPage ||
+                  isGoalDetailPage ||
+                  isTransactionDetailPage ||
+                  isPlanDetailPage
                     ? 0
                     : "env(safe-area-inset-top, 0px)",
                 paddingLeft: "env(safe-area-inset-left, 0px)",
@@ -294,7 +301,10 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
                   : undefined
               }
             >
-            {isSpecialPage || isAssetDetailPage ? (
+            {isSpecialPage ||
+            isAssetDetailPage ||
+            isGoalDetailPage ||
+            isPlanDetailPage ? (
               <div className={cn("w-full min-w-0", !isDesktop && isAssistantPage && "flex min-h-0 flex-1 flex-col")}>
                 {children}
               </div>

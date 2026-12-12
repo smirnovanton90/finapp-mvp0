@@ -72,6 +72,7 @@ import {
 import { ACCENT, ACCENT2, PLACEHOLDER_COLOR_DARK, ACTIVE_TEXT_DARK, SIDEBAR_TEXT_ACTIVE, SIDEBAR_TEXT_INACTIVE, DROPDOWN_BG, BACKGROUND_DT, ACCENT_FILL_LIGHT, ACCENT_FILL_MEDIUM, RED } from "@/lib/colors";
 import { PINK_GRADIENT } from "@/lib/gradients";
 import { cn } from "@/lib/utils";
+import { openAssistantWithPrompt } from "@/lib/assistant-prompt";
 
 import {
   Select,
@@ -120,8 +121,7 @@ import {
   fetchMarketInstrumentPrice,
   fetchMarketInstrumentPrices,
   fetchTransactionsPage,
-  fetchTransactionChains,
-  fetchItemsCostsBatch,
+    fetchItemsCostsBatch,
   fetchBalanceCheckpointsForItems,
   createItem,
   createItemMarketValue,
@@ -141,18 +141,18 @@ import {
   MarketBoardOut,
   MarketInstrumentOut,
   MarketPriceOut,
-  TransactionChainOut,
   TransactionOut,
   ItemCostsOut,
-  TransactionChainFrequency,
-  TransactionChainMonthlyRule,
-  FirstPayoutRule,
-  RepaymentType,
-  PaymentAmountKind,
   PrimaryValueKind,
   type BalanceCheckpointWithItemOut,
 } from "@/lib/api";
-import { getDefaultPrimaryValueKind, getPrimaryValueLabel } from "@/lib/asset-item-form-constants";
+
+import {
+  formatShortDate,
+  getDefaultPrimaryValueKind,
+  getPrimaryValueLabel,
+} from "@/lib/asset-item-form-constants";
+
 import { formatRubInput, normalizeRubOnBlur, parseRubToCents } from "@/lib/format-rub";
 import { getEffectiveItemKind, formatAmount, getItemPhotoUrl, getItemPrimaryValueCents, sortItemsByTransactionCount } from "@/lib/item-utils";
 import { resolveApiImageUrlToBase } from "@/lib/api-image-url";
@@ -248,7 +248,6 @@ const INVESTMENT_TYPES = [
   "crypto",
   "precious_metals",
 ];
-const REPAYMENT_ACCOUNT_TYPE_CODES = ["cash", "bank_account", "bank_card", "bank_card_debit", "bank_card_credit", "e_wallet", "savings_account", "brokerage"];
 const MOEX_TYPE_CODES = [
   "securities",
   "bonds",
@@ -513,67 +512,6 @@ function formatMoney(valueInCents: number | null, currencyCode?: string | null) 
   return `${formatAmount(valueInCents)}${suffix}`;
 }
 
-const CHAIN_FREQUENCY_LABELS: Record<TransactionChainFrequency, string> = {
-  DAILY: "Ежедневно",
-  WEEKLY: "Еженедельно",
-  MONTHLY: "Ежемесячно",
-  REGULAR: "Регулярно",
-};
-
-const WEEKDAY_LABELS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
-
-function formatChainAmount(chain: TransactionChainOut) {
-  if (
-    chain.amount_is_variable &&
-    chain.amount_min_rub != null &&
-    chain.amount_max_rub != null
-  ) {
-    if (chain.amount_min_rub === chain.amount_max_rub) {
-      return formatAmount(chain.amount_min_rub);
-    }
-    return `${formatAmount(chain.amount_min_rub)}-${formatAmount(chain.amount_max_rub)}`;
-  }
-  return formatAmount(chain.amount);
-}
-
-function formatChainFrequency(chain: TransactionChainOut) {
-  if (chain.start_date === chain.end_date) {
-    return "Разово";
-  }
-  if (chain.frequency === "REGULAR" && chain.interval_days) {
-    return `Каждые ${chain.interval_days} дн.`;
-  }
-  let label = CHAIN_FREQUENCY_LABELS[chain.frequency] ?? chain.frequency;
-  if (chain.frequency === "WEEKLY" && chain.weekly_day != null) {
-    const weekday = WEEKDAY_LABELS[chain.weekly_day] ?? String(chain.weekly_day);
-    label = `${label} (${weekday})`;
-  }
-  if (chain.frequency === "MONTHLY") {
-    if (chain.monthly_rule === "LAST_DAY") {
-      label = `${label} (посл. день)`;
-    } else if (chain.monthly_day != null) {
-      label = `${label} (${chain.monthly_day}-е)`;
-    }
-  }
-  return label;
-}
-
-function formatShortDate(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleDateString("ru-RU", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "2-digit",
-  });
-}
-
-function getChainPurposeLabel(chain: TransactionChainOut) {
-  if (chain.purpose === "INTEREST") return "Проценты";
-  if (chain.purpose === "PRINCIPAL") return "Основной долг";
-  return null;
-}
-
 function formatRate(value: number) {
   return new Intl.NumberFormat("ru-RU", {
     minimumFractionDigits: 4,
@@ -779,6 +717,28 @@ export default function Page() {
     });
   }, []);
 
+  const offerPlanViaAi = useCallback(
+    async (item: ItemOut) => {
+      const code = item.type_code;
+      const relevant =
+        AUTO_PLAN_INTEREST_TYPES.includes(code) ||
+        AUTO_PLAN_LOAN_TYPES.includes(code) ||
+        code === "bonds" ||
+        code === "securities";
+      if (!relevant) return;
+      const confirmed = await askConfirm(
+        "Спланировать операции?",
+        `Давайте спланируем операции по «${item.name}» через ИИ: проценты, платежи, купоны — что уместно.`
+      );
+      if (!confirmed) return;
+      openAssistantWithPrompt(
+        router,
+        `Спланируй операции по активу «${item.name}» (item_id=${item.id}, type_code=${item.type_code}, kind=${item.kind}). Создай план и плановые транзакции. Уточни у меня недостающие детали.`
+      );
+    },
+    [askConfirm, router]
+  );
+
   const [kind, setKind] = useState<ItemKind>("ASSET");
   const [allowedTypeCodes, setAllowedTypeCodes] = useState<string[]>(CASH_TYPES);
   const [typeCode, setTypeCode] = useState("");
@@ -829,25 +789,8 @@ export default function Page() {
   const [interestPayoutOrder, setInterestPayoutOrder] = useState("");
   const [interestCapitalization, setInterestCapitalization] = useState("");
   const [interestPayoutAccountId, setInterestPayoutAccountId] = useState("");
-  const [planEnabled, setPlanEnabled] = useState(false);
-  const [firstPayoutRule, setFirstPayoutRule] = useState<FirstPayoutRule | "">("");
-  const [planEndDate, setPlanEndDate] = useState("");
-  const [loanEndDate, setLoanEndDate] = useState("");
-  const [repaymentFrequency, setRepaymentFrequency] =
-    useState<TransactionChainFrequency>("MONTHLY");
-  const [repaymentWeeklyDay, setRepaymentWeeklyDay] = useState<number>(() => {
-    const jsDay = new Date().getDay();
-    return (jsDay + 6) % 7;
-  });
-  const [repaymentIntervalDays, setRepaymentIntervalDays] = useState("1");
-  const [repaymentAccountId, setRepaymentAccountId] = useState("");
-  const [repaymentType, setRepaymentType] = useState<RepaymentType | "">("");
-  const [paymentAmountKind, setPaymentAmountKind] = useState<PaymentAmountKind | "">("");
-  const [paymentAmountStr, setPaymentAmountStr] = useState("");
   const [openingCounterpartyId, setOpeningCounterpartyId] = useState("");
   const [primaryValueKind, setPrimaryValueKind] = useState<PrimaryValueKind>("BALANCE");
-  const [linkedChains, setLinkedChains] = useState<TransactionChainOut[]>([]);
-  const [originalPlanSignature, setOriginalPlanSignature] = useState<string | null>(null);
   const [logoOverlayHeight, setLogoOverlayHeight] = useState(0);
   const logoNaturalSizeRef = useRef<{ width: number; height: number } | null>(null);
   const dialogContentRef = useRef<HTMLDivElement | null>(null);
@@ -918,86 +861,6 @@ export default function Page() {
     };
     image.src = objectUrl;
   };
-
-  function buildPlanSignatureFromState(): string {
-    const amountCents = isMoexType ? moexInitialValueCents ?? NaN : parseRubToCents(amountStr);
-    const paymentAmountCents = parseRubToCents(paymentAmountStr);
-    const planStartDate =
-      accountingStartDate ?? editingItem?.start_date ?? getTodayDateKey();
-    return JSON.stringify({
-      item: {
-        kind,
-        typeCode,
-        currencyCode,
-        initialValue: Number.isFinite(amountCents) ? amountCents : null,
-        openDate: openDate || null,
-        depositTermDays: depositTermDays ? Number(depositTermDays) : null,
-        interestRate: interestRate ? interestRate.trim() : null,
-        interestPayoutOrder: interestPayoutOrder || null,
-        interestCapitalization: interestCapitalization || null,
-        interestPayoutAccountId: interestPayoutAccountId
-          ? Number(interestPayoutAccountId)
-          : null,
-        startDate: planStartDate,
-      },
-      plan: {
-        enabled: planEnabled,
-        firstPayoutRule: firstPayoutRule || null,
-        planEndDate: planEndDate || null,
-        loanEndDate: loanEndDate || null,
-        repaymentFrequency: repaymentFrequency || null,
-        repaymentWeeklyDay: repaymentFrequency === "WEEKLY" ? repaymentWeeklyDay : null,
-        repaymentIntervalDays:
-          repaymentFrequency === "REGULAR" && repaymentIntervalDays.trim()
-            ? Number(repaymentIntervalDays)
-            : null,
-        repaymentAccountId: repaymentAccountId ? Number(repaymentAccountId) : null,
-        repaymentType: repaymentType || null,
-        paymentAmountKind: requiresLoanPaymentInput ? paymentAmountKind || null : null,
-        paymentAmountRub: requiresLoanPaymentInput && Number.isFinite(paymentAmountCents)
-          ? paymentAmountCents
-          : null,
-      },
-    });
-  }
-
-  function buildPlanSignatureFromItem(item: ItemOut): string {
-    const settings = item.plan_settings ?? null;
-    return JSON.stringify({
-      item: {
-        kind: item.kind,
-        typeCode: item.type_code,
-        currencyCode: item.currency_code,
-        initialValue: item.initial_balance_minor,
-        openDate: item.open_date ?? null,
-        depositTermDays: item.deposit_term_days ?? null,
-        interestRate:
-          item.interest_rate != null ? String(item.interest_rate) : null,
-        interestPayoutOrder: item.interest_payout_order ?? null,
-        interestCapitalization:
-          item.interest_capitalization == null
-            ? null
-            : String(item.interest_capitalization),
-        interestPayoutAccountId: item.interest_payout_account_id ?? null,
-        startDate: item.start_date,
-      },
-      plan: {
-        enabled: settings?.enabled ?? false,
-        firstPayoutRule: settings?.first_payout_rule ?? null,
-        planEndDate: settings?.plan_end_date ?? null,
-        loanEndDate: settings?.loan_end_date ?? null,
-        repaymentFrequency: settings?.repayment_frequency ?? null,
-        repaymentWeeklyDay: settings?.repayment_weekly_day ?? null,
-        repaymentIntervalDays: settings?.repayment_interval_days ?? null,
-        repaymentAccountId: settings?.repayment_account_id ?? null,
-        repaymentType: settings?.repayment_type ?? null,
-        paymentAmountKind:
-          item.kind === "ASSET" ? settings?.payment_amount_kind ?? null : null,
-        paymentAmountRub:
-          item.kind === "ASSET" ? settings?.payment_amount_rub ?? null : null,
-      },
-    });
-  }
 
   const rateByCode = useMemo(() => {
     const map: Record<string, number> = { RUB: 1 };
@@ -1207,20 +1070,6 @@ export default function Page() {
     () => typeCode === "deposit" || typeCode === "savings_account",
     [typeCode]
   );
-  const showPlanSection = useMemo(
-    () =>
-      AUTO_PLAN_INTEREST_TYPES.includes(typeCode) ||
-      AUTO_PLAN_LOAN_TYPES.includes(typeCode),
-    [typeCode]
-  );
-  const showInterestPlanSettings = useMemo(
-    () => AUTO_PLAN_INTEREST_TYPES.includes(typeCode),
-    [typeCode]
-  );
-  const showLoanPlanSettings = useMemo(
-    () => AUTO_PLAN_LOAN_TYPES.includes(typeCode),
-    [typeCode]
-  );
   const openDateLabel =
     primaryValueKind === "ACQUISITION" || primaryValueKind === "INVESTED"
       ? "Дата приобретения"
@@ -1229,17 +1078,6 @@ export default function Page() {
     ? `\u0414\u0430\u0442\u0430 \u043d\u0430\u0447\u0430\u043b\u0430 \u0443\u0447\u0435\u0442\u0430 (${formatShortDate(accountingStartDate)})`
     : "\u0414\u0430\u0442\u0430 \u043d\u0430\u0447\u0430\u043b\u0430 \u0443\u0447\u0435\u0442\u0430";
   const openDateHelpText = `\u0424\u0430\u043a\u0442\u0438\u0447\u0435\u0441\u043a\u0430\u044f \u0434\u0430\u0442\u0430, \u043a\u043e\u0433\u0434\u0430 \u043f\u043e\u044f\u0432\u0438\u043b\u0441\u044f \u0430\u043a\u0442\u0438\u0432 \u0438\u043b\u0438 \u043e\u0431\u044f\u0437\u0430\u0442\u0435\u043b\u044c\u0441\u0442\u0432\u043e, \u043d\u0430\u043f\u0440\u0438\u043c\u0435\u0440, \u0434\u0430\u0442\u0430 \u043e\u0442\u043a\u0440\u044b\u0442\u0438\u044f \u0441\u0447\u0435\u0442\u0430 \u0438\u043b\u0438 \u0432\u043a\u043b\u0430\u0434\u0430, \u0434\u0430\u0442\u0430 \u043f\u0440\u0438\u043e\u0431\u0440\u0435\u0442\u0435\u043d\u0438\u044f \u0438\u043c\u0443\u0449\u0435\u0441\u0442\u0432\u0430, \u0434\u0430\u0442\u0430 \u043f\u043e\u043b\u0443\u0447\u0435\u043d\u0438\u044f \u043a\u0440\u0435\u0434\u0438\u0442\u0430/\u0437\u0430\u0439\u043c\u0430, \u043f\u043e\u044f\u0432\u043b\u0435\u043d\u0438\u044f \u0434\u043e\u043b\u0433\u0430 \u0438\u043b\u0438 \u0437\u0430\u0434\u043e\u043b\u0436\u0435\u043d\u043d\u043e\u0441\u0442\u0438 \u0438 \u0442.\u0434. \u0414\u043e \u044d\u0442\u043e\u0439 \u0434\u0430\u0442\u044b \u0442\u0440\u0430\u043d\u0437\u0430\u043a\u0446\u0438\u0438 \u043d\u0435 \u0441\u043e\u0437\u0434\u0430\u044e\u0442\u0441\u044f. \u0415\u0441\u043b\u0438 \u0430\u043a\u0442\u0438\u0432/\u043e\u0431\u044f\u0437\u0430\u0442\u0435\u043b\u044c\u0441\u0442\u0432\u043e \u0443\u0436\u0435 \u0441\u0443\u0449\u0435\u0441\u0442\u0432\u043e\u0432\u0430\u043b \u043d\u0430 \u0434\u0430\u0442\u0443 ${accountingStartLabel}, \u0438 \u0432\u044b \u043d\u0435 \u043f\u043e\u043c\u043d\u0438\u0442\u0435 \u043a\u043e\u043d\u043a\u0440\u0435\u0442\u043d\u0443\u044e \u0435\u0433\u043e \u0434\u0430\u0442\u0443 \u043f\u043e\u044f\u0432\u043b\u0435\u043d\u0438\u044f, \u0442\u043e \u043c\u043e\u0436\u0435\u0442\u0435 \u0443\u043a\u0430\u0437\u0430\u0442\u044c \u0434\u0430\u0442\u0443 ${accountingStartLabel}.`;
-  const minPlanDate = useMemo(() => {
-    let minDate = openDate || "";
-    if (accountingStartDate && (!minDate || accountingStartDate > minDate)) {
-      minDate = accountingStartDate;
-    }
-    return minDate;
-  }, [accountingStartDate, openDate]);
-  const requiresLoanPaymentInput = useMemo(
-    () => showLoanPlanSettings && kind === "ASSET",
-    [showLoanPlanSettings, kind]
-  );
   const hideInitialAmountField =
     (showBankCardFields && Boolean(cardAccountId)) || isMoexType || isCryptoType;
   const showContractNumberField = useMemo(
@@ -1250,33 +1088,6 @@ export default function Page() {
       typeCode === "savings_account",
     [typeCode, showBankCardFields]
   );
-
-  useEffect(() => {
-    if (!showPlanSection) {
-      setPlanEnabled(false);
-      setFirstPayoutRule("");
-      setPlanEndDate("");
-      setLoanEndDate("");
-      setRepaymentFrequency("MONTHLY");
-      setRepaymentIntervalDays("1");
-      setRepaymentAccountId("");
-      setRepaymentType("");
-      setPaymentAmountKind("");
-      setPaymentAmountStr("");
-    }
-  }, [showPlanSection]);
-
-  useEffect(() => {
-    if (requiresLoanPaymentInput) return;
-    if (paymentAmountKind) setPaymentAmountKind("");
-    if (paymentAmountStr) setPaymentAmountStr("");
-  }, [requiresLoanPaymentInput, paymentAmountKind, paymentAmountStr]);
-  useEffect(() => {
-    if (!showLoanPlanSettings) return;
-    if (loanEndDate && planEndDate) {
-      setPlanEndDate("");
-    }
-  }, [loanEndDate, planEndDate, showLoanPlanSettings]);
 
   const counterpartiesById = useMemo(
     () => new Map(counterparties.map((cp) => [cp.id, cp])),
@@ -1788,28 +1599,6 @@ export default function Page() {
     interestPayoutAccountId,
     itemsById,
   ]);
-  const repaymentAccountItems = useMemo(() => {
-    const filtered = activeAssetItems.filter((item) => {
-      if (editingItem && item.id === editingItem.id) return false;
-      if (!REPAYMENT_ACCOUNT_TYPE_CODES.includes(item.type_code)) return false;
-      if (currencyCode && item.currency_code !== currencyCode) return false;
-      return true;
-    });
-    const selectedId = repaymentAccountId ? Number(repaymentAccountId) : null;
-    if (selectedId) {
-      const selected = itemsById.get(selectedId);
-      if (selected && !filtered.some((item) => item.id === selectedId)) {
-        filtered.push(selected);
-      }
-    }
-    return filtered;
-  }, [
-    activeAssetItems,
-    currencyCode,
-    editingItem,
-    repaymentAccountId,
-    itemsById,
-  ]);
   const bankAccountItems = useMemo(() => {
     const filtered = activeAssetItems.filter((item) => {
       if (item.type_code !== "bank_account") return false;
@@ -2221,14 +2010,6 @@ export default function Page() {
     }
   }
 
-  async function loadLinkedChains(itemId: number) {
-    try {
-      const data = await fetchTransactionChains({ linked_item_id: itemId });
-      setLinkedChains(data.filter((chain) => !chain.deleted_at));
-    } catch {
-      setLinkedChains([]);
-    }
-  }
 
   async function loadCounts() {
     try {
@@ -2481,14 +2262,13 @@ export default function Page() {
   }, [showDepositFields, depositTermDays]);
 
   useEffect(() => {
-    if (showInterestFields || showLoanPlanSettings) return;
+    if (showInterestFields) return;
     if (interestRate) setInterestRate("");
     if (interestPayoutOrder) setInterestPayoutOrder("");
     if (interestCapitalization) setInterestCapitalization("");
     if (interestPayoutAccountId) setInterestPayoutAccountId("");
   }, [
     showInterestFields,
-    showLoanPlanSettings,
     interestRate,
     interestPayoutOrder,
     interestCapitalization,
@@ -2512,13 +2292,6 @@ export default function Page() {
       setInterestPayoutAccountId("");
     }
   }, [interestPayoutAccountId, itemsById, currencyCode]);
-  useEffect(() => {
-    if (!repaymentAccountId) return;
-    const selected = itemsById.get(Number(repaymentAccountId));
-    if (!selected || selected.type_code !== "bank_account") {
-      setRepaymentAccountId("");
-    }
-  }, [repaymentAccountId, itemsById]);
 
   useEffect(() => {
     if (!selectedCounterparty || !isCreateOpen) {
@@ -2880,7 +2653,7 @@ export default function Page() {
     setLoading(true);
     setError(null);
     try {
-      if (item.plan_settings?.enabled) {
+      if (false) {
         const confirmed = await askConfirm(
           "Архивировать актив?",
           "Есть плановые транзакции. Нереализованные будут удалены. Продолжить?"
@@ -3565,11 +3338,15 @@ export default function Page() {
           if (!next) setEditingItem(null);
           setIsCreateOpen(next);
         }}
-        onSuccess={async () => {
+        onSuccess={async (created) => {
           await loadItems();
           await loadCounts();
+          const wasCreate = editingItem == null;
           setIsCreateOpen(false);
           setEditingItem(null);
+          if (wasCreate && created) {
+            void offerPlanViaAi(created);
+          }
         }}
         editingItem={editingItem}
         onClearEditingItem={() => setEditingItem(null)}
@@ -3592,9 +3369,10 @@ export default function Page() {
         itemTxCounts={itemTxCounts}
         counterpartyTxCounts={counterpartyTxCounts}
         onClose={() => setIsCreateOpen(false)}
-        onSuccess={async () => {
+        onSuccess={async (created) => {
           await loadItems();
           await loadCounts();
+          if (created) void offerPlanViaAi(created);
         }}
       />
 

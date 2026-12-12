@@ -24,7 +24,6 @@ from models import (
     Item,
     ItemBalanceCheckpoint,
     ItemMarketValue,
-    ItemPlanSettings,
     User,
     OnboardingState,
     Currency,
@@ -34,7 +33,7 @@ from models import (
     Category,
     UserCategoryState,
     Transaction,
-    TransactionChain,
+    Plan,
     Goal,
     TelegramLinkCode,
     MarketPrice,
@@ -86,7 +85,7 @@ from transactions import (
     purge_card_transactions as purge_card_transactions_fn,
     apply_due_transaction_balances,
 )
-from transaction_chains import router as transaction_chains_router
+from plans import router as plans_router
 from categories import router as categories_router, invalidate_category_cache
 from goals import router as goals_router
 from counterparties import router as counterparties_router
@@ -103,14 +102,13 @@ from mcp_server.server import get_mcp_app, get_mcp_oauth_starlette_routes
 from tg_bot.bot import run_bot as telegram_run_bot, stop_bot as telegram_stop_bot
 from tg_bot.scheduler import start_scheduler as telegram_start_scheduler, stop_scheduler as telegram_stop_scheduler
 from market_utils import CRYPTO_BOARD_ID, is_crypto_item, is_crypto_type, is_moex_item, is_moex_type
-from item_plan_service import (
-    create_item_chains,
-    delete_auto_chains,
-    plan_signature,
-    rebuild_item_chains,
-    upsert_plan_settings,
+from timezones import (
+    as_wall_clock,
+    effective_timezone,
+    today_in_timezone,
+    transaction_instant,
+    validate_timezone,
 )
-from timezones import effective_timezone, transaction_instant, validate_timezone
 from item_opening_service import (
     create_commission_transaction,
     create_opening_transactions,
@@ -210,7 +208,7 @@ _OPTIONAL_COUNTERPARTY_TYPE_CODES = {
 _BANK_INDUSTRY_NAME = "Банки"
 
 app.include_router(transactions_router)
-app.include_router(transaction_chains_router)
+app.include_router(plans_router)
 app.include_router(categories_router)
 app.include_router(goals_router)
 app.include_router(counterparties_router)
@@ -1241,19 +1239,15 @@ def reset_all_user_data(
         ).delete(synchronize_session=False)
     # broker_account_links / broker_position_links и др. дочерние сущности удалятся каскадом вместе с UserIntegration
     db.query(UserIntegration).filter(UserIntegration.user_id == user.id).delete(synchronize_session=False)
-    # 2. Transaction chains
-    db.query(TransactionChain).filter(TransactionChain.user_id == user.id).delete(synchronize_session=False)
+    # 2. Plans
+    db.query(Plan).filter(Plan.user_id == user.id).delete(synchronize_session=False)
     # 3. Goals (limits)
     db.query(Goal).filter(Goal.user_id == user.id).delete(synchronize_session=False)
     # 4. User category state
     db.query(UserCategoryState).filter(UserCategoryState.user_id == user.id).delete(synchronize_session=False)
     # 5. Item market values
     db.query(ItemMarketValue).filter(ItemMarketValue.user_id == user.id).delete(synchronize_session=False)
-    # 6. Item plan settings (via item_id in user's items)
-    item_ids = [r[0] for r in db.query(Item.id).filter(Item.user_id == user.id).all()]
-    if item_ids:
-        db.query(ItemPlanSettings).filter(ItemPlanSettings.item_id.in_(item_ids)).delete(synchronize_session=False)
-    # 7. Items
+    # 6. Items
     db.query(Item).filter(Item.user_id == user.id).delete(synchronize_session=False)
     # 8. User's counterparties (owner_user_id = user.id)
     db.query(Counterparty).filter(Counterparty.owner_user_id == user.id).delete(synchronize_session=False)
@@ -1312,9 +1306,7 @@ def list_items(
 ):
     apply_due_transaction_balances(db, user)
     ensure_user_balances_reconciled(db, user.id)
-    stmt = select(Item).where(Item.user_id == user.id).options(
-        selectinload(Item.plan_settings)
-    )
+    stmt = select(Item).where(Item.user_id == user.id)
 
     if not include_archived:
         stmt = stmt.where(Item.archived_at.is_(None))
@@ -1470,7 +1462,6 @@ def get_item(
     stmt = (
         select(Item)
         .where(Item.id == item_id, Item.user_id == user.id)
-        .options(selectinload(Item.plan_settings))
     )
     item = db.execute(stmt).scalar_one_or_none()
     if not item:
@@ -1742,9 +1733,97 @@ def dashboard_cashflow(
             month_key = local_day.strftime("%Y-%m")
             bucket["months"][month_key] = bucket["months"].get(month_key, 0) + rub
 
+    today = today_in_timezone(effective_timezone(user)).date()
+    planned_rows = (
+        db.query(
+            Transaction.direction,
+            Transaction.category_id,
+            Transaction.amount_primary_minor,
+            Transaction.transaction_date,
+            Transaction.timezone,
+            Item.currency_code,
+        )
+        .join(Item, Item.id == Transaction.primary_item_id)
+        .filter(
+            Transaction.user_id == user.id,
+            Transaction.deleted_at.is_(None),
+            Transaction.is_split_parent.is_(False),
+            Transaction.transaction_type == "PLANNED",
+            Transaction.status != "REALIZED",
+            Transaction.direction.in_(("INCOME", "EXPENSE")),
+            Transaction.transaction_date >= start,
+            Transaction.transaction_date <= end,
+        )
+        .all()
+    )
+    planned_currencies = {
+        (row.currency_code or "RUB").upper()
+        for row in planned_rows
+        if (row.currency_code or "RUB").upper() != "RUB"
+    }
+    missing_currencies = planned_currencies - set(rate_series.keys())
+    if missing_currencies:
+        rate_rows = (
+            db.query(FxRate.rate_date, FxRate.char_code, FxRate.rate)
+            .filter(
+                FxRate.char_code.in_(missing_currencies),
+                FxRate.rate_date <= date_to,
+                FxRate.rate_date >= date_from - timedelta(days=60),
+                FxRate.rate > 0,
+            )
+            .order_by(FxRate.rate_date.asc())
+            .all()
+        )
+        for rate_date, code, rate in rate_rows:
+            rate_series.setdefault(code, []).append((rate_date, float(rate)))
+
+    planned_income = 0
+    planned_expense = 0
+    overdue_expense = 0
+    planned_by_category: dict[tuple[str, int | None], dict] = {}
+    for row in planned_rows:
+        instant = transaction_instant(row.transaction_date, row.timezone)
+        local_day = instant.astimezone(zone).date()
+        if local_day < date_from or local_day > date_to:
+            continue
+        code = (row.currency_code or "RUB").upper()
+        amount = row.amount_primary_minor or 0
+        if code == "RUB":
+            rub = amount
+        else:
+            rate = _fx_rate_on_or_before(rate_series.get(code, []), local_day)
+            if rate is None:
+                continue
+            rub = int(round((amount / 100) * rate * 100))
+        if rub == 0:
+            continue
+        wall_day = as_wall_clock(row.transaction_date).date()
+        if row.direction == "INCOME":
+            if wall_day < today:
+                continue
+            planned_income += rub
+        elif row.direction == "EXPENSE":
+            if wall_day < today:
+                overdue_expense += rub
+                continue
+            planned_expense += rub
+        else:
+            continue
+        if row.category_id and row.category_id in roots:
+            top_id, top_name = roots[row.category_id]
+        else:
+            top_id, top_name = None, "Без категории"
+        key = (row.direction, top_id)
+        bucket = planned_by_category.get(key)
+        if bucket is None:
+            bucket = {"name": top_name, "total": 0}
+            planned_by_category[key] = bucket
+        bucket["total"] += rub
+
     def direction_out(direction: str) -> DashboardCashflowDirectionOut:
         categories = []
         total_rub = 0
+        seen_keys: set[tuple[str, int | None]] = set()
         for (row_direction, category_id), bucket in totals.items():
             if row_direction != direction:
                 continue
@@ -1753,23 +1832,51 @@ def dashboard_cashflow(
                 DashboardCashflowMonthOut(month=month, rub_cents=value)
                 for month, value in sorted(bucket["months"].items())
             ]
+            planned_cents = planned_by_category.get((direction, category_id), {}).get(
+                "total", 0
+            )
+            seen_keys.add((direction, category_id))
             categories.append(
                 DashboardCashflowCategoryOut(
                     category_id=category_id,
                     name=bucket["name"],
                     rub_cents=bucket["total"],
+                    planned_rub_cents=planned_cents,
                     months=months,
                 )
             )
-        categories.sort(key=lambda item: item.rub_cents, reverse=True)
+        for (row_direction, category_id), bucket in planned_by_category.items():
+            if row_direction != direction or (direction, category_id) in seen_keys:
+                continue
+            categories.append(
+                DashboardCashflowCategoryOut(
+                    category_id=category_id,
+                    name=bucket["name"],
+                    rub_cents=0,
+                    planned_rub_cents=bucket["total"],
+                    months=[],
+                )
+            )
+        categories.sort(
+            key=lambda item: (item.rub_cents + item.planned_rub_cents),
+            reverse=True,
+        )
         return DashboardCashflowDirectionOut(
             total_rub_cents=total_rub,
             categories=categories,
         )
 
+    income = direction_out("INCOME")
+    expense = direction_out("EXPENSE")
+
     return DashboardCashflowOut(
-        income=direction_out("INCOME"),
-        expense=direction_out("EXPENSE"),
+        income=income,
+        expense=expense,
+        planned_income_rub_cents=planned_income,
+        planned_expense_rub_cents=planned_expense,
+        overdue_planned_expense_rub_cents=overdue_expense,
+        projected_income_rub_cents=income.total_rub_cents + planned_income,
+        projected_expense_rub_cents=expense.total_rub_cents + planned_expense + overdue_expense,
     )
 
 
@@ -2134,7 +2241,6 @@ def create_item(
     db.add(item)
     db.flush()
 
-    settings = upsert_plan_settings(db, item, payload.plan_settings)
     bond_opening_comment = None
     if (
         history_status == "NEW"
@@ -2160,12 +2266,9 @@ def create_item(
             quantity_lots=opening_quantity_lots,
             quantity_units=quantity_units,
             deposit_end_date=deposit_end_date,
-            plan_settings=settings,
             opening_comment_override=bond_opening_comment,
         )
         # position_lots/quantity_units обновляются в create_opening_transactions через _apply_position_delta/_apply_quantity_units_delta
-    if settings and settings.enabled:
-        create_item_chains(db, user, item, settings)
 
     if commission_requested and commission_enabled and commission_payment_item:
         instrument_label = item.instrument_id or item.name
@@ -2227,9 +2330,6 @@ def update_item(
         raise HTTPException(status_code=400, detail="Cannot edit closed item")
 
     accounting_start_date = _ensure_accounting_start_date(user)
-    existing_settings = item.plan_settings
-    old_signature = plan_signature(item, existing_settings)
-    was_plan_enabled = existing_settings.enabled if existing_settings else False
     is_moex = is_moex_type(payload.type_code)
     is_crypto = is_crypto_type(payload.type_code)
     instrument_id = None
@@ -2598,18 +2698,6 @@ def update_item(
     ):
         item.initial_acquisition_rub = acq_val
 
-    settings = upsert_plan_settings(db, item, payload.plan_settings)
-    is_plan_enabled = settings.enabled if settings else False
-    new_signature = plan_signature(item, settings)
-
-    if is_plan_enabled:
-        # Пересобираем цепочки при изменении подписи плана; также при первом включении плана
-        # (old_signature != new_signature), чтобы цепочки создались и при повторном сохранении после прошлой ошибки.
-        if old_signature != new_signature or not was_plan_enabled:
-            rebuild_item_chains(db, user, item, settings)
-    elif was_plan_enabled:
-        delete_auto_chains(db, user, item.id, keep_realized=True)
-
     if should_rebuild_opening and new_history_status == "NEW" and has_opening_value:
         bond_opening_comment_patch = None
         if (
@@ -2638,7 +2726,6 @@ def update_item(
             quantity_lots=opening_quantity_lots,
             quantity_units=quantity_units,
             deposit_end_date=deposit_end_date,
-            plan_settings=settings,
             opening_comment_override=bond_opening_comment_patch,
         )
 
@@ -2735,8 +2822,6 @@ def archive_item(
 
     if item.archived_at is None:
         item.archived_at = func.now()
-
-    delete_auto_chains(db, user, item.id, keep_realized=True)
 
     db.commit()
     db.refresh(item)
@@ -2945,8 +3030,6 @@ def close_item(
     closed_dt = datetime.combine(closing_date, time.min, tzinfo=timezone.utc)
     if item.closed_at is None:
         item.closed_at = closed_dt
-
-    delete_auto_chains(db, user, item.id, keep_realized=True)
 
     db.commit()
     db.refresh(item)

@@ -437,6 +437,61 @@ def register_tools(mcp: FastMCP) -> None:
             db.close()
 
     @mcp.tool(
+        name="get_plans",
+        description=(
+            "List user Plans (named containers for PLANNED/ACTUAL txs: rent, salary, mortgage). "
+            "Returns id, name, direction (INCOME|EXPENSE), comment, counts and amounts. "
+            "If the user/message mentions plan_id — call get_plan(plan_id) first; do NOT invent "
+            "that the plan is missing without checking. To add txs to an existing plan use "
+            "create_transactions with plan_id set (transaction_type=PLANNED). "
+            "Only create_plan_with_transactions when the user wants a brand-new plan."
+        ),
+    )
+    def get_plans(
+        include_deleted: bool = False,
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:read")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            return {
+                "plans": services.get_plans(
+                    db,
+                    user,
+                    include_deleted=include_deleted,
+                )
+            }
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="get_plan",
+        description=(
+            "Get one Plan by id (name, direction, metrics). "
+            "Always use this when the user message contains plan_id=N — the plan already exists. "
+            "Then add PLANNED rows via create_transactions with that plan_id. "
+            "Do not create a duplicate plan."
+        ),
+    )
+    def get_plan(plan_id: int) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:read")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return {"ok": True, "plan": services.get_plan(db, user, plan_id)}
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
         name="get_goal",
         description=(
             "Get one goal card by id and render the Finatic UI widget (progress for current period). "
@@ -652,7 +707,10 @@ def register_tools(mcp: FastMCP) -> None:
             "for TRANSFER, amount in minor units, direction, transaction_date (ISO-8601). "
             "Optional parts=[{amount, category_id, comment?}] splits an ACTUAL parent by category "
             "(receipt flow: parent.comment=store; part.comment=items). "
-            "Also supports asset_link_type, related_item_id, is_split_parent, parent_transaction_id. "
+            "Also supports asset_link_type, related_item_id, plan_id, is_split_parent, "
+            "parent_transaction_id, realizes_planned_id (ACTUAL only: 1:1 link to a PLANNED id; "
+            "marks that planned REALIZED). Prefer link_actual_to_planned for existing txs. "
+            "For a new named plan with many PLANNED rows prefer create_plan_with_transactions. "
             "After create, offer confirm_transactions with returned ids. "
             "Do not invent IDs — resolve via get_* / get_user_context first."
         ),
@@ -675,6 +733,42 @@ def register_tools(mcp: FastMCP) -> None:
             if not user:
                 raise PermissionError("Unauthorized: user not found")
             return services.create_transactions_batch(db, user, transactions)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="create_plan_with_transactions",
+        description=(
+            "Create a NEW Plan and attach transactions — only when the user wants a brand-new plan. "
+            "If message already has plan_id=N, call get_plan(N) and add txs with create_transactions "
+            "(plan_id=N, transaction_type=PLANNED) instead of creating another plan. "
+            "plan={name, direction?, comment?, source?} "
+            "(direction=INCOME|EXPENSE, defaults from tx majority or EXPENSE; source defaults to AI). "
+            "transactions=[] of PLANNED (preferred) or ACTUAL rows with primary_item_id, "
+            "amount, direction, transaction_date, category_id for INCOME/EXPENSE, etc. "
+            "Example: rent every 1st — one plan 'Аренда' direction=EXPENSE + N monthly PLANNED expenses. "
+            "Salary — plan direction=INCOME + PLANNED incomes. "
+            "Mortgage schedule photo — one plan + one PLANNED per installment. "
+            "Resolve item/category IDs first via get_* tools."
+        ),
+    )
+    def create_plan_with_transactions(
+        plan: dict[str, Any],
+        transactions: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.create_plan_with_transactions_mcp(
+                    db, user, plan, transactions or []
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
         finally:
             db.close()
 
@@ -855,7 +949,9 @@ def register_tools(mcp: FastMCP) -> None:
         name="update_transaction",
         description=(
             "Update one transaction by id with a partial patch "
-            "(comment, category_id, amounts, accounts, direction, dates, asset_link_type, status, …). "
+            "(comment, category_id, amounts, accounts, direction, dates, asset_link_type, status, "
+            "plan_id, realizes_planned_id, …). "
+            "To link plan↔fact prefer link_actual_to_planned / unlink_actual_from_planned. "
             "Uses the same validation as the app edit form."
         ),
     )
@@ -869,6 +965,63 @@ def register_tools(mcp: FastMCP) -> None:
                 raise PermissionError("Unauthorized: user not found")
             try:
                 return services.update_transaction_partial(db, user, tx_id, patch or {})
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="link_actual_to_planned",
+        description=(
+            "Link an existing ACTUAL transaction to an existing PLANNED one (plan↔fact, 1:1). "
+            "Sets actual.realizes_planned_id=planned_id and marks the planned REALIZED. "
+            "If the actual already linked another planned, that previous planned is un-realized. "
+            "A planned can have only one realizing actual. "
+            "Use when the user asks to связа/match/закрыть плановую фактической. "
+            "Resolve ids via search_transactions / get_transaction first "
+            "(filter transaction_type ACTUAL vs PLANNED)."
+        ),
+    )
+    def link_actual_to_planned(actual_id: int, planned_id: int) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.link_actual_to_planned_mcp(
+                    db, user, actual_id=actual_id, planned_id=planned_id
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="unlink_actual_from_planned",
+        description=(
+            "Remove the plan↔fact link (1:1). Pass actual_id and/or planned_id "
+            "(if only planned_id, finds its realizing ACTUAL). "
+            "Clears realizes_planned_id and sets the planned back to UNCONFIRMED."
+        ),
+    )
+    def unlink_actual_from_planned(
+        actual_id: int | None = None,
+        planned_id: int | None = None,
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.unlink_actual_from_planned_mcp(
+                    db, user, actual_id=actual_id, planned_id=planned_id
+                )
             except Exception as exc:  # noqa: BLE001
                 return _mcp_error(exc)
         finally:

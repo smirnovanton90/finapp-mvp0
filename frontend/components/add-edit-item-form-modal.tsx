@@ -27,11 +27,8 @@ import {
   fetchMarketInstrumentDetails,
   fetchMarketInstrumentPrice,
   fetchMarketInstrumentPrices,
-  fetchMarketInstrumentCoupons,
-  fetchMarketInstrumentDividends,
   fetchFxRatesBatch,
-  fetchTransactionChains,
-  fetchTransactionsPage,
+    fetchTransactionsPage,
   createItem,
   updateItem,
   uploadItemPhoto,
@@ -45,18 +42,10 @@ import {
   CounterpartyOut,
   CounterpartyIndustryOut,
   MarketBoardOut,
-  BondCouponOut,
-  DividendOut,
   FxRateOut,
   MarketInstrumentOut,
   MarketPriceOut,
-  TransactionChainOut,
-  TransactionOut,
-  TransactionChainFrequency,
-  TransactionChainMonthlyRule,
-  FirstPayoutRule,
-  RepaymentType,
-  PaymentAmountKind,
+    TransactionOut,
 } from "@/lib/api";
 import { formatCentsForInput, formatRubInput, normalizeRubOnBlur, parseRubToCents } from "@/lib/format-rub";
 import { formatAmount, getItemPhotoUrl } from "@/lib/item-utils";
@@ -64,7 +53,6 @@ import { getItemTypeLabel } from "@/lib/item-types";
 import {
   getTodayDateKey,
   CASH_TYPES,
-  REPAYMENT_ACCOUNT_TYPE_CODES,
   ASSET_TYPES,
   LIABILITY_TYPES,
   MOEX_TYPE_CODES,
@@ -72,9 +60,6 @@ import {
   REAL_ESTATE_TRANSPORT_VALUABLES_TYPE_CODES,
   COUNTERPARTY_TYPE_CODES,
   MANDATORY_COUNTERPARTY_TYPE_CODES,
-  CREDIT_LIABILITY_TYPES,
-  LOAN_LIABILITY_TYPES,
-  AUTO_PLAN_INTEREST_TYPES,
   AUTO_PLAN_LOAN_TYPES,
   ASSET_TYPE_CODES,
   LIABILITY_TYPE_CODES,
@@ -88,13 +73,11 @@ import {
   toDateKey,
   findPriceOnOrBefore,
   BANK_CARD_TYPE_CODES,
-  addMonths,
   getDefaultPrimaryValueKind,
   getPrimaryValueLabel,
 } from "@/lib/asset-item-form-constants";
 import { TYPE_ICON_BY_CODE } from "@/lib/asset-type-icons";
 import { assetIconPath } from "@/lib/image-paths";
-import { buildLoanSchedule, type LoanScheduleRow } from "@/lib/loan-schedule";
 
 export type AddEditItemFormModalProps = {
   open: boolean;
@@ -192,10 +175,6 @@ export function AddEditItemFormModal({
   const [moexDatePricesLoading, setMoexDatePricesLoading] = useState(false);
   /** Цена крипты на дату появления (для подстановки в поле «Цена» по умолчанию). */
   const [cryptoPriceOnOpenDate, setCryptoPriceOnOpenDate] = useState<MarketPriceOut | null>(null);
-  const [bondCoupons, setBondCoupons] = useState<BondCouponOut[]>([]);
-  const [bondCouponsLoading, setBondCouponsLoading] = useState(false);
-  const [stockDividends, setStockDividends] = useState<DividendOut[]>([]);
-  const [stockDividendsLoading, setStockDividendsLoading] = useState(false);
   const [fxRatesByDate, setFxRatesByDate] = useState<Record<string, FxRateOut[]>>({});
   const [accountLast7, setAccountLast7] = useState("");
   const [contractNumber, setContractNumber] = useState("");
@@ -211,34 +190,9 @@ export function AddEditItemFormModal({
   const [interestPayoutAccountId, setInterestPayoutAccountId] = useState("");
   /** Для вклада/накопительного: true = проценты на тот же счёт (по умолчанию), false = выбор счёта «Куда зачисляются проценты». */
   const [interestToSameAccount, setInterestToSameAccount] = useState(true);
-  const [planEnabled, setPlanEnabled] = useState(false);
-  /** Раскрыт ли блок «Планирование»; при включении тоггла «Добавить плановые транзакции» блок раскрывается. */
-  const [planSectionOpen, setPlanSectionOpen] = useState(false);
-  const prevShowPlanSectionRef = useRef<boolean | null>(null);
-  const [firstPayoutRule, setFirstPayoutRule] = useState<FirstPayoutRule | "">("");
-  const [planEndDate, setPlanEndDate] = useState("");
-  const [loanEndDate, setLoanEndDate] = useState("");
-  /** Режим ввода плановой даты погашения кредита: по месяцам или по дате окончания. */
-  const [loanTermMode, setLoanTermMode] = useState<"months" | "end_date">("end_date");
-  /** Срок до погашения (мес.), используется при loanTermMode === "months". */
-  const [loanTermMonths, setLoanTermMonths] = useState("");
-  const [repaymentFrequency, setRepaymentFrequency] = useState<TransactionChainFrequency>("MONTHLY");
-  const [repaymentWeeklyDay, setRepaymentWeeklyDay] = useState<number>(() => (new Date().getDay() + 6) % 7);
-  /** Число месяца платежа (1–31) для ежемесячного погашения. */
-  const [repaymentMonthlyDay, setRepaymentMonthlyDay] = useState("");
-  const [repaymentIntervalDays, setRepaymentIntervalDays] = useState("1");
-  const [repaymentAccountId, setRepaymentAccountId] = useState("");
-  const [repaymentType, setRepaymentType] = useState<RepaymentType | "">("");
-  const [firstPaymentInterestOnly, setFirstPaymentInterestOnly] = useState(false);
-  const [skipFirstPayment, setSkipFirstPayment] = useState(false);
-  const [shiftWeekendPaymentToWorkday, setShiftWeekendPaymentToWorkday] = useState(true);
-  const [paymentAmountKind, setPaymentAmountKind] = useState<PaymentAmountKind | "">("");
-  const [paymentAmountStr, setPaymentAmountStr] = useState("");
   const [openingCounterpartyId, setOpeningCounterpartyId] = useState("");
   const [primaryValueKind, setPrimaryValueKind] = useState<PrimaryValueKind>("BALANCE");
   const [synonyms, setSynonyms] = useState<string[]>([]);
-  const [linkedChains, setLinkedChains] = useState<TransactionChainOut[]>([]);
-  const [originalPlanSignature, setOriginalPlanSignature] = useState<string | null>(null);
   const [itemPhotoFile, setItemPhotoFile] = useState<File | null>(null);
   const [itemPhotoPreview, setItemPhotoPreview] = useState<string | null>(null);
   const [itemPhotoError, setItemPhotoError] = useState<string | null>(null);
@@ -390,51 +344,12 @@ export function AddEditItemFormModal({
       setInterestPayoutOrder(editingItem.interest_payout_order ?? "");
       setInterestPayoutAccountId(editingItem.interest_payout_account_id ? String(editingItem.interest_payout_account_id) : "");
       setInterestToSameAccount(!editingItem.interest_payout_account_id);
-      const ps = editingItem.plan_settings;
-      const planOn = ps?.enabled ?? false;
-      setPlanEnabled(planOn);
-      setPlanSectionOpen(planOn);
-      setFirstPayoutRule(ps?.first_payout_rule ?? "");
-      setPlanEndDate(ps?.plan_end_date ?? "");
-      const loanEnd = ps?.loan_end_date ?? "";
-      setLoanEndDate(loanEnd);
-      if (loanEnd) {
-        const od = editingItem.open_date ?? getTodayDateKey();
-        const start = parseDateKey(od);
-        const end = parseDateKey(loanEnd);
-        let months = (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth());
-        if (end.getDate() < start.getDate()) months -= 1;
-        setLoanTermMonths(Number.isFinite(months) && months >= 0 ? String(months) : "");
-        setLoanTermMode("months");
-      } else {
-        setLoanTermMode("months");
-        setLoanTermMonths("");
-      }
-      setRepaymentFrequency(ps?.repayment_frequency ?? "MONTHLY");
-      setRepaymentWeeklyDay(ps?.repayment_weekly_day ?? (new Date().getDay() + 6) % 7);
-      if (ps?.repayment_monthly_day != null) {
-        setRepaymentMonthlyDay(String(ps.repayment_monthly_day));
-      } else if (ps?.repayment_monthly_rule === "LAST_DAY") {
-        setRepaymentMonthlyDay("31");
-      } else {
-        setRepaymentMonthlyDay("");
-      }
-      setRepaymentIntervalDays(ps?.repayment_interval_days != null ? String(ps.repayment_interval_days) : "1");
-      setRepaymentAccountId(ps?.repayment_account_id != null ? String(ps.repayment_account_id) : "");
-      setRepaymentType(ps?.repayment_type ?? "");
-      setFirstPaymentInterestOnly(ps?.first_payment_interest_only ?? false);
-      setSkipFirstPayment(ps?.skip_first_payment ?? false);
-      setShiftWeekendPaymentToWorkday(ps?.shift_weekend_payment_to_workday ?? true);
-      setPaymentAmountKind(ps?.payment_amount_kind ?? "");
-      setPaymentAmountStr(ps?.payment_amount_rub != null ? formatAmount(ps.payment_amount_rub) : "");
-      setOpeningCounterpartyId(editingItem.opening_counterparty_item_id != null ? String(editingItem.opening_counterparty_item_id) : "");
+            setOpeningCounterpartyId(editingItem.opening_counterparty_item_id != null ? String(editingItem.opening_counterparty_item_id) : "");
       setPrimaryValueKind(editingItem.primary_value_kind ?? getDefaultPrimaryValueKind(editingItem.type_code, editingItem.kind));
       setSynonyms(editingItem.synonyms ?? []);
       setMarketValueStr("");
-      setOriginalPlanSignature(buildPlanSignatureFromItemModal(editingItem));
       setItemPhotoPreview(getItemPhotoUrl(editingItem, API_BASE));
       setItemPhotoFile(null);
-      fetchTransactionChains({ linked_item_id: editingItem.id }).then((chains) => setLinkedChains((chains ?? []).filter((c) => !c.deleted_at))).catch(() => setLinkedChains([]));
     } else {
       setMoexDeals([{ quantityLotsStr: "", priceStr: "" }]);
     }
@@ -614,83 +529,12 @@ export function AddEditItemFormModal({
     return Math.round((unitPrice + accint) * moexLots * lotSize);
   }, [isMoexType, marketPrice, moexLots, selectedInstrument?.lot_size, typeCode]);
 
-  const showLoanPlanSettings = useMemo(
+  const showLoanInterestFields = useMemo(
     () => AUTO_PLAN_LOAN_TYPES.includes(typeCode),
     [typeCode]
   );
-  /** Вычисленная плановая дата погашения: из срока в месяцах или из поля даты. */
-  const effectiveLoanEndDate = useMemo(() => {
-    const od = openDate || getTodayDateKey();
-    if (loanTermMode === "months" && loanTermMonths.trim()) {
-      const n = Math.trunc(Number(loanTermMonths));
-      if (Number.isFinite(n) && n >= 0) return toDateKey(addMonths(parseDateKey(od), n));
-    }
-    return loanEndDate || null;
-  }, [loanTermMode, loanTermMonths, loanEndDate, openDate]);
-  const requiresLoanPaymentInput = useMemo(
-    () => showLoanPlanSettings && kind === "ASSET",
-    [showLoanPlanSettings, kind]
-  );
-  /** Для кредитных обязательств и «Полученные займы от третьих лиц» при включённом тогле «Планирование» все поля блока обязательны. */
-  const isCreditLiabilityWithPlan = useMemo(
-    () => Boolean(planEnabled && kind === "LIABILITY" && (CREDIT_LIABILITY_TYPES.includes(typeCode) || typeCode === "private_loan")),
-    [planEnabled, kind, typeCode]
-  );
 
-  /** График погашения для предпросмотра (кредитные обязательства). */
-  const loanSchedulePreview = useMemo((): LoanScheduleRow[] | null => {
-    if (!showLoanPlanSettings || !effectiveLoanEndDate) return null;
-    const principalCents = parseRubToCents(amountStr);
-    if (!Number.isFinite(principalCents) || principalCents < 0) return null;
-    const rate = parseFloat(String(interestRate).replace(",", "."));
-    const rateNum = Number.isFinite(rate) && rate >= 0 ? rate : 0;
-    const type = repaymentType === "ANNUITY" ? "ANNUITY" : repaymentType === "DIFFERENTIATED" ? "DIFFERENTIATED" : null;
-    if (!type) return null;
-    if (repaymentFrequency !== "WEEKLY" && repaymentFrequency !== "MONTHLY" && repaymentFrequency !== "REGULAR")
-      return null;
-    const periodStartKey = openDate || getTodayDateKey();
-    const monthlyDayNum =
-      repaymentFrequency === "MONTHLY" && repaymentMonthlyDay.trim()
-        ? Math.trunc(Number(repaymentMonthlyDay))
-        : undefined;
-    const intervalNum =
-      repaymentFrequency === "REGULAR" && repaymentIntervalDays.trim()
-        ? Math.trunc(Number(repaymentIntervalDays))
-        : undefined;
-    if (repaymentFrequency === "MONTHLY" && (monthlyDayNum == null || monthlyDayNum < 1 || monthlyDayNum > 31))
-      return null;
-    if (repaymentFrequency === "REGULAR" && (intervalNum == null || intervalNum < 1)) return null;
-    return buildLoanSchedule({
-      principalCents,
-      rate: rateNum,
-      periodStartKey,
-      endDateKey: effectiveLoanEndDate,
-      repaymentType: type,
-      frequency: repaymentFrequency,
-      weeklyDay: repaymentFrequency === "WEEKLY" ? repaymentWeeklyDay : undefined,
-      monthlyDay: repaymentFrequency === "MONTHLY" ? monthlyDayNum : undefined,
-      intervalDays: repaymentFrequency === "REGULAR" ? intervalNum : undefined,
-      firstPaymentInterestOnly,
-      skipFirstPayment,
-      shiftWeekendToWorkday: shiftWeekendPaymentToWorkday,
-    });
-  }, [
-    showLoanPlanSettings,
-    effectiveLoanEndDate,
-    amountStr,
-    interestRate,
-    repaymentType,
-    repaymentFrequency,
-    openDate,
-    repaymentWeeklyDay,
-    repaymentMonthlyDay,
-    repaymentIntervalDays,
-    firstPaymentInterestOnly,
-    skipFirstPayment,
-    shiftWeekendPaymentToWorkday,
-  ]);
-
-  const itemsById = useMemo(
+    const itemsById = useMemo(
     () => new Map(items.map((item) => [item.id, item])),
     [items]
   );
@@ -705,18 +549,6 @@ export function AddEditItemFormModal({
     () => typeCode === "deposit" || typeCode === "savings_account",
     [typeCode]
   );
-  const showPlanSection = useMemo(
-    () =>
-      typeCode === "bonds" ||
-      typeCode === "securities" ||
-      AUTO_PLAN_INTEREST_TYPES.includes(typeCode) ||
-      AUTO_PLAN_LOAN_TYPES.includes(typeCode),
-    [typeCode]
-  );
-  const showInterestPlanSettings = useMemo(
-    () => AUTO_PLAN_INTEREST_TYPES.includes(typeCode),
-    [typeCode]
-  );
   const showContractNumberField = useMemo(
     () =>
       typeCode === "bank_account" ||
@@ -727,11 +559,6 @@ export function AddEditItemFormModal({
   );
   const hideInitialAmountField =
     (showBankCardFields && Boolean(cardAccountId)) || isMoexType;
-  const isLoanLiabilityType = useMemo(
-    () => LOAN_LIABILITY_TYPES.includes(typeCode),
-    [typeCode]
-  );
-
   /** Для MOEX: данные для таблицы Цена/Стоимость и прибыль (дата появления, текущая дата). Таблица показывается всегда, значения могут быть null. */
   const moexPriceTable = useMemo(() => {
     if (!isMoexType) return null;
@@ -971,97 +798,6 @@ export function AddEditItemFormModal({
     (isMoexType || isCryptoType) && kind === "ASSET" && resolvedHistoryStatus === "NEW" && (hasNonZeroLots || hasNonZeroCryptoQuantity);
   const commissionAllowed = showMarketCommission;
 
-  function buildPlanSignatureFromItemModal(item: ItemOut): string {
-    const settings = item.plan_settings ?? null;
-    return JSON.stringify({
-      item: {
-        kind: item.kind,
-        typeCode: item.type_code,
-        currencyCode: item.currency_code,
-        initialValue: item.initial_balance_minor,
-        openDate: item.open_date ?? null,
-        depositTermDays: item.deposit_term_days ?? null,
-        interestRate: item.interest_rate != null ? String(item.interest_rate) : null,
-        interestPayoutOrder: item.interest_payout_order ?? null,
-        interestCapitalization: item.interest_capitalization == null ? null : String(item.interest_capitalization),
-        interestPayoutAccountId: item.interest_payout_account_id ?? null,
-        startDate: item.start_date,
-        instrumentId: item.instrument_id ?? null,
-        positionLots: item.position_lots ?? null,
-        lotSize: item.lot_size ?? null,
-      },
-      plan: {
-        enabled: settings?.enabled ?? false,
-        firstPayoutRule: settings?.first_payout_rule ?? null,
-        planEndDate: settings?.plan_end_date ?? null,
-        loanEndDate: settings?.loan_end_date ?? null,
-        repaymentFrequency: settings?.repayment_frequency ?? null,
-        repaymentWeeklyDay: settings?.repayment_weekly_day ?? null,
-        repaymentMonthlyDay: settings?.repayment_monthly_day ?? null,
-        repaymentIntervalDays: settings?.repayment_interval_days ?? null,
-        repaymentAccountId: settings?.repayment_account_id ?? null,
-        repaymentType: settings?.repayment_type ?? null,
-        paymentAmountKind: item.kind === "ASSET" ? settings?.payment_amount_kind ?? null : null,
-        paymentAmountRub: item.kind === "ASSET" ? settings?.payment_amount_rub ?? null : null,
-        firstPaymentInterestOnly: settings?.first_payment_interest_only ?? null,
-        skipFirstPayment: settings?.skip_first_payment ?? null,
-        shiftWeekendPaymentToWorkday: settings?.shift_weekend_payment_to_workday ?? null,
-      },
-    });
-  }
-
-  function buildPlanSignatureFromStateModal(): string {
-    const amountCents = isMoexType ? moexInitialValueCents ?? NaN : parseRubToCents(amountStr);
-    const paymentAmountCents = parseRubToCents(paymentAmountStr);
-    const planStartDate =
-      accountingStartDate ?? editingItem?.start_date ?? getTodayDateKey();
-    return JSON.stringify({
-      item: {
-        kind,
-        typeCode,
-        currencyCode,
-        initialValue: Number.isFinite(amountCents) ? amountCents : null,
-        openDate: openDate || null,
-        depositTermDays: depositTermDays ? Number(depositTermDays) : null,
-        interestRate: interestRate ? interestRate.trim() : null,
-        interestPayoutOrder: interestPayoutOrder || null,
-        interestCapitalization: interestToSameAccount ? "true" : "false",
-        interestPayoutAccountId: interestPayoutAccountId
-          ? Number(interestPayoutAccountId)
-          : null,
-        startDate: planStartDate,
-        instrumentId: selectedInstrument?.secid ?? null,
-        positionLots: moexLots != null ? moexLots : null,
-        lotSize: selectedInstrument?.lot_size ?? null,
-      },
-      plan: {
-        enabled: planEnabled,
-        firstPayoutRule: firstPayoutRule || null,
-        planEndDate: planEndDate || null,
-        loanEndDate: effectiveLoanEndDate || null,
-        repaymentFrequency: repaymentFrequency || null,
-        repaymentWeeklyDay: repaymentFrequency === "WEEKLY" ? repaymentWeeklyDay : null,
-        repaymentMonthlyDay:
-          repaymentFrequency === "MONTHLY" && repaymentMonthlyDay.trim()
-            ? (() => { const n = Math.trunc(Number(repaymentMonthlyDay)); return Number.isFinite(n) && n >= 1 && n <= 31 ? n : null; })()
-            : null,
-        repaymentIntervalDays:
-          repaymentFrequency === "REGULAR" && repaymentIntervalDays.trim()
-            ? Number(repaymentIntervalDays)
-            : null,
-        repaymentAccountId: repaymentAccountId ? Number(repaymentAccountId) : null,
-        repaymentType: repaymentType || null,
-        paymentAmountKind: requiresLoanPaymentInput ? paymentAmountKind || null : null,
-        paymentAmountRub: requiresLoanPaymentInput && Number.isFinite(paymentAmountCents)
-          ? paymentAmountCents
-          : null,
-        firstPaymentInterestOnly: firstPaymentInterestOnly,
-        skipFirstPayment: skipFirstPayment,
-        shiftWeekendPaymentToWorkday: shiftWeekendPaymentToWorkday,
-      },
-    });
-  }
-
   const resetForm = useCallback(() => {
     setTypeCode("");
     setCurrencyCode("RUB");
@@ -1087,10 +823,6 @@ export function AddEditItemFormModal({
     setMarketPrice(null);
     setCryptoPriceOnOpenDate(null);
     setMoexDatePrices({});
-    setBondCoupons([]);
-    setBondCouponsLoading(false);
-    setStockDividends([]);
-    setStockDividendsLoading(false);
     setFxRatesByDate({});
     setAccountLast7("");
     setContractNumber("");
@@ -1103,26 +835,9 @@ export function AddEditItemFormModal({
     setInterestPayoutOrder("");
     setInterestPayoutAccountId("");
     setInterestToSameAccount(true);
-    setPlanEnabled(false);
-    setPlanSectionOpen(false);
-    setFirstPayoutRule("");
-    setPlanEndDate("");
-    setLoanEndDate("");
-    setRepaymentFrequency("MONTHLY");
-    setRepaymentWeeklyDay((new Date().getDay() + 6) % 7);
-    setRepaymentIntervalDays("1");
-    setRepaymentAccountId("");
-    setRepaymentType("");
-    setFirstPaymentInterestOnly(false);
-    setSkipFirstPayment(false);
-    setShiftWeekendPaymentToWorkday(true);
-    setPaymentAmountKind("");
-    setPaymentAmountStr("");
     setOpeningCounterpartyId("");
     setMarketValueStr("");
     setSynonyms([]);
-    setLinkedChains([]);
-    setOriginalPlanSignature(null);
     if (itemPhotoPreview?.startsWith("blob:")) URL.revokeObjectURL(itemPhotoPreview);
     setItemPhotoFile(null);
     setItemPhotoPreview(null);
@@ -1492,84 +1207,6 @@ export function AddEditItemFormModal({
   }, [editingItem]);
 
   useEffect(() => {
-    if (typeCode !== "bonds" || !selectedInstrument?.secid) {
-      setBondCoupons([]);
-      setBondCouponsLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setBondCouponsLoading(true);
-    fetchMarketInstrumentCoupons(selectedInstrument.secid)
-      .then((list) => {
-        if (!cancelled) setBondCoupons(list);
-      })
-      .catch(() => {
-        if (!cancelled) setBondCoupons([]);
-      })
-      .finally(() => {
-        if (!cancelled) setBondCouponsLoading(false);
-      });
-    return () => { cancelled = true; };
-  }, [typeCode, selectedInstrument?.secid]);
-
-  useEffect(() => {
-    if (typeCode !== "securities" || !selectedInstrument?.secid) {
-      setStockDividends([]);
-      setStockDividendsLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setStockDividendsLoading(true);
-    fetchMarketInstrumentDividends(selectedInstrument.secid)
-      .then((list) => {
-        if (!cancelled) setStockDividends(list);
-      })
-      .catch(() => {
-        if (!cancelled) setStockDividends([]);
-      })
-      .finally(() => {
-        if (!cancelled) setStockDividendsLoading(false);
-      });
-    return () => { cancelled = true; };
-  }, [typeCode, selectedInstrument?.secid]);
-
-  useEffect(() => {
-    if (!open) {
-      prevShowPlanSectionRef.current = null;
-      return;
-    }
-    const prev = prevShowPlanSectionRef.current;
-    prevShowPlanSectionRef.current = showPlanSection;
-    if (prev === true && !showPlanSection) {
-      setPlanEnabled(false);
-      setPlanSectionOpen(false);
-      setFirstPayoutRule("");
-      setPlanEndDate("");
-      setLoanEndDate("");
-    }
-  }, [open, showPlanSection]);
-
-  useEffect(() => {
-    if ((typeCode === "bonds" || typeCode === "securities") && !selectedInstrument?.secid && planEnabled) {
-      setPlanEnabled(false);
-    }
-  }, [typeCode, selectedInstrument?.secid, planEnabled]);
-
-  useEffect(() => {
-    if (!showLoanPlanSettings) return;
-    if (effectiveLoanEndDate && planEndDate) {
-      setPlanEndDate("");
-    }
-  }, [effectiveLoanEndDate, planEndDate, showLoanPlanSettings]);
-
-  useEffect(() => {
-    if (!requiresLoanPaymentInput) {
-      if (paymentAmountKind) setPaymentAmountKind("");
-      if (paymentAmountStr) setPaymentAmountStr("");
-    }
-  }, [requiresLoanPaymentInput, paymentAmountKind, paymentAmountStr]);
-
-  useEffect(() => {
     if (!showMarketCommission) {
       if (commissionEnabled) setCommissionEnabled(false);
     }
@@ -1810,7 +1447,7 @@ export function AddEditItemFormModal({
     }
 
     let interestRateValue: number | null = null;
-    const shouldParseInterestRate = showInterestFields || showLoanPlanSettings;
+    const shouldParseInterestRate = showInterestFields || showLoanInterestFields;
     if (shouldParseInterestRate && trimmedInterestRate) {
       const parsed = Number(trimmedInterestRate.replace(",", "."));
       if (!Number.isFinite(parsed) || parsed < 0) {
@@ -1873,126 +1510,11 @@ export function AddEditItemFormModal({
       return;
     }
 
-    const normalizedIntervalDays = repaymentIntervalDays.trim();
-    const intervalDaysValue =
-      normalizedIntervalDays && Number.isFinite(Number(normalizedIntervalDays))
-        ? Math.trunc(Number(normalizedIntervalDays))
-        : null;
-    const paymentAmountCents = parseRubToCents(paymentAmountStr);
-
-    if (planEnabled && !showPlanSection) {
-      setFormError("Для выбранного вида нельзя настроить плановые транзакции.");
-      return;
-    }
-    if (planEnabled && showInterestPlanSettings) {
-      if (interestRateValue === null) {
-        setFormError("Укажите процентную ставку для расчета процентов.");
-        return;
-      }
-      if (!openDate) {
-        setFormError("Укажите дату открытия для расчета процентов.");
-        return;
-      }
-      if (!interestPayoutOrder) {
-        setFormError("Выберите порядок выплаты процентов.");
-        return;
-      }
-      if (interestPayoutOrder === "MONTHLY" && !firstPayoutRule) {
-        setFormError("Выберите правило первой даты выплаты процентов.");
-        return;
-      }
-      if (typeCode === "deposit" && depositTermDaysValue === null) {
-        setFormError("Для вклада нужен срок для расчета процентов.");
-        return;
-      }
-      if (typeCode === "savings_account" && !planEndDate) {
-        setFormError("Для накопительного счета нужен горизонт планирования.");
-        return;
-      }
-      if (!interestToSameAccount && !interestPayoutAccountId) {
-        setFormError("Укажите, куда зачисляются проценты.");
-        return;
-      }
-    }
-    // При отключённой капитализации счёт для процентов обязателен всегда (бэкенд требует interest_payout_account_id).
     if (showInterestFields && !interestToSameAccount && !interestPayoutAccountId) {
       setFormError("Укажите, куда зачисляются проценты.");
       return;
     }
-    if (planEnabled && showLoanPlanSettings) {
-      if (isCreditLiabilityWithPlan) {
-        if (!repaymentType) {
-          setFormError("Выберите тип погашения.");
-          return;
-        }
-        if (!repaymentAccountId) {
-          setFormError("Укажите, откуда погашается.");
-          return;
-        }
-      }
-      if (interestRateValue === null) {
-        setFormError("Укажите процентную ставку по кредиту или займу.");
-        return;
-      }
-      if (isLoanLiabilityType && !openDate) {
-        setFormError("Укажите дату появления обязательства.");
-        return;
-      }
-      if (!repaymentFrequency) {
-        setFormError("Выберите периодичность погашения.");
-        return;
-      }
-      if (repaymentFrequency === "MONTHLY") {
-        const dayNum = repaymentMonthlyDay.trim() ? Math.trunc(Number(repaymentMonthlyDay)) : NaN;
-        if (!Number.isFinite(dayNum) || dayNum < 1 || dayNum > 31) {
-          setFormError("Укажите число месяца платежа (1–31).");
-          return;
-        }
-      }
-      if (repaymentFrequency === "REGULAR") {
-        if (!intervalDaysValue || intervalDaysValue < 1) {
-          setFormError("Укажите интервал в днях.");
-          return;
-        }
-      }
-      if (!effectiveLoanEndDate && !planEndDate) {
-        setFormError(
-          "Укажите плановую дату погашения или дату окончания создания плановых транзакций."
-        );
-        return;
-      }
-      if (requiresLoanPaymentInput) {
-        if (!paymentAmountKind) {
-          setFormError("Укажите тип суммы погашения.");
-          return;
-        }
-        if (!Number.isFinite(paymentAmountCents) || paymentAmountCents <= 0) {
-          setFormError("Сумма погашения должна быть больше нуля.");
-          return;
-        }
-      }
-    }
-    if (planEnabled && (typeCode === "bonds" || typeCode === "securities")) {
-      if (!selectedInstrument?.secid) {
-        setFormError("Выберите актив в блоке «Основное».");
-        return;
-      }
-      if (!planEndDate) {
-        setFormError("Укажите дату «Планировать до».");
-        return;
-      }
-      const quantity = (moexLots != null ? moexLots : 0) * (selectedInstrument?.lot_size ?? 1);
-      if (quantity <= 0) {
-        setFormError(typeCode === "bonds" ? "Укажите количество облигаций (лоты) в блоке «Основное»." : "Укажите количество (лоты) в блоке «Основное».");
-        return;
-      }
-    }
-    if (
-      planEnabled &&
-      showInterestPlanSettings &&
-      !interestToSameAccount &&
-      interestPayoutAccountId
-    ) {
+    if (showInterestFields && !interestToSameAccount && interestPayoutAccountId) {
       const payoutAccount = itemsById.get(Number(interestPayoutAccountId));
       if (!payoutAccount) {
         setFormError("Счет выплаты процентов не найден.");
@@ -2003,24 +1525,7 @@ export function AddEditItemFormModal({
         return;
       }
       if (payoutAccount.currency_code !== currencyCode) {
-        setFormError(
-          "Валюта счета выплаты процентов должна совпадать с валютой вклада или счета."
-        );
-        return;
-      }
-    }
-    if (planEnabled && showLoanPlanSettings && repaymentAccountId) {
-      const repaymentAccount = itemsById.get(Number(repaymentAccountId));
-      if (!repaymentAccount) {
-        setFormError("Откуда погашается: счет не найден.");
-        return;
-      }
-      if (!REPAYMENT_ACCOUNT_TYPE_CODES.includes(repaymentAccount.type_code)) {
-        setFormError("Счет «Откуда погашается» должен быть денежным или брокерским/накопительным счётом.");
-        return;
-      }
-      if (repaymentAccount.currency_code !== currencyCode) {
-        setFormError("Валюта счета «Откуда погашается» должна совпадать с валютой кредита или займа.");
+        setFormError("Валюта счета выплаты процентов должна совпадать с валютой вклада или счета.");
         return;
       }
     }
@@ -2147,7 +1652,7 @@ export function AddEditItemFormModal({
       if (showDepositFields && depositTermDaysValue !== null) {
         payload.deposit_term_days = depositTermDaysValue;
       }
-      if (showInterestFields || showLoanPlanSettings) {
+      if (showInterestFields || showLoanInterestFields) {
         if (interestRateValue !== null) payload.interest_rate = interestRateValue;
       }
       if (showInterestFields) {
@@ -2165,103 +1670,7 @@ export function AddEditItemFormModal({
         }
       }
 
-      const shouldSendPlanSettings =
-        planEnabled || (editingItem?.plan_settings?.enabled ?? false);
-      if (shouldSendPlanSettings) {
-        let repaymentMonthlyDayPayload: number | null = null;
-        const repaymentMonthlyRulePayload: TransactionChainMonthlyRule | null = null;
-        if (
-          planEnabled &&
-          showLoanPlanSettings &&
-          repaymentFrequency === "MONTHLY" &&
-          repaymentMonthlyDay.trim()
-        ) {
-          const n = Math.trunc(Number(repaymentMonthlyDay));
-          if (Number.isFinite(n) && n >= 1 && n <= 31) {
-            repaymentMonthlyDayPayload = n;
-          }
-        }
-        const planSettings = {
-          enabled: planEnabled,
-          first_payout_rule:
-            planEnabled && showInterestPlanSettings && interestPayoutOrder === "MONTHLY"
-              ? (firstPayoutRule as FirstPayoutRule)
-              : null,
-          plan_end_date: planEnabled
-            ? (showDepositFields && depositTermDaysValue != null
-              ? toDateKey(addDays(parseDateKey(openDate || getTodayDateKey()), depositTermDaysValue))
-              : (planEndDate || null))
-            : null,
-          loan_end_date: planEnabled ? (effectiveLoanEndDate || null) : null,
-          repayment_frequency:
-            planEnabled && showLoanPlanSettings ? repaymentFrequency : null,
-          repayment_weekly_day:
-            planEnabled && showLoanPlanSettings && repaymentFrequency === "WEEKLY"
-              ? repaymentWeeklyDay
-              : null,
-          repayment_monthly_day:
-            planEnabled && showLoanPlanSettings && repaymentFrequency === "MONTHLY"
-              ? repaymentMonthlyDayPayload
-              : null,
-          repayment_monthly_rule:
-            planEnabled && showLoanPlanSettings && repaymentFrequency === "MONTHLY"
-              ? repaymentMonthlyRulePayload
-              : null,
-          repayment_interval_days:
-            planEnabled && showLoanPlanSettings && repaymentFrequency === "REGULAR"
-              ? intervalDaysValue
-              : null,
-          repayment_account_id:
-            planEnabled && showLoanPlanSettings && repaymentAccountId
-              ? Number(repaymentAccountId)
-              : null,
-          repayment_type:
-            planEnabled && showLoanPlanSettings
-              ? (repaymentType as RepaymentType)
-              : null,
-          payment_amount_kind:
-            planEnabled && showLoanPlanSettings && requiresLoanPaymentInput
-              ? (paymentAmountKind as PaymentAmountKind)
-              : null,
-          payment_amount_rub:
-            planEnabled &&
-            showLoanPlanSettings &&
-            requiresLoanPaymentInput &&
-            Number.isFinite(paymentAmountCents)
-              ? paymentAmountCents
-              : null,
-          first_payment_interest_only: planEnabled && showLoanPlanSettings ? firstPaymentInterestOnly : undefined,
-          skip_first_payment: planEnabled && showLoanPlanSettings ? skipFirstPayment : undefined,
-          shift_weekend_payment_to_workday: planEnabled && showLoanPlanSettings ? shiftWeekendPaymentToWorkday : undefined,
-        };
-        payload.plan_settings = planSettings;
-      }
-
       if (editingItem) {
-        const nextPlanSignature = buildPlanSignatureFromStateModal();
-        const wasPlanEnabled = editingItem.plan_settings?.enabled ?? false;
-        if (originalPlanSignature && nextPlanSignature !== originalPlanSignature) {
-          if (wasPlanEnabled && planEnabled) {
-            const confirmed = await askConfirm(
-              "Изменить параметры плана?",
-              "Параметры плана изменились. Плановые транзакции будут перестроены, а нереализованные удалены. Продолжить?"
-            );
-            if (!confirmed) {
-              setLoading(false);
-              return;
-            }
-          }
-          if (wasPlanEnabled && !planEnabled) {
-            const confirmed = await askConfirm(
-              "Отключить плановые транзакции?",
-              "Плановые транзакции будут отключены, нереализованные будут удалены. Продолжить?"
-            );
-            if (!confirmed) {
-              setLoading(false);
-              return;
-            }
-          }
-        }
         const nextCardAccountId =
           payload.card_account_id !== undefined ? payload.card_account_id : null;
         const isCardLinkChange =
@@ -3117,162 +2526,19 @@ export function AddEditItemFormModal({
               )}
             </CollapsibleFormSection>
 
-            {/* ══════ 3. Планирование ══════ */}
-            {showPlanSection && (
-              <CollapsibleFormSection
-                title="Планирование"
-                defaultOpen={typeCode === "bonds" || typeCode === "securities" ? true : false}
-                open={planSectionOpen}
-                onToggle={() => setPlanSectionOpen((v) => !v)}
-                titleRightNoTruncate
-                titleRight={(showInterestPlanSettings || typeCode === "bonds" || typeCode === "securities" || showLoanPlanSettings) ? (
-                  <span
-                    role="presentation"
-                    onClick={(e) => e.stopPropagation()}
-                    onPointerDown={(e) => e.stopPropagation()}
-                    className="flex items-center gap-2 shrink-0 text-sm font-medium"
-                    style={{ color: ACTIVE_TEXT_DARK }}
-                  >
-                    Добавить плановые транзакции
-                    <Switch
-                      checked={planEnabled}
-                      onCheckedChange={(checked) => {
-                        setPlanEnabled(checked);
-                        if (checked) setPlanSectionOpen(true);
-                      }}
-                      disabled={(typeCode === "bonds" || typeCode === "securities") && !selectedInstrument?.secid}
-                    />
-                  </span>
-                ) : undefined}
-              >
-                {(typeCode === "bonds" || typeCode === "securities") && !selectedInstrument?.secid && (
-                  <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>Выберите актив в блоке «Основное»</p>
-                )}
-                {typeCode === "bonds" && selectedInstrument?.secid && (
-                  <div className="min-w-0">
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start mb-4">
-                      <Label style={{ color: ACTIVE_TEXT_DARK }} className="text-sm font-medium flex items-center min-h-10">Планировать до{planEnabled && <span style={{ color: "#FB4C4F" }}> *</span>}</Label>
-                      <div className="min-w-0">
-                        <DateField label="" value={planEndDate} onChange={(e) => setPlanEndDate(e.target.value)} placeholder="ГГГГ-ММ-ДД" required={planEnabled} />
-                      </div>
-                    </div>
-                    {bondCouponsLoading && <p className="text-xs mb-2" style={{ color: SIDEBAR_TEXT_INACTIVE }}>Загрузка купонов...</p>}
-                    {!bondCouponsLoading && bondCoupons.length > 0 && (
-                      <div className="rounded-lg overflow-hidden">
-                        <table className="w-full text-left border-collapse text-sm">
-                          <thead>
-                            <tr style={{ color: PLACEHOLDER_COLOR_DARK, backgroundColor: BACKGROUND_DT }}>
-                              <th className="pl-6 pr-4 py-3 text-sm font-medium">Дата</th>
-                              <th className="px-4 py-3 text-sm font-medium text-right">Величина купона</th>
-                              <th className="px-6 py-3 text-sm font-medium text-right">Сумма с учётом количества</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {bondCoupons
-                              .filter((c) => c.payment_date >= getTodayDateKey())
-                              .map((c, i) => {
-                              const quantity = (moexLots != null ? moexLots : 0) * (selectedInstrument?.lot_size ?? 1);
-                              const totalCents = quantity > 0 ? c.coupon_value_cents * quantity : 0;
-                              const inPlanPeriod = planEndDate && c.payment_date <= planEndDate;
-                              return (
-                                <tr
-                                  key={i}
-                                  className="border-t border-white/10"
-                                  style={inPlanPeriod ? { backgroundColor: MODAL_BG } : undefined}
-                                >
-                                  <td className="pl-6 pr-4 py-2 text-sm" style={{ color: ACTIVE_TEXT_DARK }}>{formatShortDate(c.payment_date)}</td>
-                                  <td className="px-4 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
-                                    <span className="flex items-center gap-2 justify-end">
-                                      {formatAmount(c.coupon_value_cents)}
-                                      <CurrencyChip code={c.currency_code} className="shrink-0" />
-                                    </span>
-                                  </td>
-                                  <td className="px-6 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
-                                    {quantity > 0 ? (
-                                      <span className="flex items-center gap-2 justify-end">
-                                        {formatAmount(totalCents)}
-                                        <CurrencyChip code={c.currency_code} className="shrink-0" />
-                                      </span>
-                                    ) : "—"}
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                    {!bondCouponsLoading && bondCoupons.length === 0 && selectedInstrument?.secid && <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>Нет данных о купонных выплатах</p>}
-                  </div>
-                )}
-                {typeCode === "securities" && selectedInstrument?.secid && (
-                  <div className="min-w-0">
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start mb-4">
-                      <Label style={{ color: ACTIVE_TEXT_DARK }} className="text-sm font-medium flex items-center min-h-10">Планировать до{planEnabled && <span style={{ color: "#FB4C4F" }}> *</span>}</Label>
-                      <div className="min-w-0">
-                        <DateField label="" value={planEndDate} onChange={(e) => setPlanEndDate(e.target.value)} placeholder="ГГГГ-ММ-ДД" required={planEnabled} />
-                      </div>
-                    </div>
-                    {stockDividendsLoading && <p className="text-xs mb-2" style={{ color: SIDEBAR_TEXT_INACTIVE }}>Загрузка дивидендов...</p>}
-                    {!stockDividendsLoading && stockDividends.length > 0 && (
-                      <div className="rounded-lg overflow-hidden">
-                        <table className="w-full text-left border-collapse text-sm">
-                          <thead>
-                            <tr style={{ color: PLACEHOLDER_COLOR_DARK, backgroundColor: BACKGROUND_DT }}>
-                              <th className="pl-6 pr-4 py-3 text-sm font-medium">Дата</th>
-                              <th className="px-4 py-3 text-sm font-medium text-right">Величина дивиденда</th>
-                              <th className="px-6 py-3 text-sm font-medium text-right">Сумма с учётом количества</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {stockDividends
-                              .filter((d) => d.payment_date >= getTodayDateKey())
-                              .map((d, i) => {
-                              const quantity = (moexLots != null ? moexLots : 0) * (selectedInstrument?.lot_size ?? 1);
-                              const totalCents = quantity > 0 ? d.dividend_value_cents * quantity : 0;
-                              const inPlanPeriod = planEndDate && d.payment_date <= planEndDate;
-                              return (
-                                <tr
-                                  key={i}
-                                  className="border-t border-white/10"
-                                  style={inPlanPeriod ? { backgroundColor: MODAL_BG } : undefined}
-                                >
-                                  <td className="pl-6 pr-4 py-2 text-sm" style={{ color: ACTIVE_TEXT_DARK }}>{formatShortDate(d.payment_date)}</td>
-                                  <td className="px-4 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
-                                    <span className="flex items-center gap-2 justify-end">
-                                      {formatAmount(d.dividend_value_cents)}
-                                      <CurrencyChip code={d.currency_code} className="shrink-0" />
-                                    </span>
-                                  </td>
-                                  <td className="px-6 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
-                                    {quantity > 0 ? (
-                                      <span className="flex items-center gap-2 justify-end">
-                                        {formatAmount(totalCents)}
-                                        <CurrencyChip code={d.currency_code} className="shrink-0" />
-                                      </span>
-                                    ) : "—"}
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                    {!stockDividendsLoading && stockDividends.length === 0 && selectedInstrument?.secid && <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>Нет данных о выплатах дивидендов</p>}
-                  </div>
-                )}
+            {(showInterestFields || showLoanInterestFields) && (
+              <CollapsibleFormSection title="Проценты" defaultOpen>
                 {showInterestFields && (
                   <>
                     <div className={cn("grid grid-cols-1 gap-4", showDepositFields ? "md:grid-cols-3" : "md:grid-cols-2")}>
-                      <TextField label="Процентная ставка" value={interestRate} onChange={(e) => setInterestRate(e.target.value)} placeholder="Например: 8,5" required={planEnabled && showInterestPlanSettings} />
-                      <SelectField label="Как часто выплачиваются проценты" value={interestPayoutOrder} onValueChange={setInterestPayoutOrder} options={[{ value: "END_OF_TERM", label: "В конце срока" }, { value: "MONTHLY", label: "Ежемесячно" }]} placeholder="Выберите" required={planEnabled && showInterestPlanSettings} />
+                      <TextField label="Процентная ставка" value={interestRate} onChange={(e) => setInterestRate(e.target.value)} placeholder="Например: 8,5" />
+                      <SelectField label="Как часто выплачиваются проценты" value={interestPayoutOrder} onValueChange={setInterestPayoutOrder} options={[{ value: "END_OF_TERM", label: "В конце срока" }, { value: "MONTHLY", label: "Ежемесячно" }]} placeholder="Выберите" />
                       {showDepositFields && (
                         <div className="grid min-w-0 gap-2">
                           <div className="flex min-h-6 flex-wrap items-center justify-between gap-x-1.5 gap-y-0">
                             <Label style={{ color: ACTIVE_TEXT_DARK }} className="text-sm font-medium shrink-0">
                               {depositTermMode === "days" ? "Срок вклада (дней)" : "Дата окончания вклада"}
-                              {planEnabled && showInterestPlanSettings && <span style={{ color: "#FB4C4F" }}> *</span>}
+                              
                             </Label>
                             <button
                               type="button"
@@ -3344,165 +2610,8 @@ export function AddEditItemFormModal({
                     </div>
                   </>
                 )}
-                {showInterestPlanSettings && (
-                  <>
-                    {!showDepositFields && (
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-                        <Label style={{ color: ACTIVE_TEXT_DARK }} className="text-sm font-medium flex items-center min-h-10">Планировать до{planEnabled && <span style={{ color: "#FB4C4F" }}> *</span>}</Label>
-                        <div className="min-w-0">
-                          <DateField label="" value={planEndDate} onChange={(e) => setPlanEndDate(e.target.value)} placeholder="ГГГГ-ММ-ДД" required={planEnabled} />
-                        </div>
-                      </div>
-                    )}
-                    {interestPayoutOrder === "MONTHLY" && (
-                      <SelectField label="Первая дата выплаты процентов" value={firstPayoutRule} onValueChange={(v) => setFirstPayoutRule(v as FirstPayoutRule)} options={[{ value: "MONTH_END", label: "Последний день месяца" }, { value: "OPEN_DATE", label: "Тот же день, что и дата появления" }]} placeholder="Выберите" required={planEnabled} />
-                    )}
-                  </>
-                )}
-                {showLoanPlanSettings && (
-                  <>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
-                      <SelectField label="Тип погашения" value={repaymentType} onValueChange={(v) => setRepaymentType(v as RepaymentType)} options={[{ value: "ANNUITY", label: "Аннуитет" }, { value: "DIFFERENTIATED", label: "Дифференцированный" }]} placeholder="Не выбрано" required={isCreditLiabilityWithPlan} />
-                      <div className="min-w-0">
-                        <FormField label="Откуда погашается" required={isCreditLiabilityWithPlan}>
-                          <ItemSelector items={items.filter((it) => REPAYMENT_ACCOUNT_TYPE_CODES.includes(it.type_code))} selectedIds={repaymentAccountId ? [Number(repaymentAccountId)] : []} onChange={(ids) => setRepaymentAccountId(ids[0] != null ? String(ids[0]) : "")} selectionMode="single" placeholder="Выберите счет" getItemTypeLabel={(it) => (it.name || "") + " " + (it.currency_code || "")} getCounterpartyForItemId={getCounterpartyForItemId} apiBase={API_BASE} itemCounts={itemCounts} />
-                        </FormField>
-                      </div>
-                      <TextField label="Процентная ставка" value={interestRate} onChange={(e) => setInterestRate(e.target.value)} placeholder="Например: 8,5" required={isCreditLiabilityWithPlan} />
-                    </div>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
-                      <div className="grid min-w-0 gap-2">
-                        <div className="flex min-h-6 flex-wrap items-center justify-between gap-x-1.5 gap-y-0">
-                          <Label style={{ color: ACTIVE_TEXT_DARK }} className="text-sm font-medium shrink-0">
-                            {loanTermMode === "months" ? "Срок до погашения (мес.)" : "Плановая дата погашения"}
-                            {(planEnabled || isCreditLiabilityWithPlan) && <span style={{ color: "#FB4C4F" }}> *</span>}
-                          </Label>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const nextMode = loanTermMode === "months" ? "end_date" : "months";
-                              setLoanTermMode(nextMode);
-                              const od = openDate || getTodayDateKey();
-                              if (nextMode === "end_date" && loanTermMonths.trim()) {
-                                const n = Math.trunc(Number(loanTermMonths));
-                                if (Number.isFinite(n) && n >= 0) setLoanEndDate(toDateKey(addMonths(parseDateKey(od), n)));
-                              } else if (nextMode === "months" && loanEndDate) {
-                                const start = parseDateKey(od);
-                                const end = parseDateKey(loanEndDate);
-                                let months = (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth());
-                                if (end.getDate() < start.getDate()) months -= 1;
-                                if (Number.isFinite(months) && months >= 0) setLoanTermMonths(String(months));
-                              }
-                            }}
-                            className="shrink-0 flex items-center gap-1.5 font-semibold text-sm"
-                            style={{ color: ACCENT }}
-                          >
-                            <RefreshCcw className="w-4 h-4 shrink-0" />
-                            {loanTermMode === "months" ? "Дата окончания" : "Срок (мес.)"}
-                          </button>
-                        </div>
-                        {loanTermMode === "months" ? (
-                          <TextField
-                            label=""
-                            value={loanTermMonths}
-                            onChange={(e) => {
-                              const val = e.target.value.replace(/\D/g, "");
-                              setLoanTermMonths(val);
-                              const od = openDate || getTodayDateKey();
-                              if (od && val.trim()) {
-                                const n = Math.trunc(Number(val));
-                                if (Number.isFinite(n) && n >= 0) setLoanEndDate(toDateKey(addMonths(parseDateKey(od), n)));
-                              }
-                            }}
-                            placeholder="Необязательно"
-                          />
-                        ) : (
-                          <DateField
-                            label=""
-                            value={loanEndDate}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setLoanEndDate(val);
-                              const od = openDate || getTodayDateKey();
-                              if (od && val) {
-                                const start = parseDateKey(od);
-                                const end = parseDateKey(val);
-                                let months = (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth());
-                                if (end.getDate() < start.getDate()) months -= 1;
-                                if (Number.isFinite(months) && months >= 0) setLoanTermMonths(String(months));
-                              }
-                            }}
-                            placeholder="ГГГГ-ММ-ДД"
-                          />
-                        )}
-                      </div>
-                      <SelectField label="Периодичность погашения" value={repaymentFrequency} onValueChange={(v) => setRepaymentFrequency(v as TransactionChainFrequency)} options={[{ value: "WEEKLY", label: "Еженедельно" }, { value: "MONTHLY", label: "Ежемесячно" }, { value: "REGULAR", label: "С заданным интервалом (дни)" }]} required={planEnabled || isCreditLiabilityWithPlan} />
-                      {repaymentFrequency === "MONTHLY" ? (
-                        <TextField label="Число месяца платежа" value={repaymentMonthlyDay} onChange={(e) => setRepaymentMonthlyDay(e.target.value.replace(/\D/g, "").slice(0, 2))} placeholder="1–31" required={planEnabled || isCreditLiabilityWithPlan} />
-                      ) : repaymentFrequency === "WEEKLY" ? (
-                        <SelectField label="День недели погашения" value={String(repaymentWeeklyDay)} onValueChange={(v) => setRepaymentWeeklyDay(Number(v))} options={[{ value: "0", label: "Понедельник" }, { value: "1", label: "Вторник" }, { value: "2", label: "Среда" }, { value: "3", label: "Четверг" }, { value: "4", label: "Пятница" }, { value: "5", label: "Суббота" }, { value: "6", label: "Воскресенье" }]} placeholder="Выберите день" required={planEnabled || isCreditLiabilityWithPlan} />
-                      ) : (
-                        <TextField label="Интервал (дней)" value={repaymentIntervalDays} onChange={(e) => setRepaymentIntervalDays(e.target.value.replace(/\D/g, ""))} placeholder="1" required={planEnabled || isCreditLiabilityWithPlan} />
-                      )}
-                    </div>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
-                      <div className="flex items-center justify-between gap-2 min-w-0">
-                        <Label style={{ color: ACTIVE_TEXT_DARK }} className="text-sm font-medium">Первый платеж — только проценты</Label>
-                        <Switch checked={firstPaymentInterestOnly} onCheckedChange={setFirstPaymentInterestOnly} />
-                      </div>
-                      <div className="flex items-center justify-between gap-2 min-w-0">
-                        <Label style={{ color: ACTIVE_TEXT_DARK }} className="text-sm font-medium">Пропустить первый месяц</Label>
-                        <Switch checked={skipFirstPayment} onCheckedChange={setSkipFirstPayment} />
-                      </div>
-                      <div className="flex items-center justify-between gap-2 min-w-0">
-                        <Label style={{ color: ACTIVE_TEXT_DARK }} className="text-sm font-medium">Переносить платеж с выходных дней</Label>
-                        <Switch checked={shiftWeekendPaymentToWorkday} onCheckedChange={setShiftWeekendPaymentToWorkday} />
-                      </div>
-                    </div>
-                    {requiresLoanPaymentInput && (
-                      <>
-                        <SelectField label="Тип суммы погашения" value={paymentAmountKind} onValueChange={(v) => setPaymentAmountKind(v as PaymentAmountKind)} options={[{ value: "FIXED", label: "Фиксированная сумма" }, { value: "PERCENT", label: "Процент от остатка" }]} placeholder="Выберите" required={planEnabled} />
-                        <TextField label="Сумма погашения" currencyCode={currencyCode} value={paymentAmountStr} onChange={(e) => setPaymentAmountStr(formatRubInput(e.target.value))} onBlur={(e) => setPaymentAmountStr(normalizeRubOnBlur(e.target.value))} placeholder="0" required={planEnabled} />
-                      </>
-                    )}
-                    {loanSchedulePreview && loanSchedulePreview.length > 0 && (
-                      <div className="rounded-lg overflow-hidden border border-white/10">
-                        <div className="overflow-x-auto">
-                          <table className="w-full text-left border-collapse text-sm">
-                            <thead>
-                              <tr style={{ color: PLACEHOLDER_COLOR_DARK, backgroundColor: BACKGROUND_DT }}>
-                                <th className="pl-6 pr-4 py-3 text-sm font-medium">Дата</th>
-                                <th className="px-4 py-3 text-sm font-medium text-right">Платеж</th>
-                                <th className="px-4 py-3 text-sm font-medium text-right">Основной долг</th>
-                                <th className="px-4 py-3 text-sm font-medium text-right">Проценты</th>
-                                <th className="px-6 py-3 text-sm font-medium text-right">Остаток долга</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {loanSchedulePreview.map((row) => (
-                                <tr key={row.dateKey} className="border-t border-white/10" style={{ backgroundColor: MODAL_BG }}>
-                                  <td className="pl-6 pr-4 py-2 text-sm" style={{ color: ACTIVE_TEXT_DARK }}>{formatShortDate(row.dateKey)}</td>
-                                  <td className="px-4 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>{formatAmount(row.totalCents)}</td>
-                                  <td className="px-4 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>{formatAmount(row.principalCents)}</td>
-                                  <td className="px-4 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>{formatAmount(row.interestCents)}</td>
-                                  <td className="px-6 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>{formatAmount(row.remainingCents)}</td>
-                                </tr>
-                              ))}
-                            </tbody>
-                            <tfoot>
-                              <tr className="border-t border-white/10 font-medium" style={{ backgroundColor: BACKGROUND_DT, color: ACTIVE_TEXT_DARK }}>
-                                <td className="pl-6 pr-4 py-3 text-sm">Итого</td>
-                                <td className="px-4 py-3 text-sm text-right tabular-nums">{formatAmount(loanSchedulePreview.reduce((s, r) => s + r.totalCents, 0))}</td>
-                                <td className="px-4 py-3 text-sm text-right tabular-nums">{formatAmount(loanSchedulePreview.reduce((s, r) => s + r.principalCents, 0))}</td>
-                                <td className="px-4 py-3 text-sm text-right tabular-nums">{formatAmount(loanSchedulePreview.reduce((s, r) => s + r.interestCents, 0))}</td>
-                                <td className="px-6 py-3 text-sm text-right" />
-                              </tr>
-                            </tfoot>
-                          </table>
-                        </div>
-                      </div>
-                    )}
-                  </>
+                {showLoanInterestFields && !showInterestFields && (
+                  <TextField label="Процентная ставка" value={interestRate} onChange={(e) => setInterestRate(e.target.value)} placeholder="Например: 8,5" />
                 )}
               </CollapsibleFormSection>
             )}

@@ -10,15 +10,11 @@ import {
   AssetCreditLimitField,
   AssetCurrencyField,
   AssetDateField,
-  AssetDayNumberField,
   AssetDepositTermField,
-  AssetFrequencyField,
   AssetInterestRateField,
   AssetNameField,
-  AssetPaymentAmountKindField,
   AssetPayoutOrderField,
   AssetQuantityField,
-  AssetRepaymentTypeField,
   AssetSynonymsField,
   AssetYesNoField,
 } from "@/components/mobile-asset-fields";
@@ -31,7 +27,6 @@ import {
   getTodayDateKey,
   MANDATORY_COUNTERPARTY_TYPE_CODES,
   MOEX_TYPE_CODES,
-  REPAYMENT_ACCOUNT_TYPE_CODES,
 } from "@/lib/asset-item-form-constants";
 import { ACCENT, PLACEHOLDER_COLOR_DARK, RED } from "@/lib/colors";
 import { formatCentsForInput, parseRubToCents } from "@/lib/format-rub";
@@ -44,9 +39,6 @@ import {
   type ItemCreate,
   type ItemMarketValueOut,
   type ItemOut,
-  type ItemPlanSettings,
-  type PaymentAmountKind,
-  type RepaymentType,
 } from "@/lib/api";
 
 function FieldBlock({
@@ -99,8 +91,7 @@ function buildPayload(item: ItemOut, patch: Partial<ItemCreate>): ItemCreate {
     position_lots: item.position_lots ?? null,
     quantity_units: item.quantity_units ?? null,
     synonyms: item.synonyms ?? [],
-    plan_settings: item.plan_settings ?? null,
-    primary_value_kind: item.primary_value_kind ?? null,
+        primary_value_kind: item.primary_value_kind ?? null,
     ...patch,
   };
 }
@@ -195,16 +186,7 @@ export function MobileAssetEditScreen({
   const [depositTermDays, setDepositTermDays] = useState("");
   const [capitalization, setCapitalization] = useState<boolean | null>(true);
   const [payoutAccountId, setPayoutAccountId] = useState<number | null>(null);
-  const [planEnabled, setPlanEnabled] = useState(false);
   const [loanRate, setLoanRate] = useState("");
-  const [loanEndDate, setLoanEndDate] = useState("");
-  const [loanMonths, setLoanMonths] = useState("");
-  const [loanFrequency, setLoanFrequency] = useState<"WEEKLY" | "MONTHLY" | "REGULAR" | "">("MONTHLY");
-  const [loanDay, setLoanDay] = useState("");
-  const [repaymentType, setRepaymentType] = useState<RepaymentType | "">("");
-  const [repaymentAccountId, setRepaymentAccountId] = useState<number | null>(null);
-  const [paymentKind, setPaymentKind] = useState<PaymentAmountKind | "">("");
-  const [paymentAmount, setPaymentAmount] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -274,23 +256,8 @@ export function MobileAssetEditScreen({
     [items, item?.id]
   );
 
-  const repaymentAccountItems = useMemo(
-    () =>
-      items.filter((it) => {
-        const code = resolveTypeCode(it);
-        return (
-          it.id !== item?.id &&
-          (REPAYMENT_ACCOUNT_TYPE_CODES.includes(code) || it.type_code === "bank_card") &&
-          !it.archived_at &&
-          !it.closed_at
-        );
-      }),
-    [items, item?.id]
-  );
-
   useEffect(() => {
     if (!open || !item) return;
-    const plan = item.plan_settings;
     setName(item.name);
     setOpenDate(item.open_date);
     setCurrencyCode(item.currency_code ?? "RUB");
@@ -322,39 +289,10 @@ export function MobileAssetEditScreen({
       item.interest_capitalization == null ? true : item.interest_capitalization
     );
     setPayoutAccountId(item.interest_payout_account_id);
-    setPlanEnabled(Boolean(plan?.enabled));
     setLoanRate(
       item.interest_rate != null && Number.isFinite(item.interest_rate)
         ? String(item.interest_rate).replace(".", ",")
         : ""
-    );
-    setLoanEndDate(plan?.loan_end_date ?? plan?.plan_end_date ?? "");
-    setLoanMonths("");
-    setLoanFrequency(
-      plan?.repayment_frequency === "WEEKLY" ||
-        plan?.repayment_frequency === "MONTHLY" ||
-        plan?.repayment_frequency === "REGULAR"
-        ? plan.repayment_frequency
-        : "MONTHLY"
-    );
-    setLoanDay(
-      plan?.repayment_frequency === "WEEKLY"
-        ? plan.repayment_weekly_day != null
-          ? String(plan.repayment_weekly_day)
-          : ""
-        : plan?.repayment_frequency === "REGULAR"
-          ? plan.repayment_interval_days != null
-            ? String(plan.repayment_interval_days)
-            : ""
-          : plan?.repayment_monthly_day != null
-            ? String(plan.repayment_monthly_day)
-            : ""
-    );
-    setRepaymentType(plan?.repayment_type ?? "");
-    setRepaymentAccountId(plan?.repayment_account_id ?? null);
-    setPaymentKind(plan?.payment_amount_kind ?? "");
-    setPaymentAmount(
-      plan?.payment_amount_rub != null ? formatCentsForInput(plan.payment_amount_rub) : ""
     );
     const marketCents =
       item.latest_market_value_currency_cents ??
@@ -387,33 +325,6 @@ export function MobileAssetEditScreen({
       : isLiability
         ? "Остаток на дату появления"
         : "Сумма на дату появления";
-
-  const buildPlanSettings = (): ItemPlanSettings | null => {
-    if (!showLoanPlan || !planEnabled) return planEnabled ? { enabled: false } : null;
-    const dayNum = loanDay.trim() ? Number(loanDay) : null;
-    const settings: ItemPlanSettings = {
-      enabled: true,
-      loan_end_date: loanEndDate || null,
-      plan_end_date: loanEndDate || null,
-      repayment_frequency: loanFrequency || null,
-      repayment_type: (repaymentType || null) as RepaymentType | null,
-      repayment_account_id: repaymentAccountId,
-      payment_amount_kind:
-        typeCode === "loan_to_third_party" ? paymentKind || null : null,
-      payment_amount_rub:
-        typeCode === "loan_to_third_party" && paymentAmount.trim()
-          ? parseRubToCents(paymentAmount)
-          : null,
-    };
-    if (loanFrequency === "WEEKLY") {
-      settings.repayment_weekly_day = dayNum;
-    } else if (loanFrequency === "REGULAR") {
-      settings.repayment_interval_days = dayNum;
-    } else {
-      settings.repayment_monthly_day = dayNum;
-    }
-    return settings;
-  };
 
   const save = async () => {
     if (!name.trim()) {
@@ -524,7 +435,6 @@ export function MobileAssetEditScreen({
       if (showLoanPlan) {
         const rate = parseRate(loanRate);
         if (rate != null) patch.interest_rate = rate;
-        patch.plan_settings = buildPlanSettings();
       }
       if (showAcquisition && acquisitionCents != null) {
         patch.acquisition_value_rub = acquisitionCents;
@@ -771,83 +681,9 @@ export function MobileAssetEditScreen({
           {showLoanPlan ? (
             <div className="grid gap-3">
               <p className="text-sm font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                Плановые платежи
+                Ставка
               </p>
-              <AssetYesNoField
-                value={planEnabled}
-                onChange={setPlanEnabled}
-                yesLabel="Настроить план"
-                noLabel="Без плана"
-              />
-              {planEnabled ? (
-                <div className="grid gap-4 pt-1">
-                  <AssetInterestRateField value={loanRate} onChange={setLoanRate} />
-                  <AssetDateField value={loanEndDate} onChange={setLoanEndDate} />
-                  <AssetDayNumberField
-                    value={loanMonths}
-                    onChange={setLoanMonths}
-                    ariaLabel="Срок в месяцах"
-                    placeholder="Месяцев (если без даты)"
-                  />
-                  <AssetFrequencyField value={loanFrequency} onChange={setLoanFrequency} />
-                  <AssetDayNumberField
-                    value={loanDay}
-                    onChange={setLoanDay}
-                    ariaLabel="День платежа"
-                    placeholder={
-                      loanFrequency === "WEEKLY"
-                        ? "1–7"
-                        : loanFrequency === "REGULAR"
-                          ? "Дни"
-                          : "1–31"
-                    }
-                    max={
-                      loanFrequency === "WEEKLY"
-                        ? 7
-                        : loanFrequency === "MONTHLY"
-                          ? 31
-                          : undefined
-                    }
-                  />
-                  {typeCode === "loan_to_third_party" ? (
-                    <>
-                      <AssetPaymentAmountKindField
-                        value={paymentKind}
-                        onChange={setPaymentKind}
-                      />
-                      <AssetBalanceField
-                        value={paymentAmount}
-                        onChange={setPaymentAmount}
-                        currencyCode={currencyCode}
-                        autoFocus={false}
-                      />
-                    </>
-                  ) : (
-                    <>
-                      <AssetRepaymentTypeField
-                        value={repaymentType}
-                        onChange={setRepaymentType}
-                      />
-                      <TxItemField
-                        items={repaymentAccountItems}
-                        value={
-                          repaymentAccountId != null
-                            ? repaymentAccountItems.find(
-                                (it) => it.id === repaymentAccountId
-                              ) ?? null
-                            : null
-                        }
-                        onChange={(it) => setRepaymentAccountId(it.id)}
-                        getCounterparty={getItemCounterparty}
-                        itemTxCounts={itemTxCounts}
-                        placeholder="Счёт погашения"
-                        searchPlaceholder="Поиск счёта"
-                        ariaLabel="Счёт погашения"
-                      />
-                    </>
-                  )}
-                </div>
-              ) : null}
+              <AssetInterestRateField value={loanRate} onChange={setLoanRate} />
             </div>
           ) : null}
 

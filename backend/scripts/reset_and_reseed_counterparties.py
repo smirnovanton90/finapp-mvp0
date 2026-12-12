@@ -12,7 +12,7 @@ from sqlalchemy import delete, update
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from db import SessionLocal
-from models import Counterparty, Item, Transaction, TransactionChain
+from models import Counterparty, Item, Transaction
 
 _BACKEND_DIR = Path(__file__).resolve().parents[1]
 _SEED_SCRIPT = _BACKEND_DIR / "scripts" / "seed_default_counterparties.py"
@@ -26,9 +26,6 @@ def reset_and_reseed(dry_run: bool) -> None:
         session.execute(
             update(Transaction).where(Transaction.counterparty_id.isnot(None)).values(counterparty_id=None)
         )
-        session.execute(
-            update(TransactionChain).where(TransactionChain.counterparty_id.isnot(None)).values(counterparty_id=None)
-        )
 
         # 2. Удалить всех контрагентов
         result = session.execute(delete(Counterparty))
@@ -36,7 +33,7 @@ def reset_and_reseed(dry_run: bool) -> None:
 
         if dry_run:
             session.rollback()
-            print("[dry-run] Будет обнулены ссылки в items/transactions/chains, удалены все контрагенты.")
+            print("[dry-run] Будет обнулены ссылки в items/transactions, удалены все контрагенты.")
             return
         session.commit()
         print(f"Удалено контрагентов: {deleted}")

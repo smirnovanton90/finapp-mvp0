@@ -31,6 +31,8 @@ import { ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
 import { formatCentsForInput, normalizeRubOnBlur, parseRubToCents } from "@/lib/format-rub";
 import { contactsIconPath } from "@/lib/image-paths";
 
+export type CreateFromScreenMode = "copy" | "realize";
+
 const CATEGORY_PLACEHOLDER = "-";
 
 function normalizeCategoryValue(value: string) {
@@ -78,6 +80,7 @@ function FieldBlock({
 export function MobileTransactionCreateFromScreen({
   open,
   sourceTx,
+  mode = "copy",
   items,
   categoryNodes,
   counterparties,
@@ -90,6 +93,8 @@ export function MobileTransactionCreateFromScreen({
 }: {
   open: boolean;
   sourceTx: TransactionOut | null;
+  /** copy — копия; realize — проведение плановой с сохранением связи. */
+  mode?: CreateFromScreenMode;
   items: ItemOut[];
   categoryNodes: CategoryNode[];
   counterparties: CounterpartyOut[];
@@ -100,6 +105,7 @@ export function MobileTransactionCreateFromScreen({
   onClose: () => void;
   onCreated: (tx: TransactionOut) => void | Promise<void>;
 }) {
+  const isRealize = mode === "realize";
   const [amountStr, setAmountStr] = useState("");
   const [amountCounterpartyStr, setAmountCounterpartyStr] = useState("");
   const [dateKey, setDateKey] = useState("");
@@ -239,22 +245,36 @@ export function MobileTransactionCreateFromScreen({
       primary_quantity_units: sourceTx.primary_quantity_units,
       counterparty_quantity_units: isTransfer ? sourceTx.counterparty_quantity_units : null,
       direction: sourceTx.direction,
-      transaction_type: sourceTx.transaction_type,
-      status: sourceTx.transaction_type === "PLANNED" ? "UNCONFIRMED" : "CONFIRMED",
+      transaction_type: isRealize ? "ACTUAL" : sourceTx.transaction_type,
+      status: isRealize
+        ? "CONFIRMED"
+        : sourceTx.transaction_type === "PLANNED"
+          ? "UNCONFIRMED"
+          : "CONFIRMED",
       category_id: isTransfer ? null : categoryId,
       comment: comment.trim() || null,
       related_item_id: sourceTx.related_item_id ?? null,
       asset_link_type: sourceTx.asset_link_type ?? null,
+      // Копия не наследует связь план↔факт; связь только при «Провести».
+      realizes_planned_id: isRealize ? sourceTx.id : null,
+      ...(isRealize ? { plan_id: sourceTx.plan_id ?? null } : {}),
     };
 
     setSaving(true);
     setError(null);
     try {
       const created = await createTransaction(payload);
+      // При create со связью backend сам ставит PLANNED → REALIZED (1:1).
       await onCreated(created);
       onClose();
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Не удалось создать транзакцию.");
+      setError(
+        err instanceof Error
+          ? err.message
+          : isRealize
+            ? "Не удалось провести плановую операцию."
+            : "Не удалось создать транзакцию."
+      );
     } finally {
       setSaving(false);
     }
@@ -264,13 +284,17 @@ export function MobileTransactionCreateFromScreen({
     <MobileFieldFlowShell
       open={open}
       mode="edit-field"
-      ariaLabel="Копировать транзакцию"
-      title="Копировать"
-      description="Поля заполнены из исходной операции — измените нужное и создайте."
+      ariaLabel={isRealize ? "Провести плановую транзакцию" : "Копировать транзакцию"}
+      title={isRealize ? "Провести" : "Копировать"}
+      description={
+        isRealize
+          ? "Перед созданием фактической транзакции из плановой убедитесь, что все данные корректны"
+          : "Поля заполнены из исходной операции — измените нужное и создайте."
+      }
       error={error}
       onClose={onClose}
       onBack={onClose}
-      primaryLabel="Создать"
+      primaryLabel={isRealize ? "Провести" : "Создать"}
       onPrimary={() => void save()}
       primaryBusy={saving}
       contentClassName="!justify-start"

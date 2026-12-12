@@ -31,7 +31,7 @@ def get_planned_transactions_for_notification(
         db.query(Transaction)
         .filter(base_filter)
         .options(
-            selectinload(Transaction.chain),
+            selectinload(Transaction.plan),
             selectinload(Transaction.primary_item),
             selectinload(Transaction.counterparty_item),
             selectinload(Transaction.category),
@@ -72,9 +72,9 @@ def _get_item_display_name(tx: Transaction) -> str:
 
 
 def _get_tx_display_name(tx: Transaction) -> str:
-    """Get display name for transaction (chain or category)."""
-    if tx.chain:
-        return tx.chain.name
+    """Get display name for transaction (plan or category)."""
+    if tx.plan:
+        return tx.plan.name
     if tx.category:
         return tx.category.name
     return "Операция"

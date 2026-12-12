@@ -154,18 +154,6 @@ function formatMoexPositionLotsShort(lots: number): string {
   return `${new Intl.NumberFormat("ru-RU").format(lots)} л.`;
 }
 
-const REPAYMENT_FREQUENCY_LABELS: Record<string, string> = {
-  DAILY: "Ежедневно",
-  WEEKLY: "Еженедельно",
-  MONTHLY: "Ежемесячно",
-  REGULAR: "Регулярно",
-};
-
-const REPAYMENT_TYPE_LABELS: Record<string, string> = {
-  ANNUITY: "Аннуитетный",
-  DIFFERENTIATED: "Дифференцированный",
-};
-
 /** Мини-график основной стоимости за 30 дней (как на дэшборде): area + line. */
 function buildMiniChartPath(
   points: { x: number; y: number; value: number }[],
@@ -397,7 +385,6 @@ export function AssetCard({
 
   const displayBalanceCents = getItemDisplayBalanceCents(item);
   const hasNegativeBalance = isAsset && displayBalanceCents < 0;
-  const ps = item.plan_settings;
   const showBalanceAndRate =
     ((currencyCode && currencyCode !== "RUB") || isMoexItem) && !isDeleted;
   const isMarketOrCryptoCard = (isMoexItem || isCryptoItem(item)) && Boolean(item.instrument_id) && !isDeleted;
@@ -1091,84 +1078,30 @@ export function AssetCard({
           </div>
         )}
 
-        {/* Кредитные обязательства: срок, дата окончания, ставка (как вклад); затем частота, тип, сумма */}
         {isCreditLiability &&
-          (item.deposit_term_days != null ||
-            ps?.loan_end_date != null ||
-            item.interest_rate != null ||
-            ps?.repayment_frequency != null ||
-            ps?.repayment_type != null ||
-            (ps?.payment_amount_rub != null && ps.payment_amount_rub > 0)) && (
-          <div className="mt-3 space-y-3">
-            {(item.deposit_term_days != null || ps?.loan_end_date != null || item.interest_rate != null) && (
-              <div className="flex items-center justify-center gap-4">
-                {item.deposit_term_days != null && (
-                  <div className="flex flex-col items-center gap-0.5 flex-1 text-center">
-                    <span className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                      Срок
-                    </span>
-                    <span className="text-[18px] font-normal" style={{ color: textColor }}>
-                      {item.deposit_term_days}
-                    </span>
-                  </div>
-                )}
-                {ps?.loan_end_date != null && (
-                  <div className="flex flex-col items-center gap-0.5 flex-1 text-center">
-                    <span className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                      Дата окончания
-                    </span>
-                    <span className="text-[18px] font-normal" style={{ color: textColor }}>
-                      {formatShortDate(ps.loan_end_date)}
-                    </span>
-                  </div>
-                )}
-                {item.interest_rate != null && (
-                  <div className="flex flex-col items-center gap-0.5 flex-1 text-center">
-                    <span className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                      Ставка
-                    </span>
-                    <span className="text-2xl font-medium" style={{ color: textColor }}>
-                      {new Intl.NumberFormat("ru-RU", {
-                        minimumFractionDigits: 1,
-                        maximumFractionDigits: 1,
-                      }).format(item.interest_rate)}%
-                    </span>
-                  </div>
-                )}
+          (item.deposit_term_days != null || item.interest_rate != null) && (
+          <div className="mt-3 flex items-center justify-center gap-4">
+            {item.deposit_term_days != null && (
+              <div className="flex flex-col items-center gap-0.5 flex-1 text-center">
+                <span className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                  Срок
+                </span>
+                <span className="text-[18px] font-normal" style={{ color: textColor }}>
+                  {item.deposit_term_days}
+                </span>
               </div>
             )}
-            {(ps?.repayment_frequency != null || ps?.repayment_type != null || (ps?.payment_amount_rub != null && ps.payment_amount_rub > 0)) && (
-              <div className="flex items-center justify-center gap-4">
-                {ps?.repayment_frequency != null && (
-                  <div className="flex flex-col items-center gap-0.5 flex-1 text-center">
-                    <span className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                      Частота выплат
-                    </span>
-                    <span className="text-[18px] font-normal" style={{ color: textColor }}>
-                      {REPAYMENT_FREQUENCY_LABELS[ps.repayment_frequency] ?? ps.repayment_frequency}
-                    </span>
-                  </div>
-                )}
-                {ps?.repayment_type != null && (
-                  <div className="flex flex-col items-center gap-0.5 flex-1 text-center">
-                    <span className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                      Тип выплат
-                    </span>
-                    <span className="text-[18px] font-normal" style={{ color: textColor }}>
-                      {REPAYMENT_TYPE_LABELS[ps.repayment_type] ?? ps.repayment_type}
-                    </span>
-                  </div>
-                )}
-                {ps?.payment_amount_rub != null && ps.payment_amount_rub > 0 && (
-                  <div className="flex flex-col items-center gap-0.5 flex-1 text-center">
-                    <span className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                      Сумма платежа
-                    </span>
-                    <span className="text-[18px] font-normal" style={{ color: textColor }}>
-                      {formatAmount(ps.payment_amount_rub)}
-                    </span>
-                  </div>
-                )}
+            {item.interest_rate != null && (
+              <div className="flex flex-col items-center gap-0.5 flex-1 text-center">
+                <span className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                  Ставка
+                </span>
+                <span className="text-2xl font-medium" style={{ color: textColor }}>
+                  {new Intl.NumberFormat("ru-RU", {
+                    minimumFractionDigits: 1,
+                    maximumFractionDigits: 1,
+                  }).format(item.interest_rate)}%
+                </span>
               </div>
             )}
           </div>

@@ -28,7 +28,7 @@ const RESTORE_ENTITY_ORDER: { key: string; label: string }[] = [
   { key: "categories", label: "Категории" },
   { key: "items", label: "Активы и обязательства" },
   { key: "marketValues", label: "Рыночные стоимости" },
-  { key: "chains", label: "Цепочки транзакций" },
+  { key: "plans", label: "Планы" },
   { key: "transactions", label: "Транзакции" },
   { key: "goals", label: "Цели" },
   { key: "checkpoints", label: "Контрольные точки" },
@@ -40,7 +40,8 @@ const STAGE_TO_KEY: Record<string, string> = {
   "Категории": "categories",
   "Активы и обязательства": "items",
   "Рыночные стоимости": "marketValues",
-  "Цепочки транзакций": "chains",
+  "Планы": "plans",
+  "Цепочки транзакций": "plans",
   "Транзакции": "transactions",
   "Цели": "goals",
   "Контрольные точки": "checkpoints",
@@ -59,8 +60,8 @@ function getEntityCount(data: ParsedExport, key: string): number {
       return data.items.length;
     case "marketValues":
       return data.itemMarketValues?.length ?? 0;
-    case "chains":
-      return data.transactionChains.length;
+    case "plans":
+      return data.plans.length;
     case "transactions":
       return data.transactions.length;
     case "goals":
@@ -80,7 +81,7 @@ function hasExportData(data: ParsedExport): boolean {
     data.categories.length > 0 ||
     data.goals.length > 0 ||
     (data.balanceCheckpoints?.length ?? 0) > 0 ||
-    data.transactionChains.length > 0 ||
+    data.plans.length > 0 ||
     (data.itemMarketValues?.length ?? 0) > 0 ||
     !!(data.accounting_start_date?.trim())
   );
@@ -96,7 +97,7 @@ function formatCounts(data: ParsedExport): string {
       categories: "категорий",
       items: "активов",
       marketValues: "рыночных стоимостей",
-      chains: "цепочек",
+      plans: "планов",
       transactions: "транзакций",
       goals: "целей",
       checkpoints: "контрольных точек",
@@ -187,8 +188,8 @@ export function RestoreFromBackupModal({
     const validation = validateExportForImport(parsedData);
     if (!validation.valid) {
       const lines = validation.invalidTransfers.map((item) => {
-        if (item.type === "chain") {
-          return `• Цепочка «${item.name ?? "Цепочка"}» (строка цепочек ${item.index})`;
+        if (item.type === "plan") {
+          return `• План «${item.name ?? "План"}» (строка планов ${item.index})`;
         }
         const parts = [`• Транзакция ${item.index}`];
         if (item.date) parts.push(`дата ${item.date}`);
@@ -298,7 +299,7 @@ export function RestoreFromBackupModal({
             <>
               <p className="text-sm">
                 Все текущие данные будут безвозвратно удалены: активы и обязательства, транзакции
-                и цепочки, контрагенты и категории, цели, контрольные точки, дата начала учёта.
+                и планы, контрагенты и категории, цели, контрольные точки, дата начала учёта.
                 Данные из выбранного файла будут импортированы.
               </p>
               <p className="text-sm font-medium" style={{ color: "#FB4C4F" }}>

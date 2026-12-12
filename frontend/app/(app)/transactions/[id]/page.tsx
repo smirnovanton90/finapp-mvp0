@@ -22,9 +22,11 @@ import { MobileTransactionCreateFromScreen } from "@/components/mobile-transacti
 import { MobileTransactionEditScreen } from "@/components/mobile-transaction-edit-screen";
 import { MobileTransactionFieldEditor } from "@/components/mobile-transaction-field-editor";
 import { type TransactionFieldId } from "@/components/mobile-transaction-fields";
+import { MobileTransactionPickerScreen } from "@/components/mobile-transaction-picker-screen";
 import { MobileTransactionSplitScreen } from "@/components/mobile-transaction-split-screen";
 import { AppLoadingScreen } from "@/components/app-loading-screen";
 import { DetailActionsBar, type DetailAction } from "@/components/detail-actions-bar";
+import { PlanVisualIcon } from "@/components/plan-card";
 import { TransactionMobileCard } from "@/components/transaction-mobile-card";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { useCounterpartyImage } from "@/hooks/use-counterparty-image";
@@ -38,13 +40,17 @@ import {
   fetchCounterpartyTransactionCounts,
   fetchItems,
   fetchItemTransactionCounts,
+  fetchPlans,
   fetchTransaction,
   fetchTransactionFilterFacets,
   fetchAllTransactionsPaged,
+  linkActualToPlanned,
+  unlinkActualFromPlanned,
   updateTransactionStatus,
   type AssetLinkType,
   type CounterpartyOut,
   type ItemOut,
+  type PlanOut,
   type TransactionOut,
   type TransactionSource,
 } from "@/lib/api";
@@ -71,6 +77,7 @@ import {
 import { cn } from "@/lib/utils";
 import {
   addIconPath,
+  calendarIconPath,
   commentIconPath,
   copyIconPath,
   counterpartyDefaultIconPath,
@@ -102,7 +109,7 @@ const SOURCE_LABELS: Record<TransactionSource, string> = {
   AI_MCP_IMPORT: "Импорт AI/MCP",
 };
 
-/** Дата: без «в», год только если не текущий. */
+/** Дата: без «в», год только если не текущий. Время 00:00 не показываем. */
 function heroDateLabel(value: string) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
@@ -113,6 +120,9 @@ function heroDateLabel(value: string) {
     month: "long",
     ...(sameYear ? {} : { year: "numeric" }),
   });
+  const hasClock =
+    date.getHours() !== 0 || date.getMinutes() !== 0 || date.getSeconds() !== 0;
+  if (!hasClock) return dayMonth;
   const time = date.toLocaleTimeString("ru-RU", {
     hour: "2-digit",
     minute: "2-digit",
@@ -180,26 +190,38 @@ export default function TransactionDetailPage() {
   const [categoryTxCounts, setCategoryTxCounts] = useState<Map<number, number>>(new Map());
   const [splitParts, setSplitParts] = useState<TransactionOut[]>([]);
   const [parentTx, setParentTx] = useState<TransactionOut | null>(null);
+  const [linkedRealizeTx, setLinkedRealizeTx] = useState<TransactionOut | null>(null);
+  const [plans, setPlans] = useState<PlanOut[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [unlinkConfirmOpen, setUnlinkConfirmOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [editScreenOpen, setEditScreenOpen] = useState(false);
   const [createFromScreenOpen, setCreateFromScreenOpen] = useState(false);
+  const [realizeScreenOpen, setRealizeScreenOpen] = useState(false);
   const [splitScreenOpen, setSplitScreenOpen] = useState(false);
+  const [linkPickerOpen, setLinkPickerOpen] = useState(false);
   const [editingField, setEditingField] = useState<TransactionFieldId | null>(null);
   const loadedRef = useRef(false);
+  /** Защита от гонки: устаревший load() не должен подставлять чужую связь план↔факт. */
+  const loadGenRef = useRef(0);
 
   const load = useCallback(async () => {
     if (!Number.isFinite(id) || id < 1) {
       setError("Транзакция не найдена");
       return;
     }
+    const gen = ++loadGenRef.current;
+    const isStale = () => gen !== loadGenRef.current;
     try {
+      // Сразу очищаем связь — иначе при навигации между tx видна чужая карточка.
+      setLinkedRealizeTx(null);
       const [
         transaction,
         loadedItems,
         loadedCounterparties,
         loadedCategories,
+        loadedPlans,
         itemCounts,
         counterpartyCounts,
         categoryFacets,
@@ -208,14 +230,20 @@ export default function TransactionDetailPage() {
         fetchItems({ includeArchived: true, includeClosed: true }),
         fetchCounterparties({ include_deleted: true }),
         fetchCategories(),
+        fetchPlans().catch(() => [] as PlanOut[]),
         fetchItemTransactionCounts().catch(() => ({}) as Record<string, number>),
         fetchCounterpartyTransactionCounts().catch(() => ({}) as Record<string, number>),
         fetchTransactionFilterFacets({}).catch(() => ({ categories: [] as { id: number; count: number }[] })),
       ]);
+      if (isStale()) return;
+      // Страховка: ответ должен соответствовать текущему id из URL.
+      if (transaction.id !== id) return;
+
       setTx(transaction);
       setItems(loadedItems);
       setCounterparties(loadedCounterparties);
       setCategories(loadedCategories);
+      setPlans(loadedPlans);
 
       const itemMap = new Map<number, number>();
       Object.entries(itemCounts).forEach(([key, count]) => itemMap.set(Number(key), count));
@@ -235,13 +263,16 @@ export default function TransactionDetailPage() {
         const parts = await fetchAllTransactionsPaged({
           parent_transaction_ids: [transaction.id],
         });
+        if (isStale()) return;
         setSplitParts(parts.sort((a, b) => a.id - b.id));
         setParentTx(null);
       } else if (transaction.parent_transaction_id != null) {
         try {
           const parent = await fetchTransaction(transaction.parent_transaction_id);
+          if (isStale()) return;
           setParentTx(parent);
         } catch {
+          if (isStale()) return;
           setParentTx(null);
         }
         setSplitParts([]);
@@ -250,9 +281,49 @@ export default function TransactionDetailPage() {
         setParentTx(null);
       }
 
+      // Связь план ↔ факт строго 1:1 по FK realizes_planned_id.
+      const loadLinkedRealize = async (): Promise<TransactionOut | null> => {
+        if (transaction.transaction_type === "ACTUAL") {
+          const plannedId = transaction.realizes_planned_id ?? null;
+          if (plannedId == null) return null;
+          try {
+            return await fetchTransaction(plannedId);
+          } catch {
+            return null;
+          }
+        }
+        if (transaction.transaction_type === "PLANNED") {
+          const actualId = transaction.realizing_actual_id ?? null;
+          if (actualId != null) {
+            try {
+              const actual = await fetchTransaction(actualId);
+              // FK должен указывать обратно на эту плановую.
+              if (actual.realizes_planned_id === transaction.id) return actual;
+            } catch {
+              /* fall through */
+            }
+          }
+          try {
+            const actuals = await fetchAllTransactionsPaged({
+              realizes_planned_ids: [transaction.id],
+              transaction_type: ["ACTUAL"],
+            });
+            const actual = actuals.find((row) => row.realizes_planned_id === transaction.id);
+            return actual ?? null;
+          } catch {
+            return null;
+          }
+        }
+        return null;
+      };
+      const linked = await loadLinkedRealize();
+      if (isStale()) return;
+      setLinkedRealizeTx(linked);
+
       loadedRef.current = true;
       setError(null);
     } catch (cause) {
+      if (isStale()) return;
       if (!loadedRef.current) {
         setError(cause instanceof Error ? cause.message : "Не удалось загрузить транзакцию");
       }
@@ -260,6 +331,8 @@ export default function TransactionDetailPage() {
   }, [id]);
 
   useEffect(() => {
+    setLinkedRealizeTx(null);
+    setTx(null);
     void load();
   }, [load]);
 
@@ -351,11 +424,32 @@ export default function TransactionDetailPage() {
     if (field === "relatedItem" && isTransfer) return;
     setEditScreenOpen(false);
     setCreateFromScreenOpen(false);
+    setRealizeScreenOpen(false);
     setSplitScreenOpen(false);
     setEditingField(field);
   };
-  const isConfirmed = tx.status === "CONFIRMED" || tx.status === "REALIZED";
-  const isPlanned = tx.transaction_type === "PLANNED" && tx.status !== "REALIZED";
+  // Карточка связи только если FK совпадает с текущей tx (защита от stale state).
+  const linkedMatchesCurrent =
+    linkedRealizeTx != null &&
+    ((tx.transaction_type === "ACTUAL" &&
+      linkedRealizeTx.transaction_type === "PLANNED" &&
+      tx.realizes_planned_id != null &&
+      tx.realizes_planned_id === linkedRealizeTx.id) ||
+      (tx.transaction_type === "PLANNED" &&
+        linkedRealizeTx.transaction_type === "ACTUAL" &&
+        (tx.realizing_actual_id === linkedRealizeTx.id ||
+          linkedRealizeTx.realizes_planned_id === tx.id)));
+  const isPlannedRealized =
+    tx.transaction_type === "PLANNED" &&
+    (tx.status === "REALIZED" ||
+      tx.realizing_actual_id != null ||
+      linkedMatchesCurrent);
+  const isConfirmed =
+    isPlannedRealized ||
+    tx.status === "CONFIRMED" ||
+    tx.status === "REALIZED";
+  const isPlannedType = tx.transaction_type === "PLANNED";
+  const isPlanned = isPlannedType && !isPlannedRealized;
   const amountColor = isIncome ? GREEN : isTransfer ? ACTIVE_TEXT_DARK : RED;
   const amountPrefix = isIncome ? "+" : isTransfer ? "−" : "−";
   const signedAmount = `${amountPrefix}${formatAmount(Math.abs(tx.amount))}`;
@@ -389,14 +483,8 @@ export default function TransactionDetailPage() {
     : isIncome
       ? TX_DETAIL_HEADER_GRADIENT_INCOME
       : TX_DETAIL_HEADER_GRADIENT_EXPENSE;
-  const statusLabel =
-    tx.status === "REALIZED"
-      ? "Реализованная"
-      : tx.status === "CONFIRMED"
-        ? "Подтверждена"
-        : "Требует подтверждения";
+  const statusLabel = isConfirmed ? "Подтверждена" : "Требует подтверждения";
   const isActualType = tx.transaction_type === "ACTUAL";
-  const typeLabel = isActualType ? "Фактическая" : "Плановая";
   const currencyCode = (primaryItem?.currency_code ?? "RUB").toUpperCase();
   const destinationCurrency = (destinationItem?.currency_code ?? currencyCode).toUpperCase();
   const relatedItem =
@@ -590,49 +678,247 @@ export default function TransactionDetailPage() {
       </section>
     ) : null;
 
-  const typeChip = !isPlanned ? (
-    <div className="inline-flex items-center gap-1.5 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-      <Image
-        src={transactionTypeIconPath(isActualType ? "ACTUAL" : "PLANNED")}
-        alt=""
-        width={16}
-        height={16}
-        unoptimized
-        className="size-4 shrink-0 object-contain"
-      />
-      <span>{typeLabel}</span>
-    </div>
-  ) : null;
+  const linkedRealizeLabel =
+    !linkedMatchesCurrent || linkedRealizeTx == null
+      ? null
+      : linkedRealizeTx.transaction_type === "PLANNED"
+        ? "Связанная плановая транзакция"
+        : "Связанная фактическая транзакция";
+
+  const unlinkRealizeLink = async () => {
+    if (!tx || !linkedMatchesCurrent || !linkedRealizeTx || actionBusy || isDeleted) return;
+    const actual =
+      tx.transaction_type === "ACTUAL"
+        ? tx
+        : linkedRealizeTx.transaction_type === "ACTUAL"
+          ? linkedRealizeTx
+          : null;
+    if (!actual) return;
+    setActionBusy(true);
+    setError(null);
+    try {
+      await unlinkActualFromPlanned(actual);
+      setUnlinkConfirmOpen(false);
+      setLinkedRealizeTx(null);
+      setTx((prev) =>
+        prev
+          ? {
+              ...prev,
+              realizes_planned_id:
+                prev.transaction_type === "ACTUAL" ? null : prev.realizes_planned_id,
+              realizing_actual_id:
+                prev.transaction_type === "PLANNED" ? null : prev.realizing_actual_id,
+              status:
+                prev.transaction_type === "PLANNED" && prev.status === "REALIZED"
+                  ? "UNCONFIRMED"
+                  : prev.status,
+            }
+          : prev
+      );
+      await load();
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Не удалось удалить связь"
+      );
+      setUnlinkConfirmOpen(false);
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const linkedRealizeCard =
+    linkedRealizeTx && linkedRealizeLabel ? (
+      <section className="flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-2 px-1">
+          <h2 className="text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+            {linkedRealizeLabel}
+          </h2>
+          {!isDeleted ? (
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={
+                unlinkConfirmOpen
+                  ? "Скрыть подтверждение удаления связи"
+                  : "Удалить связь"
+              }
+              aria-expanded={unlinkConfirmOpen}
+              disabled={actionBusy}
+              onClick={() => {
+                setDeleteConfirmOpen(false);
+                setUnlinkConfirmOpen((open) => !open);
+              }}
+            >
+              <Image
+                src={deleteIconPath()}
+                alt=""
+                width={16}
+                height={16}
+                unoptimized
+                className="size-4 object-contain"
+              />
+            </IconButton>
+          ) : null}
+        </div>
+        <div
+          className={cn(
+            "grid w-full overflow-hidden transition-[grid-template-rows] duration-200 ease-out",
+            unlinkConfirmOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]"
+          )}
+        >
+          <div className="min-h-0">
+            <div className="flex flex-col items-center gap-3 px-2 pb-1 pt-0">
+              <p
+                className="text-center text-sm font-medium"
+                style={{ color: ACTIVE_TEXT_DARK }}
+              >
+                Удалить связь между транзакциями?
+              </p>
+              <div className="flex w-full max-w-xs items-center justify-center gap-2">
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={() => setUnlinkConfirmOpen(false)}
+                  className="h-10 min-h-10 flex-1 rounded-[9px] text-sm font-medium disabled:opacity-40"
+                  style={{
+                    color: ACTIVE_TEXT_DARK,
+                    backgroundColor: ACCENT_FILL_LIGHT_SOLID,
+                  }}
+                >
+                  Отмена
+                </button>
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={() => void unlinkRealizeLink()}
+                  className="h-10 min-h-10 flex-1 rounded-[9px] text-sm font-medium text-white disabled:opacity-40"
+                  style={{ backgroundColor: RED }}
+                >
+                  {actionBusy ? "Удаление…" : "Удалить"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <TransactionMobileCard
+          tx={linkedRealizeTx}
+          counterparty={
+            linkedRealizeTx.counterparty_id != null
+              ? counterpartiesById.get(linkedRealizeTx.counterparty_id) ?? null
+              : null
+          }
+          {...relatedTxCardProps}
+          onActivate={() => router.push(`/transactions/${linkedRealizeTx.id}`)}
+        />
+      </section>
+    ) : null;
 
   const heroMeta = (
     <div className="inline-flex flex-wrap items-center justify-center gap-2">
-      {typeChip}
       {statusBadge}
     </div>
   );
 
-  const plannedScheduleCard = isPlanned ? (
-    <section
-      className={`${surfaceClass} flex flex-col gap-3 px-4 py-4`}
-      style={{ backgroundColor: ORANGE_FILL }}
-    >
-      <h2 className="text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-        Запланировано
-      </h2>
-      <div className="flex items-center gap-3">
-        <div className="grid size-9 shrink-0 place-items-center overflow-hidden">
-          <Image
-            src={transactionTypeIconPath("PLANNED")}
-            alt=""
-            width={36}
-            height={36}
-            unoptimized
-            className="size-9 object-contain"
-          />
-        </div>
-        <span className="min-w-0 break-words text-base font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-          {heroDateLabel(tx.transaction_date)}
-        </span>
+  const linkedPlan =
+    tx.plan_id != null ? plans.find((plan) => plan.id === tx.plan_id) ?? null : null;
+  const planName =
+    linkedPlan?.name?.trim() ||
+    tx.plan_name?.trim() ||
+    (tx.plan_id != null ? `План #${tx.plan_id}` : null);
+  const realizedDateLabel =
+    isPlannedRealized && linkedMatchesCurrent && linkedRealizeTx
+      ? heroDateLabel(linkedRealizeTx.transaction_date)
+      : null;
+
+  const plannedScheduleCard = isPlannedType ? (
+    <section className={cn(surfaceClass, "flex flex-col")}>
+      <div className="asset-plan-nav-shimmer flex items-center gap-3 px-4 py-3">
+        <Image
+          src={transactionTypeIconPath("PLANNED")}
+          alt=""
+          width={28}
+          height={28}
+          unoptimized
+          className="size-7 shrink-0 object-contain"
+          aria-hidden
+        />
+        <h2 className="min-w-0 flex-1 truncate text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+          Плановая транзакция
+        </h2>
+      </div>
+      <div
+        className="flex flex-col gap-3 px-4 py-4"
+        style={{ backgroundColor: ORANGE_FILL }}
+      >
+        <TappableField
+          ariaLabel="Изменить дату планирования"
+          disabled={!canEditFields}
+          onClick={canEditFields ? () => openFieldEdit("date") : undefined}
+          className="flex w-full items-center gap-3 text-left"
+        >
+          <div className="grid size-9 shrink-0 place-items-center overflow-hidden">
+            <Image
+              src={calendarIconPath()}
+              alt=""
+              width={36}
+              height={36}
+              unoptimized
+              className="size-9 object-contain"
+            />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-medium leading-4" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+              Запланировано
+            </p>
+            <p className="mt-0.5 break-words text-base font-medium leading-5" style={{ color: ACTIVE_TEXT_DARK }}>
+              {heroDateLabel(tx.transaction_date)}
+            </p>
+          </div>
+        </TappableField>
+        {realizedDateLabel ? (
+          <div className="flex w-full items-center gap-3 text-left">
+            <div className="grid size-9 shrink-0 place-items-center overflow-hidden">
+              <Image
+                src={transactionTypeIconPath("ACTUAL")}
+                alt=""
+                width={36}
+                height={36}
+                unoptimized
+                className="size-9 object-contain"
+              />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-medium leading-4" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                Реализовано
+              </p>
+              <p className="mt-0.5 break-words text-base font-medium leading-5" style={{ color: ACTIVE_TEXT_DARK }}>
+                {realizedDateLabel}
+              </p>
+            </div>
+          </div>
+        ) : null}
+        <TappableField
+          ariaLabel="Изменить план"
+          disabled={!canEditFields}
+          onClick={canEditFields ? () => openFieldEdit("plan") : undefined}
+          className="flex w-full items-center gap-3 text-left"
+        >
+          <div className="grid size-9 shrink-0 place-items-center overflow-hidden">
+            <PlanVisualIcon plan={linkedPlan} size={36} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-medium leading-4" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+              План
+            </p>
+            <p
+              className="mt-0.5 break-words text-base font-medium leading-5"
+              style={{ color: planName ? ACTIVE_TEXT_DARK : PLACEHOLDER_COLOR_DARK }}
+            >
+              {planName ?? "Выбрать план"}
+            </p>
+          </div>
+        </TappableField>
       </div>
     </section>
   ) : null;
@@ -671,6 +957,7 @@ export default function TransactionDetailPage() {
       <MobileTransactionCreateFromScreen
         open={createFromScreenOpen}
         sourceTx={tx}
+        mode="copy"
         items={items}
         categoryNodes={categories}
         counterparties={counterparties}
@@ -680,6 +967,23 @@ export default function TransactionDetailPage() {
         categoryTxCounts={categoryTxCounts}
         onClose={() => setCreateFromScreenOpen(false)}
         onCreated={(created) => {
+          router.push(`/transactions/${created.id}`);
+        }}
+      />
+      <MobileTransactionCreateFromScreen
+        open={realizeScreenOpen && isPlanned}
+        sourceTx={tx}
+        mode="realize"
+        items={items}
+        categoryNodes={categories}
+        counterparties={counterparties}
+        getCounterparty={getItemCounterpartyForFlow}
+        itemTxCounts={itemTxCounts}
+        counterpartyTxCounts={counterpartyTxCounts}
+        categoryTxCounts={categoryTxCounts}
+        onClose={() => setRealizeScreenOpen(false)}
+        onCreated={async (created) => {
+          await load();
           router.push(`/transactions/${created.id}`);
         }}
       />
@@ -701,6 +1005,7 @@ export default function TransactionDetailPage() {
         items={items}
         categoryNodes={categories}
         counterparties={counterparties}
+        plans={plans}
         getCounterparty={getItemCounterpartyForFlow}
         itemTxCounts={itemTxCounts}
         counterpartyTxCounts={counterpartyTxCounts}
@@ -708,6 +1013,68 @@ export default function TransactionDetailPage() {
         onClose={() => setEditingField(null)}
         onSaved={async (updated) => {
           setTx(updated);
+          await load();
+        }}
+      />
+      <MobileTransactionPickerScreen
+        open={linkPickerOpen}
+        mode="single"
+        title={
+          isActualType
+            ? "Связать с плановой"
+            : "Связать с фактической"
+        }
+        description={
+          isActualType
+            ? "Выберите плановую операцию, которую закрывает эта фактическая."
+            : "Выберите фактическую операцию, которая реализует эту плановую."
+        }
+        primaryLabel="Связать"
+        preset={
+          isActualType
+            ? {
+                transactionTypes: ["PLANNED"],
+                status: ["UNCONFIRMED", "CONFIRMED"],
+                realizeLinkFilter: "missing",
+                excludeIds: [tx.id],
+              }
+            : {
+                transactionTypes: ["ACTUAL"],
+                realizeLinkFilter: "missing",
+                excludeIds: [tx.id],
+              }
+        }
+        onClose={() => setLinkPickerOpen(false)}
+        onConfirm={async (selected) => {
+          const picked = selected[0];
+          if (!picked) return;
+          if (isActualType) {
+            const updated = await linkActualToPlanned(tx, picked.id);
+            if (updated.realizes_planned_id !== picked.id) {
+              throw new Error("Связь не сохранилась");
+            }
+            setTx(updated);
+            setLinkedRealizeTx({
+              ...picked,
+              status: "REALIZED",
+              realizing_actual_id: updated.id,
+            });
+          } else {
+            const updatedActual = await linkActualToPlanned(picked, tx.id);
+            if (updatedActual.realizes_planned_id !== tx.id) {
+              throw new Error("Связь не сохранилась");
+            }
+            setLinkedRealizeTx(updatedActual);
+            setTx((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    status: "REALIZED",
+                    realizing_actual_id: updatedActual.id,
+                  }
+                : prev
+            );
+          }
           await load();
         }}
       />
@@ -730,8 +1097,70 @@ export default function TransactionDetailPage() {
     }
   };
 
+  const canLinkPlannedToActual =
+    isPlanned && tx.status !== "REALIZED" && !isDeleted && !linkedMatchesCurrent;
+  const canLinkActualToPlanned =
+    isActualType &&
+    tx.realizes_planned_id == null &&
+    !isDeleted &&
+    !linkedMatchesCurrent;
+
   const squareActions: DetailAction[] = [];
   if (!isDeleted) {
+    if (isPlanned) {
+      squareActions.push({
+        key: "realize",
+        label: "Провести",
+        ariaLabel: "Провести плановую транзакцию",
+        iconSrc: transactionTypeIconPath("ACTUAL"),
+        iconPx: 34,
+        disabled: actionBusy,
+        onClick: () => {
+          setEditScreenOpen(false);
+          setCreateFromScreenOpen(false);
+          setSplitScreenOpen(false);
+          setLinkPickerOpen(false);
+          setEditingField(null);
+          setRealizeScreenOpen(true);
+        },
+      });
+    }
+    if (canLinkPlannedToActual) {
+      squareActions.push({
+        key: "link-actual",
+        label: "Связать",
+        ariaLabel: "Связать с фактической транзакцией",
+        iconSrc: transactionTypeIconPath("ACTUAL"),
+        iconPx: 34,
+        disabled: actionBusy,
+        onClick: () => {
+          setEditScreenOpen(false);
+          setCreateFromScreenOpen(false);
+          setRealizeScreenOpen(false);
+          setSplitScreenOpen(false);
+          setEditingField(null);
+          setLinkPickerOpen(true);
+        },
+      });
+    }
+    if (canLinkActualToPlanned) {
+      squareActions.push({
+        key: "link-planned",
+        label: "Связать",
+        ariaLabel: "Связать с плановой транзакцией",
+        iconSrc: transactionTypeIconPath("PLANNED"),
+        iconPx: 34,
+        disabled: actionBusy,
+        onClick: () => {
+          setEditScreenOpen(false);
+          setCreateFromScreenOpen(false);
+          setRealizeScreenOpen(false);
+          setSplitScreenOpen(false);
+          setEditingField(null);
+          setLinkPickerOpen(true);
+        },
+      });
+    }
     if (!isConfirmed) {
       squareActions.push({
         key: "confirm",
@@ -752,6 +1181,7 @@ export default function TransactionDetailPage() {
       disabled: actionBusy,
       onClick: () => {
         setEditScreenOpen(false);
+        setRealizeScreenOpen(false);
         setSplitScreenOpen(false);
         setEditingField(null);
         setCreateFromScreenOpen(true);
@@ -767,6 +1197,7 @@ export default function TransactionDetailPage() {
       onClick: () => {
         if (!canEditFields) return;
         setCreateFromScreenOpen(false);
+        setRealizeScreenOpen(false);
         setSplitScreenOpen(false);
         setEditingField(null);
         setEditScreenOpen(true);
@@ -783,6 +1214,7 @@ export default function TransactionDetailPage() {
         onClick: () => {
           setEditScreenOpen(false);
           setCreateFromScreenOpen(false);
+          setRealizeScreenOpen(false);
           setEditingField(null);
           setSplitScreenOpen(true);
         },
@@ -804,7 +1236,10 @@ export default function TransactionDetailPage() {
       ariaLabel: deleteConfirmOpen ? "Скрыть подтверждение удаления" : "Удалить",
       iconSrc: deleteIconPath(),
       disabled: actionBusy,
-      onClick: () => setDeleteConfirmOpen((open) => !open),
+      onClick: () => {
+        setUnlinkConfirmOpen(false);
+        setDeleteConfirmOpen((open) => !open);
+      },
     });
   }
 
@@ -1030,7 +1465,7 @@ export default function TransactionDetailPage() {
             />
             <div className="pointer-events-auto relative z-10 flex items-center justify-center">
               <div className="absolute left-0 top-1/2 -translate-y-1/2">{backButton}</div>
-              {!isPlanned ? (
+              {!isPlannedType ? (
                 <div className="px-12 text-center text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
                   {heroDateLabel(tx.transaction_date)}
                 </div>
@@ -1083,8 +1518,8 @@ export default function TransactionDetailPage() {
               )}
               <TappableField
                 ariaLabel="Изменить дату"
-                disabled={!canEditFields || isPlanned}
-                onClick={canEditFields && !isPlanned ? () => openFieldEdit("date") : undefined}
+                disabled={!canEditFields || isPlannedType}
+                onClick={canEditFields && !isPlannedType ? () => openFieldEdit("date") : undefined}
                 className="mt-2.5"
               >
                 {heroMeta}
@@ -1094,12 +1529,13 @@ export default function TransactionDetailPage() {
 
           <div className="relative z-10 -mt-4 flex w-full flex-col gap-4">
             {actionsBar}
-            {titleCard}
             {plannedScheduleCard}
+            {titleCard}
             {transferDirectionArrow}
             {accountsCard}
             {assetLinkCard}
             {commentCard}
+            {linkedRealizeCard}
             {splitPartsCard}
             {parentTxCard}
             {metaFooter}
@@ -1122,7 +1558,7 @@ export default function TransactionDetailPage() {
           <h1 className="mt-4 text-2xl font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
             {isTransfer ? "Перевод" : merchantName}
           </h1>
-          {!isPlanned ? (
+          {!isPlannedType ? (
             <div className="mt-2 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
               {heroDateLabel(tx.transaction_date)}
             </div>
@@ -1137,12 +1573,13 @@ export default function TransactionDetailPage() {
         </div>
 
         {actionsBar}
-        {titleCard}
         {plannedScheduleCard}
+        {titleCard}
         {transferDirectionArrow}
         {accountsCard}
         {assetLinkCard}
         {commentCard}
+        {linkedRealizeCard}
         {splitPartsCard}
         {parentTxCard}
         {metaFooter}

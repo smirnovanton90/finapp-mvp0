@@ -1,7 +1,7 @@
 /**
  * Экспорт пользовательских данных в CSV и импорт из ранее экспортированного файла.
  * Секции: контрагенты (добавленные пользователем), категории (добавленные пользователем),
- * активы/обязательства, цепочки транзакций, транзакции, цели.
+ * активы/обязательства, планы, транзакции, цели.
  */
 
 import {
@@ -10,7 +10,7 @@ import {
   fetchCounterparties,
   fetchCategories,
   fetchTransactionsPage,
-  fetchTransactionChains,
+  fetchPlans,
   fetchGoals,
   fetchBalanceCheckpointsForItems,
   fetchItemMarketValues,
@@ -22,7 +22,7 @@ import {
   createItem,
   updateItemClosedAt,
   updateItemArchivedAt,
-  createTransactionChain,
+  createPlan,
   createTransaction,
   createGoal,
   updateGoalDeletedAt,
@@ -32,12 +32,11 @@ import {
   type CounterpartyOut,
   type CategoryNode,
   type TransactionOut,
-  type TransactionChainOut,
+  type PlanOut,
   type GoalOut,
   type CounterpartyCreate,
   type CategoryCreate,
   type ItemCreate,
-  type TransactionChainCreate,
   type TransactionCreate,
   type GoalCreate,
   type CategoryScope,
@@ -54,6 +53,8 @@ const SECTION_COUNTERPARTIES = "[COUNTERPARTIES]";
 const SECTION_CATEGORIES = "[CATEGORIES]";
 const SECTION_ITEMS = "[ITEMS]";
 const SECTION_ITEM_MARKET_VALUES = "[ITEM_MARKET_VALUES]";
+const SECTION_PLANS = "[PLANS]";
+/** Старый заголовок секции планов в ранее выгруженных файлах. */
 const SECTION_TRANSACTION_CHAINS = "[TRANSACTION_CHAINS]";
 const SECTION_TRANSACTIONS = "[TRANSACTIONS]";
 const SECTION_GOALS = "[GOALS]";
@@ -101,20 +102,17 @@ function flattenAllCategories(nodes: CategoryNode[]): CategoryNode[] {
   return out;
 }
 
-/** Собрать id категорий, на которые ссылаются транзакции/цепочки/цели, плюс все их предки. */
+/** Собрать id категорий, на которые ссылаются транзакции и цели, плюс все их предки. */
 function getCategoryIdsToExport(
   allCategoriesFlat: CategoryNode[],
   transactions: { category_id?: number | null }[],
-  chains: { category_id?: number | null }[],
+  _plans: unknown[],
   goals: { category_id: number }[]
 ): Set<number> {
   const byId = new Map(allCategoriesFlat.map((c) => [c.id, c]));
   const referenced = new Set<number>();
   for (const t of transactions) {
     if (t.category_id != null) referenced.add(t.category_id);
-  }
-  for (const ch of chains) {
-    if (ch.category_id != null) referenced.add(ch.category_id);
   }
   for (const g of goals) {
     referenced.add(g.category_id);
@@ -360,7 +358,7 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
     counterparties,
     categoriesTree,
     transactions,
-    chains,
+    plans,
     goals,
     checkpointsWithItems,
   ] = await Promise.all([
@@ -369,7 +367,7 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
     fetchCounterparties({ include_deleted: true }),
     fetchCategories({ includeArchived: true }),
     fetchAllTransactions(),
-    fetchTransactionChains(),
+    fetchPlans(),
     fetchGoals({ include_deleted: true }),
     fetchBalanceCheckpointsForItems(undefined, {
       includeClosed: true,
@@ -382,9 +380,6 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
   for (const i of items) {
     if (i.counterparty_id != null) counterpartyIdsReferenced.add(i.counterparty_id);
   }
-  for (const ch of chains) {
-    if (ch.counterparty_id != null) counterpartyIdsReferenced.add(ch.counterparty_id);
-  }
   for (const t of transactions) {
     if (t.counterparty_id != null) counterpartyIdsReferenced.add(t.counterparty_id);
   }
@@ -395,7 +390,7 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
   const categoryIdsToExport = getCategoryIdsToExport(
     allCategoriesFlat,
     transactions,
-    chains,
+    plans,
     goals
   );
   const categoriesToExport = allCategoriesFlat.filter(
@@ -429,7 +424,7 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
     lines.push("");
   }
 
-  // COUNTERPARTIES (все добавленные пользователем + все, на кого ссылаются активы/цепочки/транзакции)
+  // COUNTERPARTIES (все добавленные пользователем + все, на кого ссылаются активы и транзакции)
   const cpDateOnly = (d: string | null | undefined): string =>
     d ? (typeof d === "string" ? d.slice(0, 10) : "") : "";
   lines.push(SECTION_COUNTERPARTIES);
@@ -534,8 +529,7 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
     "face_value_cents",
     "quantity_units",
     "initial_balance_minor",
-    "plan_settings_json",
-    "closed_at",
+        "closed_at",
     "archived_at",
     "primary_value_kind",
     "acquisition_value_rub",
@@ -578,7 +572,6 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
         i.face_value_cents ?? "",
         i.quantity_units ?? "",
         i.initial_balance_minor,
-        i.plan_settings ? JSON.stringify(i.plan_settings) : "",
         dateOnly(i.closed_at ?? undefined),
         dateOnly(i.archived_at ?? undefined),
         (i as { primary_value_kind?: string | null }).primary_value_kind ?? "",
@@ -603,51 +596,24 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
   }
   lines.push("");
 
-  // TRANSACTION_CHAINS
-  lines.push(SECTION_TRANSACTION_CHAINS);
+  lines.push(SECTION_PLANS);
   lines.push(
     csvRow([
       "id",
       "name",
-      "start_date",
-      "end_date",
-      "frequency",
-      "weekly_day",
-      "monthly_day",
-      "monthly_rule",
-      "interval_days",
-      "primary_item_id",
-      "counterparty_item_id",
-      "counterparty_id",
-      "amount",
-      "amount_counterparty",
-      "direction",
-      "category_id",
       "comment",
-      "related_item_id",
+      "direction",
+      "source",
     ])
   );
-  for (const ch of chains) {
+  for (const ch of plans) {
     lines.push(
       csvRow([
         ch.id,
         ch.name,
-        ch.start_date,
-        ch.end_date,
-        ch.frequency,
-        ch.weekly_day ?? "",
-        ch.monthly_day ?? "",
-        ch.monthly_rule ?? "",
-        ch.interval_days ?? "",
-        ch.primary_item_id,
-        ch.counterparty_item_id ?? "",
-        ch.counterparty_id ?? "",
-        ch.amount,
-        ch.amount_counterparty ?? "",
-        ch.direction,
-        ch.category_id ?? "",
         ch.comment ?? "",
-        ch.related_item_id ?? "",
+        ch.direction ?? "EXPENSE",
+        ch.source ?? "MANUAL",
       ])
     );
   }
@@ -677,6 +643,8 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
       "asset_link_type",
       "parent_transaction_id",
       "is_split_parent",
+      "plan_id",
+      "realizes_planned_id",
     ])
   );
   for (const t of transactions) {
@@ -706,6 +674,8 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
         t.asset_link_type ?? "",
         (t as { parent_transaction_id?: number | null }).parent_transaction_id ?? "",
         (t as { is_split_parent?: boolean }).is_split_parent ? "true" : "false",
+        t.plan_id ?? "",
+        t.realizes_planned_id ?? "",
       ])
     );
   }
@@ -763,14 +733,14 @@ export type ParsedExport = {
   categories: Array<Record<string, string>>;
   items: Array<Record<string, string>>;
   itemMarketValues: Array<Record<string, string>>;
-  transactionChains: Array<Record<string, string>>;
+  plans: Array<Record<string, string>>;
   transactions: Array<Record<string, string>>;
   goals: Array<Record<string, string>>;
   balanceCheckpoints: Array<Record<string, string>>;
 };
 
 export type InvalidTransferItem = {
-  type: "transaction" | "chain";
+  type: "transaction" | "plan";
   /** Порядковый номер в файле (1-based). */
   index: number;
   name?: string;
@@ -792,20 +762,6 @@ export function validateExportForImport(data: ParsedExport): ValidateExportResul
     data.items.map((i) => num(i.id)).filter((x): x is number => x != null)
   );
   const invalidTransfers: InvalidTransferItem[] = [];
-
-  for (let i = 0; i < data.transactionChains.length; i++) {
-    const row = data.transactionChains[i];
-    const direction = (row?.direction ?? "").trim().toUpperCase();
-    if (direction !== "TRANSFER") continue;
-    const cpId = num(row?.counterparty_item_id ?? "");
-    if (cpId == null || !itemIds.has(cpId)) {
-      invalidTransfers.push({
-        type: "chain",
-        index: i + 1,
-        name: (row?.name ?? "").trim() || "Цепочка",
-      });
-    }
-  }
 
   const OPENING_PREFIX = "Открытие: ";
   for (let i = 0; i < data.transactions.length; i++) {
@@ -896,7 +852,7 @@ export function parseExportCsv(csvText: string): ParsedExport {
     categories: [],
     items: [],
     itemMarketValues: [],
-    transactionChains: [],
+    plans: [],
     transactions: [],
     goals: [],
     balanceCheckpoints: [],
@@ -941,10 +897,10 @@ export function parseExportCsv(csvText: string): ParsedExport {
       i = nextIndex;
       continue;
     }
-    if (line === SECTION_TRANSACTION_CHAINS) {
+    if (line === SECTION_PLANS || line === SECTION_TRANSACTION_CHAINS) {
       i += 1;
       const { rows, nextIndex } = parseCsvSection(lines, i);
-      result.transactionChains = rows;
+      result.plans = rows;
       i = nextIndex;
       continue;
     }
@@ -1089,7 +1045,7 @@ export type ImportResult = {
     categories: number;
     items: number;
     itemMarketValues: number;
-    transactionChains: number;
+    plans: number;
     transactions: number;
     goals: number;
     balanceCheckpoints: number;
@@ -1108,14 +1064,14 @@ export async function runImport(
   const counterpartyIdMap = new Map<number, number>();
   const categoryIdMap = new Map<number, number>();
   const itemIdMap = new Map<number, number>();
-  const chainIdMap = new Map<number, number>();
+  const planIdMap = new Map<number, number>();
 
   const counts = {
     counterparties: 0,
     categories: 0,
     items: 0,
     itemMarketValues: 0,
-    transactionChains: 0,
+    plans: 0,
     transactions: 0,
     goals: 0,
     balanceCheckpoints: 0,
@@ -1419,13 +1375,6 @@ export async function runImport(
       if (primaryValueKind) payload.primary_value_kind = primaryValueKind;
       const acquisitionValueRub = num(row.acquisition_value_rub);
       if (acquisitionValueRub != null && acquisitionValueRub >= 0) payload.acquisition_value_rub = acquisitionValueRub;
-      if (row.plan_settings_json) {
-        try {
-          payload.plan_settings = JSON.parse(row.plan_settings_json) as ItemCreate["plan_settings"];
-        } catch {
-          // ignore
-        }
-      }
       const created = await createItem(payload);
       itemIdMap.set(oldId, created.id);
       const closedAtRaw = str(row.closed_at).trim().slice(0, 10);
@@ -1475,77 +1424,29 @@ export async function runImport(
       counts.itemMarketValues += 1;
     }
 
-    // 5. Цепочки транзакций
-    const totalChains = data.transactionChains.length;
-    for (let i = 0; i < totalChains; i++) {
-      const row = data.transactionChains[i];
+    // 5. Планы
+    const totalPlans = data.plans.length;
+    for (let i = 0; i < totalPlans; i++) {
+      const row = data.plans[i];
       const oldId = num(row.id);
       if (oldId == null) continue;
-      report("Цепочки транзакций", i + 1, totalChains);
-      const primaryItemId = num(row.primary_item_id);
-      const counterpartyItemId = num(row.counterparty_item_id);
-      const counterpartyId = num(row.counterparty_id);
-      const categoryId = num(row.category_id);
-      const relatedItemId = num(row.related_item_id);
-      if (primaryItemId == null || !itemIdMap.has(primaryItemId)) continue;
-      const direction = (str(row.direction) || "EXPENSE") as TransactionDirection;
-      const resolvedCounterpartyItemId =
-        counterpartyItemId != null && itemIdMap.has(counterpartyItemId)
-          ? itemIdMap.get(counterpartyItemId)!
-          : null;
-      const chainName = str(row.name) || "Цепочка";
-      const chainRowInfo = `цепочка «${chainName}», строка цепочек ${i + 1} из ${totalChains}`;
-      if (direction === "TRANSFER" && resolvedCounterpartyItemId == null) {
-        throw new Error(
-          `counterparty_item_id is required for TRANSFER (${chainRowInfo}). Укажите контрагентский счёт или удалите цепочку из файла.`
-        );
-      }
-      // Для переводов не импортируем атрибуты, запрещённые для TRANSFER (counterparty_id, category_id, related_item_id)
-      const payload: TransactionChainCreate = {
-        name: str(row.name) || "Цепочка",
-        start_date: str(row.start_date) || new Date().toISOString().slice(0, 10),
-        end_date: str(row.end_date) || new Date().toISOString().slice(0, 10),
-        frequency: (str(row.frequency) || "MONTHLY") as TransactionChainCreate["frequency"],
-        weekly_day: num(row.weekly_day) ?? null,
-        monthly_day: num(row.monthly_day) ?? null,
-        monthly_rule: (str(row.monthly_rule) || null) as TransactionChainCreate["monthly_rule"],
-        interval_days: num(row.interval_days) ?? null,
-        primary_item_id: itemIdMap.get(primaryItemId)!,
-        counterparty_item_id: resolvedCounterpartyItemId,
-        counterparty_id:
-          direction === "TRANSFER"
-            ? null
-            : counterpartyId != null && counterpartyIdMap.has(counterpartyId)
-              ? counterpartyIdMap.get(counterpartyId)!
-              : null,
-        amount: num(row.amount) ?? 0,
-        amount_counterparty: num(row.amount_counterparty) ?? null,
-        direction,
-        category_id:
-          direction === "TRANSFER"
-            ? null
-            : categoryId != null && categoryIdMap.has(categoryId)
-              ? categoryIdMap.get(categoryId)!
-              : null,
+      report("Планы", i + 1, totalPlans);
+      const planName = str(row.name) || "План";
+      const payload = {
+        name: planName,
         comment: str(row.comment) || null,
-        related_item_id:
-          direction === "TRANSFER"
-            ? null
-            : relatedItemId != null && itemIdMap.has(relatedItemId)
-              ? itemIdMap.get(relatedItemId)!
-              : null,
+        direction: (str(row.direction) === "INCOME" ? "INCOME" : "EXPENSE") as
+          | "INCOME"
+          | "EXPENSE",
+        source: (str(row.source) === "AI" ? "AI" : "MANUAL") as "AI" | "MANUAL",
       };
       try {
-        const created = await createTransactionChain(payload);
-        chainIdMap.set(oldId, created.id);
-        counts.transactionChains += 1;
+        const created = await createPlan(payload);
+        planIdMap.set(oldId, created.id);
+        counts.plans += 1;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        throw new Error(
-          msg.includes("counterparty_item_id") || msg.includes("TRANSFER")
-            ? `${msg} (${chainRowInfo})`
-            : msg
-        );
+        throw new Error(`${msg} (план «${planName}», строка ${i + 1} из ${totalPlans})`);
       }
     }
 
@@ -1627,6 +1528,13 @@ export async function runImport(
               : undefined,
         ...(resolvedParentId != null ? { parent_transaction_id: resolvedParentId } : {}),
         ...(isSplitParent ? { is_split_parent: true } : {}),
+        ...(() => {
+          const oldPlanId = num(row.plan_id);
+          if (oldPlanId != null && planIdMap.has(oldPlanId)) {
+            return { plan_id: planIdMap.get(oldPlanId)! };
+          }
+          return {};
+        })(),
       };
       try {
         const created = await createTransaction(payload);

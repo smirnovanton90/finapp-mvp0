@@ -16,6 +16,7 @@ from models import (
     Goal,
     Item,
     ItemMarketValue,
+    Plan,
     Transaction,
     User,
     UserCategoryState,
@@ -44,6 +45,7 @@ from schemas import (
 )
 from transactions import (
     _create_transaction_impl,
+    _find_realizing_actual_id,
     _split_transaction_impl,
     _update_transaction_impl,
     _apply_transaction_soft_delete,
@@ -891,6 +893,13 @@ def get_transaction(db: Session, user: User, transaction_id: int) -> dict[str, A
         "related_item_name": tx.related_item.name if tx.related_item is not None else None,
         "asset_link_type": tx.asset_link_type,
         "source": tx.source,
+        "plan_id": tx.plan_id,
+        "realizes_planned_id": tx.realizes_planned_id,
+        "realizing_actual_id": (
+            _find_realizing_actual_id(db, user, tx.id)
+            if tx.transaction_type == "PLANNED"
+            else None
+        ),
         "has_photo": bool(getattr(category, "photo_data", None)) if category else False,
     }
 
@@ -1211,7 +1220,7 @@ def search_transactions(
     stmt = _apply_transaction_filters(select(Transaction), user, **filter_kwargs)
     stmt = (
         stmt.options(
-            selectinload(Transaction.chain),
+            selectinload(Transaction.plan),
             selectinload(Transaction.primary_item),
             selectinload(Transaction.counterparty_item),
             selectinload(Transaction.related_item),
@@ -1269,6 +1278,8 @@ def search_transactions(
                 "related_item_name": t.related_item.name if t.related_item is not None else None,
                 "asset_link_type": t.asset_link_type,
                 "source": t.source,
+                "plan_id": t.plan_id,
+                "realizes_planned_id": t.realizes_planned_id,
             }
         )
     return {
@@ -1603,6 +1614,63 @@ def _coerce_ai_transaction_payload(raw: dict[str, Any]) -> dict[str, Any]:
     return payload
 
 
+def create_plan_with_transactions_mcp(
+    db: Session,
+    user: User,
+    plan: dict[str, Any],
+    transactions: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Создать Plan и пакет PLANNED-транзакций под ним (основной путь планирования через ИИ)."""
+    from plans import create_plan_with_transactions
+    from schemas import PlanWithTransactionsCreate, PlanCreate, TransactionCreate
+
+    plan_body = dict(plan or {})
+    plan_body.pop("related_item_id", None)  # план не привязан к одному активу
+    plan_body.setdefault("source", "AI")
+    tx_payloads: list[TransactionCreate] = []
+    income_count = 0
+    expense_count = 0
+    for raw in transactions or []:
+        payload = _coerce_ai_transaction_payload(dict(raw or {}))
+        payload.pop("parts", None)
+        payload["transaction_type"] = str(
+            payload.get("transaction_type") or "PLANNED"
+        ).strip().upper()
+        if payload["transaction_type"] not in ("ACTUAL", "PLANNED"):
+            raise HTTPException(
+                status_code=400,
+                detail="transaction_type must be ACTUAL or PLANNED",
+            )
+        # Плановые из ИИ подтверждены (не UNCONFIRMED import)
+        if payload["transaction_type"] == "PLANNED":
+            payload.setdefault("status", "CONFIRMED")
+        else:
+            payload.setdefault("status", "UNCONFIRMED")
+        direction = str(payload.get("direction") or "").strip().upper()
+        if direction == "INCOME":
+            income_count += 1
+        elif direction == "EXPENSE":
+            expense_count += 1
+        tx_payloads.append(TransactionCreate.model_validate(payload))
+
+    if "direction" not in plan_body or not plan_body.get("direction"):
+        plan_body["direction"] = (
+            "INCOME" if income_count > expense_count else "EXPENSE"
+        )
+
+    data = PlanWithTransactionsCreate(
+        plan=PlanCreate.model_validate(plan_body),
+        transactions=tx_payloads,
+    )
+    out = create_plan_with_transactions(data, db, user)
+    return {
+        "ok": True,
+        "plan": out.plan.model_dump(mode="json"),
+        "transactions": [t.model_dump(mode="json") for t in out.transactions],
+        "created_transactions": len(out.transactions),
+    }
+
+
 def create_transactions_batch(
     db: Session,
     user: User,
@@ -1656,6 +1724,8 @@ def create_transactions_batch(
                 "status": tx.status,
                 "source": tx.source,
                 "transaction_type": tx.transaction_type,
+                "plan_id": tx.plan_id,
+                "realizes_planned_id": tx.realizes_planned_id,
             }
             if part_ids:
                 row["part_ids"] = part_ids
@@ -1869,6 +1939,9 @@ def _transaction_to_create_dict(tx: Transaction) -> dict[str, Any]:
         "status": tx.status,
         "parent_transaction_id": tx.parent_transaction_id,
         "is_split_parent": bool(tx.is_split_parent),
+        "plan_id": tx.plan_id,
+        "realizes_planned_id": tx.realizes_planned_id,
+        "timezone": tx.timezone,
     }
 
 
@@ -1996,6 +2069,8 @@ def update_transaction_partial(
         "primary_quantity_units",
         "counterparty_quantity_units",
         "timezone",
+        "plan_id",
+        "realizes_planned_id",
     }
     unknown = [k for k in patch if k not in allowed]
     if unknown:
@@ -2014,6 +2089,149 @@ def update_transaction_partial(
         "comment": updated.comment,
         "category_id": updated.category_id,
         "amount_minor": updated.amount_primary_minor,
+        "plan_id": updated.plan_id,
+        "realizes_planned_id": updated.realizes_planned_id,
+        "realizing_actual_id": (
+            _find_realizing_actual_id(db, user, updated.id)
+            if updated.transaction_type == "PLANNED"
+            else None
+        ),
+    }
+
+
+def link_actual_to_planned_mcp(
+    db: Session,
+    user: User,
+    *,
+    actual_id: int,
+    planned_id: int,
+) -> dict[str, Any]:
+    """Связать ACTUAL → PLANNED (1:1). Плановая становится REALIZED."""
+    actual = (
+        db.query(Transaction)
+        .filter(
+            Transaction.id == actual_id,
+            Transaction.user_id == user.id,
+            Transaction.deleted_at.is_(None),
+        )
+        .first()
+    )
+    if not actual:
+        raise HTTPException(status_code=404, detail="Actual transaction not found")
+    if actual.transaction_type != "ACTUAL":
+        raise HTTPException(
+            status_code=400,
+            detail="actual_id must be an ACTUAL transaction",
+        )
+    planned = (
+        db.query(Transaction)
+        .filter(
+            Transaction.id == planned_id,
+            Transaction.user_id == user.id,
+            Transaction.deleted_at.is_(None),
+        )
+        .first()
+    )
+    if not planned or planned.transaction_type != "PLANNED":
+        raise HTTPException(
+            status_code=400,
+            detail="planned_id must be an existing PLANNED transaction",
+        )
+    merged = _transaction_to_create_dict(actual)
+    merged["realizes_planned_id"] = planned_id
+    data = TransactionCreate.model_validate(merged)
+    updated = _update_transaction_impl(db, user, actual_id, data)
+    db.refresh(planned)
+    return {
+        "ok": True,
+        "actual_id": updated.id,
+        "planned_id": planned_id,
+        "realizes_planned_id": updated.realizes_planned_id,
+        "planned_status": planned.status,
+        "plan_id": updated.plan_id,
+    }
+
+
+def unlink_actual_from_planned_mcp(
+    db: Session,
+    user: User,
+    *,
+    actual_id: int | None = None,
+    planned_id: int | None = None,
+) -> dict[str, Any]:
+    """Снять связь план↔факт. Можно передать actual_id или planned_id."""
+    if actual_id is None and planned_id is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Provide actual_id or planned_id",
+        )
+    actual: Transaction | None = None
+    if actual_id is not None:
+        actual = (
+            db.query(Transaction)
+            .filter(
+                Transaction.id == actual_id,
+                Transaction.user_id == user.id,
+                Transaction.deleted_at.is_(None),
+            )
+            .first()
+        )
+        if not actual:
+            raise HTTPException(status_code=404, detail="Actual transaction not found")
+        if actual.transaction_type != "ACTUAL":
+            raise HTTPException(
+                status_code=400,
+                detail="actual_id must be an ACTUAL transaction",
+            )
+    else:
+        assert planned_id is not None
+        found_id = _find_realizing_actual_id(db, user, planned_id)
+        if found_id is None:
+            raise HTTPException(
+                status_code=404,
+                detail="No ACTUAL linked to this planned transaction",
+            )
+        actual = (
+            db.query(Transaction)
+            .filter(
+                Transaction.id == found_id,
+                Transaction.user_id == user.id,
+                Transaction.deleted_at.is_(None),
+            )
+            .first()
+        )
+        if not actual:
+            raise HTTPException(status_code=404, detail="Actual transaction not found")
+
+    previous_planned_id = actual.realizes_planned_id
+    if previous_planned_id is None:
+        return {
+            "ok": True,
+            "actual_id": actual.id,
+            "planned_id": None,
+            "changed": False,
+            "message": "No realize link to remove",
+        }
+
+    merged = _transaction_to_create_dict(actual)
+    merged["realizes_planned_id"] = None
+    data = TransactionCreate.model_validate(merged)
+    updated = _update_transaction_impl(db, user, actual.id, data)
+    planned_status = None
+    if previous_planned_id is not None:
+        planned = (
+            db.query(Transaction)
+            .filter(Transaction.id == previous_planned_id, Transaction.user_id == user.id)
+            .first()
+        )
+        planned_status = planned.status if planned else None
+    return {
+        "ok": True,
+        "actual_id": updated.id,
+        "planned_id": previous_planned_id,
+        "realizes_planned_id": updated.realizes_planned_id,
+        "planned_status": planned_status,
+        "changed": True,
     }
 
 
@@ -2532,6 +2750,47 @@ def get_goals(db: Session, user: User, *, include_deleted: bool = False) -> list
 
     goals = list_goals(include_deleted=include_deleted, deleted_only=False, db=db, user=user)
     return [_goal_brief(g) for g in goals]
+
+
+def _plan_brief(plan: Plan, metrics: dict[str, int] | None = None) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "id": plan.id,
+        "name": plan.name,
+        "comment": plan.comment,
+        "direction": getattr(plan, "direction", None) or "EXPENSE",
+        "source": getattr(plan, "source", None) or "MANUAL",
+        "deleted_at": plan.deleted_at.isoformat() if plan.deleted_at else None,
+        "created_at": plan.created_at.isoformat() if plan.created_at else None,
+    }
+    if metrics:
+        out.update(metrics)
+    return out
+
+
+def get_plans(
+    db: Session,
+    user: User,
+    *,
+    include_deleted: bool = False,
+) -> list[dict[str, Any]]:
+    from plans import _to_plan_out
+
+    q = (
+        db.query(Plan)
+        .options(selectinload(Plan.transactions))
+        .filter(Plan.user_id == user.id)
+    )
+    if not include_deleted:
+        q = q.filter(Plan.deleted_at.is_(None))
+    plans = q.order_by(Plan.created_at.desc()).all()
+    return [_to_plan_out(plan).model_dump(mode="json") for plan in plans]
+
+
+def get_plan(db: Session, user: User, plan_id: int) -> dict[str, Any]:
+    from plans import get_plan_or_404, _to_plan_out
+
+    plan = get_plan_or_404(db, user, plan_id)
+    return _to_plan_out(plan).model_dump(mode="json")
 
 
 def create_counterparty_mcp(db: Session, user: User, payload: dict[str, Any]) -> dict[str, Any]:

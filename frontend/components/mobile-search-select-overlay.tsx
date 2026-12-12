@@ -107,7 +107,8 @@ export function MobileSearchSelectOverlay<T>({
   onClear,
   listHeaderAction,
 }: MobileSearchSelectOverlayProps<T>) {
-  const [open, setOpen] = useState(() => Boolean(autoOpen && !disabled));
+  // Сначала рисуем страницу/триггер; поиск открываем после входа шторки.
+  const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -115,6 +116,12 @@ export function MobileSearchSelectOverlay<T>({
     onQueryChange?.(query);
   }, [query, onQueryChange]);
   const [triggerFocused, setTriggerFocused] = useState(false);
+
+  useEffect(() => {
+    if (!autoOpen || disabled) return;
+    const t = window.setTimeout(() => setOpen(true), 320);
+    return () => window.clearTimeout(t);
+  }, [autoOpen, disabled]);
 
   const filterOptions = useMemo(
     () =>
@@ -201,7 +208,7 @@ export function MobileSearchSelectOverlay<T>({
         role="dialog"
       >
         <header
-          className="shrink-0 flex items-center gap-2 px-3 py-2 transition-[transform,opacity] duration-300 ease-out"
+          className="shrink-0 flex items-center gap-2 px-4 pt-4 pb-3 transition-[transform,opacity] duration-300 ease-out"
           style={{
             transform: headerVisible ? "translateY(0)" : "translateY(80px)",
             opacity: headerVisible ? 1 : 0.6,
@@ -236,7 +243,7 @@ export function MobileSearchSelectOverlay<T>({
         </header>
 
         <div
-          className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-2"
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-3"
           style={{ WebkitOverflowScrolling: "touch" }}
         >
           {filteredOptions.length === 0 && !listHeaderAction ? (

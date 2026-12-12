@@ -1,1999 +1,322 @@
 "use client";
 
-import { dateKeyInTimezone, todayDateKey, transactionDateKey } from "@/lib/timezone";
-
-import {
-  Briefcase,
-  Building2,
-  Factory,
-  GraduationCap,
-  HeartPulse,
-  Home,
-  Landmark,
-  LineChart,
-  MessageSquare,
-  MoreVertical,
-  Plus,
-  Shield,
-  ShoppingCart,
-  Trash2,
-  Trophy,
-  Truck,
-  User,
-  Wifi,
-  Zap,
-  type LucideIcon,
-} from "lucide-react";
+import { Plus, Sparkles } from "lucide-react";
 import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type FormEvent,
-  type CSSProperties,
 } from "react";
-import { createPortal } from "react-dom";
 import { useSession } from "next-auth/react";
-import { useAccountingStart } from "@/components/accounting-start-context";
-import { useRouter, usePathname, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 
-import { ConfirmModal } from "@/components/confirm-modal";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
-import { CreateCategoryModal } from "@/components/create-category-modal";
-import { CreateCounterpartyModal } from "@/components/create-counterparty-modal";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { EmptyState } from "@/components/empty-state";
 import { FormModal } from "@/components/form-modal";
-import { TextField, DateField, SelectField } from "@/components/ui/form-field";
-import { Label } from "@/components/ui/label";
-import { buildCategoryPaths, CategorySelector } from "@/components/category-selector";
-import { ItemSelector } from "@/components/item-selector";
-import { CounterpartySelector } from "@/components/counterparty-selector";
-import { PlanningMobileFiltersForm } from "@/components/planning-mobile-filters-form";
-import { FilterResetButton } from "@/components/filter-reset-button";
-import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
+import { MobileAddPlanWizard } from "@/components/mobile-add-plan-wizard";
 import { MobileProfileHeader } from "@/components/mobile-profile-header";
-import { QuickFilterChip } from "@/components/quick-filter-chip";
-import { DIRECTION_CHIP_ACTIVE_COLORS } from "@/components/mobile-filter-chips";
-import { usePageFiltersReset } from "@/hooks/use-page-filters-reset";
 import {
-  clearPageFilters,
-  loadPageFilters,
-  savePageFilters,
-} from "@/lib/page-filters-persistence";
-import { SegmentedSelector } from "@/components/ui/segmented-selector";
-import { IconButton } from "@/components/ui/icon-button";
+  PlanCard,
+  PlanDesktopCardSkeleton,
+  PlanMobileCardSkeleton,
+  PlanSummaryCard,
+  PlanSummaryCardSkeleton,
+  type PlanMetricFilter,
+} from "@/components/plan-card";
+import { Button } from "@/components/ui/button";
+import { SelectField, TextField } from "@/components/ui/form-field";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
-  buildCategoryLookup,
-  buildCategoryMaps,
-  CategoryNode,
-  makeCategoryPathKey,
-} from "@/lib/categories";
-import {
-  CATEGORY_ICON_BY_NAME,
-  CATEGORY_ICON_FALLBACK,
-} from "@/lib/category-icons";
-import { CategoryIconImage } from "@/components/category-icon-image";
-import { useCounterpartyImage } from "@/hooks/use-counterparty-image";
-import {
-  createTransactionChain,
-  deleteTransactionChain,
-  fetchBanks,
-  fetchCategories,
-  fetchCounterparties,
-  fetchCounterpartyIndustries,
-  fetchItems,
-  fetchAllTransactionsPaged,
-  fetchTransactionChains,
-  BankOut,
-  API_BASE,
-  CounterpartyOut,
-  CounterpartyIndustryOut,
-  ItemOut,
-  TransactionChainFrequency,
-  TransactionChainMonthlyRule,
-  TransactionChainOut,
-  TransactionOut,
+  createPlan,
+  fetchPlans,
+  type PlanDirection,
+  PlanOut,
 } from "@/lib/api";
-import { cn } from "@/lib/utils";
 import {
   ACCENT,
   ACCENT_FILL_LIGHT,
-  ACCENT_FILL_MEDIUM,
-  MODAL_BG,
-  BACKGROUND_DT,
-  GREEN_TRANSACTION,
-  GREEN_FILL,
-  RED,
-  RED_FILL,
-  PLACEHOLDER_COLOR_DARK,
   ACTIVE_TEXT_DARK,
+  PLACEHOLDER_COLOR_DARK,
+  RED,
 } from "@/lib/colors";
-import { EmptyState } from "@/components/empty-state";
-import { PINK_GRADIENT as PINK_GRADIENT_CONST } from "@/lib/gradients";
+import { cn } from "@/lib/utils";
+import { openAssistantWithPrompt } from "@/lib/assistant-prompt";
 import { useOnboarding } from "@/components/onboarding-context";
-import { buildItemTransactionCounts, getEffectiveItemKind, formatAmount, getItemPrimaryValueCents } from "@/lib/item-utils";
-import { buildCounterpartyTransactionCounts, getCounterpartyImageUrlCandidates } from "@/lib/counterparty-utils";
-import { getItemTypeLabel } from "@/lib/item-types";
-
-const CATEGORY_PLACEHOLDER = "-";
-const CATEGORY_PATH_SEPARATOR = " / ";
-
-type CategoryPathOption = {
-  l1: string;
-  l2: string;
-  l3: string;
-  label: string;
-  searchKey: string;
-};
-
-const FREQUENCY_LABELS: Record<TransactionChainFrequency, string> = {
-  DAILY: "Ежедневно",
-  WEEKLY: "Еженедельно",
-  MONTHLY: "Ежемесячно",
-  REGULAR: "Регулярно",
-};
-
-const WEEKDAY_LABELS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
-
-const INDUSTRY_ICON_BY_ID: Record<number, LucideIcon> = {
-  1: Zap,
-  2: Truck,
-  3: ShoppingCart,
-  4: Shield,
-  5: Landmark,
-  6: Wifi,
-  7: Building2,
-  8: GraduationCap,
-  9: HeartPulse,
-  10: Briefcase,
-  11: Trophy,
-  12: Home,
-};
-
-function getLegalDefaultIcon(industryId: number | null): LucideIcon {
-  if (!industryId) return Factory;
-  return INDUSTRY_ICON_BY_ID[industryId] ?? Factory;
-}
-
-function buildCounterpartyName(counterparty: CounterpartyOut) {
-  if (counterparty.entity_type !== "PERSON") return counterparty.name;
-  const parts = [
-    counterparty.last_name,
-    counterparty.first_name,
-    counterparty.middle_name,
-  ].filter(Boolean);
-  return parts.join(" ") || counterparty.name;
-}
-
-function normalizeCounterpartySearch(value: string) {
-  return value.trim().replace(/\s+/g, " ").toLocaleLowerCase("ru");
-}
-
-function getCounterpartyFilterText(counterparty: CounterpartyOut) {
-  const base = buildCounterpartyName(counterparty);
-  const extra = counterparty.entity_type === "LEGAL" ? counterparty.full_name : null;
-  return [base, extra].filter(Boolean).join(" ");
-}
-
-
-function formatChainAmount(chain: TransactionChainOut) {
-  if (
-    chain.amount_is_variable &&
-    chain.amount_min_rub != null &&
-    chain.amount_max_rub != null
-  ) {
-    if (chain.amount_min_rub === chain.amount_max_rub) {
-      return formatAmount(chain.amount_min_rub);
-    }
-    return `${formatAmount(chain.amount_min_rub)}–${formatAmount(chain.amount_max_rub)}`;
-  }
-  return formatAmount(chain.amount);
-}
-
-function formatDate(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleDateString("ru-RU", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "2-digit",
-  });
-}
-
-function getDateKey(value: string, txTimezone?: string | null) {
-  return transactionDateKey(value, txTimezone);
-}
-
-function parseRubToCents(input: string): number {
-  const normalized = input.trim().replace(/\s/g, "").replace(",", ".");
-  const value = Number(normalized);
-  if (!Number.isFinite(value)) return NaN;
-  return Math.round(value * 100);
-}
-
-function formatRubInput(raw: string): string {
-  if (!raw) return "";
-
-  const cleaned = raw.replace(/[^\d.,]/g, "");
-  const endsWithSep = /[.,]$/.test(cleaned);
-  const sepIndex = cleaned.search(/[.,]/);
-
-  let intPart = "";
-  let decPart = "";
-
-  if (sepIndex === -1) {
-    intPart = cleaned;
-  } else {
-    intPart = cleaned.slice(0, sepIndex);
-    decPart = cleaned.slice(sepIndex + 1).replace(/[.,]/g, "");
-  }
-
-  if (sepIndex === 0) intPart = "0";
-
-  intPart = intPart.replace(/^0+(?=\d)/, "");
-  if (!intPart) intPart = "0";
-
-  const formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, " ");
-  const formattedDec = decPart.slice(0, 2);
-
-  if (endsWithSep && formattedDec.length === 0) {
-    return `${formattedInt},`;
-  }
-
-  return formattedDec.length > 0 ? `${formattedInt},${formattedDec}` : formattedInt;
-}
-
-function normalizeRubOnBlur(value: string): string {
-  const v = value.trim();
-  if (!v) return "";
-
-  if (v.endsWith(",")) return `${v}00`;
-
-  const parts = v.split(",");
-  const intPart = parts[0] || "0";
-  const decPart = parts[1] ?? "";
-
-  if (decPart.length === 0) return `${intPart},00`;
-  if (decPart.length === 1) return `${intPart},${decPart}0`;
-
-  return `${intPart},${decPart.slice(0, 2)}`;
-}
-
-function normalizeCategory(value: string) {
-  return value.trim().replace(/\s+/g, " ").toLocaleLowerCase("ru");
-}
-
-function formatCategoryPath(l1: string, l2: string, l3: string) {
-  const parts = [l1, l2, l3]
-    .map((value) => value?.trim())
-    .filter((value) => value && value !== CATEGORY_PLACEHOLDER);
-  return parts.join(CATEGORY_PATH_SEPARATOR);
-}
-
-function getTodayKey() {
-  return todayDateKey();
-}
 
 export default function FinancialPlanningPage() {
   const { data: session } = useSession();
-  const { accountingStartDate } = useAccountingStart();
   const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
+  const { isCollapsed, isDesktop } = useSidebar();
   const { activeStep, isWizardOpen } = useOnboarding();
-  const { isCollapsed, filtersSlotId, isDesktop, setMobileFiltersOpen } = useSidebar();
-  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
-  const [mobileSearch, setMobileSearch] = useState("");
+  const showOnboardingPlanCta = isWizardOpen && activeStep?.key === "planning";
 
-  const [createCategoryOpen, setCreateCategoryOpen] = useState(false);
-  const [createCounterpartyOpen, setCreateCounterpartyOpen] = useState(false);
-  const [createCounterpartyDraftName, setCreateCounterpartyDraftName] = useState("");
-  const [createCounterpartyTarget, setCreateCounterpartyTarget] = useState<"main">("main");
-
-  const [chains, setChains] = useState<TransactionChainOut[]>([]);
-  const [items, setItems] = useState<ItemOut[]>([]);
-  const [counterparties, setCounterparties] = useState<CounterpartyOut[]>([]);
-  const [industries, setIndustries] = useState<CounterpartyIndustryOut[]>([]);
-  const [txs, setTxs] = useState<TransactionOut[]>([]);
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
-
-  const [deletedTxs, setDeletedTxs] = useState<TransactionOut[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [plans, setPlans] = useState<PlanOut[]>([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-
-  const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [planName, setPlanName] = useState("");
+  const [planDirection, setPlanDirection] = useState<PlanDirection>("EXPENSE");
+  const [planComment, setPlanComment] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<TransactionChainOut | null>(null);
-  const [isDeleting, setIsDeleting] = useState(false);
 
-  const [chainName, setChainName] = useState("");
-  const [startDate, setStartDate] = useState(getTodayKey());
-  const [endDate, setEndDate] = useState(getTodayKey());
-  const [frequency, setFrequency] = useState<TransactionChainFrequency>("MONTHLY");
-  const [weeklyDay, setWeeklyDay] = useState<number>(() => {
-    const jsDay = new Date().getDay();
-    return (jsDay + 6) % 7;
-  });
-  const [monthlyMode, setMonthlyMode] =
-    useState<"DAY_OF_MONTH" | TransactionChainMonthlyRule>("DAY_OF_MONTH");
-  const [monthlyDay, setMonthlyDay] = useState(() => String(new Date().getDate()));
-  const [intervalDays, setIntervalDays] = useState("1");
-
-  const [direction, setDirection] = useState<"INCOME" | "EXPENSE" | "TRANSFER">(
-    "EXPENSE"
-  );
-  const [primaryItemId, setPrimaryItemId] = useState<number | null>(null);
-  const [counterpartyItemId, setCounterpartyItemId] = useState<number | null>(null);
-  const [counterpartyId, setCounterpartyId] = useState<number | null>(null);
-  const [counterpartyLoading, setCounterpartyLoading] = useState(false);
-  const [counterpartyError, setCounterpartyError] = useState<string | null>(null);
-  const [amountStr, setAmountStr] = useState("");
-  const [amountCounterpartyStr, setAmountCounterpartyStr] = useState("");
-  const [selectedCategoryPath, setSelectedCategoryPath] = useState<{
-    l1: string;
-    l2: string;
-    l3: string;
-  } | null>(null);
-  const [comment, setComment] = useState("");
-  const [relatedItemId, setRelatedItemId] = useState<number | null>(null);
-  const onboardingAppliedRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (!isWizardOpen) {
-      onboardingAppliedRef.current = null;
+  const load = useCallback(async () => {
+    if (!session) {
+      setLoading(false);
+      return;
     }
-  }, [isWizardOpen]);
-
-  const [categoryNodes, setCategoryNodes] = useState<CategoryNode[]>([]);
-
-  const categoryMaps = useMemo(() => {
-    const scope = direction === "TRANSFER" ? undefined : direction;
-    return buildCategoryMaps(categoryNodes, scope);
-  }, [categoryNodes, direction]);
-
-  const categoryLookup = useMemo(
-    () => buildCategoryLookup(categoryNodes),
-    [categoryNodes]
-  );
-
-  const normalizeCategoryValue = (value: string) => {
-    const trimmed = value.trim();
-    if (!trimmed || trimmed === CATEGORY_PLACEHOLDER) return "";
-    return trimmed;
-  };
-
-  const resolveCategoryId = (l1: string, l2: string, l3: string) => {
-    const key = makeCategoryPathKey(
-      normalizeCategoryValue(l1),
-      normalizeCategoryValue(l2),
-      normalizeCategoryValue(l3)
-    );
-    return categoryLookup.pathToId.get(key) ?? null;
-  };
-
-  const resolveCategoryIcon = useCallback(
-    (categoryId: number | null) => {
-      if (!categoryId) return CATEGORY_ICON_FALLBACK;
-      const path = categoryLookup.idToPath.get(categoryId);
-      if (!path || path.length === 0) return CATEGORY_ICON_FALLBACK;
-      for (let depth = path.length; depth >= 1; depth -= 1) {
-        const key = makeCategoryPathKey(...path.slice(0, depth));
-        const targetId = categoryLookup.pathToId.get(key);
-        if (!targetId) continue;
-        const iconName = categoryLookup.idToIcon.get(targetId);
-        if (!iconName) continue;
-        const normalizedIconName = iconName.trim();
-        if (!normalizedIconName) continue;
-        const Icon = CATEGORY_ICON_BY_NAME[normalizedIconName];
-        if (Icon) return Icon;
-      }
-      return CATEGORY_ICON_FALLBACK;
-    },
-    [categoryLookup.idToIcon, categoryLookup.idToPath, categoryLookup.pathToId]
-  );
-
-  const getCategoryIconByPath = useCallback(
-    (l1: string, l2: string, l3: string) => {
-      const categoryId = resolveCategoryId(l1, l2, l3);
-      return resolveCategoryIcon(categoryId);
-    },
-    [categoryLookup.pathToId, resolveCategoryIcon]
-  );
-
-  const formatCategoryLabel = (categoryId: number | null, txDirection: string) => {
-    if (txDirection === "TRANSFER") return "Перевод";
-    if (categoryId === null) return "-";
-    const parts = categoryLookup.idToPath.get(categoryId) ?? [];
-    const label = parts
-      .map((part) => part?.trim())
-      .filter((part) => part && part !== CATEGORY_PLACEHOLDER)
-      .join(" / ");
-    return label || "-";
-  };
-
-  const categoryPaths = useMemo(
-    () => buildCategoryPaths(categoryNodes),
-    [categoryNodes]
-  );
-
-
-  const itemTxCounts = useMemo(() => buildItemTransactionCounts(txs), [txs]);
-  const categoryTxCountsById = useMemo(() => {
-    const map = new Map<number, number>();
-    txs.forEach((tx) => {
-      if (tx.category_id == null) return;
-      map.set(tx.category_id, (map.get(tx.category_id) ?? 0) + 1);
-    });
-    return map;
-  }, [txs]);
-  const itemsById = useMemo(
-    () => new Map(items.map((item) => [item.id, item])),
-    [items]
-  );
-  const itemCounterpartyLogoUrl = (id: number | null | undefined) => {
-    if (!id) return null;
-    const cpId = itemsById.get(id)?.counterparty_id;
-    if (!cpId) return null;
-    const counterparty = counterpartiesById.get(cpId);
-    if (!counterparty) return null;
-    const candidates = getCounterpartyImageUrlCandidates(counterparty, API_BASE);
-    return candidates[0] ?? null;
-  };
-  const itemCounterpartyName = (id: number | null | undefined) => {
-    if (!id) return "";
-    const cpId = itemsById.get(id)?.counterparty_id;
-    if (!cpId) return "";
-    const cp = counterpartiesById.get(cpId);
-    if (!cp) return "";
-    if (cp.entity_type === "PERSON") {
-      const parts = [cp.last_name, cp.first_name, cp.middle_name].filter(Boolean);
-      return parts.length > 0 ? parts.join(" ") : "";
-    }
-    return cp.name || cp.full_name || "";
-  };
-  const getCounterpartyForItemId = (id: number) => {
-    const cpId = itemsById.get(id)?.counterparty_id;
-    return cpId ? counterpartiesById.get(cpId) ?? null : null;
-  };
-  const itemBankLogoUrl = itemCounterpartyLogoUrl;
-  const itemBankName = itemCounterpartyName;
-  const getItemDisplayBalanceCents = useCallback(
-    (item: ItemOut) => {
-      if (item.type_code === "bank_card" && item.card_account_id) {
-        const linked = itemsById.get(item.card_account_id);
-        if (linked) return getItemPrimaryValueCents(linked);
-      }
-      return getItemPrimaryValueCents(item);
-    },
-    [itemsById]
-  );
-  const resolveMinDate = useCallback(
-    (item: ItemOut | null | undefined) => {
-      if (!item) return null;
-      let minDate = accountingStartDate ?? item.open_date ?? "";
-      if (item.open_date && item.open_date > minDate) {
-        minDate = item.open_date;
-      }
-      if (item.type_code === "bank_card" && item.card_account_id) {
-        const account = itemsById.get(item.card_account_id);
-        if (account?.open_date && account.open_date > minDate) {
-          minDate = account.open_date;
-        }
-      }
-      return minDate || null;
-    },
-    [accountingStartDate, itemsById]
-  );
-  const resolveItemEffectiveKind = (item: ItemOut) =>
-    getEffectiveItemKind(item, item.current_value_rub);
-  const counterpartiesById = useMemo(
-    () => new Map(counterparties.map((counterparty) => [counterparty.id, counterparty])),
-    [counterparties]
-  );
-  const selectableCounterparties = useMemo(
-    () => counterparties.filter((counterparty) => !counterparty.deleted_at),
-    [counterparties]
-  );
-  const counterpartyTxCounts = useMemo(() => buildCounterpartyTransactionCounts(txs), [txs]);
-
-  const primaryCurrency = primaryItemId
-    ? itemsById.get(primaryItemId)?.currency_code ?? null
-    : null;
-  const counterpartyCurrency = counterpartyItemId
-    ? itemsById.get(counterpartyItemId)?.currency_code ?? null
-    : null;
-  const isTransfer = direction === "TRANSFER";
-  const isIncome = direction === "INCOME";
-  const isExpense = direction === "EXPENSE";
-  const isCrossCurrencyTransfer =
-    direction === "TRANSFER" &&
-    primaryCurrency &&
-    counterpartyCurrency &&
-    primaryCurrency !== counterpartyCurrency;
-
-  useEffect(() => {
-    if (!isCrossCurrencyTransfer) {
-      setAmountCounterpartyStr("");
-    }
-  }, [isCrossCurrencyTransfer]);
-
-
-  const reloadPlanningData = async () => {
-    const [chainsData, plannedAll] = await Promise.all([
-      fetchTransactionChains(),
-      // Статистика цепочек смотрит только PLANNED — не тянем все ACTUAL за годы.
-      fetchAllTransactionsPaged({
-        transaction_type: ["PLANNED"],
-        include_deleted: true,
-      }),
-    ]);
-    setChains(chainsData);
-    setTxs(plannedAll.filter((tx) => !tx.deleted_at));
-    setDeletedTxs(plannedAll.filter((tx) => Boolean(tx.deleted_at)));
-  };
-
-  const loadItemsCategoriesCounterparties = useCallback(async () => {
+    setLoading(true);
+    setError(null);
     try {
-      const [itemsData, categoriesData, counterpartiesData, industriesData] = await Promise.all([
-        fetchItems(),
-        fetchCategories(),
-        fetchCounterparties({ include_deleted: true }),
-        fetchCounterpartyIndustries(),
-      ]);
-      setItems(itemsData);
-      setCategoryNodes(categoriesData);
-      setCounterparties(counterpartiesData);
-      setIndustries(industriesData);
-    } catch (e: unknown) {
-      const msg = e && typeof e === "object" && "message" in e ? String((e as { message: string }).message) : "";
-      setCounterpartyError(msg || "Не удалось загрузить контрагентов.");
-      setError(msg || "Не удалось загрузить данные.");
+      const plansData = await fetchPlans();
+      setPlans(plansData);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось загрузить планы");
+    } finally {
+      setLoading(false);
     }
-  }, []);
-
-  useEffect(() => {
-    if (!session) return;
-    const loadAll = async () => {
-      setLoading(true);
-      setError(null);
-      setCounterpartyLoading(true);
-      setCounterpartyError(null);
-      try {
-        const [
-          itemsData,
-          chainsData,
-          plannedAll,
-          categoriesData,
-          counterpartiesData,
-          industriesData,
-        ] =
-          await Promise.all([
-            fetchItems(),
-            fetchTransactionChains(),
-            fetchAllTransactionsPaged({
-              transaction_type: ["PLANNED"],
-              include_deleted: true,
-            }),
-            fetchCategories(),
-            fetchCounterparties({ include_deleted: true }),
-            fetchCounterpartyIndustries(),
-          ]);
-        setItems(itemsData);
-        setChains(chainsData);
-        setTxs(plannedAll.filter((tx) => !tx.deleted_at));
-        setDeletedTxs(plannedAll.filter((tx) => Boolean(tx.deleted_at)));
-        setCategoryNodes(categoriesData);
-        setCounterparties(counterpartiesData);
-        setIndustries(industriesData);
-      } catch (e: any) {
-        setCounterpartyError(
-          e?.message ?? "Не удалось загрузить контрагентов."
-        );
-        setError(e?.message ?? "Не удалось загрузить планирование.");
-      } finally {
-        setLoading(false);
-        setCounterpartyLoading(false);
-      }
-    };
-    loadAll();
   }, [session]);
 
-  usePullToRefresh(async () => {
-    await Promise.all([reloadPlanningData(), loadItemsCategoriesCounterparties()]);
-  });
+  useEffect(() => {
+    void load();
+  }, [load]);
 
-  const applyCategorySelection = (l1: string, l2: string, l3: string) => {
-    if (!l1 || (l1 === CATEGORY_PLACEHOLDER && !l2 && !l3)) {
-      setSelectedCategoryPath(null);
-    } else {
-      setSelectedCategoryPath({ l1, l2, l3 });
-    }
+  usePullToRefresh(load);
+
+  const totals = useMemo(() => {
+    return plans.reduce(
+      (acc, plan) => {
+        acc.planned += plan.planned_amount_minor;
+        acc.realized += plan.realized_amount_minor;
+        acc.due += plan.due_amount_minor ?? 0;
+        acc.overdue += plan.overdue_count;
+        acc.upcoming += plan.upcoming_count;
+        acc.overdueAmount += plan.overdue_amount_minor ?? 0;
+        acc.upcomingAmount += plan.upcoming_amount_minor ?? 0;
+        acc.realizedCount += plan.realized_count;
+        return acc;
+      },
+      {
+        planned: 0,
+        realized: 0,
+        due: 0,
+        overdue: 0,
+        upcoming: 0,
+        overdueAmount: 0,
+        upcomingAmount: 0,
+        realizedCount: 0,
+      }
+    );
+  }, [plans]);
+
+  const openSummaryTransactions = (
+    filter: Exclude<PlanMetricFilter, "total">
+  ) => {
+    const params = new URLSearchParams();
+    params.set("preset", "plan");
+    params.set("plan_filter", filter);
+    router.push(`/transactions?${params.toString()}`);
   };
 
-  const cat1 = selectedCategoryPath?.l1 || "";
-  const cat2 = selectedCategoryPath?.l2 || "";
-  const cat3 = selectedCategoryPath?.l3 || "";
-
-  const resetForm = () => {
-    const today = getTodayKey();
-    setChainName("");
-    setStartDate(today);
-    setEndDate(today);
-    setFrequency("MONTHLY");
-    const jsDay = new Date().getDay();
-    setWeeklyDay((jsDay + 6) % 7);
-    setMonthlyMode("DAY_OF_MONTH");
-    setMonthlyDay(String(new Date().getDate()));
-    setIntervalDays("1");
-    setDirection("EXPENSE");
-    setPrimaryItemId(null);
-    setCounterpartyItemId(null);
-    setCounterpartyId(null);
-    setAmountStr("");
-    setAmountCounterpartyStr("");
-    setComment("");
-    setRelatedItemId(null);
-    setFormError(null);
-    setSelectedCategoryPath(null);
-  };
-
-  useEffect(() => {
-    if (isDialogOpen) {
-      resetForm();
-    }
-  }, [isDialogOpen]);
-
-  useEffect(() => {
-    if (!isWizardOpen || activeStep?.key !== "planning") return;
-    if (onboardingAppliedRef.current === "planning") return;
-    if (items.length === 0 || categoryNodes.length === 0) return;
-    onboardingAppliedRef.current = "planning";
-    setIsDialogOpen(true);
-
-    const demoItem =
-      items.find(
-        (item) =>
-          !item.archived_at &&
-          !item.closed_at &&
-          getEffectiveItemKind(item, item.current_value_rub) === "ASSET"
-      ) ?? null;
-    const today = getTodayKey();
-    const endDateValue = (() => {
-      const date = new Date();
-      date.setDate(date.getDate() + 180);
-      return dateKeyInTimezone(date);
-    })();
-
-    setChainName("Зарплата");
-    setDirection("INCOME");
-    setStartDate(today);
-    setEndDate(endDateValue);
-    setFrequency("MONTHLY");
-    setMonthlyMode("DAY_OF_MONTH");
-    setMonthlyDay("1");
-    setAmountStr("120 000");
-    if (demoItem) {
-      setPrimaryItemId(demoItem.id);
-    }
-
-  }, [activeStep?.key, categoryNodes, isWizardOpen, items]);
-
-  useEffect(() => {
-    if (!isDialogOpen) return;
-    if (direction === "TRANSFER") {
-      setSelectedCategoryPath(null);
-    }
-  }, [direction, isDialogOpen]);
-
-  const handleCreate = async (event: FormEvent) => {
-    event.preventDefault();
-    setFormError(null);
-
-    const name = chainName.trim();
+  const handleCreateManual = async (e: FormEvent) => {
+    e.preventDefault();
+    const name = planName.trim();
     if (!name) {
-      setFormError("Укажите название цепочки.");
+      setFormError("Укажите название плана");
       return;
     }
-
-    if (!startDate || !endDate) {
-      setFormError("Укажите даты начала и окончания цепочки.");
-      return;
-    }
-
-    if (endDate < startDate) {
-      setFormError("Дата окончания должна быть не раньше даты начала.");
-      return;
-    }
-
-    const today = getTodayKey();
-    if (startDate < today) {
-      setFormError("Дата начала не может быть в прошлом.");
-      return;
-    }
-
-    if (!primaryItemId) {
-      setFormError("Выберите основной счет.");
-      return;
-    }
-
-    const primaryItem = itemsById.get(primaryItemId);
-    const primaryMinDate = resolveMinDate(primaryItem);
-    if (primaryMinDate && startDate < primaryMinDate) {
-      setFormError("Дата начала раньше даты открытия основного счета.");
-      return;
-    }
-
-    if (direction === "TRANSFER") {
-      if (!counterpartyItemId) {
-        setFormError("Выберите счет контрагента.");
-        return;
-      }
-      if (counterpartyItemId === primaryItemId) {
-        setFormError("Счета перевода должны отличаться.");
-        return;
-      }
-      const counterpartyItem = itemsById.get(counterpartyItemId);
-      const counterpartyMinDate = resolveMinDate(counterpartyItem);
-      if (counterpartyMinDate && startDate < counterpartyMinDate) {
-        setFormError("Дата начала раньше даты открытия счета контрагента.");
-        return;
-      }
-    }
-
-    const amountCents = parseRubToCents(amountStr);
-    if (!Number.isFinite(amountCents) || amountCents <= 0) {
-      setFormError("Укажите сумму больше нуля.");
-      return;
-    }
-
-    let counterpartyCents: number | null = null;
-    if (direction === "TRANSFER" && isCrossCurrencyTransfer) {
-      counterpartyCents = parseRubToCents(amountCounterpartyStr);
-      if (!Number.isFinite(counterpartyCents) || counterpartyCents <= 0) {
-        setFormError("Укажите сумму контрагента больше нуля.");
-        return;
-      }
-    }
-
-    if (frequency === "WEEKLY" && weeklyDay === null) {
-      setFormError("Выберите день недели.");
-      return;
-    }
-
-    if (frequency === "MONTHLY" && monthlyMode === "DAY_OF_MONTH") {
-      const dayValue = Number(monthlyDay);
-      if (!Number.isFinite(dayValue) || dayValue < 1 || dayValue > 31) {
-        setFormError("Укажите корректное число месяца.");
-        return;
-      }
-    }
-    let intervalValue: number | null = null;
-    if (frequency === "REGULAR") {
-      const parsed = Number(intervalDays);
-      if (!Number.isFinite(parsed) || parsed < 1 || !Number.isInteger(parsed)) {
-        setFormError("Укажите корректный интервал в днях.");
-        return;
-      }
-      intervalValue = parsed;
-    }
-
-    const resolvedCategoryId =
-      direction === "TRANSFER" ? null : resolveCategoryId(cat1, cat2, cat3);
-    if (direction !== "TRANSFER" && !resolvedCategoryId) {
-      setFormError("Выберите категорию из списка.");
-      return;
-    }
-    const payload = {
-      name,
-      start_date: startDate,
-      end_date: endDate,
-      frequency,
-      weekly_day: frequency === "WEEKLY" ? weeklyDay : null,
-      monthly_day:
-        frequency === "MONTHLY" && monthlyMode === "DAY_OF_MONTH"
-          ? Number(monthlyDay)
-          : null,
-      monthly_rule:
-        frequency === "MONTHLY" && monthlyMode !== "DAY_OF_MONTH"
-          ? monthlyMode
-          : null,
-      interval_days: frequency === "REGULAR" ? intervalValue : null,
-      primary_item_id: primaryItemId,
-      counterparty_item_id: direction === "TRANSFER" ? counterpartyItemId : null,
-      counterparty_id: counterpartyId ?? null,
-      amount: amountCents,
-      amount_counterparty: direction === "TRANSFER" ? counterpartyCents : null,
-      direction,
-      category_id: resolvedCategoryId,
-      comment: comment || null,
-      related_item_id: relatedItemId ?? null,
-    };
-
+    setIsSubmitting(true);
+    setFormError(null);
     try {
-      setIsSubmitting(true);
-      await createTransactionChain(payload);
-      await reloadPlanningData();
-      setIsDialogOpen(false);
-    } catch (e: any) {
-      setFormError(e?.message ?? "Не удалось создать цепочку.");
+      const created = await createPlan({
+        name,
+        direction: planDirection,
+        comment: planComment.trim() || null,
+        source: "MANUAL",
+      });
+      setCreateOpen(false);
+      setPlanName("");
+      setPlanDirection("EXPENSE");
+      setPlanComment("");
+      await load();
+      router.push(`/financial-planning/${created.id}`);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Ошибка создания");
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const handleDeleteChain = async () => {
-    if (!deleteTarget) return;
-    setIsDeleting(true);
-    try {
-      await deleteTransactionChain(deleteTarget.id);
-      await reloadPlanningData();
-      setDeleteTarget(null);
-    } catch (e: any) {
-      setError(e?.message ?? "Не удалось удалить цепочку.");
-      setDeleteTarget(null);
-    } finally {
-      setIsDeleting(false);
-    }
-  };
+  const cardVariant = isDesktop ? "desktop" : "mobile";
 
-  const getItemName = (id: number | null) => {
-    if (!id) return "-";
-    return itemsById.get(id)?.name ?? `#${id}`;
-  };
-
-  const getFrequencyLabel = (chain: TransactionChainOut) => {
-    if (chain.start_date === chain.end_date) {
-      return "Разово";
-    }
-    if (chain.frequency === "DAILY") return FREQUENCY_LABELS.DAILY;
-    if (chain.frequency === "WEEKLY") {
-      const dayLabel =
-        chain.weekly_day != null ? WEEKDAY_LABELS[chain.weekly_day] : "-";
-      return `${FREQUENCY_LABELS.WEEKLY}, ${dayLabel}`;
-    }
-    if (chain.frequency === "REGULAR") {
-      const intervalLabel =
-        chain.interval_days != null ? `${chain.interval_days}` : "-";
-      return `${FREQUENCY_LABELS.REGULAR}, каждые ${intervalLabel} дн.`;
-    }
-    if (chain.monthly_rule === "FIRST_DAY") {
-      return `${FREQUENCY_LABELS.MONTHLY}, первый день`;
-    }
-    if (chain.monthly_rule === "LAST_DAY") {
-      return `${FREQUENCY_LABELS.MONTHLY}, последний день`;
-    }
-    if (chain.monthly_day != null) {
-      return `${FREQUENCY_LABELS.MONTHLY}, ${chain.monthly_day}-е число`;
-    }
-    return FREQUENCY_LABELS.MONTHLY;
-  };
-
-  const chainStatsById = useMemo(() => {
-    const todayKey = getDateKey(new Date().toISOString());
-    const map = new Map<
-      number,
-      {
-        total: number;
-        realized: number;
-        overdue: number;
-        upcoming: number;
-        deleted: number;
-      }
-    >();
-    const add = (
-      chainId: number,
-      field: "total" | "realized" | "overdue" | "upcoming" | "deleted"
-    ) => {
-      const current = map.get(chainId) ?? {
-        total: 0,
-        realized: 0,
-        overdue: 0,
-        upcoming: 0,
-        deleted: 0,
-      };
-      current[field] += 1;
-      map.set(chainId, current);
-    };
-
-    const combined = [
-      ...txs.map((tx) => ({ ...tx, isDeleted: false })),
-      ...deletedTxs.map((tx) => ({ ...tx, isDeleted: true })),
-    ];
-
-    combined.forEach((tx) => {
-      if (tx.transaction_type !== "PLANNED") return;
-      if (!tx.chain_id) return;
-      add(tx.chain_id, "total");
-      if (tx.isDeleted) {
-        add(tx.chain_id, "deleted");
-        return;
-      }
-      if (tx.status === "REALIZED") {
-        add(tx.chain_id, "realized");
-        return;
-      }
-      const dateKey = getDateKey(tx.transaction_date, tx.timezone);
-      if (dateKey && dateKey < todayKey) {
-        add(tx.chain_id, "overdue");
-      } else {
-        add(tx.chain_id, "upcoming");
-      }
-    });
-
-    return map;
-  }, [txs, deletedTxs]);
-
-  const [selectedDirections, setSelectedDirections] = useState<
-    Set<TransactionChainOut["direction"]>
-  >(new Set());
-  const [showActiveChains, setShowActiveChains] = useState(true);
-  const [showDeletedChains, setShowDeletedChains] = useState(false);
-  const [filterAmountFrom, setFilterAmountFrom] = useState("");
-  const [filterAmountTo, setFilterAmountTo] = useState("");
-  const [selectedItemFilterIds, setSelectedItemFilterIds] = useState<Set<number>>(
-    () => new Set()
-  );
-  const [selectedCategoryFilterKeys, setSelectedCategoryFilterKeys] = useState<
-    Set<string>
-  >(() => new Set());
-  const [selectedCounterpartyFilterIds, setSelectedCounterpartyFilterIds] =
-    useState<Set<number>>(() => new Set());
-  const [commentFilter, setCommentFilter] = useState("");
-  const [onlyWithOverdue, setOnlyWithOverdue] = useState(false);
-  const [filtersReady, setFiltersReady] = useState(false);
-  const planningFiltersStorageKey = "finatik.planning.filters";
-
-  useEffect(() => {
-    const saved = loadPageFilters<{
-      v: number;
-      selectedDirections?: TransactionChainOut["direction"][];
-      showActiveChains?: boolean;
-      showDeletedChains?: boolean;
-      filterAmountFrom?: string;
-      filterAmountTo?: string;
-      selectedItemFilterIds?: number[];
-      selectedCategoryFilterKeys?: string[];
-      selectedCounterpartyFilterIds?: number[];
-      commentFilter?: string;
-      onlyWithOverdue?: boolean;
-    }>(planningFiltersStorageKey, 1);
-    if (saved) {
-      if (Array.isArray(saved.selectedDirections)) {
-        setSelectedDirections(new Set(saved.selectedDirections));
-      }
-      if (typeof saved.showActiveChains === "boolean") {
-        setShowActiveChains(saved.showActiveChains);
-      }
-      if (typeof saved.showDeletedChains === "boolean") {
-        setShowDeletedChains(saved.showDeletedChains);
-      }
-      if (typeof saved.filterAmountFrom === "string") {
-        setFilterAmountFrom(saved.filterAmountFrom);
-      }
-      if (typeof saved.filterAmountTo === "string") {
-        setFilterAmountTo(saved.filterAmountTo);
-      }
-      if (Array.isArray(saved.selectedItemFilterIds)) {
-        setSelectedItemFilterIds(new Set(saved.selectedItemFilterIds));
-      }
-      if (Array.isArray(saved.selectedCategoryFilterKeys)) {
-        setSelectedCategoryFilterKeys(new Set(saved.selectedCategoryFilterKeys));
-      }
-      if (Array.isArray(saved.selectedCounterpartyFilterIds)) {
-        setSelectedCounterpartyFilterIds(new Set(saved.selectedCounterpartyFilterIds));
-      }
-      if (typeof saved.commentFilter === "string") {
-        setCommentFilter(saved.commentFilter);
-      }
-      if (typeof saved.onlyWithOverdue === "boolean") {
-        setOnlyWithOverdue(saved.onlyWithOverdue);
-      }
-    }
-    setFiltersReady(true);
-  }, []);
-
-  const hasAnyPlanningFilter =
-    selectedDirections.size > 0 ||
-    !showActiveChains ||
-    showDeletedChains ||
-    !!filterAmountFrom ||
-    !!filterAmountTo ||
-    selectedItemFilterIds.size > 0 ||
-    selectedCategoryFilterKeys.size > 0 ||
-    selectedCounterpartyFilterIds.size > 0 ||
-    !!commentFilter ||
-    onlyWithOverdue;
-
-  const resetAllPlanningFilters = useCallback(() => {
-    setSelectedDirections(new Set());
-    setShowActiveChains(true);
-    setShowDeletedChains(false);
-    setFilterAmountFrom("");
-    setFilterAmountTo("");
-    setSelectedItemFilterIds(new Set());
-    setSelectedCategoryFilterKeys(new Set());
-    setSelectedCounterpartyFilterIds(new Set());
-    setCommentFilter("");
-    setOnlyWithOverdue(false);
-    clearPageFilters(planningFiltersStorageKey);
-  }, []);
-
-  usePageFiltersReset(hasAnyPlanningFilter ? resetAllPlanningFilters : null);
-
-  useEffect(() => {
-    if (!filtersReady) return;
-    savePageFilters(planningFiltersStorageKey, {
-      v: 1,
-      selectedDirections: Array.from(selectedDirections),
-      showActiveChains,
-      showDeletedChains,
-      filterAmountFrom,
-      filterAmountTo,
-      selectedItemFilterIds: Array.from(selectedItemFilterIds),
-      selectedCategoryFilterKeys: Array.from(selectedCategoryFilterKeys),
-      selectedCounterpartyFilterIds: Array.from(selectedCounterpartyFilterIds),
-      commentFilter,
-      onlyWithOverdue,
-    });
-  }, [
-    filtersReady,
-    selectedDirections,
-    showActiveChains,
-    showDeletedChains,
-    filterAmountFrom,
-    filterAmountTo,
-    selectedItemFilterIds,
-    selectedCategoryFilterKeys,
-    selectedCounterpartyFilterIds,
-    commentFilter,
-    onlyWithOverdue,
-  ]);
-
-  const commentQuery = useMemo(
-    () => commentFilter.trim().toLocaleLowerCase("ru"),
-    [commentFilter]
-  );
-
-  const minAmountFilter = useMemo(() => parseRubToCents(filterAmountFrom), [filterAmountFrom]);
-  const maxAmountFilter = useMemo(() => parseRubToCents(filterAmountTo), [filterAmountTo]);
-
-  const categoryFilterIds = useMemo(() => {
-    if (selectedCategoryFilterKeys.size === 0) return null;
-    const ids: number[] = [];
-    selectedCategoryFilterKeys.forEach((key) => {
-      const id = categoryLookup.pathToId.get(key);
-      if (id) ids.push(id);
-    });
-    return ids;
-  }, [selectedCategoryFilterKeys, categoryLookup.pathToId]);
-
-  const visibleChains = useMemo(() => {
-    return chains
-      .filter((chain) => {
-        if (!showActiveChains && !showDeletedChains) return false;
-        if (!showActiveChains && !chain.deleted_at) return false;
-        if (!showDeletedChains && chain.deleted_at) return false;
-        return true;
-      })
-      .filter((chain) => {
-        if (selectedDirections.size === 0) return true;
-        return selectedDirections.has(chain.direction);
-      })
-      .filter((chain) => {
-        if (minAmountFilter <= 0 && maxAmountFilter <= 0) return true;
-        const minChainAmount =
-          chain.amount_is_variable && chain.amount_min_rub != null
-            ? chain.amount_min_rub
-            : chain.amount;
-        const maxChainAmount =
-          chain.amount_is_variable && chain.amount_max_rub != null
-            ? chain.amount_max_rub
-            : chain.amount;
-        if (Number.isFinite(minAmountFilter) && minAmountFilter > 0 && maxChainAmount < minAmountFilter) {
-          return false;
-        }
-        if (Number.isFinite(maxAmountFilter) && maxAmountFilter > 0 && minChainAmount > maxAmountFilter) {
-          return false;
-        }
-        return true;
-      })
-      .filter((chain) => {
-        if (selectedItemFilterIds.size === 0) return true;
-        return selectedItemFilterIds.has(chain.primary_item_id);
-      })
-      .filter((chain) => {
-        if (!categoryFilterIds || categoryFilterIds.length === 0) return true;
-        if (chain.category_id == null) return false;
-        return categoryFilterIds.includes(chain.category_id);
-      })
-      .filter((chain) => {
-        if (selectedCounterpartyFilterIds.size === 0) return true;
-        if (!chain.counterparty_id) return false;
-        return selectedCounterpartyFilterIds.has(chain.counterparty_id);
-      })
-      .filter((chain) => {
-        if (!commentQuery) return true;
-        const text = (chain.comment ?? "").toLocaleLowerCase("ru");
-        return text.includes(commentQuery);
-      })
-      .filter((chain) => {
-        const q = mobileSearch.trim().toLocaleLowerCase("ru");
-        if (!q) return true;
-        const name = (chain.name ?? "").toLocaleLowerCase("ru");
-        const comment = (chain.comment ?? "").toLocaleLowerCase("ru");
-        return name.includes(q) || comment.includes(q);
-      })
-      .filter((chain) => {
-        if (!onlyWithOverdue) return true;
-        const stats = chainStatsById.get(chain.id);
-        return !!stats && stats.overdue > 0;
-      })
-      .sort((a, b) => a.start_date.localeCompare(b.start_date));
-  }, [
-    chains,
-    selectedDirections,
-    showActiveChains,
-    showDeletedChains,
-    minAmountFilter,
-    maxAmountFilter,
-    selectedItemFilterIds,
-    categoryFilterIds,
-    selectedCounterpartyFilterIds,
-    commentQuery,
-    mobileSearch,
-    onlyWithOverdue,
-    chainStatsById,
-  ]);
-
-  const openChainTransactions = useCallback(
-    (chainId: number, filter: "total" | "realized" | "overdue" | "upcoming" | "deleted") => {
-      const qs = new URLSearchParams({
-        preset: "chain",
-        chain_id: String(chainId),
-        chain_filter: filter,
-      });
-      router.push(`/transactions?${qs.toString()}`);
-    },
-    [router]
-  );
-
-  const ChainCard = ({ chain }: { chain: TransactionChainOut }) => {
-    const amountLabel = formatChainAmount(chain);
-    const currency = itemsById.get(chain.primary_item_id)?.currency_code ?? "";
-    const primaryItem = itemsById.get(chain.primary_item_id) ?? null;
-    const stats = chainStatsById.get(chain.id) ?? {
-      total: 0,
-      realized: 0,
-      overdue: 0,
-      upcoming: 0,
-      deleted: 0,
-    };
-    const directionBadge =
-      chain.direction === "INCOME"
-        ? "bg-emerald-50 text-emerald-700"
-        : chain.direction === "EXPENSE"
-          ? "bg-rose-50 text-rose-700"
-          : "bg-violet-50 text-violet-700";
-    const chainDirectionLabel =
-      chain.direction === "INCOME"
-        ? "Доход"
-        : chain.direction === "EXPENSE"
-          ? "Расход"
-          : "Перевод";
-    const categoryLabel = formatCategoryLabel(chain.category_id, chain.direction);
-    const counterparty = chain.counterparty_id
-      ? counterpartiesById.get(chain.counterparty_id) ?? null
-      : null;
-    const counterpartyName = counterparty ? buildCounterpartyName(counterparty) : null;
-    const {
-      currentSrc: counterpartyLogoUrl,
-      onError: counterpartyLogoOnError,
-      showFallbackIcon: counterpartyShowFallback,
-    } = useCounterpartyImage(counterparty, API_BASE);
-
-    // Банк/контрагент по активу, как в карточке актива
-    const primaryCounterparty =
-      primaryItem?.counterparty_id != null
-        ? counterpartiesById.get(primaryItem.counterparty_id) ?? null
-        : null;
-    const {
-      currentSrc: primaryLogoUrl,
-      onError: primaryLogoOnError,
-      showFallbackIcon: primaryShowFallback,
-    } = useCounterpartyImage(primaryCounterparty, API_BASE);
-    const CounterpartyIcon =
-      counterparty?.entity_type === "PERSON"
-        ? User
-        : getLegalDefaultIcon(counterparty?.industry_id ?? null);
-    const isDeleted = Boolean(chain.deleted_at);
-    const stripeColor =
-      chain.direction === "INCOME"
-        ? GREEN_TRANSACTION
-        : chain.direction === "EXPENSE"
-          ? RED
-          : ACCENT;
-    const cardBg = isDeleted ? BACKGROUND_DT : MODAL_BG;
-    const textColor = isDeleted ? PLACEHOLDER_COLOR_DARK : ACTIVE_TEXT_DARK;
-
-    return (
+  return (
+    <div className="flex-1 min-w-0">
       <div
-        className="relative w-full rounded-lg overflow-hidden"
-        style={{ backgroundColor: cardBg }}
+        className={CONTENT_WIDTH_CLASS}
+        style={{ paddingTop: isDesktop ? "30px" : 0 }}
       >
         <div
-          className="absolute left-0 top-0 bottom-0 w-[7px] rounded-l-md"
-          style={{ backgroundColor: stripeColor }}
-        />
+          className={cn(
+            isDesktop ? cn(isCollapsed ? "md:px-6" : "md:px-8", "pb-24") : null
+          )}
+        >
+          {!isDesktop ? (
+            <MobileProfileHeader
+              onAdd={() => setCreateOpen(true)}
+              addAriaLabel="Пустой план"
+            />
+          ) : (
+            <h1 className="mb-4 text-2xl font-semibold" style={{ color: ACTIVE_TEXT_DARK }}>
+              Планы
+            </h1>
+          )}
 
-        <div className="pt-[12px] pr-[12px] pb-[12px] pl-[19px]">
-          {/* Header: иконка + основная информация + кнопка меню */}
-          <div className="flex items-start justify-between gap-4 mb-3">
-            {/* Иконка категории 100x100 (фото → 3D → 2D) */}
+          {error ? (
+            <p className="mb-3 text-sm" style={{ color: RED }}>
+              {error}
+            </p>
+          ) : null}
+
+          {showOnboardingPlanCta ? (
             <div
-              className="w-[100px] h-[100px] flex items-center justify-center shrink-0"
-              style={{ filter: "drop-shadow(0 34px 48.8px rgba(0,0,0,0.25))" }}
+              className="mb-4 overflow-hidden rounded-[10px] p-4"
+              style={{ backgroundColor: ACCENT_FILL_LIGHT }}
             >
-              <CategoryIconImage
-                categoryId={chain.category_id}
-                categoryLookup={categoryLookup}
-                apiBase={API_BASE}
-                size={100}
-                className="w-[100px] h-[100px] object-contain"
-                fallbackIconColor={ACCENT}
-              />
+              <p className="text-sm font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+                Сделаем план?
+              </p>
+              <p className="mt-1 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                После активов и факта удобно спланировать регулярные операции через ИИ —
+                зарплату, аренду, платежи по кредиту.
+              </p>
+              <Button
+                className="mt-3 rounded-[9px] border-0 text-sm font-normal"
+                style={{ backgroundColor: ACCENT, color: "white" }}
+                onClick={() =>
+                  openAssistantWithPrompt(
+                    router,
+                    "Я на шаге онбординга «Планирование». Давай создадим первый план: зарплата, аренда или платежи по активам. Уточни детали и создай план с PLANNED-транзакциями."
+                  )
+                }
+              >
+                <Sparkles className="mr-2 h-4 w-4" />
+                Спланировать через ИИ
+              </Button>
             </div>
+          ) : null}
 
-            {/* Текстовый контент */}
-            <div className="flex-1 min-w-0 flex flex-col gap-3 items-center">
-              {/* Верхняя строка и заголовок */}
-              <div className="flex flex-col gap-1 max-w-full break-words">
-                <div
-                  className="text-sm font-normal text-center break-words max-w-full"
-                  style={{ color: PLACEHOLDER_COLOR_DARK }}
-                >
-                  {categoryLabel}
-                </div>
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex-1 min-w-0">
-                    <h3
-                      className={cn(
-                        "text-2xl font-medium text-center break-words max-w-full",
-                        isDeleted && "opacity-70"
-                      )}
-                      style={{ color: textColor }}
-                    >
-                      {chain.name}
-                    </h3>
-                    <div
-                      className="mt-1 text-sm font-normal text-center"
-                      style={{ color: PLACEHOLDER_COLOR_DARK }}
-                    >
-                      {getFrequencyLabel(chain)}
-                      <br />
-                      с {formatDate(chain.start_date)} по {formatDate(chain.end_date)}
-                    </div>
-                  </div>
-                  <div className="flex flex-col items-end gap-2 shrink-0">
-                    {isDeleted && (
-                      <Badge
-                        className="bg-muted/10 text-xs"
-                        style={{ color: PLACEHOLDER_COLOR_DARK }}
-                      >
-                        Удаленная
-                      </Badge>
-                    )}
-                  </div>
-                </div>
-              </div>
-
+          {isDesktop ? (
+            <div className="mb-4 flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                className="rounded-[9px] text-sm font-normal"
+                onClick={() => setCreateOpen(true)}
+              >
+                <Plus className="h-4 w-4 mr-2" />
+                Пустой план
+              </Button>
             </div>
+          ) : null}
 
-            {/* Кнопка меню — отдельный блок после картинки и информации */}
-            {!isDeleted && (
-              <div className="shrink-0">
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <IconButton aria-label="Открыть меню действий">
-                      <MoreVertical />
-                    </IconButton>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-52">
-                    <DropdownMenuItem
-                      variant="destructive"
-                      onClick={() => setDeleteTarget(chain)}
-                    >
-                      <Trash2 className="mr-2 h-4 w-4" />
-                      Удалить цепочку
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-            )}
-          </div>
-
-          {/* Блок Актив / Контрагент / Сумма — от левого до правого края карточки */}
-          <div className="mt-3 grid grid-cols-3 gap-x-4 gap-y-1 justify-items-center">
-            {/* Заголовки */}
+          {loading ? (
             <div
-              className="flex min-h-0 w-full flex-col items-center justify-center text-center"
-              style={{ color: PLACEHOLDER_COLOR_DARK }}
+              className={cn("flex flex-col gap-3", !isDesktop ? "mt-8" : null)}
+              aria-busy
+              aria-label="Загрузка планов"
             >
-              <span className="text-sm font-normal">Актив</span>
-            </div>
-            <div
-              className="flex min-h-0 w-full flex-col items-center justify-center text-center"
-              style={{ color: PLACEHOLDER_COLOR_DARK }}
-            >
-              <span className="text-sm font-normal">Контрагент</span>
-            </div>
-            <div
-              className="flex min-h-0 w-full flex-col items-center justify-center text-center"
-              style={{ color: PLACEHOLDER_COLOR_DARK }}
-            >
-              <span className="text-sm font-normal">Сумма</span>
-            </div>
-
-            {/* Значения */}
-            <div className="flex h-9 w-full items-center justify-center text-sm font-normal">
-              <div className="flex items-center gap-2">
-                {primaryItem && (
-                  <div className="h-5 w-5 rounded flex items-center justify-center overflow-hidden"
-                    style={{
-                      border: `1px solid ${PLACEHOLDER_COLOR_DARK}40`,
-                      backgroundColor: `${PLACEHOLDER_COLOR_DARK}10`,
-                    }}
-                  >
-                    {(primaryLogoUrl || primaryShowFallback) && primaryCounterparty ? (
-                      primaryLogoUrl ? (
-                        <img
-                          src={primaryLogoUrl}
-                          alt=""
-                          className="h-5 w-5 rounded object-contain"
-                          onError={primaryLogoOnError}
-                        />
-                      ) : (
-                        primaryCounterparty.entity_type === "PERSON" ? (
-                          <User
-                            className="h-3.5 w-3.5"
-                            style={{ color: PLACEHOLDER_COLOR_DARK }}
-                            strokeWidth={1.5}
-                          />
-                        ) : (
-                          (() => {
-                            const Icon = getLegalDefaultIcon(
-                              primaryCounterparty.industry_id ?? null
-                            );
-                            return (
-                              <Icon
-                                className="h-3.5 w-3.5"
-                                style={{ color: PLACEHOLDER_COLOR_DARK }}
-                                strokeWidth={1.5}
-                              />
-                            );
-                          })()
-                        )
-                      )
-                    ) : null}
-                  </div>
-                )}
-                <span style={{ color: textColor }}>
-                  {getItemName(chain.primary_item_id)}
-                </span>
-              </div>
-            </div>
-            <div className="flex h-9 w-full items-center justify-center text-sm font-normal">
-              {counterpartyName ? (
-                <div className="flex items-center gap-2">
-                  <div
-                    className="h-5 w-5 rounded flex items-center justify-center overflow-hidden"
-                    style={{
-                      border: `1px solid ${PLACEHOLDER_COLOR_DARK}40`,
-                      backgroundColor: `${PLACEHOLDER_COLOR_DARK}10`,
-                    }}
-                  >
-                    {(counterpartyLogoUrl || counterpartyShowFallback) && counterpartyName ? (
-                      counterpartyLogoUrl ? (
-                        <img
-                          src={counterpartyLogoUrl}
-                          alt=""
-                          className="h-5 w-5 rounded object-contain"
-                          onError={counterpartyLogoOnError}
-                        />
-                      ) : (
-                        <CounterpartyIcon
-                          className="h-3.5 w-3.5"
-                          aria-hidden="true"
-                          style={{ color: PLACEHOLDER_COLOR_DARK }}
-                        />
-                      )
-                    ) : null}
-                  </div>
-                  <span style={{ color: textColor }}>{counterpartyName}</span>
-                </div>
-              ) : (
-                <span style={{ color: textColor }}>—</span>
+              <PlanSummaryCardSkeleton variant={cardVariant} />
+              {(isDesktop ? [1, 2, 3, 4] : [1, 2, 3]).map((idx) =>
+                isDesktop ? (
+                  <PlanDesktopCardSkeleton key={idx} />
+                ) : (
+                  <PlanMobileCardSkeleton key={idx} />
+                )
               )}
             </div>
-            <div className="flex h-9 w-full items-center justify-center">
-              <span
-                className="text-2xl font-medium"
-                style={{
-                  background: isDeleted ? undefined : PINK_GRADIENT_CONST,
-                  WebkitBackgroundClip: isDeleted ? undefined : "text",
-                  WebkitTextFillColor: isDeleted ? PLACEHOLDER_COLOR_DARK : "transparent",
-                  backgroundClip: isDeleted ? undefined : "text",
-                }}
-              >
-                {amountLabel}
-              </span>
+          ) : plans.length === 0 ? (
+            <div className={cn(!isDesktop && "mt-8")}>
+              <EmptyState message="Пока нет планов. Создайте через ИИ: зарплата, аренда, кредит…" />
             </div>
-          </div>
-
-          {/* Связанный актив/обязательство */}
-          {chain.related_item_id != null && itemsById.get(chain.related_item_id) && (
-            <div className="mt-3 flex items-center gap-2">
-              <span
-                className="text-sm font-normal"
-                style={{ color: PLACEHOLDER_COLOR_DARK }}
-              >
-                Связан: {getItemName(chain.related_item_id)}
-              </span>
-            </div>
-          )}
-          {/* Комментарий внизу карточки на всю ширину */}
-          {chain.comment && chain.comment.trim() && (
-            <div className="mt-3 flex items-center gap-2">
-              <MessageSquare
-                style={{
-                  width: 20,
-                  height: 20,
-                  color: PLACEHOLDER_COLOR_DARK,
-                  flexShrink: 0,
-                }}
+          ) : (
+            <div className={cn("flex flex-col gap-3", !isDesktop ? "mt-8" : null)}>
+              <PlanSummaryCard
+                planned={totals.planned}
+                realized={totals.realized}
+                dueAmount={totals.due}
+                realizedCount={totals.realizedCount}
+                overdue={totals.overdue}
+                upcoming={totals.upcoming}
+                overdueAmount={totals.overdueAmount}
+                upcomingAmount={totals.upcomingAmount}
+                variant={cardVariant}
+                onMetricClick={openSummaryTransactions}
               />
-              <div
-                style={{
-                  fontSize: 14,
-                  fontWeight: 400,
-                  color: PLACEHOLDER_COLOR_DARK,
-                }}
-              >
-                {chain.comment}
-              </div>
+
+              {plans.map((plan) => (
+                <PlanCard
+                  key={plan.id}
+                  plan={plan}
+                  variant={cardVariant}
+                  onOpen={(p) => router.push(`/financial-planning/${p.id}`)}
+                />
+              ))}
             </div>
           )}
         </div>
       </div>
-    );
-  };
 
-  return (
-    <main
-      className={cn(
-        "min-h-0 pb-2 md:min-h-screen md:pb-8",
-        isCollapsed ? "pl-0" : "pl-0"
+      {!isDesktop ? (
+        <MobileAddPlanWizard
+          open={createOpen}
+          onClose={() => setCreateOpen(false)}
+          onSuccess={async (created, meta) => {
+            await load();
+            if (meta?.openAssistant) return;
+            router.push(`/financial-planning/${created.id}`);
+          }}
+        />
+      ) : (
+        <FormModal
+          open={createOpen}
+          onOpenChange={setCreateOpen}
+          title="Новый план"
+          onSubmit={handleCreateManual}
+          onCancel={() => setCreateOpen(false)}
+          submitLabel="Создать"
+          loading={isSubmitting}
+          formError={formError}
+        >
+          <SelectField
+            label="Тип"
+            value={planDirection}
+            onValueChange={(value) =>
+              setPlanDirection(value === "INCOME" ? "INCOME" : "EXPENSE")
+            }
+            options={[
+              { value: "EXPENSE", label: "Расход" },
+              { value: "INCOME", label: "Доход" },
+            ]}
+          />
+          <TextField
+            label="Название"
+            value={planName}
+            onChange={(e) => setPlanName(e.target.value)}
+            placeholder="Например: Аренда квартиры"
+            autoFocus
+          />
+          <TextField
+            label="Комментарий"
+            value={planComment}
+            onChange={(e) => setPlanComment(e.target.value)}
+            placeholder="Необязательно — чтобы потом было понятнее"
+          />
+          <p className="text-xs" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+            Плановые операции удобнее добавить через ИИ после создания.
+          </p>
+        </FormModal>
       )}
-    >
-      {error && <div className="mb-4 text-sm text-red-600">{error}</div>}
-
-      {mounted && typeof document !== "undefined" && (() => {
-        const el = document.getElementById(filtersSlotId);
-        return el ? createPortal(
-          <div className="flex min-h-0 flex-col gap-3">
-            {isDesktop && hasAnyPlanningFilter ? (
-              <FilterResetButton onClick={resetAllPlanningFilters} />
-            ) : null}
-            <PlanningMobileFiltersForm
-              selectedDirections={selectedDirections}
-              setSelectedDirections={setSelectedDirections}
-              filterAmountFrom={filterAmountFrom}
-              setFilterAmountFrom={setFilterAmountFrom}
-              filterAmountTo={filterAmountTo}
-              setFilterAmountTo={setFilterAmountTo}
-              items={items}
-              selectedItemFilterIds={selectedItemFilterIds}
-              setSelectedItemFilterIds={setSelectedItemFilterIds}
-              itemTxCounts={itemTxCounts}
-              getCounterpartyForItemId={getCounterpartyForItemId}
-              apiBase={API_BASE}
-              categoryNodes={categoryNodes}
-              selectedCategoryFilterKeys={selectedCategoryFilterKeys}
-              setSelectedCategoryFilterKeys={setSelectedCategoryFilterKeys}
-              normalizeCategoryValue={normalizeCategoryValue}
-              counterparties={selectableCounterparties}
-              selectedCounterpartyFilterIds={selectedCounterpartyFilterIds}
-              setSelectedCounterpartyFilterIds={setSelectedCounterpartyFilterIds}
-              counterpartyTxCounts={counterpartyTxCounts}
-              commentFilter={commentFilter}
-              setCommentFilter={setCommentFilter}
-              onlyWithOverdue={onlyWithOverdue}
-              setOnlyWithOverdue={setOnlyWithOverdue}
-              showActiveChains={showActiveChains}
-              setShowActiveChains={setShowActiveChains}
-              showDeletedChains={showDeletedChains}
-              setShowDeletedChains={setShowDeletedChains}
-            />
-          </div>,
-          el
-        ) : null;
-      })()}
-
-        <div className="flex-1 min-w-0" style={{ paddingTop: isDesktop ? "30px" : 0 }}>
-          <div className={CONTENT_WIDTH_CLASS}>
-            {!isDesktop ? (
-              <MobileProfileHeader
-                searchOpen={mobileSearchOpen}
-                onToggleSearch={() => {
-                  setMobileSearchOpen((open) => {
-                    if (open) setMobileSearch("");
-                    return !open;
-                  });
-                }}
-                searchValue={mobileSearch}
-                onSearchChange={setMobileSearch}
-                searchAriaLabel="Поиск планов"
-                onAdd={() => setIsDialogOpen(true)}
-                addAriaLabel="Добавить цепочку"
-              />
-            ) : null}
-            <SimpleMobileFilterBar
-              filtersActive={hasAnyPlanningFilter}
-              onOpenFilters={() => setMobileFiltersOpen(true)}
-            >
-              <QuickFilterChip
-                label="Доход"
-                active={selectedDirections.has("INCOME")}
-                activeColor={DIRECTION_CHIP_ACTIVE_COLORS.INCOME}
-                onClick={() =>
-                  setSelectedDirections((prev) => {
-                    const next = new Set(prev);
-                    if (next.has("INCOME")) next.delete("INCOME");
-                    else next.add("INCOME");
-                    return next;
-                  })
-                }
-              />
-              <QuickFilterChip
-                label="Расход"
-                active={selectedDirections.has("EXPENSE")}
-                activeColor={DIRECTION_CHIP_ACTIVE_COLORS.EXPENSE}
-                onClick={() =>
-                  setSelectedDirections((prev) => {
-                    const next = new Set(prev);
-                    if (next.has("EXPENSE")) next.delete("EXPENSE");
-                    else next.add("EXPENSE");
-                    return next;
-                  })
-                }
-              />
-              <QuickFilterChip
-                label="Просроченные"
-                active={onlyWithOverdue}
-                onClick={() => setOnlyWithOverdue((prev) => !prev)}
-              />
-            </SimpleMobileFilterBar>
-            <FormModal
-              open={isDialogOpen}
-              modal
-              onOpenChange={(open) => {
-                setIsDialogOpen(open);
-                if (!open) resetForm();
-              }}
-              title="Добавить цепочку транзакций"
-              icon={<LineChart className="w-8 h-8" style={{ color: ACTIVE_TEXT_DARK }} />}
-              formError={formError}
-              onSubmit={handleCreate}
-              onCancel={() => {
-                setIsDialogOpen(false);
-                resetForm();
-              }}
-              submitLabel={isSubmitting ? "Добавляем..." : "Добавить"}
-              loading={isSubmitting}
-              size="medium"
-            >
-              <TextField
-                label="Название цепочки"
-                value={chainName}
-                onChange={(e) => setChainName(e.target.value)}
-                placeholder="Например, аренда офиса"
-              />
-              <div className="grid gap-4 md:grid-cols-2">
-                <DateField
-                  label="Дата начала"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                />
-                <DateField
-                  label="Дата окончания"
-                  value={endDate}
-                  onChange={(e) => setEndDate(e.target.value)}
-                />
-              </div>
-              <div className="grid gap-4 md:grid-cols-2">
-                <SelectField
-                  label="Частота"
-                  value={frequency}
-                  onValueChange={(value) =>
-                    setFrequency(value as TransactionChainFrequency)
-                  }
-                  options={[
-                    { value: "DAILY", label: "Ежедневно" },
-                    { value: "WEEKLY", label: "Еженедельно" },
-                    { value: "MONTHLY", label: "Ежемесячно" },
-                    { value: "REGULAR", label: "Регулярно" },
-                  ]}
-                  placeholder="Выберите частоту"
-                />
-                {frequency === "WEEKLY" && (
-                  <SelectField
-                    label="День недели"
-                    value={String(weeklyDay)}
-                    onValueChange={(value) => setWeeklyDay(Number(value))}
-                    options={WEEKDAY_LABELS.map((label, index) => ({
-                      value: String(index),
-                      label,
-                    }))}
-                    placeholder="Выберите день недели"
-                  />
-                )}
-                {frequency === "MONTHLY" && (
-                  <SelectField
-                    label="Правило месяца"
-                    value={monthlyMode}
-                    onValueChange={(value) =>
-                      setMonthlyMode(
-                        value as "DAY_OF_MONTH" | TransactionChainMonthlyRule
-                      )
-                    }
-                    options={[
-                      { value: "DAY_OF_MONTH", label: "Число месяца" },
-                      { value: "FIRST_DAY", label: "Первый день" },
-                      { value: "LAST_DAY", label: "Последний день" },
-                    ]}
-                    placeholder="Выберите правило"
-                  />
-                )}
-                {frequency === "MONTHLY" && monthlyMode === "DAY_OF_MONTH" && (
-                  <TextField
-                    label="Число месяца"
-                    type="number"
-                    min={1}
-                    max={31}
-                    value={monthlyDay}
-                    onChange={(e) => setMonthlyDay(e.target.value)}
-                  />
-                )}
-                {frequency === "REGULAR" && (
-                  <TextField
-                    label="Интервал (дней)"
-                    type="number"
-                    min={1}
-                    value={intervalDays}
-                    onChange={(e) => setIntervalDays(e.target.value)}
-                  />
-                )}
-              </div>
-              <div className="grid gap-2">
-                <Label style={{ color: ACTIVE_TEXT_DARK }}>Направление</Label>
-                <SegmentedSelector
-                  options={[
-                    { value: "INCOME", label: "Доход", colorScheme: "green" },
-                    { value: "EXPENSE", label: "Расход", colorScheme: "red" },
-                    { value: "TRANSFER", label: "Перевод", colorScheme: "purple" },
-                  ]}
-                  value={direction}
-                  onChange={(value) => {
-                    setDirection(value as "INCOME" | "EXPENSE" | "TRANSFER");
-                    setCounterpartyItemId(null);
-                  }}
-                />
-              </div>
-              <div className="grid gap-2">
-                <Label style={{ color: ACTIVE_TEXT_DARK }}>Актив/обязательство</Label>
-                <ItemSelector
-                  items={items}
-                  selectedIds={primaryItemId ? [primaryItemId] : []}
-                  onChange={(ids) => setPrimaryItemId(ids[0] ?? null)}
-                  selectionMode="single"
-                  placeholder="Выберите счет"
-                  getItemTypeLabel={getItemTypeLabel}
-                  getItemKind={resolveItemEffectiveKind}
-                  getCounterpartyForItemId={getCounterpartyForItemId}
-                  apiBase={API_BASE}
-                  getBankLogoUrl={itemBankLogoUrl}
-                  getBankName={itemBankName}
-                  getItemBalance={getItemDisplayBalanceCents}
-                  itemCounts={itemTxCounts}
-                />
-              </div>
-              {isTransfer && (
-                <div className="grid gap-2">
-                  <Label style={{ color: ACTIVE_TEXT_DARK }}>Контрагент (счёт)</Label>
-                  <ItemSelector
-                    items={items.filter((item) => item.id !== primaryItemId)}
-                    selectedIds={counterpartyItemId ? [counterpartyItemId] : []}
-                    onChange={(ids) => setCounterpartyItemId(ids[0] ?? null)}
-                    selectionMode="single"
-                    placeholder="Выберите счет"
-                    getItemTypeLabel={getItemTypeLabel}
-                    getItemKind={resolveItemEffectiveKind}
-                    getCounterpartyForItemId={getCounterpartyForItemId}
-                    apiBase={API_BASE}
-                    getBankLogoUrl={itemBankLogoUrl}
-                    getBankName={itemBankName}
-                    getItemBalance={getItemDisplayBalanceCents}
-                    itemCounts={itemTxCounts}
-                  />
-                </div>
-              )}
-              <div className="grid gap-2">
-                <Label style={{ color: ACTIVE_TEXT_DARK }}>Контрагент</Label>
-                <CounterpartySelector
-                  counterparties={selectableCounterparties}
-                  selectedIds={counterpartyId ? [counterpartyId] : []}
-                  onChange={(ids) => setCounterpartyId(ids[0] ?? null)}
-                  selectionMode="single"
-                  placeholder="Начните вводить название"
-                  industries={industries}
-                  disabled={counterpartyLoading}
-                  counterpartyCounts={counterpartyTxCounts}
-                  apiBase={API_BASE}
-                  onAddCounterparty={(draft) => {
-                    setCreateCounterpartyTarget("main");
-                    setCreateCounterpartyDraftName(draft);
-                    setCreateCounterpartyOpen(true);
-                  }}
-                />
-                {counterpartyError && (
-                  <p className="text-xs" style={{ color: "#FB4C4F" }}>
-                    {counterpartyError}
-                  </p>
-                )}
-              </div>
-              {isTransfer && isCrossCurrencyTransfer ? (
-                <>
-                  <TextField
-                    label="Сумма списания"
-                    currencyCode={primaryCurrency ?? undefined}
-                    value={amountStr}
-                    onChange={(e) => setAmountStr(formatRubInput(e.target.value))}
-                    onBlur={() => setAmountStr((prev) => normalizeRubOnBlur(prev))}
-                    inputMode="decimal"
-                    placeholder="Например: 1 234,56"
-                  />
-                  <TextField
-                    label="Сумма поступления"
-                    currencyCode={counterpartyCurrency ?? undefined}
-                    value={amountCounterpartyStr}
-                    onChange={(e) =>
-                      setAmountCounterpartyStr(formatRubInput(e.target.value))
-                    }
-                    onBlur={() =>
-                      setAmountCounterpartyStr((prev) => normalizeRubOnBlur(prev))
-                    }
-                    inputMode="decimal"
-                    placeholder="Например: 1 234,56"
-                  />
-                </>
-              ) : (
-                <TextField
-                  label="Сумма"
-                  currencyCode={primaryCurrency ?? undefined}
-                  value={amountStr}
-                  onChange={(e) => setAmountStr(formatRubInput(e.target.value))}
-                  onBlur={() => setAmountStr((prev) => normalizeRubOnBlur(prev))}
-                  inputMode="decimal"
-                  placeholder="Например: 1 234,56"
-                />
-              )}
-              {!isTransfer && (
-                <div className="grid gap-2">
-                  <Label style={{ color: ACTIVE_TEXT_DARK }}>Категория</Label>
-                  <CategorySelector
-                    categoryNodes={categoryNodes}
-                    selectedPath={selectedCategoryPath}
-                    onChange={(path) => {
-                      if (path) {
-                        applyCategorySelection(path.l1, path.l2, path.l3);
-                      } else {
-                        applyCategorySelection("", "", "");
-                      }
-                    }}
-                    placeholder="Начните вводить категорию"
-                    direction={direction}
-                    disabled={isSubmitting}
-                    onAddCategory={() => setCreateCategoryOpen(true)}
-                    categoryCounts={categoryTxCountsById}
-                  />
-                </div>
-              )}
-              <div className="grid gap-2">
-                <Label style={{ color: ACTIVE_TEXT_DARK }}>Связь с активом/обязательством</Label>
-                <ItemSelector
-                  items={items}
-                  selectedIds={relatedItemId ? [relatedItemId] : []}
-                  onChange={(ids) => setRelatedItemId(ids[0] ?? null)}
-                  selectionMode="single"
-                  placeholder="Выберите"
-                  getItemTypeLabel={getItemTypeLabel}
-                  getItemKind={resolveItemEffectiveKind}
-                  getCounterpartyForItemId={getCounterpartyForItemId}
-                  apiBase={API_BASE}
-                  getBankLogoUrl={itemBankLogoUrl}
-                  getBankName={itemBankName}
-                  getItemBalance={getItemDisplayBalanceCents}
-                  itemCounts={itemTxCounts}
-                  ariaLabel="Связь с активом/обязательством"
-                />
-              </div>
-              <TextField
-                label="Комментарий"
-                value={comment}
-                onChange={(e) => setComment(e.target.value)}
-                placeholder="Комментарий"
-              />
-            </FormModal>
-            {isDesktop ? (
-              <div className="mb-4 flex flex-wrap items-center gap-2">
-                <Button
-                  className="rounded-[9px] border-0 flex items-center justify-center transition-colors hover:opacity-90 text-sm font-normal"
-                  style={{ backgroundColor: ACCENT }}
-                  onClick={() => setIsDialogOpen(true)}
-                >
-                  <Plus className="h-5 w-5 mr-2" style={{ color: "white", opacity: 0.85 }} />
-                  <span style={{ color: "white", opacity: 0.85 }}>Добавить цепочку</span>
-                </Button>
-              </div>
-            ) : null}
-            {visibleChains.length === 0 && !loading ? (
-              <EmptyState />
-            ) : (
-              <div
-                className="space-y-4"
-                style={{
-                  opacity: loading ? 0 : 1,
-                  transition: "opacity 0.3s ease-in-out",
-                }}
-              >
-                {visibleChains.map((chain) => {
-                  const stats = chainStatsById.get(chain.id) ?? {
-                    total: 0,
-                    realized: 0,
-                    overdue: 0,
-                    upcoming: 0,
-                    deleted: 0,
-                  };
-
-                  return (
-                    <div key={chain.id} className="flex items-stretch gap-3">
-                      <div className="flex-1 min-w-0">
-                        <ChainCard chain={chain} />
-                      </div>
-
-                      <div className="shrink-0 flex flex-col gap-2 justify-center">
-                        <IconButton
-                          aria-label="Открыть все транзакции цепочки"
-                          className="text-sm font-medium"
-                          style={{
-                            "--icon-button-bg": ACCENT_FILL_LIGHT,
-                            "--icon-button-bg-hover": ACCENT_FILL_MEDIUM,
-                            color: ACTIVE_TEXT_DARK,
-                          } as CSSProperties}
-                          onClick={() => openChainTransactions(chain.id, "total")}
-                        >
-                          {stats.total}
-                        </IconButton>
-
-                        <IconButton
-                          aria-label="Открыть реализованные транзакции цепочки"
-                          className="text-sm font-medium"
-                          style={{
-                            "--icon-button-bg": GREEN_FILL,
-                            "--icon-button-bg-hover": GREEN_TRANSACTION,
-                            color: ACTIVE_TEXT_DARK,
-                          } as CSSProperties}
-                          onClick={() => openChainTransactions(chain.id, "realized")}
-                        >
-                          {stats.realized}
-                        </IconButton>
-
-                        <IconButton
-                          aria-label="Открыть просроченные нереализованные транзакции цепочки"
-                          className="text-sm font-medium"
-                          style={{
-                            "--icon-button-bg": RED_FILL,
-                            "--icon-button-bg-hover": RED,
-                            color: ACTIVE_TEXT_DARK,
-                          } as CSSProperties}
-                          onClick={() => openChainTransactions(chain.id, "overdue")}
-                        >
-                          {stats.overdue}
-                        </IconButton>
-
-                        <IconButton
-                          aria-label="Открыть непросроченные нереализованные транзакции цепочки"
-                          className="text-sm font-medium"
-                          style={{
-                            "--icon-button-bg": ACCENT_FILL_MEDIUM,
-                            "--icon-button-bg-hover": ACCENT,
-                            color: ACTIVE_TEXT_DARK,
-                          } as CSSProperties}
-                          onClick={() => openChainTransactions(chain.id, "upcoming")}
-                        >
-                          {stats.upcoming}
-                        </IconButton>
-
-                        <IconButton
-                          aria-label="Открыть удалённые транзакции цепочки"
-                          className="text-sm font-medium"
-                          style={{
-                            "--icon-button-bg": BACKGROUND_DT,
-                            "--icon-button-bg-hover": MODAL_BG,
-                            color: PLACEHOLDER_COLOR_DARK,
-                          } as CSSProperties}
-                          onClick={() => openChainTransactions(chain.id, "deleted")}
-                        >
-                          {stats.deleted}
-                        </IconButton>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-
-      <CreateCategoryModal
-        open={createCategoryOpen}
-        onOpenChange={setCreateCategoryOpen}
-        onSuccess={async (created) => {
-          await loadItemsCategoriesCounterparties();
-          try {
-            applyCategorySelection(created.name, "", "");
-          } catch {
-            // ignore
-          }
-        }}
-        categoryNodes={categoryNodes}
-      />
-      <CreateCounterpartyModal
-        open={createCounterpartyOpen}
-        onOpenChange={(next) => {
-          setCreateCounterpartyOpen(next);
-          if (!next) setCreateCounterpartyDraftName("");
-        }}
-        initialName={createCounterpartyDraftName || undefined}
-        onSuccess={async (created) => {
-          await loadItemsCategoriesCounterparties();
-          setCounterpartyId(created.id);
-        }}
-      />
-      <ConfirmModal
-        open={deleteTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null);
-        }}
-        title="Удалить цепочку?"
-        description="Все плановые транзакции из этой цепочки будут перенесены в удаленные."
-        confirmLabel="Удалить"
-        variant="destructive"
-        loading={isDeleting}
-        onConfirm={handleDeleteChain}
-      />
-    </main>
+    </div>
   );
 }

@@ -22,6 +22,8 @@ const TOOL_LABELS: Record<string, string[]> = {
   create_loan_repayment: ["Фиксирую погашение…"],
   confirm_transactions: ["Подтверждаю операции…"],
   update_transaction: ["Обновляю операцию…"],
+  link_actual_to_planned: ["Связываю план и факт…", "Закрываю плановую фактической…"],
+  unlink_actual_from_planned: ["Снимаю связь план↔факт…"],
   update_transactions: ["Обновляю несколько операций…"],
   delete_transaction: ["Удаляю операцию…"],
   delete_transactions: ["Удаляю операции…"],

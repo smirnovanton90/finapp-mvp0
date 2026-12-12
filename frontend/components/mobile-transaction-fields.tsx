@@ -9,6 +9,7 @@ import { MobileAssetSearchOption } from "@/components/mobile-search-option-card"
 import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CounterpartyIconImage } from "@/components/counterparty-icon-image";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
+import { PlanVisualIcon } from "@/components/plan-card";
 import { Button } from "@/components/ui/button";
 import { DateInput } from "@/components/ui/date-input";
 import { TimeInput } from "@/components/ui/time-input";
@@ -17,6 +18,7 @@ import {
   type AssetLinkType,
   type CounterpartyOut,
   type ItemOut,
+  type PlanOut,
   type TransactionOut,
 } from "@/lib/api";
 import type { CategoryNode } from "@/lib/categories";
@@ -38,7 +40,8 @@ export type TransactionFieldId =
   | "primaryItem"
   | "counterparty"
   | "relatedItem"
-  | "comment";
+  | "comment"
+  | "plan";
 
 export const TX_FIELD_META: Record<
   TransactionFieldId,
@@ -78,6 +81,11 @@ export const TX_FIELD_META: Record<
     title: "Комментарий",
     description: "Необязательная заметка к операции.",
     editLabel: "Комментарий",
+  },
+  plan: {
+    title: "К какому плану?",
+    description: "План, к которому относится эта плановая операция.",
+    editLabel: "План",
   },
 };
 
@@ -504,6 +512,73 @@ export function TxCommentField({
       placeholder="Комментарий"
       aria-label="Комментарий"
       clearAriaLabel="Очистить комментарий"
+    />
+  );
+}
+
+export function TxPlanField({
+  plans,
+  value,
+  onChange,
+  onClear,
+  direction,
+  autoOpen = false,
+}: {
+  plans: PlanOut[];
+  value: PlanOut | null;
+  onChange: (plan: PlanOut) => void;
+  onClear?: () => void;
+  /** Доход — только планы дохода, расход — только планы расхода. */
+  direction?: "INCOME" | "EXPENSE" | "TRANSFER";
+  /** В edit-field — false (сначала страница поля); в визарде можно true. */
+  autoOpen?: boolean;
+}) {
+  const compatiblePlans = useMemo(() => {
+    if (direction === "INCOME" || direction === "EXPENSE") {
+      return plans.filter((plan) => plan.direction === direction);
+    }
+    return [];
+  }, [plans, direction]);
+
+  const emptyMessage =
+    direction === "INCOME"
+      ? "Нет планов дохода"
+      : direction === "EXPENSE"
+        ? "Нет планов расхода"
+        : "Нет планов";
+
+  return (
+    <MobileSearchSelectOverlay
+      autoOpen={autoOpen}
+      value={value}
+      options={compatiblePlans}
+      getOptionLabel={(plan) => plan.name}
+      getOptionKey={(plan) => plan.id}
+      onSelect={onChange}
+      onClear={onClear}
+      placeholder="План"
+      searchPlaceholder="План"
+      ariaLabel="План"
+      emptyMessage={emptyMessage}
+      noResultsMessage="Ничего не найдено"
+      renderEmptyTriggerContent={() => (
+        <>
+          <PlanVisualIcon size={20} className="size-5 shrink-0" />
+          <span className="min-w-0 flex-1 truncate font-normal">План</span>
+        </>
+      )}
+      renderTriggerContent={(plan) => (
+        <>
+          <PlanVisualIcon plan={plan} size={20} className="size-5 shrink-0" />
+          <span className="min-w-0 flex-1 truncate font-normal">{plan.name}</span>
+        </>
+      )}
+      renderOption={(plan) => (
+        <>
+          <PlanVisualIcon plan={plan} size={32} className="size-8 shrink-0" />
+          <span className="min-w-0 flex-1 truncate text-base">{plan.name}</span>
+        </>
+      )}
     />
   );
 }

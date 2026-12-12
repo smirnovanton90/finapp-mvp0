@@ -204,7 +204,7 @@ import {
   fetchTransactionsPage,
   fetchTransactionCounts,
   fetchTransactionFilterFacets,
-  fetchTransactionChains,
+  fetchPlans,
   fetchBalanceCheckpointsForItems,
   recognizeReceipt,
   splitTransaction,
@@ -219,7 +219,7 @@ import {
   TransactionCreate,
   TransactionDebtsCreate,
   DebtDirection,
-  TransactionChainOut,
+  PlanOut,
   TransactionOut,
   updateTransaction,
   updateTransactionStatus,
@@ -313,7 +313,7 @@ type FilterFacetKey =
   | "related"
   | "transfer"
   | "categories"
-  | "chains"
+  | "plans"
   | "counterparties";
 
 const ALL_FILTER_FACETS: FilterFacetKey[] = [
@@ -321,7 +321,7 @@ const ALL_FILTER_FACETS: FilterFacetKey[] = [
   "related",
   "transfer",
   "categories",
-  "chains",
+  "plans",
   "counterparties",
 ];
 
@@ -330,7 +330,7 @@ const FACET_OWN_PARAM_KEYS: Record<FilterFacetKey, string[]> = {
   related: ["related_item_ids"],
   transfer: ["transfer_destination_item_ids"],
   categories: ["category_ids"],
-  chains: ["chain_ids", "chain_missing"],
+  plans: ["plan_ids", "plan_missing"],
   counterparties: ["counterparty_ids", "counterparty_missing"],
 };
 
@@ -339,7 +339,7 @@ type FilterFacetMaps = {
   related: Map<number, number>;
   transfer: Map<number, number>;
   categories: Map<number, number>;
-  chains: Map<number, number>;
+  plans: Map<number, number>;
   counterparties: Map<number, number>;
 };
 
@@ -348,7 +348,7 @@ const EMPTY_FILTER_FACETS: FilterFacetMaps = {
   related: new Map(),
   transfer: new Map(),
   categories: new Map(),
-  chains: new Map(),
+  plans: new Map(),
   counterparties: new Map(),
 };
 
@@ -357,7 +357,7 @@ const FILTER_FACETS_IDLE: Record<FilterFacetKey, boolean> = {
   related: false,
   transfer: false,
   categories: false,
-  chains: false,
+  plans: false,
   counterparties: false,
 };
 
@@ -375,7 +375,7 @@ function facetMapsFromResponse(data: TransactionFilterFacetsOut): FilterFacetMap
     related: countMapFromRows(data.related_items),
     transfer: countMapFromRows(data.transfer_destinations),
     categories: countMapFromRows(data.categories),
-    chains: countMapFromRows(data.chains),
+    plans: countMapFromRows(data.plans),
     counterparties: countMapFromRows(data.counterparties),
   };
 }
@@ -394,7 +394,7 @@ function buildClientFilterFacetFallback(
   const related = new Map<number, number>();
   const transfer = new Map<number, number>();
   const categories = new Map<number, number>();
-  const chains = new Map<number, number>();
+  const plans = new Map<number, number>();
   const counterparties = new Map<number, number>();
 
   txs.forEach((tx) => {
@@ -404,14 +404,14 @@ function buildClientFilterFacetFallback(
     bumpCount(items, tx.counterparty_card_item_id);
     bumpCount(related, tx.related_item_id);
     bumpCount(categories, tx.category_id);
-    bumpCount(chains, tx.chain_id);
+    bumpCount(plans, tx.plan_id);
     bumpCount(counterparties, tx.counterparty_id);
     if (tx.direction === "TRANSFER") {
       bumpCount(transfer, tx.counterparty_item_id);
     }
   });
 
-  return { items, related, transfer, categories, chains, counterparties };
+  return { items, related, transfer, categories, plans, counterparties };
 }
 
 function filterFacetsHaveData(facets: FilterFacetMaps) {
@@ -438,8 +438,8 @@ function stableTransactionFilterKey(
     category_ids: ids(params.category_ids),
     counterparty_ids: ids(params.counterparty_ids),
     counterparty_missing: Boolean(params.counterparty_missing),
-    chain_ids: ids(params.chain_ids),
-    chain_missing: Boolean(params.chain_missing),
+    plan_ids: ids(params.plan_ids),
+    plan_missing: Boolean(params.plan_missing),
     comment_query: params.comment_query ?? "",
     search_query: params.search_query ?? "",
     related_item_ids: ids(params.related_item_ids),
@@ -1461,6 +1461,7 @@ function TransactionMobileCard({
       onUnsplit={onUnsplit}
       onAddChild={onAddChild}
       actionsDisabled={actionsDisabled}
+      dateContext="list"
     />
   );
 }
@@ -2059,8 +2060,10 @@ function TransactionCardRow({
       : "Неподтверждена. Нажмите, чтобы подтвердить";
 
   const commentText = tx.comment?.trim() ? tx.comment : "-";
-  const chainLabel =
-    isPlanned && tx.chain_name?.trim() ? tx.chain_name.trim() : null;
+  const planLabel =
+    tx.plan_id != null
+      ? tx.plan_name?.trim() || `План #${tx.plan_id}`
+      : null;
   const counterpartyName = counterparty ? buildCounterpartyName(counterparty) : null;
   const {
     currentSrc: counterpartyLogoUrl,
@@ -2549,18 +2552,21 @@ function TransactionCardRow({
                 </div>
               </div>
             )}
-            {chainLabel && (
-              <div
-                className="break-words"
+            {planLabel && tx.plan_id != null && (
+              <Link
+                href={`/transactions?preset=plan&plan_id=${tx.plan_id}`}
+                className="inline-flex items-center gap-1 break-words hover:opacity-80"
                 style={{
                   marginTop: 4,
                   fontSize: 10,
                   fontWeight: 400,
                   color: subtleTextColor,
                 }}
+                onClick={(e) => e.stopPropagation()}
               >
-                Цепочка: {chainLabel}
-              </div>
+                <Calendar className="size-3 shrink-0" aria-hidden />
+                <span>В плане: {planLabel}</span>
+              </Link>
             )}
           </div>
 
@@ -2740,8 +2746,17 @@ function TransactionsView({
   // В обычном списке по умолчанию только фактические; плановые — в planning.
   const defaultShowPlannedRealized = isPlanningView;
   const defaultShowPlannedUnrealized = isPlanningView;
-  const isOverduePreset = searchParams.get("preset") === "overdue-planned";
-  const isTodayPlannedPreset = searchParams.get("preset") === "today-planned";
+  const planIdParamRaw = searchParams.get("plan_id");
+  const planIdParam = planIdParamRaw ? Number(planIdParamRaw) : NaN;
+  const hasPlanDeepLink = Number.isFinite(planIdParam) && planIdParam > 0;
+  const presetParam = searchParams.get("preset");
+  const isOverduePreset = presetParam === "overdue-planned";
+  const isTodayPlannedPreset = presetParam === "today-planned";
+  /** Конкретный план (plan_id) или сводка по всем планам (preset=plan&plan_filter=…). */
+  const isPlanPreset =
+    presetParam === "plan" ||
+    (hasPlanDeepLink && presetParam === "planned");
+  const isPlannedPreset = presetParam === "planned" && !isPlanPreset;
   const isCashflowPreset = searchParams.get("preset") === "cashflow";
   const cashflowDirectionParam = searchParams.get("direction");
   const cashflowBucketParam = searchParams.get("bucket");
@@ -2784,18 +2799,18 @@ function TransactionsView({
         cashflowTodayKey
       )
     : null;
-  const chainPreset = searchParams.get("preset") === "chain";
-  const chainIdParamRaw = searchParams.get("chain_id");
-  const chainIdParam = chainIdParamRaw ? Number(chainIdParamRaw) : NaN;
-  const chainFilterParam = (searchParams.get("chain_filter") ?? "").toLowerCase();
-  const isChainPreset =
-    chainPreset && Number.isFinite(chainIdParam) && chainIdParam > 0;
-  const chainFilterPreset = ((): "total" | "realized" | "overdue" | "upcoming" | "deleted" | null => {
-    if (!isChainPreset) return null;
-    if (chainFilterParam === "realized") return "realized";
-    if (chainFilterParam === "overdue") return "overdue";
-    if (chainFilterParam === "upcoming") return "upcoming";
-    if (chainFilterParam === "deleted") return "deleted";
+  const planFilterParam = (
+    searchParams.get("plan_filter") ??
+    searchParams.get("plan_bucket") ??
+    searchParams.get("chain_filter") ??
+    ""
+  ).toLowerCase();
+  const planFilterPreset = ((): "total" | "realized" | "overdue" | "upcoming" | "deleted" | null => {
+    if (!isPlanPreset) return null;
+    if (planFilterParam === "realized") return "realized";
+    if (planFilterParam === "overdue") return "overdue";
+    if (planFilterParam === "upcoming") return "upcoming";
+    if (planFilterParam === "deleted") return "deleted";
     return "total";
   })();
   // Deep-link / AI-chat: /transactions?preset=ids&ids=1,2,3
@@ -2813,52 +2828,54 @@ function TransactionsView({
 
   const initialShowActive = isIdsPreset
     ? true
-    : isChainPreset
-      ? chainFilterPreset === "deleted"
+    : isPlanPreset
+      ? planFilterPreset === "deleted"
         ? false
         : true
       : true;
   const initialShowDeleted = isIdsPreset
     ? false
-    : isChainPreset
-      ? chainFilterPreset === "total"
+    : isPlanPreset
+      ? planFilterPreset === "total"
         ? true
-        : chainFilterPreset === "deleted"
+        : planFilterPreset === "deleted"
           ? true
           : false
       : false;
   const initialShowActual = isIdsPreset
     ? true
-    : isChainPreset
+    : isPlanPreset
       ? false
-      : isOverduePreset || isTodayPlannedPreset
+      : isOverduePreset || isTodayPlannedPreset || isPlannedPreset
         ? false
         : cashflowPresetActive
           ? cashflowBucket === "actual"
           : defaultShowActual;
   const initialShowPlannedRealized = isIdsPreset
     ? true
-    : isChainPreset
-      ? chainFilterPreset === "realized" || chainFilterPreset === "total"
+    : isPlanPreset
+      ? planFilterPreset === "realized" || planFilterPreset === "total"
       : isOverduePreset || isTodayPlannedPreset
         ? false
-        : cashflowPresetActive
-          ? cashflowBucket === "actual"
-          : defaultShowPlannedRealized;
+        : isPlannedPreset
+          ? true
+          : cashflowPresetActive
+            ? cashflowBucket === "actual"
+            : defaultShowPlannedRealized;
   const initialShowPlannedUnrealized = isIdsPreset
     ? true
-    : isChainPreset
-      ? chainFilterPreset === "overdue" || chainFilterPreset === "upcoming" || chainFilterPreset === "total"
-      : isOverduePreset || isTodayPlannedPreset
+    : isPlanPreset
+      ? planFilterPreset === "overdue" || planFilterPreset === "upcoming" || planFilterPreset === "total"
+      : isOverduePreset || isTodayPlannedPreset || isPlannedPreset
         ? true
         : cashflowPresetActive
           ? cashflowBucket !== "actual"
           : defaultShowPlannedUnrealized;
   const initialFormTransactionType = isIdsPreset
     ? "ACTUAL"
-    : isChainPreset
+    : isPlanPreset
       ? "PLANNED"
-      : isOverduePreset || isTodayPlannedPreset
+      : isOverduePreset || isTodayPlannedPreset || isPlannedPreset
         ? "PLANNED"
         : cashflowPresetActive && cashflowBucket !== "actual"
           ? "PLANNED"
@@ -2957,9 +2974,9 @@ function TransactionsView({
   const [transactionIdsFilter, setTransactionIdsFilter] = useState<number[]>(() =>
     isIdsPreset ? idsFromQuery : []
   );
-  // preset=chain: дополнительный фильтр по chain_id + подтип (total/realized/overdue/upcoming/deleted)
-  const [selectedChainIds, setSelectedChainIds] = useState<Set<number>>(() =>
-    isChainPreset ? new Set([chainIdParam]) : new Set()
+  // preset=plan: plan_id (один план) или пусто = все планы; + подтип plan_filter
+  const [selectedPlanIds, setSelectedPlanIds] = useState<Set<number>>(() =>
+    isPlanPreset && hasPlanDeepLink ? new Set([planIdParam]) : new Set()
   );
   const [filterFacets, setFilterFacets] = useState<FilterFacetMaps>(EMPTY_FILTER_FACETS);
   const [facetLoading, setFacetLoading] = useState<Record<FilterFacetKey, boolean>>(() =>
@@ -2973,10 +2990,10 @@ function TransactionsView({
   );
   const facetParamsKeyRef = useRef<string | null>(null);
   const facetRequestIdRef = useRef(0);
-  const [chainPresetFilter, setChainPresetFilter] = useState<
+  const [planPresetFilter, setPlanPresetFilter] = useState<
     "total" | "realized" | "overdue" | "upcoming" | "deleted" | null
-  >(() => chainFilterPreset);
-  const [chainFilterResetKey, setChainFilterResetKey] = useState(0);
+  >(() => planFilterPreset);
+  const [planFilterResetKey, setPlanFilterResetKey] = useState(0);
   const [commentFilter, setCommentFilter] = useState("");
   const [itemFilterResetKey, setItemFilterResetKey] = useState(0);
   const [selectedCounterpartyIds, setSelectedCounterpartyIds] = useState<Set<number>>(
@@ -2986,7 +3003,10 @@ function TransactionsView({
     () => new Set()
   );
   const [counterpartyMissing, setCounterpartyMissing] = useState(false);
-  const [chainMissing, setChainMissing] = useState(false);
+  const [planMissing, setPlanMissing] = useState(false);
+  const [realizeLinkFilter, setRealizeLinkFilter] = useState<
+    "missing" | "present" | null
+  >(null);
   const [selectedTransferDestinationItemIds, setSelectedTransferDestinationItemIds] =
     useState<Set<number>>(() => new Set());
   const [amountFrom, setAmountFrom] = useState("");
@@ -3044,7 +3064,7 @@ function TransactionsView({
     l3: string;
   } | null>(null);
   const [categoryNodes, setCategoryNodes] = useState<CategoryNode[]>([]);
-  const [chains, setChains] = useState<TransactionChainOut[]>([]);
+  const [plans, setPlans] = useState<PlanOut[]>([]);
   const [comment, setComment] = useState("");
   const [relatedItemId, setRelatedItemId] = useState<number | null>(null);
   const [assetLinkType, setAssetLinkType] = useState<AssetLinkType | null>(null);
@@ -3124,12 +3144,12 @@ function TransactionsView({
 
   useEffect(() => {
     let cancelled = false;
-    fetchTransactionChains()
+    fetchPlans()
       .then((data) => {
-        if (!cancelled) setChains(data);
+        if (!cancelled) setPlans(data);
       })
       .catch(() => {
-        if (!cancelled) setChains([]);
+        if (!cancelled) setPlans([]);
       });
     return () => {
       cancelled = true;
@@ -3212,7 +3232,7 @@ function TransactionsView({
     return counts;
   }, [effectiveFilterFacets.categories, categoryLookup, normalizeCategoryValue]);
 
-  const chainTxCounts = effectiveFilterFacets.chains;
+  const planTxCounts = effectiveFilterFacets.plans;
   const relatedItemTxCounts = effectiveFilterFacets.related;
   const transferDestinationTxCounts = effectiveFilterFacets.transfer;
 
@@ -4967,9 +4987,9 @@ function TransactionsView({
     return Array.from(selectedTransferDestinationItemIds);
   }, [selectedTransferDestinationItemIds]);
   const chainFilterIds = useMemo(() => {
-    if (selectedChainIds.size === 0) return EMPTY_NUMBER_ARRAY;
-    return Array.from(selectedChainIds);
-  }, [selectedChainIds]);
+    if (selectedPlanIds.size === 0) return EMPTY_NUMBER_ARRAY;
+    return Array.from(selectedPlanIds);
+  }, [selectedPlanIds]);
   const commentQuery = useMemo(() => commentFilter.trim(), [commentFilter]);
   const minAmount = useMemo(() => parseAmountFilter(amountFrom), [amountFrom]);
   const maxAmount = useMemo(() => parseAmountFilter(amountTo), [amountTo]);
@@ -4998,9 +5018,11 @@ function TransactionsView({
         category_ids: categoryFilterIds,
         counterparty_ids: counterpartyMissing ? undefined : counterpartyFilterIds,
         counterparty_missing: counterpartyMissing || undefined,
-        chain_ids:
-          chainMissing || chainFilterIds.length === 0 ? undefined : chainFilterIds,
-        chain_missing: chainMissing || undefined,
+        plan_ids:
+          planMissing || chainFilterIds.length === 0 ? undefined : chainFilterIds,
+        plan_missing: planMissing || undefined,
+        realize_link_missing: realizeLinkFilter === "missing" || undefined,
+        realize_link_present: realizeLinkFilter === "present" || undefined,
         comment_query: commentQuery || undefined,
         search_query: searchQuery || undefined,
         related_item_ids: relatedItemFilterIds,
@@ -5013,7 +5035,8 @@ function TransactionsView({
     cardItemFilterIds,
     categoryFilterIds,
     chainFilterIds,
-    chainMissing,
+    planMissing,
+    realizeLinkFilter,
     commentQuery,
     searchQuery,
     counterpartyFilterIds,
@@ -5042,7 +5065,7 @@ function TransactionsView({
     if (itemFilterIds.length > 0 || cardItemFilterIds.length > 0) return true;
     if (currencyItemIds.length > 0) return true;
     if (categoryFilterIds.length > 0) return true;
-    if (selectedChainIds.size > 0) return true;
+    if (selectedPlanIds.size > 0) return true;
     if (transactionIdsFilter.length > 0) return true;
     if (selectedCounterpartyIds.size > 0 || counterpartyMissing) return true;
     if (selectedRelatedItemIds.size > 0 || selectedTransferDestinationItemIds.size > 0)
@@ -5064,12 +5087,13 @@ function TransactionsView({
     if (
       isOverduePreset ||
       isTodayPlannedPreset ||
-      isChainPreset ||
+      isPlanPreset ||
       isIdsPreset ||
       cashflowPresetActive
     )
       return true;
-    if (chainMissing) return true;
+    if (planMissing) return true;
+    if (realizeLinkFilter != null) return true;
     return false;
   }, [
     dateFrom,
@@ -5079,7 +5103,7 @@ function TransactionsView({
     cardItemFilterIds.length,
     currencyItemIds.length,
     categoryFilterIds.length,
-    selectedChainIds,
+    selectedPlanIds,
     transactionIdsFilter.length,
     selectedCounterpartyIds.size,
     counterpartyMissing,
@@ -5102,10 +5126,11 @@ function TransactionsView({
     defaultShowPlannedUnrealized,
     isOverduePreset,
     isTodayPlannedPreset,
-    isChainPreset,
+    isPlanPreset,
     isIdsPreset,
     cashflowPresetActive,
-    chainMissing,
+    planMissing,
+    realizeLinkFilter,
   ]);
 
   const loadItems = useCallback(async () => {
@@ -5411,8 +5436,19 @@ function TransactionsView({
   }, [txs]);
 
   const filteredTxs = useMemo(() => {
-    const enriched = txs.map((tx) => ({ ...tx, isDeleted: Boolean(tx.deleted_at) }));
+    let enriched = txs.map((tx) => ({ ...tx, isDeleted: Boolean(tx.deleted_at) }));
     const todayKey = todayDateKey(displayTimezone);
+
+    // Клиентский страховочный фильтр связи план↔факт (не полагаться только на API).
+    if (realizeLinkFilter != null) {
+      enriched = enriched.filter((tx) => {
+        const hasLink =
+          (tx.transaction_type === "ACTUAL" && tx.realizes_planned_id != null) ||
+          (tx.transaction_type === "PLANNED" &&
+            (tx.realizing_actual_id != null || tx.status === "REALIZED"));
+        return realizeLinkFilter === "present" ? hasLink : !hasLink;
+      });
+    }
 
     if (isTodayPlannedPreset) {
       return enriched.filter((tx) => {
@@ -5448,14 +5484,18 @@ function TransactionsView({
       });
     }
 
-    if (chainMissing || selectedChainIds.size === 0) return enriched;
+    // Сводка/карточка плана: planPresetFilter без выбранных планов = все планы.
+    if (planMissing) return enriched;
+    if (selectedPlanIds.size === 0 && planPresetFilter == null) return enriched;
 
-    const mode = chainPresetFilter ?? "total";
+    const mode = planPresetFilter ?? "total";
+    const restrictToPlans = selectedPlanIds.size > 0;
 
     return enriched
-      // Для цепочек показываем только плановые транзакции, привязанные к цепочке
+      // Только плановые операции (выбранного плана или любого плана)
       .filter((tx) => tx.transaction_type === "PLANNED")
-      .filter((tx) => tx.chain_id != null && selectedChainIds.has(tx.chain_id))
+      .filter((tx) => tx.plan_id != null)
+      .filter((tx) => !restrictToPlans || selectedPlanIds.has(tx.plan_id as number))
       .filter((tx) => {
         if (mode === "deleted") return tx.isDeleted;
         if (tx.isDeleted) return false;
@@ -5472,9 +5512,10 @@ function TransactionsView({
       });
   }, [
     txs,
-    selectedChainIds,
-    chainPresetFilter,
-    chainMissing,
+    selectedPlanIds,
+    planPresetFilter,
+    planMissing,
+    realizeLinkFilter,
     isTodayPlannedPreset,
     cashflowPresetActive,
     cashflowDirection,
@@ -5782,8 +5823,8 @@ function TransactionsView({
       selectedRelatedItemIds.size > 0 ||
       selectedTransferDestinationItemIds.size > 0 ||
       selectedCategoryFilterKeys.size > 0 ||
-      selectedChainIds.size > 0 ||
-      chainMissing ||
+      selectedPlanIds.size > 0 ||
+      planMissing ||
       selectedCounterpartyIds.size > 0 ||
       counterpartyMissing ||
       commentFilter.trim() !== "" ||
@@ -5805,8 +5846,8 @@ function TransactionsView({
     selectedRelatedItemIds.size,
     selectedTransferDestinationItemIds.size,
     selectedCategoryFilterKeys.size,
-    selectedChainIds,
-    chainMissing,
+    selectedPlanIds,
+    planMissing,
     selectedCounterpartyIds.size,
     counterpartyMissing,
     commentFilter,
@@ -5947,8 +5988,9 @@ function TransactionsView({
   const urlLocksFilters =
     isOverduePreset ||
     isTodayPlannedPreset ||
+    isPlannedPreset ||
     cashflowPresetActive ||
-    isChainPreset ||
+    isPlanPreset ||
     isIdsPreset ||
     Boolean(searchParams.get("item_id"));
 
@@ -5972,18 +6014,23 @@ function TransactionsView({
           new Set(saved.selectedTransferDestinationItemIds)
         );
         setSelectedCategoryFilterKeys(new Set(saved.selectedCategoryFilterKeys));
-        setSelectedChainIds(
+        setSelectedPlanIds(
           new Set(
-            Array.isArray(saved.selectedChainIds)
-              ? saved.selectedChainIds
-              : saved.chainIdFilter != null
-                ? [saved.chainIdFilter]
+            Array.isArray(saved.selectedPlanIds)
+              ? saved.selectedPlanIds
+              : saved.planIdFilter != null
+                ? [saved.planIdFilter]
                 : []
           )
         );
-        setChainPresetFilter(saved.chainPresetFilter);
-        setChainMissing(saved.chainMissing);
-        setChainFilterResetKey((prev) => prev + 1);
+        setPlanPresetFilter(saved.planPresetFilter);
+        setPlanMissing(Boolean(saved.planMissing ?? saved.planMissing));
+        setRealizeLinkFilter(
+          saved.realizeLinkFilter === "missing" || saved.realizeLinkFilter === "present"
+            ? saved.realizeLinkFilter
+            : null
+        );
+        setPlanFilterResetKey((prev) => prev + 1);
         setSelectedCounterpartyIds(new Set(saved.selectedCounterpartyIds));
         setCounterpartyMissing(saved.counterpartyMissing);
         setCommentFilter(saved.commentFilter);
@@ -6063,11 +6110,12 @@ function TransactionsView({
         selectedTransferDestinationItemIds
       ),
       selectedCategoryFilterKeys: Array.from(selectedCategoryFilterKeys),
-      chainIdFilter:
-        selectedChainIds.size === 1 ? Array.from(selectedChainIds)[0] : null,
-      selectedChainIds: Array.from(selectedChainIds),
-      chainMissing,
-      chainPresetFilter,
+      planIdFilter:
+        selectedPlanIds.size === 1 ? Array.from(selectedPlanIds)[0] : null,
+      selectedPlanIds: Array.from(selectedPlanIds),
+      planMissing,
+      realizeLinkFilter,
+      planPresetFilter,
       selectedCounterpartyIds: Array.from(selectedCounterpartyIds),
       counterpartyMissing,
       commentFilter,
@@ -6096,9 +6144,10 @@ function TransactionsView({
     selectedRelatedItemIds,
     selectedTransferDestinationItemIds,
     selectedCategoryFilterKeys,
-    selectedChainIds,
-    chainMissing,
-    chainPresetFilter,
+    selectedPlanIds,
+    planMissing,
+    realizeLinkFilter,
+    planPresetFilter,
     selectedCounterpartyIds,
     counterpartyMissing,
     commentFilter,
@@ -6126,10 +6175,11 @@ function TransactionsView({
     setSelectedRelatedItemIds(new Set());
     setSelectedTransferDestinationItemIds(new Set());
     setSelectedCategoryFilterKeys(new Set());
-    setSelectedChainIds(new Set());
-    setChainPresetFilter(null);
-    setChainMissing(false);
-    setChainFilterResetKey((prev) => prev + 1);
+    setSelectedPlanIds(new Set());
+    setPlanPresetFilter(null);
+    setPlanMissing(false);
+    setRealizeLinkFilter(null);
+    setPlanFilterResetKey((prev) => prev + 1);
     setSelectedCounterpartyIds(new Set());
     setCounterpartyMissing(false);
     setCommentFilter("");
@@ -6160,7 +6210,9 @@ function TransactionsView({
       "date_to",
       "category_l1",
       "uncategorized",
-      "chain_id",
+      "plan_id",
+      "plan_filter",
+      "plan_bucket",
       "chain_filter",
       "ids",
       "item_id",
@@ -6361,15 +6413,17 @@ function TransactionsView({
                   toggleCategoryFilterSelection={toggleCategoryFilterSelection}
                   resetCategoryFilters={resetCategoryFilters}
                   categoryTxCounts={categoryTxCounts}
-                  chains={chains}
-                  selectedChainIds={selectedChainIds}
-                  setSelectedChainIds={setSelectedChainIds}
-                  setChainPresetFilter={setChainPresetFilter}
-                  chainMissing={chainMissing}
-                  setChainMissing={setChainMissing}
-                  chainFilterResetKey={chainFilterResetKey}
-                  setChainFilterResetKey={setChainFilterResetKey}
-                  chainTxCounts={chainTxCounts}
+                  plans={plans}
+                  selectedPlanIds={selectedPlanIds}
+                  setSelectedPlanIds={setSelectedPlanIds}
+                  setPlanPresetFilter={setPlanPresetFilter}
+                  planMissing={planMissing}
+                  setPlanMissing={setPlanMissing}
+                  realizeLinkFilter={realizeLinkFilter}
+                  setRealizeLinkFilter={setRealizeLinkFilter}
+                  planFilterResetKey={planFilterResetKey}
+                  setPlanFilterResetKey={setPlanFilterResetKey}
+                  planTxCounts={planTxCounts}
                   selectableCounterparties={selectableCounterparties}
                   selectedCounterpartyIds={selectedCounterpartyIds}
                   setSelectedCounterpartyIds={setSelectedCounterpartyIds}
@@ -7137,6 +7191,19 @@ function TransactionsView({
                               : isEditMode && editingTx?.parent_transaction_id != null
                                 ? editingTx.parent_transaction_id
                                 : undefined,
+                          // Создание копией/с нуля — без связи план↔факт; при редактировании связь сохраняем.
+                          realizes_planned_id:
+                            isRealizeMode && realizeSource
+                              ? realizeSource.id
+                              : isEditMode
+                                ? editingTx?.realizes_planned_id ?? null
+                                : null,
+                          ...(isRealizeMode && realizeSource
+                            ? {
+                                plan_id: realizeSource.plan_id ?? null,
+                                status: "CONFIRMED" as const,
+                              }
+                            : {}),
                         };
 
                         const doSplitOnSubmit = splitEnabled && !isTransfer && !isBulkEdit && formMode === "STANDARD" && !isDebts && !isLoanRepayment && (!isEditMode || (editingTx && !editingTx.is_split_parent));
@@ -7205,18 +7272,8 @@ function TransactionsView({
                           }
                         }
 
+                        // При create с realizes_planned_id backend сам ставит PLANNED → REALIZED.
                         if (!isEditMode && realizeSource) {
-                          try {
-                            await updateTransactionStatus(
-                              realizeSource.id,
-                              "REALIZED"
-                            );
-                          } catch (e: any) {
-                            setError(
-                              e?.message ??
-                                "Не удалось отметить плановую транзакцию как реализованную."
-                            );
-                          }
                           setRealizeSource(null);
                         }
 
@@ -9078,6 +9135,7 @@ function TransactionsView({
                                   getRubEquivalentCents={getRubEquivalentCents}
                                   onConfirm={handleConfirmStatus}
                                   confirmingTxId={confirmingTxId}
+                                  dateContext="list"
                                   {...mobileCardActionProps}
                                 />,
                               ];

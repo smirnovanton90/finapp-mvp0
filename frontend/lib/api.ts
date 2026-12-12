@@ -29,28 +29,12 @@ export type AssetLinkType =
   | "ASSET_EXPENSE"
   | "ASSET_SALE"
   | "ASSET_INCOME";
-export type FirstPayoutRule = "OPEN_DATE" | "MONTH_END" | "SHIFT_ONE_MONTH";
-export type RepaymentType = "ANNUITY" | "DIFFERENTIATED";
-export type PaymentAmountKind = "TOTAL" | "PRINCIPAL";
+export type PlanSource = "AI" | "MANUAL";
 
-export type ItemPlanSettings = {
-  enabled: boolean;
-  first_payout_rule?: FirstPayoutRule | null;
-  plan_end_date?: string | null;
-  loan_end_date?: string | null;
-  repayment_frequency?: TransactionChainFrequency | null;
-  repayment_weekly_day?: number | null;
-  repayment_monthly_day?: number | null;
-  repayment_monthly_rule?: TransactionChainMonthlyRule | null;
-  repayment_interval_days?: number | null;
-  repayment_account_id?: number | null;
-  repayment_type?: RepaymentType | null;
-  payment_amount_kind?: PaymentAmountKind | null;
-  payment_amount_rub?: number | null;
-  first_payment_interest_only?: boolean | null;
-  skip_first_payment?: boolean | null;
-  shift_weekend_payment_to_workday?: boolean | null;
-};
+/** @deprecated */
+export type RepaymentType = "ANNUITY" | "DIFFERENTIATED";
+/** @deprecated */
+export type PaymentAmountKind = "TOTAL" | "PRINCIPAL";
 
 export type LinkedBrokerageAccountOut = {
   account_name: string;
@@ -100,7 +84,6 @@ export type ItemOut = {
   archived_at: string | null;
   /** MANUAL | AI | IMPORTED — происхождение записи. */
   source?: EntitySource;
-  plan_settings?: ItemPlanSettings | null;
   photo_url: string | null;
   photo_updated_at: string | null;
   primary_value_kind?: PrimaryValueKind | null;
@@ -256,7 +239,6 @@ export type ItemCreate = {
   commission_payment_item_id?: number | null;
   /** Начальный остаток в валюте актива (минорные единицы: копейки/центы). */
   initial_balance_minor: number;
-  plan_settings?: ItemPlanSettings | null;
   synonyms?: string[];
   primary_value_kind?: PrimaryValueKind | null;
   /** Стоимость приобретения для исторического актива с primary_value_kind=MARKET (копейки). */
@@ -453,9 +435,6 @@ export type TransactionSource =
   | "MANUAL"
   | "TBANK_IMPORT"
   | "AI_MCP_IMPORT";
-export type TransactionChainFrequency = "DAILY" | "WEEKLY" | "MONTHLY" | "REGULAR";
-export type TransactionChainMonthlyRule = "FIRST_DAY" | "LAST_DAY";
-
 export type TransactionOut = {
   id: number;
 
@@ -466,8 +445,11 @@ export type TransactionOut = {
   counterparty_item_id: number | null;
   counterparty_card_item_id: number | null;
   counterparty_id: number | null;
-  chain_id: number | null;
-  chain_name: string | null;
+  plan_id: number | null;
+  plan_name: string | null;
+  realizes_planned_id: number | null;
+  /** Для PLANNED: id фактической, которая реализует эту плановую. */
+  realizing_actual_id?: number | null;
 
   /** Сумма в валюте primary-счёта: рубли в копейках или иностранная валюта в центах; для related_item — в валюте актива. */
   amount: number;
@@ -552,8 +534,8 @@ export type FetchTransactionsPageParams = {
   category_ids?: number[];
   counterparty_ids?: number[];
   counterparty_missing?: boolean;
-  chain_ids?: number[];
-  chain_missing?: boolean;
+  plan_ids?: number[];
+  plan_missing?: boolean;
   comment_query?: string;
   /** Full search across comment, counterparties, items, categories, amounts. */
   search_query?: string;
@@ -561,63 +543,67 @@ export type FetchTransactionsPageParams = {
   transfer_destination_item_ids?: number[];
   /** Части сплита: parent_transaction_id IN (...). */
   parent_transaction_ids?: number[];
+  /** Фактические, которые реализуют плановые: realizes_planned_id IN (...). */
+  realizes_planned_ids?: number[];
+  /** Только без связи план↔факт (ACTUAL без realizes_planned_id; PLANNED без реализующей ACTUAL). */
+  realize_link_missing?: boolean;
+  /** Только со связью план↔факт. */
+  realize_link_present?: boolean;
   min_amount?: number;
   max_amount?: number;
 };
 
-export type TransactionChainCreate = {
+export type PlanDirection = "INCOME" | "EXPENSE";
+
+export type PlanCreate = {
   name: string;
-  start_date: string; // YYYY-MM-DD
-  end_date: string; // YYYY-MM-DD
-  frequency: TransactionChainFrequency;
-  weekly_day?: number | null;
-  monthly_day?: number | null;
-  monthly_rule?: TransactionChainMonthlyRule | null;
-  interval_days?: number | null;
-  primary_item_id: number;
-  counterparty_item_id?: number | null;
-  counterparty_id?: number | null;
-  /** Сумма в валюте primary-счёта: рубли в копейках или иностранная валюта в центах. */
-  amount: number;
-  amount_counterparty?: number | null;
-  primary_quantity_lots?: number | null;
-  counterparty_quantity_lots?: number | null;
-  direction: TransactionDirection;
-  category_id: number | null;
   comment?: string | null;
-  related_item_id?: number | null;
+  direction?: PlanDirection;
+  source?: PlanSource;
 };
 
-export type TransactionChainOut = {
+export type PlanUpdate = {
+  name?: string | null;
+  comment?: string | null;
+  direction?: PlanDirection | null;
+};
+
+export type PlanOut = {
   id: number;
   name: string;
-  start_date: string;
-  end_date: string;
-  frequency: TransactionChainFrequency;
-  weekly_day: number | null;
-  monthly_day: number | null;
-  monthly_rule: TransactionChainMonthlyRule | null;
-  interval_days: number | null;
-  primary_item_id: number;
-  counterparty_item_id: number | null;
-  primary_card_item_id: number | null;
-  counterparty_card_item_id: number | null;
-  counterparty_id: number | null;
-  /** Сумма в валюте primary-счёта: рубли в копейках или иностранная валюта в центах. */
-  amount: number;
-  amount_counterparty: number | null;
-  direction: TransactionDirection;
-  category_id: number | null;
   comment: string | null;
+  direction: PlanDirection;
+  source: PlanSource;
+  photo_url: string | null;
+  photo_updated_at: string | null;
   deleted_at: string | null;
   created_at: string;
-  linked_item_id?: number | null;
-  related_item_id?: number | null;
-  source?: "AUTO_ITEM" | "MANUAL" | null;
-  purpose?: "INTEREST" | "PRINCIPAL" | null;
-  amount_is_variable?: boolean | null;
-  amount_min_rub?: number | null;
-  amount_max_rub?: number | null;
+  total_count: number;
+  realized_count: number;
+  overdue_count: number;
+  upcoming_count: number;
+  planned_amount_minor: number;
+  /** Сумма плановых реализованных + просроченных (знаменатель «Выполнение»). */
+  due_amount_minor: number;
+  /** Сумма плановых просроченных. */
+  overdue_amount_minor: number;
+  /** Сумма плановых предстоящих. */
+  upcoming_amount_minor: number;
+  realized_amount_minor: number;
+  /** ISO date (YYYY-MM-DD) самой ранней транзакции плана. */
+  first_transaction_date: string | null;
+  /** ISO date (YYYY-MM-DD) самой поздней транзакции плана. */
+  last_transaction_date: string | null;
+};
+
+export type PlanWithTransactionsOut = {
+  plan: PlanOut;
+  transactions: TransactionOut[];
+};
+
+export type RealizePlannedOut = {
+  planned: TransactionOut;
+  actual: TransactionOut;
 };
 
 export type GoalPeriod = "MONTHLY" | "WEEKLY" | "YEARLY" | "CUSTOM";
@@ -672,6 +658,8 @@ export type TransactionCreate = {
   asset_link_type?: AssetLinkType | null;
   parent_transaction_id?: number | null;
   is_split_parent?: boolean;
+  plan_id?: number | null;
+  realizes_planned_id?: number | null;
 };
 
 export type TransactionSplitPartCreate = {
@@ -1842,6 +1830,8 @@ function mapTransactionFromApi(raw: unknown): TransactionOut {
     amount: (r.amount ?? r.amount_rub) as number,
     parent_transaction_id: (r.parent_transaction_id ?? null) as number | null,
     is_split_parent: Boolean(r.is_split_parent),
+    realizes_planned_id: (r.realizes_planned_id ?? null) as number | null,
+    realizing_actual_id: (r.realizing_actual_id ?? null) as number | null,
   } as TransactionOut;
 }
 
@@ -2120,6 +2110,8 @@ export type DashboardCashflowCategory = {
   category_id: number | null;
   name: string;
   rub_cents: number;
+  /** Открытые PLANNED по категории до конца периода (ещё предстоит). */
+  planned_rub_cents?: number;
   months: DashboardCashflowMonth[];
 };
 
@@ -2131,6 +2123,11 @@ export type DashboardCashflowDirection = {
 export type DashboardCashflowOut = {
   income: DashboardCashflowDirection;
   expense: DashboardCashflowDirection;
+  planned_income_rub_cents?: number;
+  planned_expense_rub_cents?: number;
+  overdue_planned_expense_rub_cents?: number;
+  projected_income_rub_cents?: number;
+  projected_expense_rub_cents?: number;
 };
 
 export async function fetchDashboardCashflow(
@@ -2171,7 +2168,7 @@ export type TransactionFilterFacetsOut = {
   categories: IdCountOut[];
   items: IdCountOut[];
   counterparties: IdCountOut[];
-  chains: IdCountOut[];
+  plans: IdCountOut[];
   related_items: IdCountOut[];
   transfer_destinations: IdCountOut[];
 };
@@ -2202,8 +2199,8 @@ function appendTransactionListFilters(
     params.append("counterparty_ids", String(value))
   );
   if (options.counterparty_missing) params.set("counterparty_missing", "true");
-  options.chain_ids?.forEach((value) => params.append("chain_ids", String(value)));
-  if (options.chain_missing) params.set("chain_missing", "true");
+  options.plan_ids?.forEach((value) => params.append("plan_ids", String(value)));
+  if (options.plan_missing) params.set("plan_missing", "true");
   options.related_item_ids?.forEach((value) =>
     params.append("related_item_ids", String(value))
   );
@@ -2213,6 +2210,11 @@ function appendTransactionListFilters(
   options.parent_transaction_ids?.forEach((value) =>
     params.append("parent_transaction_ids", String(value))
   );
+  options.realizes_planned_ids?.forEach((value) =>
+    params.append("realizes_planned_ids", String(value))
+  );
+  if (options.realize_link_missing) params.set("realize_link_missing", "true");
+  if (options.realize_link_present) params.set("realize_link_present", "true");
 }
 
 /**
@@ -2411,44 +2413,202 @@ export async function updateTransactionStatus(
   return mapTransactionFromApi(raw);
 }
 
-export async function fetchTransactionChains(options?: {
-  linked_item_id?: number;
-}): Promise<TransactionChainOut[]> {
-  const params = new URLSearchParams();
-  if (options?.linked_item_id) {
-    params.set("linked_item_id", String(options.linked_item_id));
-  }
-  const qs = params.toString();
-  const res = await authFetch(
-    `${API_BASE}/transaction-chains${qs ? `?${qs}` : ""}`
-  );
+export async function fetchPlans(): Promise<PlanOut[]> {
+  const res = await authFetch(`${API_BASE}/plans`);
   if (!res.ok) throw new Error(await readError(res));
-  const raw = await res.json() as unknown[];
-  return raw.map((r: unknown) => {
-    const o = r as Record<string, unknown>;
-    return { ...o, amount: o.amount ?? o.amount_rub } as TransactionChainOut;
-  });
+  return res.json() as Promise<PlanOut[]>;
 }
 
-export async function createTransactionChain(
-  payload: TransactionChainCreate
-): Promise<TransactionChainOut> {
-  const { amount, ...rest } = payload;
-  const body = { ...rest, amount_rub: amount };
-  const res = await authFetch(`${API_BASE}/transaction-chains`, {
+export async function fetchPlan(id: number): Promise<PlanOut> {
+  const res = await authFetch(`${API_BASE}/plans/${id}`);
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json() as Promise<PlanOut>;
+}
+
+export async function createPlan(payload: PlanCreate): Promise<PlanOut> {
+  const res = await authFetch(`${API_BASE}/plans`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json() as Promise<PlanOut>;
+}
+
+export async function createPlanWithTransactions(payload: {
+  plan: PlanCreate;
+  transactions: TransactionCreate[];
+}): Promise<PlanWithTransactionsOut> {
+  const body = {
+    plan: payload.plan,
+    transactions: payload.transactions.map(({ amount, ...rest }) => ({
+      ...rest,
+      amount_rub: amount,
+    })),
+  };
+  const res = await authFetch(`${API_BASE}/plans/with-transactions`, {
     method: "POST",
     body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(await readError(res));
-  const raw = await res.json() as Record<string, unknown>;
-  return { ...raw, amount: raw.amount ?? raw.amount_rub } as TransactionChainOut;
+  const raw = (await res.json()) as {
+    plan: PlanOut;
+    transactions: unknown[];
+  };
+  return {
+    plan: raw.plan,
+    transactions: raw.transactions.map(mapTransactionFromApi),
+  };
 }
 
-export async function deleteTransactionChain(id: number): Promise<void> {
-  const res = await authFetch(`${API_BASE}/transaction-chains/${id}`, {
-    method: "DELETE",
+export async function updatePlan(
+  id: number,
+  payload: PlanUpdate
+): Promise<PlanOut> {
+  const res = await authFetch(`${API_BASE}/plans/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(await readError(res));
+  return res.json() as Promise<PlanOut>;
+}
+
+export async function uploadPlanPhoto(planId: number, file: File): Promise<PlanOut> {
+  const formData = new FormData();
+  formData.append("file", file);
+  const res = await authFetch(`${API_BASE}/plans/${planId}/photo`, {
+    method: "POST",
+    body: formData,
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json() as Promise<PlanOut>;
+}
+
+export async function attachTransactionsToPlan(
+  planId: number,
+  transactionIds: number[]
+): Promise<{ plan: PlanOut; attached: number; transaction_ids: number[] }> {
+  const res = await authFetch(`${API_BASE}/plans/${planId}/attach-transactions`, {
+    method: "POST",
+    body: JSON.stringify({ transaction_ids: transactionIds }),
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json() as Promise<{
+    plan: PlanOut;
+    attached: number;
+    transaction_ids: number[];
+  }>;
+}
+
+/** Полный payload для PATCH из текущей транзакции + частичный патч. */
+export function transactionToUpdatePayload(
+  tx: TransactionOut,
+  patch: Partial<TransactionCreate> = {}
+): TransactionCreate {
+  return {
+    transaction_date: tx.transaction_date,
+    timezone: tx.timezone ?? null,
+    primary_item_id: tx.primary_item_id,
+    counterparty_item_id: tx.counterparty_item_id,
+    counterparty_id: tx.counterparty_id,
+    amount: tx.amount,
+    amount_counterparty: tx.amount_counterparty,
+    primary_quantity_lots: tx.primary_quantity_lots,
+    counterparty_quantity_lots: tx.counterparty_quantity_lots,
+    primary_quantity_units: tx.primary_quantity_units,
+    counterparty_quantity_units: tx.counterparty_quantity_units,
+    direction: tx.direction,
+    transaction_type: tx.transaction_type,
+    status: tx.status,
+    category_id: tx.category_id,
+    comment: tx.comment,
+    related_item_id: tx.related_item_id ?? null,
+    asset_link_type: tx.asset_link_type ?? null,
+    parent_transaction_id: tx.parent_transaction_id,
+    is_split_parent: tx.is_split_parent,
+    plan_id: tx.plan_id ?? null,
+    realizes_planned_id: tx.realizes_planned_id ?? null,
+    ...patch,
+  };
+}
+
+/**
+ * Связать фактическую с плановой 1:1.
+ * Сначала POST /link-planned; при 404 (старый бэкенд без роута) — PATCH.
+ */
+export async function linkActualToPlanned(
+  actual: TransactionOut,
+  plannedId: number
+): Promise<TransactionOut> {
+  const res = await authFetch(
+    `${API_BASE}/transactions/${actual.id}/link-planned/${plannedId}`,
+    { method: "POST" }
+  );
+  if (res.ok) {
+    invalidateReferenceCache("items");
+    return mapTransactionFromApi(await res.json());
+  }
+  if (res.status === 404) {
+    return updateTransaction(
+      actual.id,
+      transactionToUpdatePayload(actual, { realizes_planned_id: plannedId })
+    );
+  }
+  throw new Error(await readError(res));
+}
+
+/**
+ * Удалить связь факт↔план.
+ * Сначала DELETE /link-planned; при 404 — PATCH с realizes_planned_id=null.
+ */
+export async function unlinkActualFromPlanned(
+  actual: TransactionOut
+): Promise<TransactionOut> {
+  const res = await authFetch(
+    `${API_BASE}/transactions/${actual.id}/link-planned`,
+    { method: "DELETE" }
+  );
+  if (res.ok) {
+    invalidateReferenceCache("items");
+    return mapTransactionFromApi(await res.json());
+  }
+  if (res.status === 404) {
+    return updateTransaction(
+      actual.id,
+      transactionToUpdatePayload(actual, { realizes_planned_id: null })
+    );
+  }
+  throw new Error(await readError(res));
+}
+
+export async function deletePlan(
+  id: number,
+  options?: { soft_delete_planned?: boolean }
+): Promise<void> {
+  const params = new URLSearchParams();
+  if (options?.soft_delete_planned === false) {
+    params.set("soft_delete_planned", "false");
+  }
+  const qs = params.toString();
+  const res = await authFetch(
+    `${API_BASE}/plans/${id}${qs ? `?${qs}` : ""}`,
+    { method: "DELETE" }
+  );
+  if (!res.ok) throw new Error(await readError(res));
+}
+
+export async function realizePlannedTransaction(
+  id: number
+): Promise<RealizePlannedOut> {
+  const res = await authFetch(`${API_BASE}/transactions/${id}/realize`, {
+    method: "POST",
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("items");
+  const raw = (await res.json()) as { planned: unknown; actual: unknown };
+  return {
+    planned: mapTransactionFromApi(raw.planned),
+    actual: mapTransactionFromApi(raw.actual),
+  };
 }
 
 export async function fetchGoals(options?: {

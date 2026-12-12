@@ -63,6 +63,10 @@ import {
   visionModelForProvider,
 } from "@/lib/ai-chat-providers";
 import { consumeSharedAiChatFiles } from "@/lib/ai-chat-share-target";
+import {
+  consumeAssistantHandoff,
+  consumeAssistantPrompt,
+} from "@/lib/assistant-prompt";
 import { ASSISTANT_HOME_EVENT } from "@/lib/assistant-home";
 import { formatAiToolTraceLabel } from "@/lib/ai-tool-labels";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
@@ -518,6 +522,12 @@ function AssistantPageInner() {
   const programmaticScrollRef = useRef(false);
   const programmaticScrollTimerRef = useRef<number | null>(null);
   const sharedHandledRef = useRef(false);
+  const promptHandledRef = useRef(false);
+  const autoSendPayloadRef = useRef<{
+    text: string;
+    files: PendingAiChatFile[];
+  } | null>(null);
+  const autoSendAttemptedRef = useRef(false);
   const activeThreadIdRef = useRef<number | null>(null);
   activeThreadIdRef.current = activeThreadId;
 
@@ -740,6 +750,33 @@ function AssistantPageInner() {
       return next;
     });
   }, []);
+
+  useEffect(() => {
+    if (promptHandledRef.current) return;
+    if (searchParams.get("shared") === "1") return;
+
+    const handoff = consumeAssistantHandoff();
+    const fromPrompt = consumeAssistantPrompt(searchParams.get("prompt"));
+    const pending = handoff?.prompt?.trim() || fromPrompt;
+    const handoffFiles = handoff?.files?.filter(Boolean) ?? [];
+    if (!pending && handoffFiles.length === 0) return;
+
+    promptHandledRef.current = true;
+    if (pending) {
+      setDraft((prev) => (prev.trim() ? prev : pending));
+    }
+    if (handoffFiles.length) {
+      addPendingFiles(handoffFiles);
+    }
+    if (handoff?.autoSend) {
+      autoSendPayloadRef.current = {
+        text: pending || "",
+        files: handoffFiles.map((file) => makePendingAiChatFile(file)),
+      };
+      autoSendAttemptedRef.current = false;
+    }
+    router.replace("/assistant", { scroll: false });
+  }, [searchParams, router, addPendingFiles]);
 
   useEffect(() => {
     if (searchParams.get("shared") !== "1") return;
@@ -977,6 +1014,16 @@ function AssistantPageInner() {
       setSendingThreadId((prev) => (prev === requestThreadId || prev === -1 ? null : prev));
     }
   };
+
+  useEffect(() => {
+    const payload = autoSendPayloadRef.current;
+    if (!payload || autoSendAttemptedRef.current) return;
+    if (loading || anySending) return;
+    if (!selectedProviderReady) return;
+    autoSendAttemptedRef.current = true;
+    autoSendPayloadRef.current = null;
+    void sendText(payload.text, payload.files);
+  }, [loading, anySending, selectedProviderReady]);
 
   const onSend = async (e?: FormEvent) => {
     e?.preventDefault();

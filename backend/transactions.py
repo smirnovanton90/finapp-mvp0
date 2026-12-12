@@ -1,11 +1,11 @@
 from dataclasses import dataclass
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, aliased, selectinload
 
 from db import get_db
 from auth import get_current_user
 from category_service import resolve_category_or_400, resolve_category_or_none
-from models import Transaction, Item, User, Counterparty, Category
+from models import Transaction, Item, User, Counterparty, Category, Plan
 from market_utils import is_crypto_item, is_moex_item
 from schemas import (
     TransactionCreate,
@@ -22,8 +22,9 @@ from schemas import (
     TransactionDirection,
     TransactionStatus,
     TransactionType,
+    RealizePlannedOut,
 )
-from sqlalchemy import String, select, and_, or_, func, cast
+from sqlalchemy import String, select, and_, or_, func, cast, exists
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -43,6 +44,21 @@ from counterparty_settlements import (
 )
 
 router = APIRouter(prefix="/transactions", tags=["transactions"])
+
+
+def ensure_plan_direction_compatible(plan: Plan, direction: str) -> None:
+    """Доход можно привязать только к плану дохода, расход — только к плану расхода."""
+    if direction not in ("INCOME", "EXPENSE"):
+        raise HTTPException(
+            status_code=400,
+            detail="Only INCOME/EXPENSE transactions can be linked to a plan",
+        )
+    plan_direction = plan.direction or "EXPENSE"
+    if plan_direction != direction:
+        raise HTTPException(
+            status_code=400,
+            detail="Transaction direction must match plan direction",
+        )
 
 
 @dataclass(frozen=True)
@@ -229,13 +245,16 @@ def _apply_transaction_list_filters(
     category_ids: list[int] | None = None,
     counterparty_ids: list[int] | None = None,
     counterparty_missing: bool = False,
-    chain_ids: list[int] | None = None,
-    chain_missing: bool = False,
+    plan_ids: list[int] | None = None,
+    plan_missing: bool = False,
     comment_query: str | None = None,
     search_query: str | None = None,
     related_item_ids: list[int] | None = None,
     transfer_destination_item_ids: list[int] | None = None,
     parent_transaction_ids: list[int] | None = None,
+    realizes_planned_ids: list[int] | None = None,
+    realize_link_missing: bool = False,
+    realize_link_present: bool = False,
     min_amount: int | None = None,
     max_amount: int | None = None,
     omit: frozenset[str] = frozenset(),
@@ -250,6 +269,42 @@ def _apply_transaction_list_filters(
         stmt = stmt.where(Transaction.id.in_(ids))
     if parent_transaction_ids:
         stmt = stmt.where(Transaction.parent_transaction_id.in_(parent_transaction_ids))
+    if realizes_planned_ids:
+        stmt = stmt.where(Transaction.realizes_planned_id.in_(realizes_planned_ids))
+    if realize_link_missing or realize_link_present:
+        # ACTUAL: по realizes_planned_id; PLANNED: по наличию реализующей ACTUAL.
+        Realizing = aliased(Transaction)
+        has_realizing_actual = exists().where(
+            Realizing.user_id == user.id,
+            Realizing.deleted_at.is_(None),
+            Realizing.realizes_planned_id == Transaction.id,
+        )
+        if realize_link_missing and not realize_link_present:
+            stmt = stmt.where(
+                or_(
+                    and_(
+                        Transaction.transaction_type == "ACTUAL",
+                        Transaction.realizes_planned_id.is_(None),
+                    ),
+                    and_(
+                        Transaction.transaction_type == "PLANNED",
+                        ~has_realizing_actual,
+                    ),
+                )
+            )
+        elif realize_link_present and not realize_link_missing:
+            stmt = stmt.where(
+                or_(
+                    and_(
+                        Transaction.transaction_type == "ACTUAL",
+                        Transaction.realizes_planned_id.isnot(None),
+                    ),
+                    and_(
+                        Transaction.transaction_type == "PLANNED",
+                        has_realizing_actual,
+                    ),
+                )
+            )
     if date_from:
         stmt = stmt.where(
             Transaction.transaction_date >= datetime.combine(date_from, time.min)
@@ -273,11 +328,11 @@ def _apply_transaction_list_filters(
             stmt = stmt.where(Transaction.counterparty_id.is_(None))
         elif counterparty_ids:
             stmt = stmt.where(Transaction.counterparty_id.in_(counterparty_ids))
-    if "chain" not in omit:
-        if chain_ids:
-            stmt = stmt.where(Transaction.chain_id.in_(chain_ids))
-        if chain_missing:
-            stmt = stmt.where(Transaction.chain_id.is_(None))
+    if "plan" not in omit:
+        if plan_ids:
+            stmt = stmt.where(Transaction.plan_id.in_(plan_ids))
+        if plan_missing:
+            stmt = stmt.where(Transaction.plan_id.is_(None))
     if "items" not in omit:
         item_filters = []
         if item_ids:
@@ -627,11 +682,11 @@ def list_transactions(
     user: User = Depends(get_current_user),
 ):
     # показываем только транзакции текущего пользователя
-    return (
+    rows = (
         db.query(Transaction)
         .filter(Transaction.user_id == user.id)
         .filter(Transaction.deleted_at.is_(None))
-        .options(selectinload(Transaction.chain))
+        .options(selectinload(Transaction.plan))
         .order_by(
             Transaction.transaction_date.desc(),
             Transaction.created_at.desc(),
@@ -639,6 +694,7 @@ def list_transactions(
         )
         .all()
     )
+    return _to_transaction_outs(db, user, list(rows))
 
 
 MAX_PAGE_LIMIT = 10000
@@ -661,13 +717,16 @@ def list_transactions_page(
     category_ids: list[int] | None = Query(default=None),
     counterparty_ids: list[int] | None = Query(default=None),
     counterparty_missing: bool = False,
-    chain_ids: list[int] | None = Query(default=None),
-    chain_missing: bool = False,
+    plan_ids: list[int] | None = Query(default=None),
+    plan_missing: bool = False,
     comment_query: str | None = None,
     search_query: str | None = None,
     related_item_ids: list[int] | None = Query(default=None),
     transfer_destination_item_ids: list[int] | None = Query(default=None),
     parent_transaction_ids: list[int] | None = Query(default=None),
+    realizes_planned_ids: list[int] | None = Query(default=None),
+    realize_link_missing: bool = False,
+    realize_link_present: bool = False,
     min_amount: int | None = Query(default=None, ge=0),
     max_amount: int | None = Query(default=None, ge=0),
     db: Session = Depends(get_db),
@@ -691,13 +750,16 @@ def list_transactions_page(
         category_ids=category_ids,
         counterparty_ids=counterparty_ids,
         counterparty_missing=counterparty_missing,
-        chain_ids=chain_ids,
-        chain_missing=chain_missing,
+        plan_ids=plan_ids,
+        plan_missing=plan_missing,
         comment_query=comment_query,
         search_query=search_query,
         related_item_ids=related_item_ids,
         transfer_destination_item_ids=transfer_destination_item_ids,
         parent_transaction_ids=parent_transaction_ids,
+        realizes_planned_ids=realizes_planned_ids,
+        realize_link_missing=realize_link_missing,
+        realize_link_present=realize_link_present,
         min_amount=min_amount,
         max_amount=max_amount,
     )
@@ -732,7 +794,7 @@ def list_transactions_page(
             )
 
     stmt = (
-        stmt.options(selectinload(Transaction.chain))
+        stmt.options(selectinload(Transaction.plan))
         .order_by(
             Transaction.transaction_date.desc(),
             Transaction.created_at.desc(),
@@ -749,7 +811,11 @@ def list_transactions_page(
         last = rows[-1]
         next_cursor = f"{last.transaction_date.isoformat()}|{last.created_at.isoformat()}|{last.id}"
 
-    return TransactionPageOut(items=rows, next_cursor=next_cursor, has_more=has_more)
+    return TransactionPageOut(
+        items=_to_transaction_outs(db, user, rows),
+        next_cursor=next_cursor,
+        has_more=has_more,
+    )
 
 
 @router.get("/counts", response_model=TransactionCountsByDirectionOut)
@@ -768,8 +834,8 @@ def list_transactions_counts(
     category_ids: list[int] | None = Query(default=None),
     counterparty_ids: list[int] | None = Query(default=None),
     counterparty_missing: bool = False,
-    chain_ids: list[int] | None = Query(default=None),
-    chain_missing: bool = False,
+    plan_ids: list[int] | None = Query(default=None),
+    plan_missing: bool = False,
     comment_query: str | None = None,
     search_query: str | None = None,
     related_item_ids: list[int] | None = Query(default=None),
@@ -800,8 +866,8 @@ def list_transactions_counts(
         category_ids=category_ids,
         counterparty_ids=counterparty_ids,
         counterparty_missing=counterparty_missing,
-        chain_ids=chain_ids,
-        chain_missing=chain_missing,
+        plan_ids=plan_ids,
+        plan_missing=plan_missing,
         comment_query=comment_query,
         search_query=search_query,
         related_item_ids=related_item_ids,
@@ -839,8 +905,8 @@ def list_transaction_filter_facets(
     category_ids: list[int] | None = Query(default=None),
     counterparty_ids: list[int] | None = Query(default=None),
     counterparty_missing: bool = False,
-    chain_ids: list[int] | None = Query(default=None),
-    chain_missing: bool = False,
+    plan_ids: list[int] | None = Query(default=None),
+    plan_missing: bool = False,
     comment_query: str | None = None,
     search_query: str | None = None,
     related_item_ids: list[int] | None = Query(default=None),
@@ -871,8 +937,8 @@ def list_transaction_filter_facets(
             category_ids=category_ids,
             counterparty_ids=counterparty_ids,
             counterparty_missing=counterparty_missing,
-            chain_ids=chain_ids,
-            chain_missing=chain_missing,
+            plan_ids=plan_ids,
+            plan_missing=plan_missing,
             comment_query=comment_query,
             search_query=search_query,
             related_item_ids=related_item_ids,
@@ -904,8 +970,8 @@ def list_transaction_filter_facets(
                 db, base(frozenset({"counterparty"})), Transaction.counterparty_id
             )
         ),
-        chains=_id_counts_out(
-            _grouped_id_counts(db, base(frozenset({"chain"})), Transaction.chain_id)
+        plans=_id_counts_out(
+            _grouped_id_counts(db, base(frozenset({"plan"})), Transaction.plan_id)
         ),
         related_items=_id_counts_out(
             _grouped_id_counts(db, base(frozenset({"related"})), Transaction.related_item_id)
@@ -925,7 +991,7 @@ def list_deleted_transactions(
         db.query(Transaction)
         .filter(Transaction.user_id == user.id)
         .filter(Transaction.deleted_at.isnot(None))
-        .options(selectinload(Transaction.chain))
+        .options(selectinload(Transaction.plan))
         .order_by(
             Transaction.transaction_date.desc(),
             Transaction.created_at.desc(),
@@ -1352,6 +1418,62 @@ def _create_transaction_impl(db: Session, user: User, data: TransactionCreate) -
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     due = data.transaction_type == "ACTUAL" and is_occurred(wall, tx_timezone)
 
+    plan_id = data.plan_id
+    if plan_id is not None:
+        plan = (
+            db.query(Plan)
+            .filter(Plan.id == plan_id, Plan.user_id == user.id, Plan.deleted_at.is_(None))
+            .first()
+        )
+        if not plan:
+            raise HTTPException(status_code=400, detail="Invalid plan_id")
+        ensure_plan_direction_compatible(plan, data.direction)
+
+    planned_to_realize: Transaction | None = None
+    if data.realizes_planned_id is not None:
+        planned_to_realize = (
+            db.query(Transaction)
+            .filter(
+                Transaction.id == data.realizes_planned_id,
+                Transaction.user_id == user.id,
+                Transaction.deleted_at.is_(None),
+            )
+            .with_for_update()
+            .first()
+        )
+        if (
+            not planned_to_realize
+            or planned_to_realize.transaction_type != "PLANNED"
+        ):
+            raise HTTPException(status_code=400, detail="Invalid realizes_planned_id")
+        existing_actual = (
+            db.query(Transaction)
+            .filter(
+                Transaction.realizes_planned_id == planned_to_realize.id,
+                Transaction.user_id == user.id,
+                Transaction.deleted_at.is_(None),
+            )
+            .first()
+        )
+        if existing_actual:
+            raise HTTPException(
+                status_code=400, detail="Planned transaction already has an ACTUAL"
+            )
+        if plan_id is None:
+            plan_id = planned_to_realize.plan_id
+            if plan_id is not None:
+                inherited_plan = (
+                    db.query(Plan)
+                    .filter(
+                        Plan.id == plan_id,
+                        Plan.user_id == user.id,
+                        Plan.deleted_at.is_(None),
+                    )
+                    .first()
+                )
+                if inherited_plan:
+                    ensure_plan_direction_compatible(inherited_plan, data.direction)
+
     tx = Transaction(
         user_id=user.id,
         transaction_date=wall,
@@ -1381,6 +1503,8 @@ def _create_transaction_impl(db: Session, user: User, data: TransactionCreate) -
         asset_link_type=data.asset_link_type,
         parent_transaction_id=data.parent_transaction_id,
         is_split_parent=data.is_split_parent,
+        plan_id=plan_id,
+        realizes_planned_id=data.realizes_planned_id,
     )
 
     if due and not data.is_split_parent:
@@ -1469,6 +1593,10 @@ def _create_transaction_impl(db: Session, user: User, data: TransactionCreate) -
         update_settlements_item_closed_status(db, primary)
         update_settlements_item_closed_status(db, counter)
 
+    if planned_to_realize is not None:
+        planned_to_realize.status = "REALIZED"
+        db.add(planned_to_realize)
+
     db.add(tx)
     db.commit()
     db.refresh(tx)
@@ -1499,7 +1627,7 @@ def list_dashboard_transactions(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """Транзакции для дашборда: окно с date_from и все открытые планы.
+    """Транзакции для дашборда: окно с date_from + все открытые PLANNED (в т.ч. просрочка).
 
     Фактические операции раньше date_from в ответ не входят: их эффект уже
     сидит в current_balance_minor, от которого клиент строит график.
@@ -1510,12 +1638,111 @@ def list_dashboard_transactions(
         .where(
             Transaction.user_id == user.id,
             Transaction.deleted_at.is_(None),
-            Transaction.transaction_date >= start,
+            or_(
+                Transaction.transaction_date >= start,
+                and_(
+                    Transaction.transaction_type == "PLANNED",
+                    Transaction.status != "REALIZED",
+                ),
+            ),
         )
-        .options(selectinload(Transaction.chain))
+        .options(selectinload(Transaction.plan))
         .order_by(Transaction.transaction_date.asc(), Transaction.id.asc())
     )
-    return list(db.execute(stmt).scalars())
+    return _to_transaction_outs(db, user, list(db.execute(stmt).scalars()))
+
+
+def _find_realizing_actual_id(db: Session, user: User, planned_id: int) -> int | None:
+    row = (
+        db.query(Transaction.id)
+        .filter(
+            Transaction.user_id == user.id,
+            Transaction.deleted_at.is_(None),
+            Transaction.realizes_planned_id == planned_id,
+        )
+        .first()
+    )
+    return int(row[0]) if row else None
+
+
+def _realizing_actual_ids_by_planned(
+    db: Session, user: User, planned_ids: list[int]
+) -> dict[int, int]:
+    if not planned_ids:
+        return {}
+    rows = (
+        db.query(Transaction.realizes_planned_id, Transaction.id)
+        .filter(
+            Transaction.user_id == user.id,
+            Transaction.deleted_at.is_(None),
+            Transaction.realizes_planned_id.in_(planned_ids),
+        )
+        .all()
+    )
+    out: dict[int, int] = {}
+    for planned_id, actual_id in rows:
+        if planned_id is None:
+            continue
+        # Первая найденная фактическая; уникальность связи гарантируется на записи.
+        out.setdefault(int(planned_id), int(actual_id))
+    return out
+
+
+def _heal_planned_realize_status(
+    tx: Transaction, realizing_id: int | None
+) -> str | None:
+    """Синхронизирует status PLANNED со связью 1:1. Возвращает новый status или None."""
+    if tx.transaction_type != "PLANNED":
+        return None
+    if realizing_id is not None:
+        if tx.status != "REALIZED":
+            tx.status = "REALIZED"
+            return "REALIZED"
+        return None
+    # Без фактической связи REALIZED быть не должен.
+    if tx.status == "REALIZED":
+        tx.status = "UNCONFIRMED"
+        return "UNCONFIRMED"
+    return None
+
+
+def _to_transaction_out(db: Session, user: User, tx: Transaction) -> TransactionOut:
+    out = TransactionOut.model_validate(tx)
+    if tx.transaction_type != "PLANNED":
+        return out
+    realizing_id = _find_realizing_actual_id(db, user, tx.id)
+    updates: dict = {"realizing_actual_id": realizing_id}
+    healed_status = _heal_planned_realize_status(tx, realizing_id)
+    if healed_status is not None:
+        db.add(tx)
+        db.commit()
+        db.refresh(tx)
+        updates["status"] = healed_status
+    return out.model_copy(update=updates)
+
+
+def _to_transaction_outs(
+    db: Session, user: User, txs: list[Transaction]
+) -> list[TransactionOut]:
+    planned_ids = [tx.id for tx in txs if tx.transaction_type == "PLANNED"]
+    realizing_map = _realizing_actual_ids_by_planned(db, user, planned_ids)
+    healed = False
+    result: list[TransactionOut] = []
+    for tx in txs:
+        out = TransactionOut.model_validate(tx)
+        if tx.transaction_type == "PLANNED":
+            realizing_id = realizing_map.get(tx.id)
+            updates: dict = {"realizing_actual_id": realizing_id}
+            healed_status = _heal_planned_realize_status(tx, realizing_id)
+            if healed_status is not None:
+                db.add(tx)
+                healed = True
+                updates["status"] = healed_status
+            out = out.model_copy(update=updates)
+        result.append(out)
+    if healed:
+        db.commit()
+    return result
 
 
 @router.get("/{tx_id}", response_model=TransactionOut)
@@ -1527,12 +1754,146 @@ def get_transaction(
     tx = (
         db.query(Transaction)
         .filter(Transaction.id == tx_id, Transaction.user_id == user.id)
-        .options(selectinload(Transaction.chain))
+        .options(selectinload(Transaction.plan))
         .first()
     )
     if not tx:
         raise HTTPException(status_code=404, detail="Transaction not found")
-    return tx
+    return _to_transaction_out(db, user, tx)
+
+
+@router.post("/{tx_id}/link-planned/{planned_id}", response_model=TransactionOut)
+def link_actual_to_planned_transaction(
+    tx_id: int,
+    planned_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Связать ACTUAL с PLANNED 1:1 (выставить realizes_planned_id)."""
+    tx = (
+        db.query(Transaction)
+        .filter(Transaction.id == tx_id, Transaction.user_id == user.id)
+        .with_for_update()
+        .first()
+    )
+    if not tx:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    if tx.deleted_at is not None:
+        raise HTTPException(status_code=400, detail="Cannot edit deleted transaction")
+    if tx.transaction_type != "ACTUAL":
+        raise HTTPException(
+            status_code=400,
+            detail="Only ACTUAL transactions can realize a planned one",
+        )
+
+    planned = (
+        db.query(Transaction)
+        .filter(
+            Transaction.id == planned_id,
+            Transaction.user_id == user.id,
+            Transaction.deleted_at.is_(None),
+        )
+        .with_for_update()
+        .first()
+    )
+    if not planned or planned.transaction_type != "PLANNED":
+        raise HTTPException(status_code=400, detail="Invalid realizes_planned_id")
+
+    existing = (
+        db.query(Transaction)
+        .filter(
+            Transaction.realizes_planned_id == planned.id,
+            Transaction.user_id == user.id,
+            Transaction.deleted_at.is_(None),
+            Transaction.id != tx.id,
+        )
+        .first()
+    )
+    if existing:
+        raise HTTPException(
+            status_code=400, detail="Planned transaction already has an ACTUAL"
+        )
+
+    previous_planned_id = tx.realizes_planned_id
+    if previous_planned_id is not None and previous_planned_id != planned.id:
+        previous_planned = (
+            db.query(Transaction)
+            .filter(
+                Transaction.id == previous_planned_id,
+                Transaction.user_id == user.id,
+                Transaction.deleted_at.is_(None),
+            )
+            .with_for_update()
+            .first()
+        )
+        if (
+            previous_planned
+            and previous_planned.transaction_type == "PLANNED"
+            and previous_planned.status == "REALIZED"
+        ):
+            previous_planned.status = "UNCONFIRMED"
+            db.add(previous_planned)
+
+    tx.realizes_planned_id = planned.id
+    if tx.plan_id is None and planned.plan_id is not None:
+        tx.plan_id = planned.plan_id
+    planned.status = "REALIZED"
+    db.add(tx)
+    db.add(planned)
+    db.commit()
+    db.refresh(tx)
+    return _to_transaction_out(db, user, tx)
+
+
+@router.delete("/{tx_id}/link-planned", response_model=TransactionOut)
+def unlink_actual_from_planned_transaction(
+    tx_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Снять связь ACTUAL↔PLANNED (очистить realizes_planned_id)."""
+    tx = (
+        db.query(Transaction)
+        .filter(Transaction.id == tx_id, Transaction.user_id == user.id)
+        .with_for_update()
+        .first()
+    )
+    if not tx:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    if tx.deleted_at is not None:
+        raise HTTPException(status_code=400, detail="Cannot edit deleted transaction")
+    if tx.transaction_type != "ACTUAL":
+        raise HTTPException(
+            status_code=400,
+            detail="Only ACTUAL transactions carry realizes_planned_id",
+        )
+
+    previous_planned_id = tx.realizes_planned_id
+    if previous_planned_id is None:
+        return _to_transaction_out(db, user, tx)
+
+    tx.realizes_planned_id = None
+    previous_planned = (
+        db.query(Transaction)
+        .filter(
+            Transaction.id == previous_planned_id,
+            Transaction.user_id == user.id,
+            Transaction.deleted_at.is_(None),
+        )
+        .with_for_update()
+        .first()
+    )
+    if (
+        previous_planned
+        and previous_planned.transaction_type == "PLANNED"
+        and previous_planned.status == "REALIZED"
+    ):
+        previous_planned.status = "UNCONFIRMED"
+        db.add(previous_planned)
+    db.add(tx)
+    db.commit()
+    db.refresh(tx)
+    return _to_transaction_out(db, user, tx)
 
 
 def _update_transaction_impl(
@@ -1931,6 +2292,108 @@ def _update_transaction_impl(
     tx.asset_link_type = data.asset_link_type
     if data.parent_transaction_id is not None:
         tx.parent_transaction_id = data.parent_transaction_id
+    if data.plan_id is not None or "plan_id" in getattr(data, "model_fields_set", set()):
+        if data.plan_id is not None:
+            plan = (
+                db.query(Plan)
+                .filter(Plan.id == data.plan_id, Plan.user_id == user.id, Plan.deleted_at.is_(None))
+                .first()
+            )
+            if not plan:
+                raise HTTPException(status_code=400, detail="Invalid plan_id")
+            ensure_plan_direction_compatible(plan, data.direction)
+        tx.plan_id = data.plan_id
+    elif tx.plan_id is not None:
+        linked_plan = (
+            db.query(Plan)
+            .filter(Plan.id == tx.plan_id, Plan.user_id == user.id, Plan.deleted_at.is_(None))
+            .first()
+        )
+        if linked_plan:
+            ensure_plan_direction_compatible(linked_plan, data.direction)
+
+    if data.realizes_planned_id is not None or "realizes_planned_id" in getattr(
+        data, "model_fields_set", set()
+    ):
+        previous_planned_id = tx.realizes_planned_id
+        if data.realizes_planned_id is None:
+            tx.realizes_planned_id = None
+            if previous_planned_id is not None:
+                previous_planned = (
+                    db.query(Transaction)
+                    .filter(
+                        Transaction.id == previous_planned_id,
+                        Transaction.user_id == user.id,
+                        Transaction.deleted_at.is_(None),
+                    )
+                    .with_for_update()
+                    .first()
+                )
+                if (
+                    previous_planned
+                    and previous_planned.transaction_type == "PLANNED"
+                    and previous_planned.status == "REALIZED"
+                ):
+                    previous_planned.status = "UNCONFIRMED"
+                    db.add(previous_planned)
+        else:
+            if tx.transaction_type != "ACTUAL":
+                raise HTTPException(
+                    status_code=400,
+                    detail="Only ACTUAL transactions can realize a planned one",
+                )
+            planned = (
+                db.query(Transaction)
+                .filter(
+                    Transaction.id == data.realizes_planned_id,
+                    Transaction.user_id == user.id,
+                    Transaction.deleted_at.is_(None),
+                )
+                .with_for_update()
+                .first()
+            )
+            if not planned or planned.transaction_type != "PLANNED":
+                raise HTTPException(status_code=400, detail="Invalid realizes_planned_id")
+            existing = (
+                db.query(Transaction)
+                .filter(
+                    Transaction.realizes_planned_id == planned.id,
+                    Transaction.user_id == user.id,
+                    Transaction.deleted_at.is_(None),
+                    Transaction.id != tx.id,
+                )
+                .first()
+            )
+            if existing:
+                raise HTTPException(
+                    status_code=400, detail="Planned transaction already has an ACTUAL"
+                )
+            if (
+                previous_planned_id is not None
+                and previous_planned_id != planned.id
+            ):
+                previous_planned = (
+                    db.query(Transaction)
+                    .filter(
+                        Transaction.id == previous_planned_id,
+                        Transaction.user_id == user.id,
+                        Transaction.deleted_at.is_(None),
+                    )
+                    .with_for_update()
+                    .first()
+                )
+                if (
+                    previous_planned
+                    and previous_planned.transaction_type == "PLANNED"
+                    and previous_planned.status == "REALIZED"
+                ):
+                    previous_planned.status = "UNCONFIRMED"
+                    db.add(previous_planned)
+            tx.realizes_planned_id = planned.id
+            if tx.plan_id is None and planned.plan_id is not None:
+                tx.plan_id = planned.plan_id
+            planned.status = "REALIZED"
+            db.add(planned)
 
     for item in items_by_id.values():
         if item and item.type_code == COUNTERPARTY_SETTLEMENTS_TYPE:
@@ -1938,7 +2401,7 @@ def _update_transaction_impl(
 
     db.commit()
     db.refresh(tx)
-    return tx
+    return _to_transaction_out(db, user, tx)
 
 
 @router.patch("/{tx_id}", response_model=TransactionOut)
@@ -2201,10 +2664,95 @@ def update_transaction_status(
         raise HTTPException(status_code=400, detail="Cannot update deleted transaction")
 
     if tx.status != data.status:
+        if tx.transaction_type == "PLANNED" and data.status == "REALIZED":
+            # REALIZED только через связь 1:1 с ACTUAL (realizes_planned_id).
+            if _find_realizing_actual_id(db, user, tx.id) is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Planned transaction can be REALIZED only via a linked ACTUAL",
+                )
+        if (
+            tx.transaction_type == "PLANNED"
+            and data.status != "REALIZED"
+            and _find_realizing_actual_id(db, user, tx.id) is not None
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Unlink the ACTUAL before changing realized planned status",
+            )
         tx.status = data.status
         db.commit()
         db.refresh(tx)
-    return tx
+    return _to_transaction_out(db, user, tx)
+
+
+@router.post("/{tx_id}/realize", response_model=RealizePlannedOut)
+def realize_planned_transaction(
+    tx_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Провести плановую транзакцию: создать ACTUAL с балансом и пометить PLANNED как REALIZED."""
+    planned = (
+        db.query(Transaction)
+        .options(selectinload(Transaction.plan))
+        .filter(Transaction.id == tx_id, Transaction.user_id == user.id)
+        .with_for_update()
+        .first()
+    )
+    if not planned:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    if planned.deleted_at is not None:
+        raise HTTPException(status_code=400, detail="Cannot realize deleted transaction")
+    if planned.transaction_type != "PLANNED":
+        raise HTTPException(status_code=400, detail="Only PLANNED transactions can be realized")
+    existing = (
+        db.query(Transaction)
+        .filter(
+            Transaction.realizes_planned_id == planned.id,
+            Transaction.user_id == user.id,
+            Transaction.deleted_at.is_(None),
+        )
+        .first()
+    )
+    if existing or planned.status == "REALIZED":
+        raise HTTPException(status_code=400, detail="Planned transaction already has an ACTUAL")
+
+    payload = TransactionCreate(
+        transaction_date=planned.transaction_date,
+        timezone=planned.timezone,
+        primary_item_id=planned.primary_card_item_id or planned.primary_item_id,
+        counterparty_item_id=(
+            planned.counterparty_card_item_id or planned.counterparty_item_id
+            if planned.direction == "TRANSFER"
+            else None
+        ),
+        counterparty_id=planned.counterparty_id,
+        amount_primary_minor=planned.amount_primary_minor,
+        amount_counterparty=planned.amount_counterparty,
+        primary_quantity_lots=planned.primary_quantity_lots,
+        counterparty_quantity_lots=planned.counterparty_quantity_lots,
+        primary_quantity_units=planned.primary_quantity_units,
+        counterparty_quantity_units=planned.counterparty_quantity_units,
+        direction=planned.direction,  # type: ignore[arg-type]
+        transaction_type="ACTUAL",
+        category_id=planned.category_id,
+        comment=planned.comment,
+        related_item_id=planned.related_item_id,
+        asset_link_type=planned.asset_link_type,  # type: ignore[arg-type]
+        status="CONFIRMED",
+        plan_id=planned.plan_id,
+        realizes_planned_id=planned.id,
+    )
+    actual = _create_transaction_impl(db, user, payload)
+    planned.status = "REALIZED"
+    db.commit()
+    db.refresh(planned)
+    db.refresh(actual)
+    return RealizePlannedOut(
+        planned=TransactionOut.model_validate(planned),
+        actual=TransactionOut.model_validate(actual),
+    )
 
 def _load_transaction_for_update(
     db: Session, user: User, tx_id: int, *, for_split: bool = False

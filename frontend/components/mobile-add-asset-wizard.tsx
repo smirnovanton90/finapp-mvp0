@@ -12,19 +12,15 @@ import {
   AssetCreditLimitField,
   AssetCurrencyField,
   AssetDateField,
-  AssetDayNumberField,
   AssetDepositTermField,
-  AssetFrequencyField,
   AssetInstrumentField,
   AssetInterestRateField,
   AssetKindField,
   AssetLotsPriceField,
   AssetNameField,
-  AssetPaymentAmountKindField,
   AssetPayoutOrderField,
   AssetPhotoField,
   AssetQuantityField,
-  AssetRepaymentTypeField,
   AssetSectionField,
   AssetSynonymsField,
   AssetTypeField,
@@ -46,12 +42,8 @@ import {
   LIABILITY_TYPES,
   MANDATORY_COUNTERPARTY_TYPE_CODES,
   MOEX_TYPE_CODES,
-  REPAYMENT_ACCOUNT_TYPE_CODES,
-  addMonths,
   getDefaultPrimaryValueKind,
   getTodayDateKey,
-  parseDateKey,
-  toDateKey,
 } from "@/lib/asset-item-form-constants";
 import {
   createItem,
@@ -65,10 +57,7 @@ import {
   type ItemCreate,
   type ItemKind,
   type ItemOut,
-  type ItemPlanSettings,
   type MarketInstrumentOut,
-  type PaymentAmountKind,
-  type RepaymentType,
 } from "@/lib/api";
 import { minorToRubCents } from "@/lib/amount-rub";
 import { parseRubToCents } from "@/lib/format-rub";
@@ -97,15 +86,7 @@ type WizardStep =
   | "depositTerm"
   | "capitalization"
   | "payoutAccount"
-  | "planEnabled"
   | "loanRate"
-  | "loanEndDate"
-  | "loanFrequency"
-  | "loanDay"
-  | "repaymentType"
-  | "repaymentAccount"
-  | "paymentKind"
-  | "paymentAmount"
   | "marketValue"
   | "acquisition"
   | "balance"
@@ -220,16 +201,7 @@ export function MobileAddAssetWizard({
   const [depositTermDays, setDepositTermDays] = useState("");
   const [capitalization, setCapitalization] = useState<boolean | null>(true);
   const [payoutAccountId, setPayoutAccountId] = useState<number | null>(null);
-  const [planEnabled, setPlanEnabled] = useState<boolean | null>(null);
   const [loanRate, setLoanRate] = useState("");
-  const [loanEndDate, setLoanEndDate] = useState("");
-  const [loanMonths, setLoanMonths] = useState("");
-  const [loanFrequency, setLoanFrequency] = useState<"WEEKLY" | "MONTHLY" | "REGULAR" | "">("MONTHLY");
-  const [loanDay, setLoanDay] = useState("15");
-  const [repaymentType, setRepaymentType] = useState<RepaymentType | "">("");
-  const [repaymentAccountId, setRepaymentAccountId] = useState<number | null>(null);
-  const [paymentKind, setPaymentKind] = useState<PaymentAmountKind | "">("");
-  const [paymentAmount, setPaymentAmount] = useState("");
   const [instrument, setInstrument] = useState<MarketInstrumentOut | null>(null);
   const [boardId, setBoardId] = useState("");
   const [lots, setLots] = useState("");
@@ -273,16 +245,7 @@ export function MobileAddAssetWizard({
     setDepositTermDays("");
     setCapitalization(true);
     setPayoutAccountId(null);
-    setPlanEnabled(null);
     setLoanRate("");
-    setLoanEndDate("");
-    setLoanMonths("");
-    setLoanFrequency("MONTHLY");
-    setLoanDay("15");
-    setRepaymentType("");
-    setRepaymentAccountId(null);
-    setPaymentKind("");
-    setPaymentAmount("");
     setInstrument(null);
     setBoardId("");
     setLots("");
@@ -446,24 +409,6 @@ export function MobileAddAssetWizard({
       items.filter(
         (item) =>
           item.kind === "ASSET" &&
-          !item.archived_at &&
-          !item.closed_at &&
-          item.currency_code === currencyCode
-      ),
-    [items, currencyCode]
-  );
-
-  const repaymentAccountItems = useMemo(
-    () =>
-      items.filter(
-        (item) =>
-          REPAYMENT_ACCOUNT_TYPE_CODES.includes(
-            item.type_code === "bank_card"
-              ? item.card_kind === "CREDIT"
-                ? "bank_card_credit"
-                : "bank_card_debit"
-              : item.type_code
-          ) &&
           !item.archived_at &&
           !item.closed_at &&
           item.currency_code === currencyCode
@@ -669,13 +614,6 @@ export function MobileAddAssetWizard({
     if (stepIndex >= steps.length) setStepIndex(Math.max(0, steps.length - 1));
   }, [stepIndex, steps.length]);
 
-  const resolvedLoanEndDate = useMemo(() => {
-    if (loanEndDate) return loanEndDate;
-    const months = Number(loanMonths);
-    if (!openDate || !Number.isFinite(months) || months <= 0) return "";
-    return toDateKey(addMonths(parseDateKey(openDate), months));
-  }, [loanEndDate, loanMonths, openDate]);
-
   const previewItem =
     kind && typeCode && name.trim() && openDate
       ? buildAssetPreviewItem({
@@ -793,23 +731,8 @@ export function MobileAddAssetWizard({
           }
           if (capitalization === false && payoutAccountId == null) return false;
         }
-        if (planEnabled) {
-          if (parseRate(loanRate) == null) return false;
-          if (!resolvedLoanEndDate || resolvedLoanEndDate < openDate) return false;
-          if (!loanFrequency) return false;
-          const day = Number(loanDay);
-          if (loanFrequency === "WEEKLY" && !(day >= 1 && day <= 7)) return false;
-          if (loanFrequency === "MONTHLY" && !(day >= 1 && day <= 31)) return false;
-          if (loanFrequency === "REGULAR" && !(day >= 1)) return false;
-          if (typeCode === "loan_to_third_party") {
-            if (paymentKind !== "TOTAL" && paymentKind !== "PRINCIPAL") return false;
-            const pay = paymentAmount.trim() ? parseRubToCents(paymentAmount) : NaN;
-            if (!Number.isFinite(pay) || pay <= 0) return false;
-          } else {
-            if (repaymentType !== "ANNUITY" && repaymentType !== "DIFFERENTIATED") return false;
-            if (repaymentAccountId == null) return false;
-          }
-        }
+        if (isLoanPlanType(typeCode) && loanRate.trim() && parseRate(loanRate) == null) return false;
+
         return true;
       }
       case "confirm":
@@ -837,28 +760,6 @@ export function MobileAddAssetWizard({
       // grows on the next render, and a stale length-1 would keep index at 0.
       setStepIndex((current) => current + 1);
     });
-  };
-
-  const buildPlanSettings = (): ItemPlanSettings | null => {
-    if (!planEnabled || !isLoanPlanType(typeCode)) return null;
-    const rate = parseRate(loanRate);
-    const settings: ItemPlanSettings = {
-      enabled: true,
-      loan_end_date: resolvedLoanEndDate || null,
-      repayment_frequency: loanFrequency || "MONTHLY",
-      repayment_weekly_day: loanFrequency === "WEEKLY" ? Number(loanDay) : null,
-      repayment_monthly_day: loanFrequency === "MONTHLY" ? Number(loanDay) : null,
-      repayment_interval_days: loanFrequency === "REGULAR" ? Number(loanDay) : null,
-      repayment_type: (repaymentType || null) as RepaymentType | null,
-      repayment_account_id: repaymentAccountId,
-      payment_amount_kind: typeCode === "loan_to_third_party" ? paymentKind || null : null,
-      payment_amount_rub:
-        typeCode === "loan_to_third_party" && paymentAmount.trim()
-          ? parseRubToCents(paymentAmount)
-          : null,
-    };
-    void rate;
-    return settings;
   };
 
   const goNext = async () => {
@@ -940,10 +841,9 @@ export function MobileAddAssetWizard({
           }
         }
       }
-      if (isLoanPlanType(typeCode) && planEnabled) {
+      if (isLoanPlanType(typeCode)) {
         const rate = parseRate(loanRate);
         if (rate != null) payload.interest_rate = rate;
-        payload.plan_settings = buildPlanSettings();
       }
       if (isMoexType(typeCode) && instrument) {
         payload.instrument_id = instrument.secid;
@@ -1331,72 +1231,9 @@ export function MobileAddAssetWizard({
           {isLoanPlanType(typeCode) && (
             <div className="grid gap-3">
               <p className="text-sm font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                Плановые платежи
+                Ставка
               </p>
-              <AssetYesNoField
-                value={planEnabled}
-                onChange={setPlanEnabled}
-                yesLabel="Настроить план"
-                noLabel="Без плана"
-              />
-              {planEnabled ? (
-                <div className="grid gap-4 pt-1">
-                  <AssetInterestRateField value={loanRate} onChange={setLoanRate} />
-                  <AssetDateField value={loanEndDate} onChange={setLoanEndDate} />
-                  <AssetDayNumberField
-                    value={loanMonths}
-                    onChange={setLoanMonths}
-                    ariaLabel="Срок в месяцах"
-                    placeholder="Месяцев (если без даты)"
-                  />
-                  <AssetFrequencyField value={loanFrequency} onChange={setLoanFrequency} />
-                  <AssetDayNumberField
-                    value={loanDay}
-                    onChange={setLoanDay}
-                    ariaLabel="День платежа"
-                    placeholder={
-                      loanFrequency === "WEEKLY"
-                        ? "1–7"
-                        : loanFrequency === "REGULAR"
-                          ? "Дни"
-                          : "1–31"
-                    }
-                    max={
-                      loanFrequency === "WEEKLY" ? 7 : loanFrequency === "MONTHLY" ? 31 : undefined
-                    }
-                  />
-                  {typeCode === "loan_to_third_party" ? (
-                    <>
-                      <AssetPaymentAmountKindField value={paymentKind} onChange={setPaymentKind} />
-                      <AssetBalanceField
-                        value={paymentAmount}
-                        onChange={setPaymentAmount}
-                        currencyCode={currencyCode}
-                        autoFocus={false}
-                      />
-                    </>
-                  ) : (
-                    <>
-                      <AssetRepaymentTypeField value={repaymentType} onChange={setRepaymentType} />
-                      <TxItemField
-                        items={repaymentAccountItems}
-                        value={
-                          repaymentAccountId != null
-                            ? repaymentAccountItems.find((i) => i.id === repaymentAccountId) ??
-                              null
-                            : null
-                        }
-                        onChange={(item) => setRepaymentAccountId(item.id)}
-                        getCounterparty={getItemCounterparty}
-                        itemTxCounts={itemTxCounts}
-                        placeholder="Счёт погашения"
-                        searchPlaceholder="Поиск счёта"
-                        ariaLabel="Счёт погашения"
-                      />
-                    </>
-                  )}
-                </div>
-              ) : null}
+              <AssetInterestRateField value={loanRate} onChange={setLoanRate} />
             </div>
           )}
           <AssetSynonymsField

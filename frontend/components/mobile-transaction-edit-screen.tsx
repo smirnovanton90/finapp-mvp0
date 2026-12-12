@@ -101,6 +101,8 @@ function buildPayload(tx: TransactionOut, patch: Partial<TransactionCreate>): Tr
     asset_link_type: tx.asset_link_type ?? null,
     parent_transaction_id: tx.parent_transaction_id,
     is_split_parent: tx.is_split_parent,
+    plan_id: tx.plan_id ?? null,
+    realizes_planned_id: tx.realizes_planned_id ?? null,
     ...patch,
   };
 }

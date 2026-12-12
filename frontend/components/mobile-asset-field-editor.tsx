@@ -43,7 +43,6 @@ function buildPayload(item: ItemOut, patch: Partial<ItemCreate>): ItemCreate {
     position_lots: item.position_lots ?? null,
     quantity_units: item.quantity_units ?? null,
     synonyms: item.synonyms ?? [],
-    plan_settings: item.plan_settings ?? null,
     primary_value_kind: item.primary_value_kind ?? null,
     ...patch,
   };

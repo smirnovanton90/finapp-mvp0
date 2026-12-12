@@ -55,15 +55,16 @@ export function useKeyboardOverlap(enabled: boolean): number {
     const onFocusOut = () => {
       // Сразу сбрасываем; iOS может ещё держать vv сжатым.
       setOverlap(0);
-      window.setTimeout(measure, 100);
-      window.setTimeout(measure, 350);
-      // Сброс scroll — классический фикс «залипшего» visualViewport на iOS.
-      window.setTimeout(() => {
+      const resetScroll = () => {
         window.scrollTo(0, 0);
         document.documentElement.scrollTop = 0;
         document.body.scrollTop = 0;
         measure();
-      }, 50);
+      };
+      window.setTimeout(resetScroll, 50);
+      window.setTimeout(resetScroll, 150);
+      window.setTimeout(resetScroll, 350);
+      window.setTimeout(resetScroll, 600);
     };
 
     measure();

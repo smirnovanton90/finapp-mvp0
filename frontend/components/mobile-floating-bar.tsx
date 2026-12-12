@@ -81,8 +81,9 @@ function NavButton({
 }
 
 /**
- * Нижняя навигация: fixed к низу экрана, иконки над home indicator.
- * Не скрываем при клавиатуре — остаётся под ней; композер ИИ поднимается отдельно.
+ * Нижняя навигация: absolute внутри fixed-оболочки (не position:fixed к vv).
+ * При overlays-content клавиатура накрывает панель снизу — она не «всплывает».
+ * Композер ИИ поднимается отдельно через useKeyboardOverlap.
  *
  * Порядок: Дэшборд · Активы · Меню разделов (центр, крупнее) · Транзакции · ИИ
  */
@@ -112,7 +113,7 @@ export function MobileFloatingBar() {
       {/* Градиент под меню — не на ИИ: там свой fade только над полем ввода */}
       {!isAssistant ? (
         <div
-          className="pointer-events-none fixed inset-x-0 bottom-0 z-20"
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-20"
           style={{
             height: `calc(7.5rem + ${safeBottomCss})`,
             background:
@@ -123,7 +124,7 @@ export function MobileFloatingBar() {
       ) : null}
       <nav
         className={cn(
-          "fixed bottom-0 z-30 flex min-h-16 flex-col justify-center px-3 pt-1",
+          "absolute bottom-0 z-30 flex min-h-16 flex-col justify-center px-3 pt-1",
           "left-[calc(0.75rem+env(safe-area-inset-left,0px))]",
           "right-[calc(0.75rem+env(safe-area-inset-right,0px))]",
           "rounded-[12px] border-0 shadow-none outline-none"

@@ -38,8 +38,10 @@ export const viewport: Viewport = {
   maximumScale: 1,
   userScalable: false,
   viewportFit: "cover",
-  // Android Chrome: клавиатура сжимает layout, а не перекрывает fixed/absolute низ.
-  interactiveWidget: "resizes-content",
+  // overlays-content: клавиатура накрывает контент, layout НЕ сжимается.
+  // resizes-content на iOS PWA поднимал всю оболочку/нижнюю панель и после blur
+  // она «залипала» выше низа экрана.
+  interactiveWidget: "overlays-content",
   // Один цвет для light/dark: иначе iOS standalone рисует светлую полосу при системной светлой теме.
   themeColor: PWA_CHROME_COLOR,
 };

@@ -6,15 +6,12 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { CategoryIconImage } from "@/components/category-icon-image";
-import { ConfirmModal } from "@/components/confirm-modal";
+import { DetailActionsBar } from "@/components/detail-actions-bar";
 import { CurrencyChip } from "@/components/currency-chip";
 import { GoalProgressBar } from "@/components/goal-progress-bar";
-import { MobileFieldEditChooser } from "@/components/mobile-field-edit-chooser";
+import { MobileGoalEditScreen } from "@/components/mobile-goal-edit-screen";
 import { MobileGoalFieldEditor } from "@/components/mobile-goal-field-editor";
-import {
-  GOAL_FIELD_META,
-  type GoalFieldId,
-} from "@/components/mobile-goal-fields";
+import { type GoalFieldId } from "@/components/mobile-goal-fields";
 import { TappableField } from "@/components/mobile-tappable-field";
 import { AppLoadingScreen } from "@/components/app-loading-screen";
 import { IconButton } from "@/components/ui/icon-button";
@@ -95,7 +92,7 @@ export default function GoalDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
-  const [editChooserOpen, setEditChooserOpen] = useState(false);
+  const [editScreenOpen, setEditScreenOpen] = useState(false);
   const [editingField, setEditingField] = useState<GoalFieldId | null>(null);
 
   const categoryLookup = useMemo(
@@ -182,76 +179,58 @@ export default function GoalDetailPage() {
 
   const openFieldEdit = (field: GoalFieldId) => {
     if (isDeleted) return;
-    setEditChooserOpen(false);
+    setEditScreenOpen(false);
     setEditingField(field);
   };
 
-  const headerEditDelete = goal ? (
-    <div className="flex items-center gap-1">
-      {!isDeleted ? (
-        <IconButton
-          type="button"
-          aria-label="Редактировать"
-          disabled={actionBusy}
-          onClick={() => {
-            if (isDesktop) {
-              router.push(`/goals?edit=${goal.id}`);
-              return;
-            }
-            setEditChooserOpen(true);
-          }}
-        >
-          <Image
-            src={editIconPath()}
-            width={20}
-            height={20}
-            alt=""
-            unoptimized
-            className="size-5 object-contain"
-          />
-        </IconButton>
-      ) : null}
-      <IconButton
-        type="button"
-        aria-label="Удалить"
-        disabled={actionBusy || isDeleted}
-        onClick={() => {
-          if (actionBusy || isDeleted) return;
-          setDeleteOpen(true);
-        }}
-      >
-        <Image
-          src={deleteIconPath()}
-          width={20}
-          height={20}
-          alt=""
-          unoptimized
-          className="size-5 object-contain"
-        />
-      </IconButton>
-    </div>
-  ) : null;
+  const confirmDelete = async () => {
+    if (!goal || actionBusy) return;
+    setActionBusy(true);
+    try {
+      await deleteGoal(goal.id);
+      setDeleteOpen(false);
+      router.push("/goals");
+    } finally {
+      setActionBusy(false);
+    }
+  };
 
-  const deleteModal = goal ? (
-    <ConfirmModal
-      open={deleteOpen}
-      onOpenChange={setDeleteOpen}
-      title="Удалить цель?"
-      description="Цель будет перемещена в раздел удалённых."
-      confirmLabel="Удалить"
-      variant="destructive"
-      loading={actionBusy}
-      onConfirm={async () => {
-        setActionBusy(true);
-        try {
-          await deleteGoal(goal.id);
-          router.push("/goals");
-        } finally {
-          setActionBusy(false);
-        }
-      }}
-    />
-  ) : null;
+  const actionsBar =
+    goal && !isDeleted ? (
+      <DetailActionsBar
+        actions={[
+          {
+            key: "edit",
+            label: "Изменить",
+            ariaLabel: "Редактировать",
+            iconSrc: editIconPath(),
+            iconPx: 30,
+            disabled: actionBusy,
+            onClick: () => {
+              if (isDesktop) {
+                router.push(`/goals?edit=${goal.id}`);
+                return;
+              }
+              setEditingField(null);
+              setEditScreenOpen(true);
+            },
+          },
+          {
+            key: "delete",
+            label: "Удалить",
+            ariaLabel: deleteOpen ? "Скрыть подтверждение удаления" : "Удалить",
+            iconSrc: deleteIconPath(),
+            disabled: actionBusy,
+            onClick: () => setDeleteOpen((open) => !open),
+          },
+        ]}
+        confirmOpen={deleteOpen}
+        onConfirmOpenChange={setDeleteOpen}
+        confirmMessage="Цель будет перемещена в раздел удалённых."
+        onConfirm={() => void confirmDelete()}
+        confirmBusy={actionBusy}
+      />
+    ) : null;
 
   if (error && !goal) {
     return (
@@ -435,9 +414,8 @@ export default function GoalDetailPage() {
                 background: heroGradient,
               }}
             />
-            <div className="relative z-10 flex items-center justify-center">
+            <div className="relative z-10 flex min-h-9 items-center justify-center">
               <div className="absolute left-0 top-1/2 -translate-y-1/2">{backButton}</div>
-              <div className="absolute right-0 top-1/2 -translate-y-1/2">{headerEditDelete}</div>
             </div>
             <div className="relative z-10 flex flex-col items-center px-2 text-center">
               <div className="grid h-20 w-20 place-items-center overflow-hidden">{heroIcon}</div>
@@ -483,39 +461,27 @@ export default function GoalDetailPage() {
           </div>
 
           <div className="relative z-10 -mt-4 flex w-full flex-col gap-6 px-4">
+            {actionsBar}
             {categoryCard}
             {paramsCard}
             {historyCard}
             {metaFooter}
           </div>
         </div>
-        {deleteModal}
-        <MobileFieldEditChooser
-          open={editChooserOpen}
-          options={[
-            {
-              id: "name",
-              label: GOAL_FIELD_META.name.editLabel,
-              valueLabel: goal.name,
-            },
-            {
-              id: "amount",
-              label: GOAL_FIELD_META.amount.editLabel,
-              valueLabel: formatAmount(goal.amount),
-            },
-            {
-              id: "period",
-              label: GOAL_FIELD_META.period.editLabel,
-              valueLabel: periodLabel,
-            },
-            {
-              id: "category",
-              label: GOAL_FIELD_META.category.editLabel,
-              valueLabel: categoryLeaf,
-            },
-          ]}
-          onClose={() => setEditChooserOpen(false)}
-          onSelect={(id) => openFieldEdit(id as GoalFieldId)}
+        <MobileGoalEditScreen
+          open={editScreenOpen}
+          goal={goal}
+          categoryNodes={categoryNodes}
+          accountingStartDate={accountingStartDate}
+          onClose={() => setEditScreenOpen(false)}
+          onSaved={async (updated) => {
+            setGoal(updated);
+            await load(true);
+          }}
+          onCategoriesChanged={async () => {
+            const cats = await fetchCategories();
+            setCategoryNodes(cats);
+          }}
         />
         <MobileGoalFieldEditor
           open={editingField != null}
@@ -542,7 +508,6 @@ export default function GoalDetailPage() {
       <div className="mx-auto max-w-3xl space-y-6">
         <div className="flex items-center justify-between">
           {backButton}
-          {headerEditDelete}
         </div>
 
         <div className="flex flex-col items-center text-center">
@@ -565,12 +530,12 @@ export default function GoalDetailPage() {
           {heroProgressBar}
         </div>
 
+        {actionsBar}
         {categoryCard}
         {paramsCard}
         {historyCard}
         {metaFooter}
       </div>
-      {deleteModal}
     </main>
   );
 }

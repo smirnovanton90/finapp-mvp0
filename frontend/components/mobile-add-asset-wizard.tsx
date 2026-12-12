@@ -1276,10 +1276,20 @@ export function MobileAddAssetWizard({
               />
             )}
           {needsAccountLast7(typeCode) && (
-            <AssetAccountLast7Field value={accountLast7} onChange={setAccountLast7} />
+            <div className="grid gap-2">
+              <p className="text-sm font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                Последние 7 цифр счёта
+              </p>
+              <AssetAccountLast7Field value={accountLast7} onChange={setAccountLast7} />
+            </div>
           )}
           {needsContractNumber(typeCode) && (
-            <AssetContractNumberField value={contractNumber} onChange={setContractNumber} />
+            <div className="grid gap-2">
+              <p className="text-sm font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                Номер договора
+              </p>
+              <AssetContractNumberField value={contractNumber} onChange={setContractNumber} />
+            </div>
           )}
           {isDepositLike(typeCode) && (
             <div className="grid gap-3">

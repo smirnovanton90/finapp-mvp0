@@ -13,6 +13,7 @@ from sqlalchemy.exc import ProgrammingError
 from auth import get_current_user
 from config import settings
 from db import get_db
+from system_http import system_session
 from market_utils import CRYPTO_BOARD_ID, MOEX_TYPE_CODES, is_crypto_type, is_moex_type
 from models import MarketInstrument, MarketPrice, User
 from coingecko import (
@@ -224,7 +225,7 @@ def _parse_bool(value: Any) -> bool | None:
 
 
 def _moex_get(path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
-    response = requests.get(
+    response = system_session().get(
         f"{settings.moex_base_url.rstrip('/')}/{path.lstrip('/')}",
         params=params,
         timeout=settings.moex_timeout_seconds,

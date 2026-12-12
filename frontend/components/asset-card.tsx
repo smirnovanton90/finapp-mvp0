@@ -111,7 +111,6 @@ interface AssetCardProps {
   moexMarketPrice?: MarketPriceOut | null;
   onEdit?: (item: ItemOut) => void;
   onDelete?: (item: ItemOut) => void;
-  onArchive?: (item: ItemOut) => void;
   onClose?: (item: ItemOut) => void;
   /** Для рыночных активов (instrument_id): открыть модалку «Купить/продать актив» */
   onBuySell?: (item: ItemOut) => void;
@@ -366,7 +365,6 @@ export function AssetCard({
   moexMarketPrice,
   onEdit,
   onDelete,
-  onArchive,
   onClose,
   onBuySell,
   getItemDisplayBalanceCents,
@@ -477,7 +475,6 @@ export function AssetCard({
     (onEdit && !isArchived && !isClosed) ||
       (onBuySell && item.instrument_id && !isArchived && !isClosed) ||
       (onClose && !isArchived && !isClosed) ||
-      (onArchive && !isArchived) ||
       onDelete
   );
   const menuDropdown =
@@ -525,15 +522,6 @@ export function AssetCard({
               <Archive className="mr-2 h-4 w-4" />
               Закрыть
             </DropdownMenuItem>
-          )}
-          {onArchive && !isArchived && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={() => onArchive(item)}>
-                <Archive className="mr-2 h-4 w-4" />
-                Архивировать
-              </DropdownMenuItem>
-            </>
           )}
           {onDelete && (
             <>

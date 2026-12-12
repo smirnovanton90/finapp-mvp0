@@ -12,6 +12,7 @@ from typing import Any
 import requests
 
 from config import settings
+from system_http import system_session
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +80,7 @@ def _request(
     if settings.coingecko_api_key:
         req_params["x_cg_demo_api_key"] = settings.coingecko_api_key
     try:
-        r = requests.get(
+        r = system_session().get(
             url,
             params=req_params,
             timeout=settings.coingecko_timeout_seconds,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import Link from "next/link";
 import Image from "next/image";
@@ -11,7 +11,6 @@ import {
   Building2,
   User,
   Wallet,
-  type LucideProps,
 } from "lucide-react";
 import { IconButton } from "@/components/ui/icon-button";
 import { CurrencyChip } from "@/components/currency-chip";
@@ -25,6 +24,7 @@ import { MobileTransactionFieldEditor } from "@/components/mobile-transaction-fi
 import { type TransactionFieldId } from "@/components/mobile-transaction-fields";
 import { MobileTransactionSplitScreen } from "@/components/mobile-transaction-split-screen";
 import { AppLoadingScreen } from "@/components/app-loading-screen";
+import { DetailActionsBar, type DetailAction } from "@/components/detail-actions-bar";
 import { TransactionMobileCard } from "@/components/transaction-mobile-card";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { useCounterpartyImage } from "@/hooks/use-counterparty-image";
@@ -164,16 +164,6 @@ function AccountRow({
     </div>
   );
 }
-
-type SquareAction = {
-  key: string;
-  label: string;
-  ariaLabel: string;
-  onClick: () => void;
-  disabled?: boolean;
-  iconSrc?: string;
-  Icon?: ComponentType<LucideProps>;
-};
 
 export default function TransactionDetailPage() {
   const params = useParams<{ id: string }>();
@@ -740,7 +730,7 @@ export default function TransactionDetailPage() {
     }
   };
 
-  const squareActions: SquareAction[] = [];
+  const squareActions: DetailAction[] = [];
   if (!isDeleted) {
     if (!isConfirmed) {
       squareActions.push({
@@ -748,6 +738,7 @@ export default function TransactionDetailPage() {
         label: "Подтвердить",
         ariaLabel: "Подтвердить транзакцию",
         iconSrc: "/images/transaction-status/confirmed.png",
+        iconPx: 22,
         disabled: actionBusy,
         onClick: () => void confirmTransaction(),
       });
@@ -757,6 +748,7 @@ export default function TransactionDetailPage() {
       label: "Копировать",
       ariaLabel: "Копировать транзакцию",
       iconSrc: copyIconPath(),
+      iconPx: 34,
       disabled: actionBusy,
       onClick: () => {
         setEditScreenOpen(false);
@@ -770,6 +762,7 @@ export default function TransactionDetailPage() {
       label: "Изменить",
       ariaLabel: "Редактировать",
       iconSrc: editIconPath(),
+      iconPx: 30,
       disabled: actionBusy || !canEditFields,
       onClick: () => {
         if (!canEditFields) return;
@@ -784,8 +777,9 @@ export default function TransactionDetailPage() {
         key: "split",
         label: "Разделить",
         ariaLabel: "Разделить транзакцию",
-        iconSrc: splitIconPath(),
-        disabled: actionBusy,
+      iconSrc: splitIconPath(),
+      iconPx: 34,
+      disabled: actionBusy,
         onClick: () => {
           setEditScreenOpen(false);
           setCreateFromScreenOpen(false);
@@ -832,113 +826,14 @@ export default function TransactionDetailPage() {
 
   const actionsBar =
     squareActions.length > 0 ? (
-      <div className="flex w-full flex-col items-center gap-3 px-1">
-        <div className="flex flex-wrap items-start justify-center gap-3">
-          {squareActions.map((action) => {
-            const LucideIcon = action.Icon;
-            const isDelete = action.key === "delete";
-            // Copy/split visually lighter than confirm/delete — render slightly larger.
-            // Confirm fills its canvas more tightly — render slightly smaller.
-            const iconPx =
-              action.key === "confirm"
-                ? 22
-                : action.key === "create-from" || action.key === "split"
-                  ? 34
-                  : action.key === "edit"
-                    ? 30
-                    : 28;
-            return (
-              <button
-                key={action.key}
-                type="button"
-                aria-label={action.ariaLabel}
-                aria-expanded={isDelete ? deleteConfirmOpen : undefined}
-                disabled={action.disabled}
-                onClick={() => {
-                  if (!isDelete && deleteConfirmOpen) setDeleteConfirmOpen(false);
-                  action.onClick();
-                }}
-                className={cn(
-                  "flex w-14 flex-col items-center gap-1.5 disabled:opacity-40",
-                  !action.disabled && "active:scale-95"
-                )}
-              >
-                <span
-                  className="grid size-12 place-items-center rounded-[9px]"
-                  style={{
-                    backgroundColor: isDelete && deleteConfirmOpen ? "rgba(239, 68, 68, 0.18)" : ACCENT_FILL_LIGHT_SOLID,
-                  }}
-                >
-                  {action.iconSrc ? (
-                    <Image
-                      src={action.iconSrc}
-                      width={iconPx}
-                      height={iconPx}
-                      alt=""
-                      unoptimized
-                      className="object-contain"
-                      style={{ width: iconPx, height: iconPx }}
-                    />
-                  ) : LucideIcon ? (
-                    <LucideIcon
-                      className="size-7"
-                      strokeWidth={1.75}
-                      style={{ color: ACTIVE_TEXT_DARK }}
-                    />
-                  ) : null}
-                </span>
-                <span
-                  className="text-center text-[11px] font-medium leading-tight"
-                  style={{ color: isDelete && deleteConfirmOpen ? RED : PLACEHOLDER_COLOR_DARK }}
-                >
-                  {action.label}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div
-          className={cn(
-            "grid w-full overflow-hidden transition-[grid-template-rows] duration-200 ease-out",
-            deleteConfirmOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]"
-          )}
-        >
-          <div className="min-h-0">
-            <div className="flex flex-col items-center gap-3 px-2 pb-1 pt-1">
-              <p
-                className="text-center text-sm font-medium"
-                style={{ color: ACTIVE_TEXT_DARK }}
-              >
-                Вы уверены, что хотите удалить?
-              </p>
-              <div className="flex w-full max-w-xs items-center justify-center gap-2">
-                <button
-                  type="button"
-                  disabled={actionBusy}
-                  onClick={() => setDeleteConfirmOpen(false)}
-                  className="h-10 min-h-10 flex-1 rounded-[9px] text-sm font-medium disabled:opacity-40"
-                  style={{
-                    color: ACTIVE_TEXT_DARK,
-                    backgroundColor: ACCENT_FILL_LIGHT_SOLID,
-                  }}
-                >
-                  Отмена
-                </button>
-                <button
-                  type="button"
-                  disabled={actionBusy}
-                  onClick={() => void confirmDelete()}
-                  className="h-10 min-h-10 flex-1 rounded-[9px] text-sm font-medium text-white disabled:opacity-40"
-                  style={{ backgroundColor: RED }}
-                >
-                  {actionBusy ? "Удаление…" : "Удалить"}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
+      <DetailActionsBar
+        actions={squareActions}
+        confirmOpen={deleteConfirmOpen}
+        onConfirmOpenChange={setDeleteConfirmOpen}
+        confirmMessage="Вы уверены, что хотите удалить?"
+        onConfirm={() => void confirmDelete()}
+        confirmBusy={actionBusy}
+      />
     ) : null;
 
   const titleCard = isTransfer ? (

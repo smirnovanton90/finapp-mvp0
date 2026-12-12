@@ -698,11 +698,7 @@ export function MobileAssetEditScreen({
           </FieldBlock>
         ) : null}
 
-        <div className="grid gap-5 pt-1">
-          <p className="text-sm font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-            Необязательные поля
-          </p>
-
+        <div className="grid gap-5">
           {showOptionalCounterparty ? (
             <FieldBlock label={cpLabel}>
               <AssetCounterpartyField

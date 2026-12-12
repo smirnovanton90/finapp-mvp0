@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
@@ -25,9 +25,9 @@ import {
   Target,
   Calendar,
   CalendarCheck,
-  type LucideProps,
 } from "lucide-react";
 import { AppLoadingScreen } from "@/components/app-loading-screen";
+import { DetailActionsBar, type DetailAction } from "@/components/detail-actions-bar";
 import { Button } from "@/components/ui/button";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { IconButton } from "@/components/ui/icon-button";
@@ -88,10 +88,12 @@ import {
   MAX_PHOTO_BYTES,
   MAX_PHOTO_DIM,
   ALLOWED_PHOTO_TYPES,
+  AUTO_PLAN_INTEREST_TYPES,
+  AUTO_PLAN_LOAN_TYPES,
   formatSize,
   getTodayDateKey,
 } from "@/lib/asset-item-form-constants";
-import { ACCENT, ACCENT2, ACCENT_FILL_LIGHT_SOLID, ACTIVE_TEXT_DARK, GREEN, RED, PLACEHOLDER_COLOR_DARK, BACKGROUND_DT, MODAL_BG, GREEN_FILL, RED_FILL, TX_HEADER_EXPENSE_BG, TX_HEADER_INCOME_BG } from "@/lib/colors";
+import { ACCENT, ACCENT2, ACCENT_FILL_LIGHT_SOLID, ACTIVE_TEXT_DARK, GREEN, RED, PLACEHOLDER_COLOR_DARK, BACKGROUND_DT, MODAL_BG, GREEN_FILL, RED_FILL, TX_HEADER_EXPENSE_BG, TX_HEADER_INCOME_BG, TX_HEADER_TRANSFER_BG } from "@/lib/colors";
 import {
   ASSET_DETAIL_HEADER_GRADIENT_TX,
   LIABILITY_DETAIL_HEADER_GRADIENT_TX,
@@ -225,16 +227,6 @@ function formatOpenDateFriendly(openDate: string): string {
     .replace(/\s*г\.?\s*$/i, "");
 }
 
-type SquareAction = {
-  key: string;
-  label: string;
-  ariaLabel: string;
-  onClick: () => void;
-  disabled?: boolean;
-  iconSrc?: string;
-  Icon?: ComponentType<LucideProps>;
-};
-
 /** Блок: сумма и чип валюты после неё (значение в копейках/центах валюты актива). */
 function AmountWithCurrency({
   valueCents,
@@ -255,6 +247,270 @@ function AmountWithCurrency({
       </span>
       <CurrencyChip code={code} className="shrink-0" />
     </div>
+  );
+}
+
+const INTEREST_PAYOUT_LABELS: Record<string, string> = {
+  END_OF_TERM: "В конце срока",
+  MONTHLY: "Ежемесячно",
+};
+
+const PLAN_FREQUENCY_LABELS: Record<string, string> = {
+  DAILY: "Ежедневно",
+  WEEKLY: "Еженедельно",
+  MONTHLY: "Ежемесячно",
+  REGULAR: "Регулярно",
+};
+
+const PLAN_WEEKDAY_LABELS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+
+const PLAN_REPAYMENT_TYPE_LABELS: Record<string, string> = {
+  ANNUITY: "Аннуитетный",
+  DIFFERENTIATED: "Дифференцированный",
+};
+
+const PLAN_PAYMENT_KIND_LABELS: Record<string, string> = {
+  TOTAL: "Полная сумма платежа",
+  PRINCIPAL: "Только основной долг",
+};
+
+type DetailYields = {
+  yieldAssetAnnualRub: number | null;
+  yieldAssetAnnualCurrency: number | null;
+  yieldInvestmentsAnnualRub: number | null;
+  yieldInvestmentsAnnualCurrency: number | null;
+  hasMarketPrimary: boolean;
+};
+
+function formatContractRate(rate: number): string {
+  return `${new Intl.NumberFormat("ru-RU", {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  }).format(rate)}%`;
+}
+
+function formatYieldPercent(value: number): string {
+  const body = new Intl.NumberFormat("ru-RU", {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  }).format(value * 100);
+  return `${value > 0 ? "+" : ""}${body}%`;
+}
+
+function formatPlanDate(value: string): string {
+  const date = new Date(value.includes("T") ? value : `${value.slice(0, 10)}T12:00:00`);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleDateString("ru-RU", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
+}
+
+function formatPlanFrequency(ps: NonNullable<ItemOut["plan_settings"]>): string | null {
+  if (!ps.repayment_frequency) return null;
+  const base = PLAN_FREQUENCY_LABELS[ps.repayment_frequency] ?? ps.repayment_frequency;
+  if (ps.repayment_frequency === "WEEKLY" && ps.repayment_weekly_day != null) {
+    const day = PLAN_WEEKDAY_LABELS[ps.repayment_weekly_day];
+    return day ? `${base}, ${day}` : base;
+  }
+  if (ps.repayment_frequency === "MONTHLY" && ps.repayment_monthly_day != null) {
+    return `${base}, ${ps.repayment_monthly_day}-го`;
+  }
+  if (ps.repayment_frequency === "REGULAR" && ps.repayment_interval_days != null) {
+    return `Каждые ${ps.repayment_interval_days} дн.`;
+  }
+  return base;
+}
+
+function DetailMetricRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3">
+      <span className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+        {label}
+      </span>
+      <span className="inline-flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 justify-self-end text-right">
+        {children}
+      </span>
+    </div>
+  );
+}
+
+function DetailMetricValue({ children }: { children: ReactNode }) {
+  return (
+    <span className="text-base font-medium tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
+      {children}
+    </span>
+  );
+}
+
+function YieldPercentValue({ value, code }: { value: number; code: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span
+        className="text-[22px] font-semibold leading-7 tabular-nums"
+        style={
+          value >= 0
+            ? {
+                background: PINK_GRADIENT,
+                WebkitBackgroundClip: "text",
+                WebkitTextFillColor: "transparent",
+                backgroundClip: "text",
+              }
+            : { color: RED }
+        }
+      >
+        {formatYieldPercent(value)}
+      </span>
+      <CurrencyChip code={code} className="shrink-0" />
+    </span>
+  );
+}
+
+function MobileAssetDetailCards({
+  item,
+  yields,
+  allItems,
+}: {
+  item: ItemOut;
+  yields: DetailYields | null;
+  allItems: ItemOut[];
+}) {
+  const currencyCode = (item.currency_code ?? "RUB").toUpperCase();
+  const isCurrencyAsset = currencyCode !== "RUB";
+  const rentRub = yields?.yieldAssetAnnualRub ?? null;
+  const rentCur = isCurrencyAsset ? (yields?.yieldAssetAnnualCurrency ?? null) : null;
+  const showInvestments = Boolean(yields?.hasMarketPrimary);
+  const invRub = showInvestments ? (yields?.yieldInvestmentsAnnualRub ?? null) : null;
+  const invCur = showInvestments && isCurrencyAsset ? (yields?.yieldInvestmentsAnnualCurrency ?? null) : null;
+  const showRent = rentRub != null || rentCur != null;
+  const showInv = invRub != null || invCur != null;
+
+  const isInterestAsset = (AUTO_PLAN_INTEREST_TYPES as readonly string[]).includes(item.type_code);
+  const payoutLabel = item.interest_payout_order
+    ? (INTEREST_PAYOUT_LABELS[item.interest_payout_order] ?? null)
+    : null;
+  const showInterestCard = isInterestAsset && (item.interest_rate != null || payoutLabel != null);
+
+  const isLoanPlan = (AUTO_PLAN_LOAN_TYPES as readonly string[]).includes(item.type_code);
+  const ps = isLoanPlan || item.kind === "LIABILITY" ? (item.plan_settings ?? null) : null;
+  const frequencyLabel = ps ? formatPlanFrequency(ps) : null;
+  const repaymentTypeLabel = ps?.repayment_type
+    ? (PLAN_REPAYMENT_TYPE_LABELS[ps.repayment_type] ?? ps.repayment_type)
+    : null;
+  const paymentKindLabel = ps?.payment_amount_kind
+    ? (PLAN_PAYMENT_KIND_LABELS[ps.payment_amount_kind] ?? null)
+    : null;
+  const paymentAmount = ps?.payment_amount_rub != null && ps.payment_amount_rub > 0 ? ps.payment_amount_rub : null;
+  const endDate = ps?.loan_end_date ?? (isLoanPlan ? item.deposit_end_date : null);
+  const repaymentAccount =
+    ps?.repayment_account_id != null
+      ? allItems.find((candidate) => candidate.id === ps.repayment_account_id) ?? null
+      : null;
+  const loanRows: { label: string; value: ReactNode }[] = [];
+  if (isLoanPlan || item.kind === "LIABILITY") {
+    if (item.interest_rate != null) {
+      loanRows.push({ label: "Ставка", value: <DetailMetricValue>{formatContractRate(item.interest_rate)}</DetailMetricValue> });
+    }
+    if (isLoanPlan && item.deposit_term_days != null) {
+      loanRows.push({
+        label: "Срок",
+        value: <DetailMetricValue>{item.deposit_term_days} мес.</DetailMetricValue>,
+      });
+    }
+    if (endDate) {
+      loanRows.push({
+        label: "Дата окончания",
+        value: <DetailMetricValue>{formatPlanDate(endDate)}</DetailMetricValue>,
+      });
+    }
+    if (frequencyLabel) {
+      loanRows.push({ label: "Частота выплат", value: <DetailMetricValue>{frequencyLabel}</DetailMetricValue> });
+    }
+    if (repaymentTypeLabel) {
+      loanRows.push({ label: "Тип выплат", value: <DetailMetricValue>{repaymentTypeLabel}</DetailMetricValue> });
+    }
+    if (paymentKindLabel) {
+      loanRows.push({ label: "Состав платежа", value: <DetailMetricValue>{paymentKindLabel}</DetailMetricValue> });
+    }
+    if (paymentAmount != null) {
+      loanRows.push({
+        label: "Сумма платежа",
+        value: (
+          <span className="inline-flex items-center gap-1.5">
+            <DetailMetricValue>{formatAmount(paymentAmount)}</DetailMetricValue>
+            <CurrencyChip code={currencyCode} className="shrink-0" />
+          </span>
+        ),
+      });
+    }
+    if (repaymentAccount) {
+      loanRows.push({ label: "Счёт погашения", value: <DetailMetricValue>{repaymentAccount.name}</DetailMetricValue> });
+    }
+    if (ps?.first_payment_interest_only) {
+      loanRows.push({ label: "Первый платёж", value: <DetailMetricValue>Только проценты</DetailMetricValue> });
+    }
+    if (ps?.skip_first_payment) {
+      loanRows.push({ label: "Первый месяц", value: <DetailMetricValue>Пропущен</DetailMetricValue> });
+    }
+    if (ps?.shift_weekend_payment_to_workday) {
+      loanRows.push({ label: "Платёж в выходные", value: <DetailMetricValue>Перенос на рабочий день</DetailMetricValue> });
+    }
+  }
+
+  if (!showRent && !showInv && !showInterestCard && loanRows.length === 0) return null;
+
+  return (
+    <>
+      {showRent || showInv ? (
+        <section
+          className={cn(surfaceClass, "flex flex-col gap-3 px-4 py-4")}
+          style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+        >
+          {showRent ? (
+            <DetailMetricRow label="Рентабельность">
+              {rentRub != null ? <YieldPercentValue value={rentRub} code="RUB" /> : null}
+              {rentCur != null ? <YieldPercentValue value={rentCur} code={currencyCode} /> : null}
+            </DetailMetricRow>
+          ) : null}
+          {showInv ? (
+            <DetailMetricRow label="Доходность вложений">
+              {invRub != null ? <YieldPercentValue value={invRub} code="RUB" /> : null}
+              {invCur != null ? <YieldPercentValue value={invCur} code={currencyCode} /> : null}
+            </DetailMetricRow>
+          ) : null}
+        </section>
+      ) : null}
+      {showInterestCard ? (
+        <section
+          className={cn(surfaceClass, "flex flex-col gap-3 px-4 py-4")}
+          style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+        >
+          {item.interest_rate != null ? (
+            <DetailMetricRow label="Процентная ставка">
+              <DetailMetricValue>{formatContractRate(item.interest_rate)}</DetailMetricValue>
+            </DetailMetricRow>
+          ) : null}
+          {payoutLabel ? (
+            <DetailMetricRow label="Выплата процентов">
+              <DetailMetricValue>{payoutLabel}</DetailMetricValue>
+            </DetailMetricRow>
+          ) : null}
+        </section>
+      ) : null}
+      {loanRows.length > 0 ? (
+        <section
+          className={cn(surfaceClass, "flex flex-col gap-3 px-4 py-4")}
+          style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+        >
+          {loanRows.map((row) => (
+            <DetailMetricRow key={row.label} label={row.label}>
+              {row.value}
+            </DetailMetricRow>
+          ))}
+        </section>
+      ) : null}
+    </>
   );
 }
 
@@ -422,7 +678,7 @@ export default function AssetDetailPage() {
       return Promise.resolve(false);
     }
     // Простое системное подтверждение только для детальной страницы
-    const ok = window.confirm(`${title}\n\n${message}`);
+    const ok = window.confirm(message ? `${title}\n\n${message}` : title);
     return Promise.resolve(ok);
   }, []);
 
@@ -1201,9 +1457,13 @@ export default function AssetDetailPage() {
 
   const handleArchiveClick = useCallback(async () => {
     if (!item) return;
+    const kindLabel =
+      getEffectiveItemKind(item, item.current_value_rub ?? 0) === "LIABILITY"
+        ? "обязательство"
+        : "актив";
     const ok = await askConfirm(
-      "Архивировать актив?",
-      "Актив будет перенесён в архив. Его можно будет найти в разделе архива."
+      `Вы уверены, что хотите удалить ${kindLabel}?`,
+      ""
     );
     if (!ok) return;
     setLoading(true);
@@ -2483,7 +2743,7 @@ export default function AssetDetailPage() {
     }
   };
 
-  const squareActions: SquareAction[] = [];
+  const squareActions: DetailAction[] = [];
   if (!isArchived) {
     if (canEditAsset) {
       squareActions.push({
@@ -2491,6 +2751,7 @@ export default function AssetDetailPage() {
         label: "Изменить",
         ariaLabel: "Редактировать",
         iconSrc: editIconPath(),
+        iconPx: 30,
         disabled: actionBusy,
         onClick: () => {
           setDeleteConfirmOpen(false);
@@ -2532,6 +2793,7 @@ export default function AssetDetailPage() {
         label: "Закрыть",
         ariaLabel: "Закрыть актив",
         iconSrc: closeIconPath(),
+        iconPx: 34,
         disabled: actionBusy,
         onClick: () => {
           setDeleteConfirmOpen(false);
@@ -2578,117 +2840,14 @@ export default function AssetDetailPage() {
 
   const actionsBar =
     !isDesktop && squareActions.length > 0 ? (
-      <div className="flex w-full flex-col items-center gap-3 px-1">
-        <div className="flex flex-wrap items-start justify-center gap-3">
-          {squareActions.map((action) => {
-            const LucideIcon = action.Icon;
-            const isDelete = action.key === "delete";
-            const iconPx =
-              action.key === "edit"
-                ? 30
-                : action.key === "close"
-                  ? 34
-                  : action.key === "buy-sell"
-                    ? 26
-                    : 28;
-            return (
-              <button
-                key={action.key}
-                type="button"
-                aria-label={action.ariaLabel}
-                aria-expanded={isDelete ? deleteConfirmOpen : undefined}
-                disabled={action.disabled}
-                onClick={() => {
-                  if (!isDelete && deleteConfirmOpen) setDeleteConfirmOpen(false);
-                  action.onClick();
-                }}
-                className={cn(
-                  "flex w-14 flex-col items-center gap-1.5 disabled:opacity-40",
-                  !action.disabled && "active:scale-95"
-                )}
-              >
-                <span
-                  className="grid size-12 place-items-center rounded-[9px]"
-                  style={{
-                    backgroundColor:
-                      isDelete && deleteConfirmOpen
-                        ? "rgba(239, 68, 68, 0.18)"
-                        : ACCENT_FILL_LIGHT_SOLID,
-                  }}
-                >
-                  {action.iconSrc ? (
-                    <NextImage
-                      src={action.iconSrc}
-                      width={iconPx}
-                      height={iconPx}
-                      alt=""
-                      unoptimized
-                      className="object-contain"
-                      style={{ width: iconPx, height: iconPx }}
-                    />
-                  ) : LucideIcon ? (
-                    <LucideIcon
-                      className="size-7"
-                      strokeWidth={1.75}
-                      style={{ color: ACTIVE_TEXT_DARK }}
-                    />
-                  ) : null}
-                </span>
-                <span
-                  className="text-center text-[11px] font-medium leading-tight"
-                  style={{
-                    color:
-                      isDelete && deleteConfirmOpen ? RED : PLACEHOLDER_COLOR_DARK,
-                  }}
-                >
-                  {action.label}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div
-          className={cn(
-            "grid w-full overflow-hidden transition-[grid-template-rows] duration-200 ease-out",
-            deleteConfirmOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]"
-          )}
-        >
-          <div className="min-h-0">
-            <div className="flex flex-col items-center gap-3 px-2 pb-1 pt-1">
-              <p
-                className="text-center text-sm font-medium"
-                style={{ color: ACTIVE_TEXT_DARK }}
-              >
-                Архивировать актив? Его можно будет найти в разделе архива.
-              </p>
-              <div className="flex w-full max-w-xs items-center justify-center gap-2">
-                <button
-                  type="button"
-                  disabled={actionBusy}
-                  onClick={() => setDeleteConfirmOpen(false)}
-                  className="h-10 min-h-10 flex-1 rounded-[9px] text-sm font-medium disabled:opacity-40"
-                  style={{
-                    color: ACTIVE_TEXT_DARK,
-                    backgroundColor: ACCENT_FILL_LIGHT_SOLID,
-                  }}
-                >
-                  Отмена
-                </button>
-                <button
-                  type="button"
-                  disabled={actionBusy}
-                  onClick={() => void confirmDeleteAsset()}
-                  className="h-10 min-h-10 flex-1 rounded-[9px] text-sm font-medium text-white disabled:opacity-40"
-                  style={{ backgroundColor: RED }}
-                >
-                  {actionBusy ? "Удаление…" : "Удалить"}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
+      <DetailActionsBar
+        actions={squareActions}
+        confirmOpen={deleteConfirmOpen}
+        onConfirmOpenChange={setDeleteConfirmOpen}
+        confirmMessage={`Вы уверены, что хотите удалить ${isLiability ? "обязательство" : "актив"}?`}
+        onConfirm={() => void confirmDeleteAsset()}
+        confirmBusy={actionBusy}
+      />
     ) : null;
 
   type CostSectionRowKey = "balance" | "market" | "acquisition" | "invested";
@@ -2832,6 +2991,166 @@ export default function AssetDetailPage() {
     );
   };
 
+  const renderQuantityChart = () => {
+    const isCrypto = item.type_code === "crypto";
+    if (loadingCostHistory) {
+      return <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>Загрузка...</p>;
+    }
+    if (qtyChartSeries.length === 0) {
+      return <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>Нет данных за период.</p>;
+    }
+    if (!qtyChartGeometry) return null;
+    return (
+      <div
+        ref={(el) => { qtyChartContainerRef.current = el; setQtyChartContainerReady(!!el); }}
+        className="relative w-full min-w-0"
+        style={{ aspectRatio: `${qtyChartSize.width}/${qtyChartSize.height}` }}
+      >
+        {qtyChartHoverPoint != null && qtyChartHoverIndex != null && qtyChartSeries[qtyChartHoverIndex] && (
+          <div
+            ref={qtyChartTooltipRef}
+            className="pointer-events-none absolute z-20 whitespace-nowrap rounded-[9px] px-4 py-3 text-[14px] font-normal text-right"
+            style={{ left: qtyChartTooltipLeft != null ? `${qtyChartTooltipLeft}px` : `${qtyChartHoverPoint.x}px`, top: 0, transform: "translate(-50%, 0)", backgroundColor: MODAL_BG }}
+          >
+            <div className="whitespace-nowrap" style={{ color: PLACEHOLDER_COLOR_DARK }}>{formatChartDate(new Date(qtyChartSeries[qtyChartHoverIndex]!.date))}</div>
+            <div className="mt-2 flex items-center justify-between gap-3" style={{ color: ACTIVE_TEXT_DARK }}>
+              <span>Количество</span>
+              <span className="tabular-nums">
+                {isCrypto
+                  ? new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 0, maximumFractionDigits: 10 }).format(qtyChartSeries[qtyChartHoverIndex]!.value)
+                  : new Intl.NumberFormat("ru-RU").format(qtyChartSeries[qtyChartHoverIndex]!.value) + " л."}
+              </span>
+            </div>
+          </div>
+        )}
+        <svg ref={qtyChartSvgRef} viewBox={`0 0 ${qtyChartGeometry.width} ${qtyChartGeometry.height}`} className="h-full w-full cursor-pointer" style={{ overflow: "visible" }} onMouseMove={handleQtyChartPointerMove} onMouseLeave={() => setQtyChartHoverIndex(null)}>
+          <defs>
+            <linearGradient id="qty-chart-area" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={ACCENT} stopOpacity={0.35} />
+              <stop offset="100%" stopColor={ACCENT} stopOpacity={0} />
+            </linearGradient>
+          </defs>
+          <path d={qtyChartGeometry.areaPath} fill="url(#qty-chart-area)" />
+          <path d={qtyChartGeometry.linePath} fill="none" stroke={ACCENT} strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" />
+          {qtyChartDividers.map((div, idx) => (
+            <line key={`qdiv-${idx}-${div.x}`} x1={div.x} x2={div.x} y1={qtyChartGeometry.padding.top} y2={qtyChartGeometry.padding.top + qtyChartGeometry.innerHeight} stroke={PLACEHOLDER_COLOR_DARK} strokeWidth={div.type === "year" ? 1.5 : 1} strokeOpacity={div.type === "year" ? 0.9 : 0.5} />
+          ))}
+          <line x1={qtyChartGeometry.padding.left} x2={qtyChartGeometry.width - qtyChartGeometry.padding.right} y1={qtyChartGeometry.baselineY} y2={qtyChartGeometry.baselineY} stroke={PLACEHOLDER_COLOR_DARK} strokeWidth={1} strokeDasharray="4 4" strokeOpacity={0.7} />
+          {qtyChartHoverPoint && (
+            <>
+              <line x1={qtyChartHoverPoint.x} x2={qtyChartHoverPoint.x} y1={qtyChartGeometry.padding.top} y2={qtyChartGeometry.padding.top + qtyChartGeometry.innerHeight} stroke={PLACEHOLDER_COLOR_DARK} strokeDasharray="4 6" />
+              <circle cx={qtyChartHoverPoint.x} cy={qtyChartHoverPoint.y} r={6} fill={ACCENT} stroke="#fff" strokeWidth={2} />
+            </>
+          )}
+          {qtyChartGeometry.dayMarks.map((mark, idx) => (
+            <text key={idx} x={mark.x} y={qtyChartGeometry.height - 12} textAnchor={idx === 0 ? "start" : idx === qtyChartGeometry.dayMarks.length - 1 ? "end" : "middle"} fontSize={14} fill={ACTIVE_TEXT_DARK}>{mark.label}</text>
+          ))}
+        </svg>
+      </div>
+    );
+  };
+
+  const renderMobileQuantityDetails = () => {
+    const isCrypto = item.type_code === "crypto";
+    const formatQtyAbs = (value: number) => {
+      const text = isCrypto
+        ? new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 0, maximumFractionDigits: 10 }).format(Math.abs(value))
+        : new Intl.NumberFormat("ru-RU").format(Math.abs(value));
+      return isCrypto ? text : `${text} л.`;
+    };
+    const formatSignedQty = (value: number) =>
+      value > 0 ? `+${formatQtyAbs(value)}` : value < 0 ? `−${formatQtyAbs(value)}` : formatQtyAbs(0);
+    const amountStyle = { color: ACTIVE_TEXT_DARK, fontSize: "0.875rem", fontWeight: 500 } as const;
+    const startShown = item.history_status === "HISTORICAL" && quantitySummary.startQty !== 0;
+    const empty =
+      quantityHistoryRows.length === 0 &&
+      (item.history_status === "HISTORICAL" ? quantitySummary.startQty : 0) === 0;
+    const summary = [
+      { title: "На начало", value: item.history_status === "HISTORICAL" ? quantitySummary.startQty : 0 },
+      { title: "Куплено", value: quantitySummary.totalBuy },
+      { title: "Продано", value: quantitySummary.totalSell },
+      { title: "Сейчас", value: quantitySummary.current },
+    ];
+    return (
+      <div className="flex flex-col gap-4">
+        {renderQuantityChart()}
+        {quantityHistoryError ? (
+          <p className="text-sm text-red-500">{quantityHistoryError}</p>
+        ) : loadingQuantityHistory ? (
+          <div className="space-y-2">
+            <Skeleton className="h-4 w-full rounded-[9px]" />
+            <Skeleton className="h-4 w-[85%] rounded-[9px]" />
+            <Skeleton className="h-4 w-full rounded-[9px]" />
+            <Skeleton className="h-4 w-[75%] rounded-[9px]" />
+          </div>
+        ) : empty ? (
+          <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>Нет операций покупки и продажи</p>
+        ) : (
+          <div className="flex flex-col">
+            {startShown ? (
+              <div className="flex items-center justify-between gap-3 border-b border-white/10 py-2.5">
+                <div className="min-w-0">
+                  <div className="text-xs tabular-nums" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                    {item.open_date
+                      ? new Date(item.open_date).toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric" })
+                      : "—"}
+                  </div>
+                  <div className="mt-0.5 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>Начальное количество</div>
+                </div>
+                <span className="shrink-0 text-sm font-medium tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
+                  {formatQtyAbs(quantitySummary.startQty)}
+                </span>
+              </div>
+            ) : null}
+            {quantityHistoryRows.map(({ tx, type, delta, balanceAfter, priceCents, avgBuyPriceAfterCents }) => {
+              const amountColor = type === "Покупка" ? GREEN : RED;
+              return (
+                <div key={tx.id} className="flex flex-col gap-1.5 border-b border-white/10 py-2.5 last:border-0">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-xs tabular-nums" style={{ color: PLACEHOLDER_COLOR_DARK }}>{formatTxDateCell(tx.transaction_date)}</div>
+                      <div className="mt-0.5 text-sm" style={{ color: amountColor }}>{type}</div>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <div className="text-sm font-medium tabular-nums" style={{ color: amountColor }}>{formatSignedQty(delta)}</div>
+                      <div className="text-xs tabular-nums" style={{ color: PLACEHOLDER_COLOR_DARK }}>ост. {formatQtyAbs(balanceAfter)}</div>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs" style={{ color: PLACEHOLDER_COLOR_DARK }}>Цена операции</span>
+                    {priceCents != null ? (
+                      <AmountWithCurrency valueCents={priceCents} currencyCode={item.currency_code ?? "RUB"} className="shrink-0" amountStyle={amountStyle} />
+                    ) : (
+                      <span className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>—</span>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs" style={{ color: PLACEHOLDER_COLOR_DARK }}>Ср. цена покупки</span>
+                    {avgBuyPriceAfterCents != null ? (
+                      <AmountWithCurrency valueCents={avgBuyPriceAfterCents} currencyCode={item.currency_code ?? "RUB"} className="shrink-0" amountStyle={amountStyle} />
+                    ) : (
+                      <span className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>—</span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {!quantityHistoryError && !loadingQuantityHistory ? (
+          <div className="grid grid-cols-2 gap-x-4 gap-y-3">
+            {summary.map((row) => (
+              <div key={row.title} className="min-w-0">
+                <div className="text-xs" style={{ color: PLACEHOLDER_COLOR_DARK }}>{row.title}</div>
+                <div className="mt-0.5 text-sm font-medium tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>{formatQtyAbs(row.value)}</div>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
   return (
     <main className={`min-h-screen box-border ${CONTENT_WIDTH_CLASS} ${isDesktop ? "px-8 py-8" : "px-0 max-w-none pt-0 pb-28"} ${!isDesktop ? "w-full min-w-0" : ""}`}>
       <div className={cn(!isDesktop && "w-full min-w-0")}>
@@ -2863,7 +3182,8 @@ export default function AssetDetailPage() {
                   <img
                     src={photoUrl}
                     alt=""
-                    className="absolute inset-0 h-full w-full object-cover object-center"
+                    className="absolute inset-x-0 w-full object-cover object-top"
+                    style={{ top: "-8%", height: "108%" }}
                   />
                   <div
                     className="absolute inset-0"
@@ -3020,6 +3340,36 @@ export default function AssetDetailPage() {
               ] as const)
             : [];
           const primaryRow = costRows.find((r) => r.kind === primaryKind) ?? costRows[0];
+          const assetCurrency = (item.currency_code ?? "RUB").toUpperCase();
+          const showRubEquivalent = assetCurrency !== "RUB";
+          const rubCentsForKind = (
+            kind: PrimaryValueKind,
+            valueCents: number | null
+          ): number | null => {
+            if (!showRubEquivalent || !costs || valueCents == null) return null;
+            if (kind === "BALANCE") {
+              return costs.balance_rub_cents ?? item.balance_rub_cents ?? item.current_value_rub ?? null;
+            }
+            if (kind === "MARKET") {
+              if (costs.market_value_rub != null) return costs.market_value_rub;
+              if (item.latest_market_value_rub != null) return item.latest_market_value_rub;
+            }
+            const rate = getRateForDateKey(todayKey);
+            if (rate == null || rate <= 0) return null;
+            return Math.round(valueCents * rate);
+          };
+          const renderRubEquivalent = (cents: number | null) =>
+            showRubEquivalent ? (
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className="text-sm font-medium tabular-nums"
+                  style={{ color: PLACEHOLDER_COLOR_DARK }}
+                >
+                  {cents != null ? formatAmount(cents) : "—"}
+                </span>
+                <CurrencyChip code="RUB" className="shrink-0" />
+              </span>
+            ) : null;
           const openCostOverlay = (key: "balance" | "market" | "acquisition" | "invested") => {
             setCostHistoryOpen(key);
             setMobileCostOverlayKey(key);
@@ -3137,19 +3487,22 @@ export default function AssetDetailPage() {
                           >
                             {primaryRow.label}
                           </p>
-                          <div className="flex min-w-0 items-center gap-2">
+                          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                             {primaryRow.valueCents != null ? (
                               <>
-                                <span
-                                  className="text-[28px] font-semibold leading-7 tabular-nums"
-                                  style={{ color: ACTIVE_TEXT_DARK }}
-                                >
-                                  {formatAmount(primaryRow.valueCents)}
+                                <span className="inline-flex items-center gap-2">
+                                  <span
+                                    className="text-[28px] font-semibold leading-7 tabular-nums"
+                                    style={{ color: ACTIVE_TEXT_DARK }}
+                                  >
+                                    {formatAmount(primaryRow.valueCents)}
+                                  </span>
+                                  <CurrencyChip
+                                    code={item.currency_code ?? "RUB"}
+                                    className="shrink-0"
+                                  />
                                 </span>
-                                <CurrencyChip
-                                  code={item.currency_code ?? "RUB"}
-                                  className="shrink-0"
-                                />
+                                {renderRubEquivalent(rubCentsForKind(primaryRow.kind, primaryRow.valueCents))}
                               </>
                             ) : (
                               <span
@@ -3219,21 +3572,24 @@ export default function AssetDetailPage() {
                                       {row.label}
                                     </span>
                                     {row.valueCents != null ? (
-                                      <div className="flex shrink-0 items-center gap-2">
-                                        <span
-                                          className="tabular-nums"
-                                          style={{
-                                            color: ACTIVE_TEXT_DARK,
-                                            fontSize: "1rem",
-                                            fontWeight: 500,
-                                          }}
-                                        >
-                                          {formatAmount(row.valueCents)}
+                                      <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-2 gap-y-0.5">
+                                        <span className="inline-flex items-center gap-2">
+                                          <span
+                                            className="tabular-nums"
+                                            style={{
+                                              color: ACTIVE_TEXT_DARK,
+                                              fontSize: "1rem",
+                                              fontWeight: 500,
+                                            }}
+                                          >
+                                            {formatAmount(row.valueCents)}
+                                          </span>
+                                          <CurrencyChip
+                                            code={item.currency_code ?? "RUB"}
+                                            className="shrink-0"
+                                          />
                                         </span>
-                                        <CurrencyChip
-                                          code={item.currency_code ?? "RUB"}
-                                          className="shrink-0"
-                                        />
+                                        {renderRubEquivalent(rubCentsForKind(row.kind, row.valueCents))}
                                       </div>
                                     ) : (
                                       <span
@@ -3255,7 +3611,61 @@ export default function AssetDetailPage() {
                 })()
               )}
 
-              {isBalancePrimary ? (
+              <MobileAssetDetailCards item={item} yields={profitability} allItems={allItems} />
+
+              {(isMoexItem(item) || isCryptoItem(item)) ? (() => {
+                const isCrypto = item.type_code === "crypto";
+                const currentQty = isCrypto ? (item.quantity_units ?? 0) : (item.position_lots ?? 0);
+                const qtyLabel = isCrypto
+                  ? new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 0, maximumFractionDigits: 10 }).format(currentQty)
+                  : `${new Intl.NumberFormat("ru-RU").format(currentQty)} л.`;
+                return (
+                  <section className="flex flex-col gap-3">
+                    <h2 className="px-1 text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+                      История покупок/продаж
+                    </h2>
+                    <div className="overflow-hidden rounded-[10px]">
+                      <div
+                        className="flex items-center gap-3 px-6 py-[18px]"
+                        style={{ backgroundColor: TX_HEADER_TRANSFER_BG }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setQuantityBlockOpen((open) => !open)}
+                          className="flex min-w-0 flex-1 items-center text-left"
+                          aria-expanded={quantityBlockOpen}
+                        >
+                          <span
+                            className="min-w-0 flex-1 truncate text-[28px] font-semibold leading-7 tabular-nums"
+                            style={{ color: ACTIVE_TEXT_DARK }}
+                          >
+                            {qtyLabel}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setQuantityBlockOpen((open) => !open)}
+                          aria-label={quantityBlockOpen ? "Свернуть историю покупок и продаж" : "Показать историю покупок и продаж"}
+                          className="grid size-9 shrink-0 place-items-center text-white/85"
+                        >
+                          {quantityBlockOpen ? (
+                            <ChevronUp className="size-5" strokeWidth={2} />
+                          ) : (
+                            <ChevronDown className="size-5" strokeWidth={2} />
+                          )}
+                        </button>
+                      </div>
+                      {quantityBlockOpen ? (
+                        <div className="px-6 py-[18px]" style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
+                          {renderMobileQuantityDetails()}
+                        </div>
+                      ) : null}
+                    </div>
+                  </section>
+                );
+              })() : null}
+
+              {txsForAssetBalance.length > 0 ? (
                 <Link
                   href={`/transactions?item_id=${item.id}&openFilters=1`}
                   className={cn(
@@ -3855,11 +4265,6 @@ export default function AssetDetailPage() {
                     {!isArchived && (
                       <>
                         <DropdownMenuSeparator />
-                        <DropdownMenuItem onClick={handleArchiveClick}>
-                          <Archive className="mr-2 h-4 w-4" />
-                          Архивировать
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
                         <DropdownMenuItem
                           variant="destructive"
                           onClick={handleArchiveClick}
@@ -3876,13 +4281,12 @@ export default function AssetDetailPage() {
           </div>
         )}
 
-        {(isMoexItem(item) || isCryptoItem(item)) && (() => {
+        {isDesktop && (isMoexItem(item) || isCryptoItem(item)) && (() => {
           const isCrypto = item.type_code === "crypto";
           const currentQty = isCrypto ? (item.quantity_units ?? 0) : (item.position_lots ?? 0);
           const qtyLabel = isCrypto
             ? new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 0, maximumFractionDigits: 10 }).format(currentQty)
             : new Intl.NumberFormat("ru-RU").format(currentQty) + " л.";
-          const qtyChartColor = ACCENT;
           return (
             <div className="relative rounded-lg overflow-hidden border-0 outline-none" style={{ backgroundColor: MODAL_BG }}>
               <div className="p-6">
@@ -3923,60 +4327,7 @@ export default function AssetDetailPage() {
                     </div>
                     {quantityBlockOpen && (
                       <div className="p-4 pt-0" style={{ backgroundColor: "transparent" }}>
-                        {loadingCostHistory ? (
-                          <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>Загрузка...</p>
-                        ) : qtyChartSeries.length === 0 ? (
-                          <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>Нет данных за период.</p>
-                        ) : qtyChartGeometry ? (
-                          <>
-                            <div
-                              ref={(el) => { qtyChartContainerRef.current = el; setQtyChartContainerReady(!!el); }}
-                              className="relative w-full min-w-0"
-                              style={{ aspectRatio: `${qtyChartSize.width}/${qtyChartSize.height}` }}
-                            >
-                              {qtyChartHoverPoint != null && qtyChartHoverIndex != null && qtyChartSeries[qtyChartHoverIndex] && (
-                                <div
-                                  ref={qtyChartTooltipRef}
-                                  className="pointer-events-none absolute z-20 whitespace-nowrap rounded-[9px] px-4 py-3 text-[14px] font-normal text-right"
-                                  style={{ left: qtyChartTooltipLeft != null ? `${qtyChartTooltipLeft}px` : `${qtyChartHoverPoint.x}px`, top: 0, transform: "translate(-50%, 0)", backgroundColor: MODAL_BG }}
-                                >
-                                  <div className="whitespace-nowrap" style={{ color: PLACEHOLDER_COLOR_DARK }}>{formatChartDate(new Date(qtyChartSeries[qtyChartHoverIndex]!.date))}</div>
-                                  <div className="mt-2 flex items-center justify-between gap-3" style={{ color: ACTIVE_TEXT_DARK }}>
-                                    <span>Количество</span>
-                                    <span className="tabular-nums">
-                                      {isCrypto
-                                        ? new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 0, maximumFractionDigits: 10 }).format(qtyChartSeries[qtyChartHoverIndex]!.value)
-                                        : new Intl.NumberFormat("ru-RU").format(qtyChartSeries[qtyChartHoverIndex]!.value) + " л."}
-                                    </span>
-                                  </div>
-                                </div>
-                              )}
-                              <svg ref={qtyChartSvgRef} viewBox={`0 0 ${qtyChartGeometry.width} ${qtyChartGeometry.height}`} className="h-full w-full cursor-pointer" style={{ overflow: "visible" }} onMouseMove={handleQtyChartPointerMove} onMouseLeave={() => setQtyChartHoverIndex(null)}>
-                                <defs>
-                                  <linearGradient id="qty-chart-area" x1="0" y1="0" x2="0" y2="1">
-                                    <stop offset="0%" stopColor={qtyChartColor} stopOpacity={0.35} />
-                                    <stop offset="100%" stopColor={qtyChartColor} stopOpacity={0} />
-                                  </linearGradient>
-                                </defs>
-                                <path d={qtyChartGeometry.areaPath} fill="url(#qty-chart-area)" />
-                                <path d={qtyChartGeometry.linePath} fill="none" stroke={qtyChartColor} strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" />
-                                {qtyChartDividers.map((div, idx) => (
-                                  <line key={`qdiv-${idx}-${div.x}`} x1={div.x} x2={div.x} y1={qtyChartGeometry.padding.top} y2={qtyChartGeometry.padding.top + qtyChartGeometry.innerHeight} stroke={PLACEHOLDER_COLOR_DARK} strokeWidth={div.type === "year" ? 1.5 : 1} strokeOpacity={div.type === "year" ? 0.9 : 0.5} />
-                                ))}
-                                <line x1={qtyChartGeometry.padding.left} x2={qtyChartGeometry.width - qtyChartGeometry.padding.right} y1={qtyChartGeometry.baselineY} y2={qtyChartGeometry.baselineY} stroke={PLACEHOLDER_COLOR_DARK} strokeWidth={1} strokeDasharray="4 4" strokeOpacity={0.7} />
-                                {qtyChartHoverPoint && (
-                                  <>
-                                    <line x1={qtyChartHoverPoint.x} x2={qtyChartHoverPoint.x} y1={qtyChartGeometry.padding.top} y2={qtyChartGeometry.padding.top + qtyChartGeometry.innerHeight} stroke={PLACEHOLDER_COLOR_DARK} strokeDasharray="4 6" />
-                                    <circle cx={qtyChartHoverPoint.x} cy={qtyChartHoverPoint.y} r={6} fill={qtyChartColor} stroke="#fff" strokeWidth={2} />
-                                  </>
-                                )}
-                                {qtyChartGeometry.dayMarks.map((mark, idx) => (
-                                  <text key={idx} x={mark.x} y={qtyChartGeometry.height - 12} textAnchor={idx === 0 ? "start" : idx === qtyChartGeometry.dayMarks.length - 1 ? "end" : "middle"} fontSize={14} fill={ACTIVE_TEXT_DARK}>{mark.label}</text>
-                                ))}
-                              </svg>
-                            </div>
-                          </>
-                        ) : null}
+                        {renderQuantityChart()}
 
                         {quantityHistoryError ? (
                           <p className="text-sm text-red-500 mt-4">{quantityHistoryError}</p>

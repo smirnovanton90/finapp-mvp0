@@ -67,6 +67,8 @@ export interface MobileSearchSelectOverlayProps<T> {
   renderEmptyTriggerContent?: () => React.ReactNode;
   /** Открыть поиск сразу при монтировании (в т.ч. когда значение уже выбрано — для edit-field). */
   autoOpen?: boolean;
+  /** Текст поиска изменился. Для списков, которые ищутся на сервере, а не среди уже загруженных вариантов. */
+  onQueryChange?: (query: string) => void;
   /** Сбросить выбранное значение. Крестик внутри поля, как у MobileSearchField. */
   onClear?: () => void;
   /** Доп. пункт в начале списка (например «Добавить категорию»). */
@@ -101,12 +103,17 @@ export function MobileSearchSelectOverlay<T>({
   renderTriggerContent,
   renderEmptyTriggerContent,
   autoOpen = false,
+  onQueryChange,
   onClear,
   listHeaderAction,
 }: MobileSearchSelectOverlayProps<T>) {
   const [open, setOpen] = useState(() => Boolean(autoOpen && !disabled));
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    onQueryChange?.(query);
+  }, [query, onQueryChange]);
   const [triggerFocused, setTriggerFocused] = useState(false);
 
   const filterOptions = useMemo(

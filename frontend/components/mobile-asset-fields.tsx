@@ -763,7 +763,7 @@ export function AssetContractNumberField({
       value={value}
       onChange={onChange}
       onSubmit={onSubmit}
-      placeholder="Номер договора"
+      placeholder=""
       ariaLabel="Номер договора"
     />
   );
@@ -1118,24 +1118,34 @@ export function AssetInstrumentField({
 }) {
   const [options, setOptions] = useState<MarketInstrumentOut[]>([]);
   const [loading, setLoading] = useState(false);
+  const [query, setQuery] = useState("");
 
   useEffect(() => {
     let cancelled = false;
+    const q = query.trim();
     setLoading(true);
-    fetchMarketInstruments({ type_code: typeCode, limit: 80 })
-      .then((data) => {
-        if (!cancelled) setOptions(data);
+    if (q) setOptions([]);
+    const handle = window.setTimeout(() => {
+      fetchMarketInstruments({
+        q: q || undefined,
+        type_code: typeCode,
+        limit: q ? 20 : 40,
       })
-      .catch(() => {
-        if (!cancelled) setOptions([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+        .then((data) => {
+          if (!cancelled) setOptions(data);
+        })
+        .catch(() => {
+          if (!cancelled) setOptions([]);
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    }, q ? 300 : 0);
     return () => {
       cancelled = true;
+      window.clearTimeout(handle);
     };
-  }, [typeCode]);
+  }, [typeCode, query]);
 
   const label = (inst: MarketInstrumentOut) =>
     inst.short_name || inst.name || inst.secid;
@@ -1148,10 +1158,14 @@ export function AssetInstrumentField({
       getOptionLabel={(inst) => `${label(inst)} ${inst.secid} ${inst.isin ?? ""}`}
       getOptionKey={(inst) => inst.secid}
       onSelect={onChange}
+      onQueryChange={setQuery}
+      filterOptions={(opts) => opts}
       placeholder="Инструмент"
       searchPlaceholder="Поиск инструмента"
       ariaLabel="Инструмент"
-      emptyMessage={loading ? "Загрузка…" : "Нет инструментов"}
+      emptyMessage={
+        loading ? "Загрузка…" : query.trim() ? "Ничего не найдено" : "Нет инструментов"
+      }
       noResultsMessage="Ничего не найдено"
       renderTriggerContent={(inst) => (
         <span className="min-w-0 flex-1 truncate">{label(inst)}</span>

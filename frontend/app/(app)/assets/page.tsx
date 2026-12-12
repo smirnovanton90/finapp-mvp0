@@ -4023,7 +4023,6 @@ export default function Page() {
                                 }
                                 onEdit={(item) => openEditModal(item)}
                                 onDelete={(item) => onArchive(item)}
-                                onArchive={(item) => onArchive(item)}
                                 onClose={(item) => onClose(item)}
                                 onBuySell={(item) => setBuySellAsset(item)}
                                 getItemDisplayBalanceCents={getItemDisplayBalanceCents}
@@ -4057,7 +4056,6 @@ export default function Page() {
                                   }
                                   onEdit={(item) => openEditModal(item)}
                                   onDelete={(item) => onArchive(item)}
-                                  onArchive={(item) => onArchive(item)}
                                   onClose={(item) => onClose(item)}
                                   onBuySell={(item) => setBuySellAsset(item)}
                                   getItemDisplayBalanceCents={getItemDisplayBalanceCents}
@@ -4158,7 +4156,6 @@ export default function Page() {
                                       }
                                       onEdit={(it) => openEditModal(it)}
                                       onDelete={(it) => onArchive(it)}
-                                      onArchive={(it) => onArchive(it)}
                                       onClose={(it) => onClose(it)}
                                       onBuySell={(it) => setBuySellAsset(it)}
                                       getItemDisplayBalanceCents={getItemDisplayBalanceCents}

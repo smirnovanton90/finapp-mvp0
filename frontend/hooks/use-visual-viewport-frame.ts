@@ -29,11 +29,10 @@ function resetDocumentScroll() {
 }
 
 /**
- * Мобильная оболочка (PWA/iOS):
- * - без фокуса в поле → растягиваем на весь экран (top/bottom: 0),
- *   без привязки к window.innerHeight — иначе на iPhone снизу чёрная полоса
- *   и нижнее меню «прыгает» при смене высоты;
- * - с фокусом → подстраиваемся под visualViewport, чтобы композер был над клавиатурой.
+ * Мобильная оболочка (как .mobile-nav-root в ПОРАКУПИТЬ):
+ * - без клавиатуры → только CSS `position:fixed; inset:0`, без inline height/top
+ *   (иначе на iOS PWA появляется чёрная полоса снизу);
+ * - с фокусом в поле → подстраиваемся под visualViewport над клавиатурой.
  */
 export function useVisualViewportFrame(
   ref: RefObject<HTMLElement | null>,
@@ -47,13 +46,10 @@ export function useVisualViewportFrame(
     let focusOutTimer: ReturnType<typeof setTimeout> | null = null;
     const retryTimers: ReturnType<typeof setTimeout>[] = [];
 
-    const applyFullScreen = () => {
+    const clearFrame = () => {
       resetDocumentScroll();
-      // inset fill после того, как iOS дорастил PWA chrome до полного экрана.
-      // Не используем innerHeight — на старте он короче на safe-area-inset-top
-      // и закрепляет чёрную полосу снизу (нужен root height:100vh в globals.css).
-      el.style.top = "0px";
-      el.style.bottom = "0px";
+      el.style.top = "";
+      el.style.bottom = "";
       el.style.height = "";
       el.style.maxHeight = "";
       el.style.transform = "";
@@ -62,7 +58,7 @@ export function useVisualViewportFrame(
     const applyKeyboardFrame = () => {
       const vv = window.visualViewport;
       if (!vv) {
-        applyFullScreen();
+        clearFrame();
         return;
       }
       el.style.top = `${vv.offsetTop}px`;
@@ -76,16 +72,16 @@ export function useVisualViewportFrame(
       if (isEditableTarget(document.activeElement)) {
         applyKeyboardFrame();
       } else {
-        applyFullScreen();
+        clearFrame();
       }
     };
 
     const syncAfterBlur = () => {
-      applyFullScreen();
+      clearFrame();
       for (const ms of [50, 150, 300, 500, 800]) {
         const t = setTimeout(() => {
           if (!isEditableTarget(document.activeElement)) {
-            applyFullScreen();
+            clearFrame();
           }
         }, ms);
         retryTimers.push(t);
@@ -115,12 +111,6 @@ export function useVisualViewportFrame(
     };
 
     sync();
-    // iOS PWA: после старта chrome дорастает до 100vh за ~0.4–0.9с — догоняем оболочку.
-    for (const ms of [400, 700, 1000]) {
-      retryTimers.push(setTimeout(() => {
-        if (!isEditableTarget(document.activeElement)) applyFullScreen();
-      }, ms));
-    }
     window.visualViewport?.addEventListener("resize", sync);
     window.visualViewport?.addEventListener("scroll", sync);
     window.addEventListener("resize", sync);
@@ -141,11 +131,7 @@ export function useVisualViewportFrame(
       window.removeEventListener("focusout", onFocusOut);
       window.removeEventListener("pageshow", syncAfterBlur);
       document.removeEventListener("visibilitychange", onVisibility);
-      el.style.top = "";
-      el.style.bottom = "";
-      el.style.height = "";
-      el.style.maxHeight = "";
-      el.style.transform = "";
+      clearFrame();
     };
   }, [enabled, ref]);
 }

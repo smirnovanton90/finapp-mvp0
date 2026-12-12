@@ -180,23 +180,19 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
       ) : (
       <div
         ref={shellRef}
+        {...(!isDesktop ? { "data-mobile-app-shell": "" } : {})}
         className={cn(
           "overflow-hidden",
           // Десктоп: скролл внутри контента (не у html) — иначе справа классическая дорожка.
-          // Мобилка: fixed; высоту/top синхронизирует useVisualViewportFrame
-          // (полный экран без фокуса, vv — только при клавиатуре).
+          // Мобилка: как .mobile-nav-root в ПОРАКУПИТЬ — fixed inset:0.
+          // visualViewport сжимает только при клавиатуре (inline), иначе CSS inset.
           isDesktop
             ? "relative flex h-dvh max-h-dvh flex-col"
-            : "fixed left-0 right-0 top-0 z-[1] flex flex-col overscroll-none"
+            : "fixed inset-0 z-[1] flex flex-col overscroll-none"
         )}
         style={
           !isDesktop
             ? ({
-                // top/bottom задаёт useVisualViewportFrame; fallback до гидрации — на весь экран
-                top: 0,
-                bottom: 0,
-                height: "auto",
-                maxHeight: "none",
                 "--app-bg": mobileCanvasBg,
                 // На карточке актива / цели / транзакции отступ safe-area задаёт сама шапка.
                 // Дэшборд / AI теперь используют MobileProfileHeader — safe-area на оболочке.

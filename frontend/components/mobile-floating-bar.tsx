@@ -82,8 +82,9 @@ function NavButton({
 }
 
 /**
- * Нижняя навигация как в ПОРАКУПИТЬ (gap + safe-area).
- * absolute внутри fixed-оболочки; safe-area — стабильный кэш (не живой env после клавиатуры).
+ * Нижняя навигация как .bottom-nav в ПОРАКУПИТЬ:
+ * position:fixed к viewport + gap + safe-area (не absolute внутри shell).
+ * safe-area — стабильный кэш (не живой env после клавиатуры).
  * При клавиатуре скрывается.
  *
  * Порядок: Дэшборд · Активы · Меню разделов (центр, крупнее) · Транзакции · ИИ
@@ -121,7 +122,7 @@ export function MobileFloatingBar() {
       {/* Градиент под меню — не на ИИ: там свой fade только над полем ввода */}
       {!isAssistant ? (
         <div
-          className="pointer-events-none absolute inset-x-0 bottom-0 z-20"
+          className="pointer-events-none fixed inset-x-0 bottom-0 z-20"
           style={{
             height: `calc(8.5rem + ${safeBottomCss})`,
             background:
@@ -132,7 +133,7 @@ export function MobileFloatingBar() {
       ) : null}
       <nav
         className={cn(
-          "absolute z-30 flex min-h-16 flex-col justify-center px-3 pb-1",
+          "fixed z-30 flex min-h-16 flex-col justify-center px-3 pb-1",
           "left-[calc(0.75rem+env(safe-area-inset-left,0px))]",
           "right-[calc(0.75rem+env(safe-area-inset-right,0px))]",
           "rounded-[12px] border-0 shadow-none outline-none"

@@ -266,6 +266,13 @@
     }
   }
 
+  /* Как html.modal-open в ПОРАКУПИТЬ — без position:fixed на body. */
+  html.mobile-overlay-open,
+  html.mobile-overlay-open body {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
   /* Принудительно используем CodecProVariable для всех элементов с tabular-nums */
   /* Убираем font-variant-numeric, чтобы не заставлять браузер использовать другой шрифт для цифр */
   .tabular-nums {

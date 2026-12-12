@@ -9,6 +9,7 @@ import { useMobileWizardOpen } from "@/components/mobile-wizard-open-context";
 import { useMobileSectionsTray } from "@/components/mobile-sections-tray-context";
 import { IconButton } from "@/components/ui/icon-button";
 import { useMobileKeyboardOpen } from "@/hooks/use-mobile-keyboard-open";
+import { useMobileOverlayScrollLock } from "@/hooks/use-mobile-overlay-scroll-lock";
 import { useMobileSheetSlide } from "@/hooks/use-mobile-sheet-slide";
 import { APP_NAV } from "@/lib/app-nav";
 import { requestAssistantHome } from "@/lib/assistant-home";
@@ -35,6 +36,8 @@ export function MobileSectionsTray() {
     "bottom"
   );
 
+  useMobileOverlayScrollLock(shouldRender);
+
   useEffect(() => {
     setOpen?.(false);
   }, [pathname, setOpen]);
@@ -47,24 +50,6 @@ export function MobileSectionsTray() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, setOpen]);
-
-  useEffect(() => {
-    if (!shouldRender || typeof document === "undefined") return;
-    const scrollY = window.scrollY;
-    document.body.style.overflow = "hidden";
-    document.body.style.position = "fixed";
-    document.body.style.top = `-${scrollY}px`;
-    document.body.style.left = "0";
-    document.body.style.right = "0";
-    return () => {
-      document.body.style.overflow = "";
-      document.body.style.position = "";
-      document.body.style.top = "";
-      document.body.style.left = "";
-      document.body.style.right = "";
-      window.scrollTo(0, scrollY);
-    };
-  }, [shouldRender]);
 
   if (isDesktop || keyboardOpen || mobileWizardOpen || !setOpen || !shouldRender) {
     return null;
@@ -83,7 +68,6 @@ export function MobileSectionsTray() {
       style={{
         backgroundColor: "#000000",
         zIndex: 120,
-        minHeight: "100dvh",
         paddingTop: "env(safe-area-inset-top, 0px)",
         transitionDuration: `${durationMs}ms`,
       }}

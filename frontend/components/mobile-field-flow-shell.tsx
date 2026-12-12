@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { useMobileWizardOpen } from "@/components/mobile-wizard-open-context";
+import { useMobileOverlayScrollLock } from "@/hooks/use-mobile-overlay-scroll-lock";
 import { useMobileSheetSlide } from "@/hooks/use-mobile-sheet-slide";
 import { ACCENT, ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
 import {
@@ -154,6 +155,8 @@ export function MobileFieldFlowShell({
     return () => setMobileWizardOpen?.(false);
   }, [shouldRender, setMobileWizardOpen]);
 
+  useMobileOverlayScrollLock(shouldRender);
+
   if (!shouldRender || !mounted || typeof document === "undefined") return null;
 
   const showProgress = mode === "create" && progress && progress.total > 0;
@@ -168,7 +171,6 @@ export function MobileFieldFlowShell({
       style={{
         backgroundColor: "#000000",
         zIndex: 120,
-        minHeight: "100dvh",
         paddingTop: "env(safe-area-inset-top, 0px)",
         transitionDuration: `${durationMs}ms`,
       }}

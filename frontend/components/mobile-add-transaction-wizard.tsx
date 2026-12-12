@@ -20,6 +20,7 @@ import {
   MOBILE_SHEET_GLASS_BUTTON_STYLE,
   MOBILE_SHEET_PRIMARY_BUTTON_STYLE,
 } from "@/lib/mobile-sheet-button-styles";
+import { useMobileOverlayScrollLock } from "@/hooks/use-mobile-overlay-scroll-lock";
 import { useMobileSheetSlide } from "@/hooks/use-mobile-sheet-slide";
 import { useWizardSelectionPause } from "@/hooks/use-wizard-selection-pause";
 import { useMobileWizardOpen } from "@/components/mobile-wizard-open-context";
@@ -1065,24 +1066,8 @@ export function MobileAddTransactionWizard({
     return () => setMobileWizardOpen?.(false);
   }, [shouldRender, setMobileWizardOpen]);
 
-  // Только для мобильной: при открытом визарде блокируем скролл страницы (в т.ч. iOS)
-  useEffect(() => {
-    if (!shouldRender || typeof document === "undefined") return;
-    const scrollY = window.scrollY;
-    document.body.style.overflow = "hidden";
-    document.body.style.position = "fixed";
-    document.body.style.top = `-${scrollY}px`;
-    document.body.style.left = "0";
-    document.body.style.right = "0";
-    return () => {
-      document.body.style.overflow = "";
-      document.body.style.position = "";
-      document.body.style.top = "";
-      document.body.style.left = "";
-      document.body.style.right = "";
-      window.scrollTo(0, scrollY);
-    };
-  }, [shouldRender]);
+  // Без body { position:fixed } — на iOS PWA после закрытия поднимается нижняя панель.
+  useMobileOverlayScrollLock(shouldRender);
 
   if (!shouldRender) return null;
 
@@ -1114,7 +1099,6 @@ export function MobileAddTransactionWizard({
       style={{
         backgroundColor: "#000000",
         zIndex: 120,
-        minHeight: "100dvh",
         paddingTop: "env(safe-area-inset-top, 0px)",
         transitionDuration: `${durationMs}ms`,
       }}

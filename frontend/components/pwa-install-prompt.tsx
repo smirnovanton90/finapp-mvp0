@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { forceOverlaysContentViewport } from "@/lib/ios-viewport";
 import { warmAllKnownMedia } from "@/lib/media-cache";
 
 /**
@@ -13,6 +14,9 @@ import { warmAllKnownMedia } from "@/lib/media-cache";
  */
 export function PwaInstallPrompt() {
   useEffect(() => {
+    // iOS PWA часто кеширует старый viewport meta — дожимаем overlays-content.
+    forceOverlaysContentViewport();
+
     // iOS иногда отдаёт display-mode: fullscreen, а не standalone.
     const standalone =
       window.matchMedia("(display-mode: standalone)").matches ||

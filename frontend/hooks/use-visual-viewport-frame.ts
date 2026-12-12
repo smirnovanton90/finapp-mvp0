@@ -13,7 +13,7 @@ function resetDocumentScroll() {
  * всегда `position:fixed; inset:0` через CSS — без сжатия под visualViewport.
  *
  * Сжимать shell под клавиатуру нельзя: на iOS PWA после blur нижняя панель
- * «залипает» выше. Подъём композера — через useKeyboardOverlap на экране ИИ.
+ * «залипает» выше. На ИИ композер — position:fixed над клавиатурой, панель скрыта.
  * Хук только сбрасывает залипший document scroll после клавиатуры.
  */
 export function useVisualViewportFrame(
@@ -30,11 +30,24 @@ export function useVisualViewportFrame(
 
     const clearFrame = () => {
       resetDocumentScroll();
-      el.style.top = "";
-      el.style.bottom = "";
-      el.style.height = "";
-      el.style.maxHeight = "";
+      // Сначала явно растягиваем на 100vh (дожимает залипший короткий layout на iOS),
+      // затем снимаем inline — остаётся CSS inset:0.
+      el.style.top = "0px";
+      el.style.left = "0px";
+      el.style.right = "0px";
+      el.style.bottom = "0px";
+      el.style.height = "100vh";
+      el.style.maxHeight = "100vh";
       el.style.transform = "";
+      // next frame: убрать height, оставить inset
+      window.requestAnimationFrame(() => {
+        el.style.height = "";
+        el.style.maxHeight = "";
+        el.style.top = "";
+        el.style.left = "";
+        el.style.right = "";
+        el.style.bottom = "";
+      });
     };
 
     const syncAfterBlur = () => {

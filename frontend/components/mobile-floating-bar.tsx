@@ -3,10 +3,12 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import Image from "next/image";
-import type { MouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { useMobileSectionsTray } from "@/components/mobile-sections-tray-context";
+import { useMobileKeyboardOpen } from "@/hooks/use-mobile-keyboard-open";
 import { useStableSafeAreaBottom } from "@/hooks/use-stable-safe-area-bottom";
+import { resetDocumentScroll } from "@/lib/ios-viewport";
 import { cn } from "@/lib/utils";
 import { ACCENT, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
 import { APP_NAV_BY_HREF } from "@/lib/app-nav";
@@ -81,9 +83,9 @@ function NavButton({
 }
 
 /**
- * Нижняя навигация: absolute внутри fixed-оболочки (не position:fixed к vv).
- * При overlays-content клавиатура накрывает панель снизу — она не «всплывает».
- * Композер ИИ поднимается отдельно через useKeyboardOverlap.
+ * Нижняя навигация: absolute в fixed-оболочке.
+ * При клавиатуре (кроме поиска в шапке) скрываем — на iOS fixed/absolute
+ * иначе «всплывает» над клавиатурой и залипает. После blur — remount.
  *
  * Порядок: Дэшборд · Активы · Меню разделов (центр, крупнее) · Транзакции · ИИ
  */
@@ -91,11 +93,33 @@ export function MobileFloatingBar() {
   const pathname = usePathname();
   const { isDesktop } = useSidebar();
   const sectionsTray = useMobileSectionsTray();
+  const keyboardOpen = useMobileKeyboardOpen();
   const safeBottom = useStableSafeAreaBottom();
   const safeBottomCss =
     safeBottom == null ? "env(safe-area-inset-bottom, 0px)" : `${safeBottom}px`;
+  const [mountKey, setMountKey] = useState(0);
+  const wasKeyboardOpen = useRef(false);
+
+  const keepBarForSearch =
+    typeof document !== "undefined" &&
+    document.activeElement instanceof HTMLElement &&
+    Boolean(document.activeElement.closest("[data-keep-mobile-bar]"));
+
+  useEffect(() => {
+    if (wasKeyboardOpen.current && !keyboardOpen) {
+      resetDocumentScroll();
+      setMountKey((k) => k + 1);
+      wasKeyboardOpen.current = false;
+      const timers = [50, 150, 350, 600].map((ms) =>
+        window.setTimeout(resetDocumentScroll, ms)
+      );
+      return () => timers.forEach(clearTimeout);
+    }
+    wasKeyboardOpen.current = keyboardOpen;
+  }, [keyboardOpen]);
 
   if (isDesktop) return null;
+  if (keyboardOpen && !keepBarForSearch) return null;
 
   const isAssets = isPathActive(pathname, ASSETS.href);
   const isDashboard = isPathActive(pathname, DASHBOARD.href);
@@ -109,7 +133,7 @@ export function MobileFloatingBar() {
   );
 
   return (
-    <>
+    <div key={mountKey}>
       {/* Градиент под меню — не на ИИ: там свой fade только над полем ввода */}
       {!isAssistant ? (
         <div
@@ -201,6 +225,6 @@ export function MobileFloatingBar() {
           />
         </div>
       </nav>
-    </>
+    </div>
   );
 }

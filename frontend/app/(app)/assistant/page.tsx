@@ -29,7 +29,7 @@ import { MobileProfileHeader } from "@/components/mobile-profile-header";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { Button } from "@/components/ui/button";
 import { useSidebar } from "@/components/ui/sidebar-context";
-import { useKeyboardOverlap } from "@/hooks/use-keyboard-overlap";
+import { useMobileKeyboardOpen } from "@/hooks/use-mobile-keyboard-open";
 import { useStableSafeAreaBottom } from "@/hooks/use-stable-safe-area-bottom";
 import {
   AiConnectionOut,
@@ -486,7 +486,7 @@ function UserChatMessage({ message }: { message: AiMessageOut }) {
 function AssistantPageInner() {
   const { status } = useSession();
   const { isDesktop } = useSidebar();
-  const keyboardOverlap = useKeyboardOverlap(!isDesktop);
+  const keyboardOpen = useMobileKeyboardOpen();
   const safeBottom = useStableSafeAreaBottom();
   const safeBottomCss =
     safeBottom == null ? "env(safe-area-inset-bottom, 0px)" : `${safeBottom}px`;
@@ -1203,19 +1203,22 @@ function AssistantPageInner() {
 
       <form
         onSubmit={onSend}
-        className="relative z-[1] w-full shrink-0"
+        className={cn(
+          "z-[40] w-full shrink-0",
+          !isDesktop && keyboardOpen ? "fixed inset-x-0 bottom-0" : "relative z-[1]"
+        )}
         style={
           !isDesktop
-            ? {
-                // Без клавиатуры — место под нижней панелью.
-                // С клавиатурой оболочку не сжимаем: поднимаем только композер
-                // (панель остаётся под клавиатурой и не «прыгает» после blur).
-                marginBottom: keyboardOverlap > 0 ? keyboardOverlap : 0,
-                paddingBottom:
-                  keyboardOverlap > 0
-                    ? "12px"
-                    : `calc(5.5rem + ${safeBottomCss})`,
-              }
+            ? keyboardOpen
+              ? {
+                  // fixed bottom:0 → на iOS садится на низ visualViewport (над клавиатурой).
+                  // Нижняя панель в этот момент скрыта — не конкурирует и не залипает.
+                  paddingBottom: "12px",
+                  backgroundColor: "#000000",
+                }
+              : {
+                  paddingBottom: `calc(5.5rem + ${safeBottomCss})`,
+                }
             : undefined
         }
       >

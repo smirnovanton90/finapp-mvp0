@@ -1,8 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import Image from "next/image";
 import Link from "next/link";
+import { flushSync } from "react-dom";
 import { useSession } from "next-auth/react";
 import { User } from "lucide-react";
 import { fetchUserMe, fetchUserPhotoAsBlob } from "@/lib/api";
@@ -76,10 +83,23 @@ export function MobileProfileHeader({
     };
   }, [session]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!showSearch || !searchOpen) return;
-    const t = window.setTimeout(() => searchInputRef.current?.focus(), 50);
-    return () => window.clearTimeout(t);
+    const el = searchInputRef.current;
+    if (!el) return;
+    try {
+      el.focus({ preventScroll: true });
+    } catch {
+      el.focus();
+    }
+    const raf = window.requestAnimationFrame(() => {
+      try {
+        el.focus({ preventScroll: true });
+      } catch {
+        el.focus();
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
   }, [searchOpen, showSearch]);
 
   const sessionName =
@@ -113,7 +133,12 @@ export function MobileProfileHeader({
             type="button"
             aria-label={searchOpen ? "Скрыть поиск" : searchAriaLabel}
             aria-pressed={searchOpen}
-            onClick={onToggleSearch}
+            onClick={() => {
+              // flushSync — чтобы сразу сфокусировать поле и поднять клавиатуру.
+              flushSync(() => {
+                onToggleSearch?.();
+              });
+            }}
             className="inline-flex size-9 shrink-0 items-center justify-center rounded-[9px] text-white/85 active:scale-95"
             style={{ backgroundColor: searchActive ? ACCENT : MODAL_BG }}
           >
@@ -147,6 +172,7 @@ export function MobileProfileHeader({
             onChange={onSearchChange ?? (() => {})}
             placeholder="Поиск"
             aria-label={searchAriaLabel}
+            autoFocus
             className="w-full"
           />
         </div>

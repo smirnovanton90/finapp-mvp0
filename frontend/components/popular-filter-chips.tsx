@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { QuickFilterChip } from "@/components/quick-filter-chip";
 import { MobileFilterSearchOverlay } from "@/components/mobile-filter-search-overlay";
 
@@ -89,7 +90,9 @@ export function PopularFilterChips<T>({
         <QuickFilterChip
           label={otherLabel}
           showChevron
-          onClick={() => setSearchOpen(true)}
+          onClick={() => {
+            flushSync(() => setSearchOpen(true));
+          }}
           ariaLabel={otherLabel}
         />
       </div>

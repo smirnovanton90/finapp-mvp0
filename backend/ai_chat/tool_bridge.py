@@ -117,7 +117,53 @@ def openai_tool_definitions(*, include_web: bool = False) -> list[dict[str, Any]
         "sources": {"type": "array", "items": {"type": "string"}},
         "exclude_sources": {"type": "array", "items": {"type": "string"}},
     }
+    web_tools: list[dict[str, Any]] = []
+    if include_web:
+        web_tools = [
+            _tool(
+                "web_search",
+                "REQUIRED for live web facts: FX rates, news, laws, bank conditions, "
+                "market data, current events. Never claim you lack internet — call this. "
+                "Backend: Yandex Search API or DeepSeek Search (by saved keys / chat provider). "
+                "Prefer need_content=false; then web_fetch on best URLs (needs DeepSeek key). "
+                "Cite sources with URL in the user answer.",
+                {
+                    "query": {
+                        "type": "string",
+                        "description": "Search query (Yandex up to 400 chars, DeepSeek 128)",
+                    },
+                    "count": {
+                        "type": "integer",
+                        "description": "Number of results, 1–20 (default 8)",
+                    },
+                    "need_content": {
+                        "type": "boolean",
+                        "description": "DeepSeek only: include page body snippets",
+                    },
+                    "ori_question": {
+                        "type": "string",
+                        "description": "DeepSeek only: original user question for ranking",
+                    },
+                },
+                ["query"],
+            ),
+            _tool(
+                "web_fetch",
+                "Fetch one HTTP(S) page as Markdown via DeepSeek Fetch API. "
+                "Use after web_search when you need the full page. "
+                "Requires DeepSeek API key. Do not invent page content.",
+                {
+                    "url": {
+                        "type": "string",
+                        "description": "Absolute http(s) URL to fetch",
+                    },
+                },
+                ["url"],
+            ),
+        ]
+
     tools = [
+        *web_tools,
         _tool(
             "get_items",
             "List assets and liabilities with full valuations "
@@ -621,52 +667,6 @@ def openai_tool_definitions(*, include_web: bool = False) -> list[dict[str, Any]
             ["item_id"],
         ),
     ]
-    if include_web:
-        tools.extend(
-            [
-                _tool(
-                    "web_search",
-                    "Search the live web. Backend is Yandex Search API or DeepSeek Search "
-                    "(chosen by saved keys / chat provider). "
-                    "Use for rates, news, laws, product pages, FX, market facts "
-                    "not in the user's Finatic data. "
-                    "Prefer need_content=false first; then web_fetch on best URLs "
-                    "(web_fetch needs DeepSeek key). Cite sources with URL.",
-                    {
-                        "query": {
-                            "type": "string",
-                            "description": "Search query (Yandex up to 400 chars, DeepSeek 128)",
-                        },
-                        "count": {
-                            "type": "integer",
-                            "description": "Number of results, 1–20 (default 8)",
-                        },
-                        "need_content": {
-                            "type": "boolean",
-                            "description": "DeepSeek only: include page body snippets",
-                        },
-                        "ori_question": {
-                            "type": "string",
-                            "description": "DeepSeek only: original user question for ranking",
-                        },
-                    },
-                    ["query"],
-                ),
-                _tool(
-                    "web_fetch",
-                    "Fetch one HTTP(S) page as Markdown via DeepSeek Fetch API. "
-                    "Use after web_search when you need the full page. "
-                    "Requires DeepSeek API key. Do not invent page content.",
-                    {
-                        "url": {
-                            "type": "string",
-                            "description": "Absolute http(s) URL to fetch",
-                        },
-                    },
-                    ["url"],
-                ),
-            ]
-        )
     return tools
 
 

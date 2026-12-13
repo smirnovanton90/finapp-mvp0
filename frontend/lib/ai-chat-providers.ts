@@ -1,5 +1,7 @@
 /** Провайдеры и каталог моделей AI-чата. */
 
+import { aiProviderIconPath } from "@/lib/image-paths";
+
 export type AiChatProviderId = "deepseek" | "yandex";
 
 export type AiChatModelOption = {
@@ -17,6 +19,10 @@ export const PROVIDER_LABELS: Record<AiChatProviderId, string> = {
 /** Подпись в селекторе: «Провайдер - модель». */
 export function formatAiModelMenuLabel(model: AiChatModelOption): string {
   return `${PROVIDER_LABELS[model.provider]} - ${model.label}`;
+}
+
+export function aiProviderIconSrc(provider: AiChatProviderId): string {
+  return aiProviderIconPath(provider);
 }
 
 export const DEEPSEEK_MODELS: AiChatModelOption[] = [

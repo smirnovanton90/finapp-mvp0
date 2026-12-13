@@ -10,14 +10,17 @@ import {
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-import {
-  AiChatChart,
-  looksLikeAsciiChart,
-  parseAiChatChartSpec,
-  prepareAiChatChartContent,
-  recoverChartFromAscii,
-} from "@/components/ai-chat-chart";
+import { looksLikeAsciiChart } from "@/components/ai-chat-chart";
 import { isAiChatInternalHref } from "@/components/ai-chat-link-chip";
+
+/** Временно не показываем графики в чате — вырезаем блоки из ответа модели. */
+function stripAiChatCharts(content: string): string {
+  return content
+    .replace(/```(?:finatic-chart|chart|json-chart)\b[\s\S]*?```/gi, "")
+    .replace(/```json\b[\s\S]*?"points"\s*:\s*\[[\s\S]*?```/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
 import {
   ACTIVE_TEXT_DARK,
   BACKGROUND_DT,
@@ -52,14 +55,193 @@ function withChips(children: ReactNode) {
   return mapChildrenWithCurrencyChips(children);
 }
 
+type TableCell = { key: string; node: ReactNode };
+type TableRow = { cells: TableCell[]; key: string };
+
+const MD_ROW = "AiMdTr";
+const MD_CELL = "AiMdCell";
+
+function typeName(type: unknown): string {
+  if (typeof type === "string") return type;
+  if (typeof type === "function" || (typeof type === "object" && type)) {
+    const t = type as { displayName?: string; name?: string };
+    return t.displayName || t.name || "";
+  }
+  return "";
+}
+
+function AiMdThead({ children }: { children?: ReactNode }) {
+  return (
+    <thead style={{ color: PLACEHOLDER_COLOR_DARK, backgroundColor: BACKGROUND_DT }}>
+      {children}
+    </thead>
+  );
+}
+AiMdThead.displayName = "AiMdThead";
+
+function AiMdTbody({ children }: { children?: ReactNode }) {
+  return <tbody>{children}</tbody>;
+}
+AiMdTbody.displayName = "AiMdTbody";
+
+function AiMdTr({ children }: { children?: ReactNode }) {
+  return <tr>{children}</tr>;
+}
+AiMdTr.displayName = MD_ROW;
+
+function AiMdTh({ children }: { children?: ReactNode }) {
+  return (
+    <th className="py-2.5 text-sm font-medium align-middle">{withChips(children)}</th>
+  );
+}
+AiMdTh.displayName = MD_CELL;
+
+function AiMdTd({ children }: { children?: ReactNode }) {
+  return (
+    <td className="py-2.5 text-sm align-middle" style={{ color: ACTIVE_TEXT_DARK }}>
+      {withChips(children)}
+    </td>
+  );
+}
+AiMdTd.displayName = MD_CELL;
+
+function cellNodes(children: ReactNode): TableCell[] {
+  const out: TableCell[] = [];
+  Children.forEach(children, (child, index) => {
+    if (!isValidElement<{ children?: ReactNode }>(child)) return;
+    if (typeName(child.type) !== MD_CELL) return;
+    out.push({
+      key: child.key != null ? String(child.key) : `c${index}`,
+      node: child.props.children,
+    });
+  });
+  return out;
+}
+
+function collectTableRows(children: ReactNode): TableRow[] {
+  const rows: TableRow[] = [];
+
+  const walk = (nodes: ReactNode) => {
+    Children.forEach(nodes, (child, index) => {
+      if (!isValidElement<{ children?: ReactNode }>(child)) return;
+      if (typeName(child.type) === MD_ROW) {
+        const cells = cellNodes(child.props.children);
+        if (cells.length) {
+          rows.push({
+            key: child.key != null ? String(child.key) : `r${index}`,
+            cells,
+          });
+        }
+        return;
+      }
+      if (child.props.children != null) walk(child.props.children);
+    });
+  };
+
+  walk(children);
+  return rows;
+}
+
+const KV_HEADER_LABELS = new Set([
+  "что",
+  "параметр",
+  "поле",
+  "name",
+  "ключ",
+  "свойство",
+]);
+
+function isKvHeaderRow(row: TableRow | undefined): boolean {
+  if (!row?.cells[0]) return false;
+  const label = codeText(row.cells[0].node).trim().toLowerCase();
+  if (KV_HEADER_LABELS.has(label)) return true;
+  const value = codeText(row.cells[1]?.node).trim().toLowerCase();
+  return value.startsWith("значен");
+}
+
+const TABLE_BASE = cn(
+  "border-collapse text-left text-sm",
+  "[&_thead_tr]:border-0",
+  "[&_tbody_tr]:border-t [&_tbody_tr]:border-white/10",
+  "[&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-white/[0.06]",
+  "[&_th]:px-3 [&_th]:text-sm [&_th]:font-medium md:[&_th]:px-4",
+  "[&_th:first-child]:pl-3 md:[&_th:first-child]:pl-5",
+  "[&_th:last-child]:pr-3 md:[&_th:last-child]:pr-5",
+  "[&_td]:px-3 [&_td]:align-middle [&_td]:text-sm md:[&_td]:px-4",
+  "[&_td:first-child]:pl-3 md:[&_td:first-child]:pl-5",
+  "[&_td:last-child]:pr-3 md:[&_td:last-child]:pr-5",
+  "[&_td]:break-words [&_td]:whitespace-normal [&_td]:[overflow-wrap:anywhere]"
+);
+
+function AiChatMarkdownTable({ children }: { children: ReactNode }) {
+  const rows = useMemo(() => collectTableRows(children), [children]);
+  const colCount = rows.reduce((max, row) => Math.max(max, row.cells.length), 0);
+  const isKeyValue = colCount === 2 && rows.length >= 1;
+
+  if (isKeyValue) {
+    const cardRows = isKvHeaderRow(rows[0]) ? rows.slice(1) : rows;
+
+    return (
+      <div
+        className="relative mb-4 overflow-hidden rounded-[9px] border-0 outline-none last:mb-0"
+        style={{ backgroundColor: MODAL_BG }}
+      >
+        <div className="hidden overflow-x-auto md:block">
+          <table
+            className={cn(TABLE_BASE, "w-full min-w-0", "[&_th:last-child]:text-right", "[&_td:last-child]:text-right")}
+            style={{ color: ACTIVE_TEXT_DARK }}
+          >
+            {children}
+          </table>
+        </div>
+
+        <div className="divide-y divide-white/10 md:hidden">
+          {cardRows.map((row) => (
+            <div key={row.key} className="px-3 py-2.5">
+              <div
+                className="mb-1 text-sm font-medium"
+                style={{ color: PLACEHOLDER_COLOR_DARK }}
+              >
+                {withChips(row.cells[0]?.node)}
+              </div>
+              <div
+                className="text-sm leading-relaxed break-words [overflow-wrap:anywhere]"
+                style={{ color: ACTIVE_TEXT_DARK }}
+              >
+                {withChips(row.cells[1]?.node)}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="relative mb-4 rounded-[9px] border-0 outline-none last:mb-0"
+      style={{ backgroundColor: MODAL_BG }}
+    >
+      <div className="max-w-full overflow-x-auto overscroll-x-contain">
+        <table
+          className={cn(TABLE_BASE, "w-max min-w-full", "[&_th]:whitespace-nowrap")}
+          style={{ color: ACTIVE_TEXT_DARK }}
+        >
+          {children}
+        </table>
+      </div>
+    </div>
+  );
+}
+
 export const AiChatMarkdown = memo(function AiChatMarkdown({
   content,
   className,
 }: AiChatMarkdownProps) {
-  // Автолинк сущностей и inline-иконки временно отключены — вернём позже.
+  // Автолинк сущностей, inline-иконки и графики временно отключены — вернём позже.
   const preparedContent = useMemo(() => {
-    const withCharts = prepareAiChatChartContent(content);
-    const sanitized = sanitizeAiChatContent(withCharts);
+    const withoutCharts = stripAiChatCharts(content);
+    const sanitized = sanitizeAiChatContent(withoutCharts);
     const normalized = normalizeAiChatAmounts(sanitized);
     return ensureAiChatAmountSpacing(normalized);
   }, [content]);
@@ -77,13 +259,13 @@ export const AiChatMarkdown = memo(function AiChatMarkdown({
           // div, не <p>: в параграфе бывают inline-чипы и иногда block (график) —
           // иначе hydration error «<p> cannot contain a nested <div>».
           p: ({ children }) => (
-            <div className="mb-3 last:mb-0">{withChips(children)}</div>
+            <div className="mb-2.5 last:mb-0 leading-relaxed">{withChips(children)}</div>
           ),
           ul: ({ children }) => (
-            <ul className="mb-3 list-none space-y-2 pl-0 last:mb-0 [&_ul]:mt-1.5 [&_ul]:pl-3">{children}</ul>
+            <ul className="mb-2.5 list-none space-y-2 pl-0 last:mb-0 [&_ul]:mt-1.5 [&_ul]:pl-3">{children}</ul>
           ),
           ol: ({ children }) => (
-            <ol className="mb-3 list-decimal space-y-2 pl-5 last:mb-0">{children}</ol>
+            <ol className="mb-2.5 list-decimal space-y-2 pl-5 last:mb-0">{children}</ol>
           ),
           li: ({ children }) => (
             <li className="flex flex-wrap items-center gap-x-1.5 gap-y-1 leading-relaxed [&>ul]:basis-full [&>ul]:w-full">
@@ -115,20 +297,15 @@ export const AiChatMarkdown = memo(function AiChatMarkdown({
             const isBlock = Boolean(codeClass) || text.includes("\n");
 
             if (isBlock) {
+              // Графики временно скрыты.
               if (
                 lang === "finatic-chart" ||
                 lang === "chart" ||
                 lang === "json-chart" ||
-                lang === "json" ||
-                (text.trim().startsWith("{") && text.includes('"points"'))
+                (lang === "json" && text.includes('"points"')) ||
+                (text.trim().startsWith("{") && text.includes('"points"')) ||
+                looksLikeAsciiChart(text)
               ) {
-                const spec = parseAiChatChartSpec(text);
-                if (spec) return <AiChatChart spec={spec} />;
-              }
-
-              if (looksLikeAsciiChart(text)) {
-                const recovered = recoverChartFromAscii(text);
-                if (recovered) return <AiChatChart spec={recovered} />;
                 return null;
               }
 
@@ -148,18 +325,9 @@ export const AiChatMarkdown = memo(function AiChatMarkdown({
             );
           },
           pre: ({ children }) => {
-            const kids = Children.toArray(children);
-            // График уже с тёмной подложкой — без второй полупрозрачной обёртки.
-            if (kids.some((k) => isValidElement(k) && k.type === AiChatChart)) {
-              return <>{children}</>;
-            }
             const text = codeText(children);
-            if (looksLikeAsciiChart(text)) {
-              const recovered = recoverChartFromAscii(text);
-              if (recovered) return <AiChatChart spec={recovered} />;
-              return null;
-            }
-            if (!text.trim()) return <>{children}</>;
+            if (!text.trim() || looksLikeAsciiChart(text)) return null;
+            if (text.trim().startsWith("{") && text.includes('"points"')) return null;
             return (
               <pre
                 className="mb-3 overflow-x-auto rounded-[9px] p-3 text-sm font-sans last:mb-0"
@@ -183,56 +351,19 @@ export const AiChatMarkdown = memo(function AiChatMarkdown({
               style={{ borderColor: "rgba(181, 174, 230, 0.2)" }}
             />
           ),
-          // Same visual language as CategoryBreakdownTable in income-expense-by-period report
-          table: ({ children }) => (
-            <div
-              className="relative mb-4 overflow-hidden rounded-[9px] border-0 outline-none last:mb-0"
-              style={{ backgroundColor: MODAL_BG }}
-            >
-              <div className="overflow-x-auto">
-                <table
-                  className={cn(
-                    "w-full min-w-[240px] border-collapse text-left text-sm",
-                    "[&_thead_tr]:border-0",
-                    "[&_tbody_tr]:border-t [&_tbody_tr]:border-white/10",
-                    "[&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-white/[0.06]",
-                    "[&_th:first-child]:pl-3 [&_th:first-child]:pr-3 md:[&_th:first-child]:pl-5 md:[&_th:first-child]:pr-4 [&_th:first-child]:text-left",
-                    "[&_th:not(:first-child)]:px-3 md:[&_th:not(:first-child)]:px-5 [&_th:not(:first-child)]:text-right",
-                    "[&_th:last-child]:pr-3 md:[&_th:last-child]:pr-5",
-                    "[&_td:first-child]:pl-3 [&_td:first-child]:pr-3 md:[&_td:first-child]:pl-5 md:[&_td:first-child]:pr-4 [&_td:first-child]:text-left",
-                    "[&_td:not(:first-child)]:px-3 md:[&_td:not(:first-child)]:px-4 [&_td:not(:first-child)]:text-right [&_td:not(:first-child)]:whitespace-nowrap",
-                    "[&_td:last-child]:pr-3 md:[&_td:last-child]:pr-5"
-                  )}
-                  style={{ color: ACTIVE_TEXT_DARK }}
-                >
-                  {children}
-                </table>
-              </div>
-            </div>
-          ),
-          thead: ({ children }) => (
-            <thead style={{ color: PLACEHOLDER_COLOR_DARK, backgroundColor: BACKGROUND_DT }}>
-              {children}
-            </thead>
-          ),
-          tbody: ({ children }) => <tbody>{children}</tbody>,
-          tr: ({ children }) => <tr>{children}</tr>,
-          th: ({ children }) => (
-            <th className="py-2.5 text-sm font-medium align-middle">
-              {withChips(children)}
-            </th>
-          ),
-          td: ({ children }) => (
-            <td className="py-2.5 text-sm align-middle" style={{ color: ACTIVE_TEXT_DARK }}>
-              {withChips(children)}
-            </td>
-          ),
+          table: ({ children }) => <AiChatMarkdownTable>{children}</AiChatMarkdownTable>,
+          thead: AiMdThead,
+          tbody: AiMdTbody,
+          tr: AiMdTr,
+          th: AiMdTh,
+          td: AiMdTd,
   }), []);
 
   return (
     <div
       className={cn(
-        "ai-chat-md text-base font-normal leading-relaxed break-words [&_*]:max-w-full",
+        // Не ставим max-w-full на table/ячейки — иначе таблицы сжимаются и режутся.
+        "ai-chat-md text-base font-normal leading-relaxed break-words [&_:not(table):not(thead):not(tbody):not(tr):not(th):not(td)]:max-w-full",
         className
       )}
       style={{ color: ACTIVE_TEXT_DARK }}

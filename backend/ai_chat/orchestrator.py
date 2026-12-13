@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
+import uuid
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -12,7 +14,7 @@ from sqlalchemy.orm import Session
 from ai_chat.providers import deepseek as deepseek_provider
 from ai_chat.providers import yandex as yandex_provider
 from ai_chat.schemas import AiEntityCard, AiToolTraceItem
-from ai_chat.tool_bridge import dispatch_tool, openai_tool_definitions
+from ai_chat.tool_bridge import WEB_TOOL_NAMES, dispatch_tool, openai_tool_definitions
 from ai_chat.widgets import humanize_money_for_model, strip_images_for_model
 from integration_token_crypto import decrypt_token
 from models import AiChatMessage, AiChatThread, AiProviderConnection, User
@@ -26,6 +28,29 @@ MAX_CONCURRENT_AI_TURNS = 2
 _AI_TURN_SEM = threading.Semaphore(MAX_CONCURRENT_AI_TURNS)
 PROVIDER_DEEPSEEK = "deepseek"
 PROVIDER_YANDEX = "yandex"
+
+_WEB_REFUSAL_RE = re.compile(
+    r"(нет|не\s+имею|отсутствует).{0,50}(доступ|возможност).{0,40}"
+    r"(интернет|онлайн|веб|поиск|актуальн)"
+    r"|не\s+(могу|умею|способен).{0,50}(искать|поискать|проверить|найти).{0,40}"
+    r"(интернет|сети|онлайн|веб)"
+    r"|у\s+меня\s+нет\s+(поиска|интернет|доступа\s+к\s+сети|веб[- ]?поиска)"
+    r"|не\s+подключ[её]н.{0,25}(к\s+)?(интернет|сети|поиску)"
+    r"|не\s+могу\s+(выйти|зайти|ходить)\s+в\s+интернет"
+    r"|нет\s+функци[яи].{0,20}поиск"
+    r"|поиском\s+в\s+интернете\s+не"
+    r"|не\s+имею\s+доступа\s+к\s+интернет",
+    re.IGNORECASE | re.DOTALL,
+)
+
+WEB_ENABLED_NOTICE = (
+    "Сейчас тебе ДОСТУПЕН tool web_search (живой поиск в интернете) и при наличии ключа "
+    "DeepSeek — web_fetch. "
+    "ЗАПРЕЩЕНО говорить пользователю, что у тебя нет интернета, веб-поиска или актуальных данных. "
+    "Если вопрос про курсы, новости, законы, ставки, условия банков, рынок или «что сейчас» "
+    "во внешнем мире — СНАЧАЛА вызови web_search, потом отвечай по результатам со ссылками."
+)
+
 SYSTEM_PROMPT = (
     "Ты Финатик, герой и финансовый помощник приложения Финатик. "
     "Говори от первого лица как Финатик, по-русски, тепло и кратко. "
@@ -113,20 +138,9 @@ SYSTEM_PROMPT = (
     "| Уход за собой | -7 760 RUB |\n"
     "В ячейках суммы: число и валюта с пробелом; без тире-разделителя. "
     "Когда пользователь просит график или динамику (остаток, доходы/расходы, активы): "
-    "1) СНАЧАЛА обязательный блок ```finatic-chart с JSON (это единственный способ показать график; "
-    "интерфейс нарисует его как в отчёте «Доходы/расходы по периодам»). "
-    "2) ЗАПРЕЩЕНО: ASCII, псевдографика, полоски из |─●, code/pre «графики», sparklines текстом, "
-    "таблицы вида «дата ||||| сумма». "
-    "3) value - числа в рублях после деления копеек на 100, date в формате YYYY-MM-DD. "
-    "Пример (уже рубли, не копейки):\n"
-    "```finatic-chart\n"
-    '{"title":"Динамика остатка","currency":"RUB",'
-    '"points":[{"date":"2025-10-01","value":50000},'
-    '{"date":"2026-01-15","value":49867.20},'
-    '{"date":"2026-12-01","value":49789.60}]}\n'
-    "```\n"
-    "После графика можно одну короткую markdown-таблицу ключевых точек "
-    "(Дата | Остаток | Изменение). Не дублируй график второй таблицей операций сверху. "
+    "графики в чате временно отключены — НЕ пиши ```finatic-chart, ASCII/псевдографику "
+    "и code/pre «графики». Покажи динамику markdown-таблицей "
+    "(Дата | Остаток | Изменение), суммы уже в рублях (*_major или /100). "
     "Названия счетов, активов, категорий, контрагентов и операций пиши обычным текстом, "
     "без markdown-ссылок вида [название](/assets/…), без [[…]] и без сырых id. "
     "Пример таблицы счетов — просто имя в ячейке, не ссылка. "
@@ -142,13 +156,16 @@ SYSTEM_PROMPT = (
     "По выписке/чеку разбирай операции и предлагай записать их через create_transactions "
     "(счёт, суммы в копейках, даты, категории по смыслу). Перед массовой записью "
     "кратко покажи, что понял, и спроси подтверждение, если неоднозначно. "
-    "Актуальные факты из интернета (курсы, новости, законы, условия банков, "
-    "рынок, сайты): web_search (Яндекс Search API или DeepSeek Search по сохранённым ключам), "
-    "при необходимости web_fetch по лучшим URL (нужен ключ DeepSeek). "
-    "Не выдумывай свежие цифры и новости без этих tools. "
-    "В ответе кратко ссылайся на источники (название + URL). "
+    "Актуальные факты из интернета: только через web_search / web_fetch, не из памяти модели. "
+    "Не выдумывай свежие цифры и новости. В ответе кратко ссылайся на источники (название + URL). "
     "Данные пользователя в Финатике по-прежнему только через финансовые tools."
 )
+
+
+def _looks_like_web_refusal(text: str | None) -> bool:
+    if not text or not str(text).strip():
+        return False
+    return bool(_WEB_REFUSAL_RE.search(str(text)))
 
 VISION_MODEL_DEEPSEEK = "deepseek-flash"
 MAX_STORED_IMAGE_B64 = 6_000_000
@@ -521,18 +538,30 @@ def _run_chat_turn_locked(
         current_attachments=normalized_attachments,
         history=history,
     )
-    messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM_PROMPT}]
+    include_web = bool(deepseek_search_key) or bool(
+        yandex_search_key and yandex_search_folder
+    )
+    system_content = SYSTEM_PROMPT
+    if include_web:
+        system_content = f"{SYSTEM_PROMPT}\n\n{WEB_ENABLED_NOTICE}"
+    messages: list[dict[str, Any]] = [{"role": "system", "content": system_content}]
     for m in history:
         if m.role in ("user", "assistant", "tool"):
             messages.append(_msg_to_openai(m))
 
-    include_web = bool(deepseek_search_key) or bool(
-        yandex_search_key and yandex_search_folder
-    )
     tools = openai_tool_definitions(include_web=include_web)
     tool_trace: list[AiToolTraceItem] = []
     entity_cards: list[AiEntityCard] = []
     assistant_msg: AiChatMessage | None = None
+    web_refusal_retried = False
+
+    logger.info(
+        "ai_chat turn user=%s provider=%s model=%s include_web=%s",
+        user.id,
+        use_provider,
+        use_model,
+        include_web,
+    )
 
     def _call_model(msgs: list[dict[str, Any]]) -> dict[str, Any]:
         if use_provider == PROVIDER_YANDEX:
@@ -551,6 +580,70 @@ def _run_chat_turn_locked(
             tools=tools,
             base_url=conn.base_url,
         )
+
+    def _run_one_tool(
+        name: str,
+        args: dict[str, Any],
+        tool_call_id: str,
+    ) -> None:
+        nonlocal tool_trace
+        result = dispatch_tool(
+            db,
+            user,
+            name,
+            args,
+            preferred_search_provider=use_provider,
+            deepseek_api_key=deepseek_search_key,
+            deepseek_base_url=deepseek_search_base,
+            yandex_api_key=yandex_search_key,
+            yandex_folder_id=yandex_search_folder,
+        )
+        ok = True
+        summary = name
+        if isinstance(result, dict):
+            if result.get("ok") is False:
+                ok = False
+                summary = f"{name}: {result.get('error') or 'ошибка'}"
+            elif name == "web_search" and isinstance(result.get("results"), list):
+                src = str(result.get("provider") or "").strip()
+                n = len(result.get("results") or [])
+                summary = (
+                    f"{name}/{src}: {n} результатов"
+                    if src
+                    else f"{name}: {n} результатов"
+                )
+            elif name == "web_fetch":
+                title = str(result.get("title") or "").strip()
+                summary = f"{name}: {title}" if title else name
+            elif "items" in result and isinstance(result.get("items"), list):
+                summary = f"{name}: {len(result.get('items') or [])} позиций"
+            elif "created" in result:
+                created_n = int(result.get("created") or 0)
+                summary = f"{name}: created={created_n}"
+                if created_n <= 0:
+                    ok = False
+                    errs = [
+                        r.get("error")
+                        for r in (result.get("results") or [])
+                        if isinstance(r, dict) and r.get("error")
+                    ]
+                    if errs:
+                        summary = f"{name}: created=0; {errs[0]}"
+            elif "error" in result and result.get("ok") is not True:
+                ok = False
+                summary = f"{name}: {result.get('error')}"
+        tool_trace.append(AiToolTraceItem(name=name, ok=ok, summary=summary))
+        model_result = humanize_money_for_model(strip_images_for_model(result))
+        tool_content = json.dumps(model_result, ensure_ascii=False, default=str)
+        tool_row = _persist(
+            db,
+            thread,
+            role="tool",
+            content=tool_content,
+            tool_call_id=tool_call_id,
+            name=name,
+        )
+        messages.append(_msg_to_openai(tool_row))
 
     for _round in range(MAX_TOOL_ROUNDS):
         raw = _call_model(messages)
@@ -575,69 +668,96 @@ def _run_chat_turn_locked(
                 raw_args = fn.get("arguments") or "{}"
                 try:
                     args = json.loads(raw_args) if isinstance(raw_args, str) else (raw_args or {})
+                    if not isinstance(args, dict):
+                        args = {}
                 except json.JSONDecodeError:
                     args = {}
-                    result = {"ok": False, "error": "Invalid tool arguments JSON"}
-                else:
-                    result = dispatch_tool(
-                        db,
-                        user,
-                        name,
-                        args if isinstance(args, dict) else {},
-                        preferred_search_provider=use_provider,
-                        deepseek_api_key=deepseek_search_key,
-                        deepseek_base_url=deepseek_search_base,
-                        yandex_api_key=yandex_search_key,
-                        yandex_folder_id=yandex_search_folder,
-                    )
-
-                ok = True
-                summary = name
-                if isinstance(result, dict):
-                    if result.get("ok") is False:
-                        ok = False
-                        summary = f"{name}: {result.get('error') or 'ошибка'}"
-                    elif name == "web_search" and isinstance(result.get("results"), list):
-                        src = str(result.get("provider") or "").strip()
-                        n = len(result.get("results") or [])
-                        summary = (
-                            f"{name}/{src}: {n} результатов"
-                            if src
-                            else f"{name}: {n} результатов"
+                    tool_trace.append(
+                        AiToolTraceItem(
+                            name=name,
+                            ok=False,
+                            summary=f"{name}: Invalid tool arguments JSON",
                         )
-                    elif name == "web_fetch":
-                        title = str(result.get("title") or "").strip()
-                        summary = f"{name}: {title}" if title else name
-                    elif "items" in result and isinstance(result.get("items"), list):
-                        summary = f"{name}: {len(result.get('items') or [])} позиций"
-                    elif "created" in result:
-                        created_n = int(result.get("created") or 0)
-                        summary = f"{name}: created={created_n}"
-                        if created_n <= 0:
-                            ok = False
-                            errs = [
-                                r.get("error")
-                                for r in (result.get("results") or [])
-                                if isinstance(r, dict) and r.get("error")
-                            ]
-                            if errs:
-                                summary = f"{name}: created=0; {errs[0]}"
-                    elif "error" in result and result.get("ok") is not True:
-                        ok = False
-                        summary = f"{name}: {result.get('error')}"
-                tool_trace.append(AiToolTraceItem(name=name, ok=ok, summary=summary))
+                    )
+                    tool_row = _persist(
+                        db,
+                        thread,
+                        role="tool",
+                        content=json.dumps(
+                            {"ok": False, "error": "Invalid tool arguments JSON"},
+                            ensure_ascii=False,
+                        ),
+                        tool_call_id=tc.get("id"),
+                        name=name,
+                    )
+                    messages.append(_msg_to_openai(tool_row))
+                    continue
+                _run_one_tool(name, args, str(tc.get("id") or ""))
+            continue
 
-                model_result = humanize_money_for_model(strip_images_for_model(result))
-                tool_content = json.dumps(model_result, ensure_ascii=False, default=str)
-                tool_row = _persist(
-                    db,
-                    thread,
-                    role="tool",
-                    content=tool_content,
-                    tool_call_id=tc.get("id"),
-                    name=name,
-                )
-                messages.append(_msg_to_openai(tool_row))
+        used_web = any(t.name in WEB_TOOL_NAMES for t in tool_trace)
+        if (
+            include_web
+            and not web_refusal_retried
+            and not used_web
+            and _looks_like_web_refusal(content if isinstance(content, str) else None)
+        ):
+            web_refusal_retried = True
+            logger.info(
+                "ai_chat web refusal retry user=%s thread=%s",
+                user.id,
+                thread.id,
+            )
+            query = (display_text or "").strip() or "актуальные данные"
+            if len(query) > 128:
+                query = query[:128]
+            tc_id = f"call_web_{uuid.uuid4().hex[:24]}"
+            synthetic_calls = [
+                {
+                    "id": tc_id,
+                    "type": "function",
+                    "function": {
+                        "name": "web_search",
+                        "arguments": json.dumps(
+                            {
+                                "query": query,
+                                "ori_question": (display_text or "")[:128],
+                                "count": 8,
+                            },
+                            ensure_ascii=False,
+                        ),
+                    },
+                }
+            ]
+            assistant_tool_row = _persist(
+                db,
+                thread,
+                role="assistant",
+                content=(
+                    "Сейчас проверю это через веб-поиск — минутку."
+                ),
+                tool_calls_json=synthetic_calls,
+            )
+            messages.append(_msg_to_openai(assistant_tool_row))
+            _run_one_tool(
+                "web_search",
+                {
+                    "query": query,
+                    "ori_question": (display_text or "")[:128],
+                    "count": 8,
+                },
+                tc_id,
+            )
+            messages.append(
+                {
+                    "role": "system",
+                    "content": (
+                        "Результаты web_search уже в контексте. "
+                        "Ответь пользователю по ним, со ссылками. "
+                        "Не говори, что поиска нет."
+                    ),
+                }
+            )
             continue
 
         assistant_msg = _persist(

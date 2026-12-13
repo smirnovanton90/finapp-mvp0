@@ -181,14 +181,15 @@ export function AiChatHistoryStack({
     if (disabled) return;
     if (fullyOpen) return;
     stopAnim();
-    notifyExpand(true);
+    // Не notifyExpand здесь: иначе соседний стэк схлопывается до раскрытия,
+    // лейаут прыгает и жест срывается — стопка только «подъезжает» свёрнутой.
     pointerRef.current = {
       id: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
       startProgress: progressRef.current,
       active: true,
-      dragging: true,
+      dragging: false,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
@@ -202,6 +203,7 @@ export function AiChatHistoryStack({
     if (Math.abs(dy) >= TAP_MAX_PX) {
       start.dragging = true;
       suppressClickRef.current = true;
+      if (next > 0.02) notifyExpand(true);
     }
     progressRef.current = next;
     setProgress(next);

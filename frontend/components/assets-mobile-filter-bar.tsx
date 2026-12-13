@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Image from "next/image";
+import { flushSync } from "react-dom";
 import { PeriodRangeSheet } from "@/components/period-range-sheet";
 import { MobileFilterSearchOverlay } from "@/components/mobile-filter-search-overlay";
 import { QuickFilterChip } from "@/components/quick-filter-chip";
@@ -170,14 +171,18 @@ export function AssetsMobileFilterBar({
               label="Вид"
               active={typeActive}
               showChevron
-              onClick={() => setTypeOpen(true)}
+              onClick={() => {
+                flushSync(() => setTypeOpen(true));
+              }}
               ariaLabel="Фильтр по виду"
             />
             <QuickFilterChip
               label="Контрагент"
               active={counterpartyActive}
               showChevron
-              onClick={() => setCounterpartyOpen(true)}
+              onClick={() => {
+                flushSync(() => setCounterpartyOpen(true));
+              }}
               ariaLabel="Фильтр по контрагенту"
             />
           </div>

@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import Image from "next/image";
 import { createPortal } from "react-dom";
 import { Check } from "lucide-react";
@@ -12,6 +19,7 @@ import {
   mobileSearchOptionRowStyle,
 } from "@/components/mobile-search-option-card";
 import { ACCENT, ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
+import { focusMobileSearchInput } from "@/lib/focus-mobile-search-input";
 import { cn } from "@/lib/utils";
 
 export type MobileFilterSearchOverlayProps<T> = {
@@ -53,18 +61,18 @@ export function MobileFilterSearchOverlay<T>({
   const inputRef = useRef<HTMLInputElement>(null);
   const safeAreaBottom = useStableSafeAreaBottom();
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) {
       setQuery("");
       setHeaderVisible(false);
       return;
     }
-    const show = requestAnimationFrame(() => setHeaderVisible(true));
-    const focus = window.setTimeout(() => inputRef.current?.focus(), 100);
-    return () => {
-      cancelAnimationFrame(show);
-      window.clearTimeout(focus);
-    };
+    setHeaderVisible(true);
+    focusMobileSearchInput(inputRef.current);
+    const raf = window.requestAnimationFrame(() => {
+      focusMobileSearchInput(inputRef.current);
+    });
+    return () => window.cancelAnimationFrame(raf);
   }, [open]);
 
   const filteredOptions = useMemo(() => {
@@ -109,6 +117,7 @@ export function MobileFilterSearchOverlay<T>({
             onChange={setQuery}
             placeholder={searchPlaceholder}
             aria-label={searchPlaceholder}
+            autoFocus
             noTapScale
             className="w-full"
           />

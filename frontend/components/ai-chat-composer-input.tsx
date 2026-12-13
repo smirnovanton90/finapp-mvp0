@@ -9,14 +9,8 @@ import {
   Plus,
 } from "lucide-react";
 
+import { MobileSearchSelectOverlay } from "@/components/mobile-search-select-overlay";
 import { useTheme } from "@/components/theme-provider";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import {
   ACCENT,
   ACCENT2,
@@ -26,6 +20,12 @@ import {
   PLACEHOLDER_COLOR_DARK,
   PLACEHOLDER_COLOR_LIGHT,
 } from "@/lib/colors";
+import {
+  aiProviderIconSrc,
+  PROVIDER_LABELS,
+  providerForModel,
+  type AiChatProviderId,
+} from "@/lib/ai-chat-providers";
 import { cn } from "@/lib/utils";
 
 /** Высота textarea в одну строку. */
@@ -69,6 +69,7 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
 export type AiChatComposerModelOption = {
   value: string;
   label: string;
+  provider?: AiChatProviderId;
 };
 
 export type AiChatComposerPendingFile = {
@@ -213,10 +214,33 @@ export function AiChatComposerInput({
     ? `${insetBottom}, 0 8px 25px -8px ${ACCENT2}`
     : insetBottom;
 
-  const selectedModel = models.find((m) => m.value === model) ?? models[0];
+  const selectedModel = models.find((m) => m.value === model) ?? models[0] ?? null;
+  const selectedProvider: AiChatProviderId = selectedModel
+    ? selectedModel.provider ?? providerForModel(selectedModel.value)
+    : "deepseek";
   const modelChipLabel = selectedModel
     ? shortModelLabel(selectedModel.value, selectedModel.label)
     : "Модель";
+
+  const modelFilter = React.useCallback(
+    (opts: AiChatComposerModelOption[], query: string) => {
+      const q = query.trim().toLowerCase();
+      if (!q) return opts;
+      return opts.filter((opt) => {
+        const provider = opt.provider ?? providerForModel(opt.value);
+        const hay = [
+          opt.label,
+          opt.value,
+          PROVIDER_LABELS[provider],
+          provider,
+        ]
+          .join(" ")
+          .toLowerCase();
+        return hay.includes(q);
+      });
+    },
+    []
+  );
 
   const syncHeight = React.useCallback(() => {
     const el = textareaRef.current;
@@ -478,7 +502,7 @@ export function AiChatComposerInput({
       onMouseLeave={() => setIsHovered(false)}
       onClick={(e) => {
         const target = e.target as HTMLElement;
-        if (target.closest("button, [role='menuitem'], [data-slot='dropdown-menu-trigger']")) {
+        if (target.closest("button, [role='menuitem'], [role='dialog']")) {
           return;
         }
         textareaRef.current?.focus();
@@ -656,59 +680,105 @@ export function AiChatComposerInput({
               </div>
             ) : (
               <>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild disabled={locked}>
+                <MobileSearchSelectOverlay
+                  value={selectedModel}
+                  options={models}
+                  getOptionLabel={(m) => m.label}
+                  getOptionKey={(m) => m.value}
+                  filterOptions={modelFilter}
+                  onSelect={(m) => onModelChange(m.value)}
+                  placeholder="Модель"
+                  searchPlaceholder="Провайдер или модель"
+                  ariaLabel="Выбор модели"
+                  emptyMessage="Нет доступных моделей"
+                  noResultsMessage="Ничего не найдено"
+                  disabled={locked}
+                  listHeaderAction={
+                    onAddModel
+                      ? {
+                          label: "Добавить провайдера…",
+                          onClick: onAddModel,
+                          icon: (
+                            <Plus
+                              className="size-5 shrink-0"
+                              strokeWidth={1.5}
+                              style={{ color: ACTIVE_TEXT_DARK }}
+                            />
+                          ),
+                        }
+                      : undefined
+                  }
+                  renderOption={(m) => {
+                    const provider = m.provider ?? providerForModel(m.value);
+                    const active = m.value === model;
+                    return (
+                      <>
+                        <Image
+                          src={aiProviderIconSrc(provider)}
+                          alt=""
+                          width={32}
+                          height={32}
+                          unoptimized
+                          className="size-8 shrink-0 object-contain"
+                        />
+                        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <span className="truncate text-base font-medium leading-5">
+                            {m.label}
+                          </span>
+                          <span
+                            className="truncate text-sm font-normal leading-4"
+                            style={{ color: PLACEHOLDER_COLOR_DARK }}
+                          >
+                            {PROVIDER_LABELS[provider]}
+                          </span>
+                        </span>
+                        <span
+                          className="grid size-6 shrink-0 place-items-center rounded-full"
+                          style={{
+                            backgroundColor: active
+                              ? ACCENT
+                              : "rgba(255,255,255,0.08)",
+                            color: active ? "#fff" : "transparent",
+                          }}
+                          aria-hidden
+                        >
+                          <Check className="size-3.5" strokeWidth={2.5} />
+                        </span>
+                      </>
+                    );
+                  }}
+                  renderTrigger={({ disabled: triggerDisabled, openOverlay }) => (
                     <button
                       type="button"
-                      disabled={locked}
+                      disabled={triggerDisabled}
                       aria-label="Выбор модели"
                       className={cn(
-                        "inline-flex h-[36px] max-w-[220px] shrink-0 items-center gap-[4px] rounded-[9px] px-[10px] text-sm font-normal transition-colors",
+                        "inline-flex h-[36px] max-w-[220px] shrink-0 items-center gap-[6px] rounded-[9px] px-[10px] text-sm font-normal transition-colors",
                         "disabled:pointer-events-none disabled:opacity-50",
                         "hover:bg-[rgba(108,93,215,0.18)]"
                       )}
                       style={{ color: PLACEHOLDER_COLOR_DARK }}
-                      onClick={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openOverlay();
+                      }}
                     >
+                      <Image
+                        src={aiProviderIconSrc(selectedProvider)}
+                        alt=""
+                        width={18}
+                        height={18}
+                        unoptimized
+                        className="size-[18px] shrink-0 object-contain"
+                      />
                       <span className="truncate">{modelChipLabel}</span>
                       <ChevronDown
                         className="size-3.5 shrink-0 opacity-70"
                         strokeWidth={1.5}
                       />
                     </button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start" side="top" className="min-w-[280px]">
-                    {models.map((m) => {
-                      const active = m.value === model;
-                      return (
-                        <DropdownMenuItem
-                          key={m.value}
-                          onSelect={() => onModelChange(m.value)}
-                          className="justify-between gap-3"
-                        >
-                          <span className="truncate">{m.label}</span>
-                          {active ? (
-                            <Check className="size-4 shrink-0" strokeWidth={1.5} style={{ color: ACCENT }} />
-                          ) : (
-                            <span className="size-4 shrink-0" />
-                          )}
-                        </DropdownMenuItem>
-                      );
-                    })}
-                    {onAddModel ? (
-                      <>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          onSelect={() => onAddModel()}
-                          className="gap-2"
-                        >
-                          <Plus className="size-4 shrink-0" strokeWidth={1.5} />
-                          <span>Добавить провайдера…</span>
-                        </DropdownMenuItem>
-                      </>
-                    ) : null}
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                  )}
+                />
                 <div className="min-w-0 flex-1" />
               </>
             )}
@@ -760,6 +830,12 @@ export function AiChatComposerInput({
                 style={{
                   backgroundColor: ACCENT,
                   color: "#fff",
+                }}
+                onPointerDown={(e) => {
+                  // Не даём textarea потерять фокус до click: иначе клавиатура
+                  // сворачивается, fixed-композер прыгает и click по «Отправить» теряется.
+                  if (e.button !== 0) return;
+                  e.preventDefault();
                 }}
                 onClick={(e) => {
                   e.stopPropagation();

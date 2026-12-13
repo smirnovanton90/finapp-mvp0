@@ -1,11 +1,19 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import Image from "next/image";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { SearchIcon } from "@/components/search-icon";
 import { cn } from "@/lib/utils";
 import { ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
+import { focusMobileSearchInput } from "@/lib/focus-mobile-search-input";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   MobileSearchField,
@@ -77,6 +85,16 @@ export interface MobileSearchSelectOverlayProps<T> {
     onClick: () => void;
     icon?: React.ReactNode;
   };
+  /**
+   * Кастомный триггер (чип в композере и т.п.).
+   * Если задан — вместо стандартного MobileSearchField-триггера.
+   */
+  renderTrigger?: (args: {
+    open: boolean;
+    disabled: boolean;
+    value: T | null;
+    openOverlay: () => void;
+  }) => React.ReactNode;
 }
 
 /**
@@ -106,20 +124,28 @@ export function MobileSearchSelectOverlay<T>({
   onQueryChange,
   onClear,
   listHeaderAction,
+  renderTrigger,
 }: MobileSearchSelectOverlayProps<T>) {
   // Сначала рисуем страницу/триггер; поиск открываем после входа шторки.
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [headerVisible, setHeaderVisible] = useState(false);
+  const [triggerFocused, setTriggerFocused] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     onQueryChange?.(query);
   }, [query, onQueryChange]);
-  const [triggerFocused, setTriggerFocused] = useState(false);
 
   useEffect(() => {
     if (!autoOpen || disabled) return;
-    const t = window.setTimeout(() => setOpen(true), 320);
+    const t = window.setTimeout(() => {
+      flushSync(() => {
+        setOpen(true);
+        setHeaderVisible(true);
+      });
+      focusMobileSearchInput(inputRef.current);
+    }, 320);
     return () => window.clearTimeout(t);
   }, [autoOpen, disabled]);
 
@@ -148,16 +174,22 @@ export function MobileSearchSelectOverlay<T>({
 
   const openOverlay = useCallback(() => {
     if (disabled) return;
-    setOpen(true);
-    setQuery("");
+    // flushSync + focus в том же жесте — иначе iOS не поднимает клавиатуру.
+    flushSync(() => {
+      setOpen(true);
+      setQuery("");
+      setHeaderVisible(true);
+    });
+    focusMobileSearchInput(inputRef.current);
   }, [disabled]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
-    const t = setTimeout(() => {
-      inputRef.current?.focus();
-    }, 100);
-    return () => clearTimeout(t);
+    focusMobileSearchInput(inputRef.current);
+    const raf = window.requestAnimationFrame(() => {
+      focusMobileSearchInput(inputRef.current);
+    });
+    return () => window.cancelAnimationFrame(raf);
   }, [open]);
 
   const handleSelect = useCallback(
@@ -183,14 +215,12 @@ export function MobileSearchSelectOverlay<T>({
     [onClear]
   );
 
-  const [headerVisible, setHeaderVisible] = useState(false);
   useEffect(() => {
     if (!open) {
       const t = requestAnimationFrame(() => setHeaderVisible(false));
       return () => cancelAnimationFrame(t);
     }
-    const t = requestAnimationFrame(() => setHeaderVisible(true));
-    return () => cancelAnimationFrame(t);
+    setHeaderVisible(true);
   }, [open]);
 
   const overlay = open &&
@@ -221,6 +251,7 @@ export function MobileSearchSelectOverlay<T>({
               onChange={setQuery}
               placeholder={searchPlaceholder}
               aria-label={searchPlaceholder}
+              autoFocus
               noTapScale
               className="w-full"
             />
@@ -320,66 +351,87 @@ export function MobileSearchSelectOverlay<T>({
     );
 
   return (
-    <div className={cn("relative w-full min-w-0 max-w-full", className)}>
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={openOverlay}
-        onFocus={() => setTriggerFocused(true)}
-        onBlur={() => setTriggerFocused(false)}
-        aria-label={ariaLabel ?? placeholder}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        className={cn(
-          "relative flex w-full min-w-0 max-w-full items-center gap-2 overflow-hidden rounded-[9px] py-2.5 pl-3 text-left text-base font-normal transition-[background-color,box-shadow] duration-200",
-          MOBILE_FIELD_CONTROL_MIN_HEIGHT_CLASS,
-          "focus:outline-none focus:ring-0",
-          hasValue && onClear ? "pr-10" : "pr-3",
-          disabled && "opacity-50 pointer-events-none",
-          triggerClassName
-        )}
-        style={{
-          ...triggerStyle,
-          color: hasValue ? ACTIVE_TEXT_DARK : PLACEHOLDER_COLOR_DARK,
-        }}
-      >
-        {!hasValue ? (
-          renderEmptyTriggerContent ? (
-            renderEmptyTriggerContent()
-          ) : (
-            <>
-              <SearchIcon size={18} />
-              <span className="min-w-0 flex-1 truncate font-normal">{placeholder}</span>
-            </>
-          )
-        ) : renderTriggerContent ? (
-          <span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-            {renderTriggerContent(value)}
-          </span>
-        ) : (
-          <span className="min-w-0 flex-1 truncate font-normal">{displayLabel}</span>
-        )}
-      </button>
-      {hasValue && onClear && !disabled ? (
-        <button
-          type="button"
-          onPointerDown={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-          }}
-          onClick={handleClear}
-          className="absolute right-2 top-1/2 z-10 flex h-7 w-7 -translate-y-1/2 shrink-0 items-center justify-center rounded-md touch-manipulation transition-colors duration-200"
-          aria-label="Очистить"
-        >
-          <Image
-            src="/images/chat-controls/close.png"
-            width={18}
-            height={18}
-            alt=""
-            unoptimized
-          />
-        </button>
-      ) : null}
+    <div
+      className={cn(
+        "relative min-w-0",
+        renderTrigger ? "w-auto max-w-full shrink-0" : "w-full max-w-full",
+        className
+      )}
+    >
+      {renderTrigger ? (
+        renderTrigger({
+          open,
+          disabled,
+          value,
+          openOverlay,
+        })
+      ) : (
+        <>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={openOverlay}
+            onFocus={() => setTriggerFocused(true)}
+            onBlur={() => setTriggerFocused(false)}
+            aria-label={ariaLabel ?? placeholder}
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            className={cn(
+              "relative flex w-full min-w-0 max-w-full items-center gap-2 overflow-hidden rounded-[9px] py-2.5 pl-3 text-left text-base font-normal transition-[background-color,box-shadow] duration-200",
+              MOBILE_FIELD_CONTROL_MIN_HEIGHT_CLASS,
+              "focus:outline-none focus:ring-0",
+              hasValue && onClear ? "pr-10" : "pr-3",
+              disabled && "opacity-50 pointer-events-none",
+              triggerClassName
+            )}
+            style={{
+              ...triggerStyle,
+              color: hasValue ? ACTIVE_TEXT_DARK : PLACEHOLDER_COLOR_DARK,
+            }}
+          >
+            {!hasValue ? (
+              renderEmptyTriggerContent ? (
+                renderEmptyTriggerContent()
+              ) : (
+                <>
+                  <SearchIcon size={18} />
+                  <span className="min-w-0 flex-1 truncate font-normal">
+                    {placeholder}
+                  </span>
+                </>
+              )
+            ) : renderTriggerContent ? (
+              <span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+                {renderTriggerContent(value)}
+              </span>
+            ) : (
+              <span className="min-w-0 flex-1 truncate font-normal">
+                {displayLabel}
+              </span>
+            )}
+          </button>
+          {hasValue && onClear && !disabled ? (
+            <button
+              type="button"
+              onPointerDown={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+              }}
+              onClick={handleClear}
+              className="absolute right-2 top-1/2 z-10 flex h-7 w-7 -translate-y-1/2 shrink-0 items-center justify-center rounded-md touch-manipulation transition-colors duration-200"
+              aria-label="Очистить"
+            >
+              <Image
+                src="/images/chat-controls/close.png"
+                width={18}
+                height={18}
+                alt=""
+                unoptimized
+              />
+            </button>
+          ) : null}
+        </>
+      )}
       {overlay}
     </div>
   );

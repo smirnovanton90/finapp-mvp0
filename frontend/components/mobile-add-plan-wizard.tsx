@@ -25,7 +25,6 @@ import {
 } from "@/lib/ai-chat-attachments";
 import {
   availableAiModels,
-  formatAiModelMenuLabel,
   providerForModel,
 } from "@/lib/ai-chat-providers";
 import {
@@ -423,7 +422,8 @@ export function MobileAddPlanWizard({
                 modelOptions.length
                   ? modelOptions.map((m) => ({
                       value: m.value,
-                      label: formatAiModelMenuLabel(m),
+                      label: m.label,
+                      provider: m.provider,
                     }))
                   : [{ value: model, label: model }]
               }

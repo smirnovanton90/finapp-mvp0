@@ -17,6 +17,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
 import {
+  ChevronDown,
   FileText,
   Image as ImageIcon,
 } from "lucide-react";
@@ -24,7 +25,8 @@ import {
 import { AppLoadingScreen } from "@/components/app-loading-screen";
 import { AiChatComposerInput } from "@/components/ai-chat-composer-input";
 import { AiChatHistoryStack } from "@/components/ai-chat-history-stack";
-import { AiChatMarkdown } from "@/components/ai-chat-markdown";
+import { AiChatRevealMarkdown } from "@/components/ai-chat-reveal-markdown";
+import { AiChatThinking } from "@/components/ai-chat-thinking";
 import { MobileProfileHeader } from "@/components/mobile-profile-header";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { Button } from "@/components/ui/button";
@@ -35,7 +37,6 @@ import {
   AiConnectionOut,
   AiMessageOut,
   AiThreadOut,
-  AiToolTraceItem,
   createAiThread,
   deleteAiThread,
   fetchAiDeepseekConnection,
@@ -58,7 +59,6 @@ import {
 } from "@/lib/ai-chat-attachments";
 import {
   availableAiModels,
-  formatAiModelMenuLabel,
   providerForModel,
   visionModelForProvider,
 } from "@/lib/ai-chat-providers";
@@ -68,7 +68,6 @@ import {
   consumeAssistantPrompt,
 } from "@/lib/assistant-prompt";
 import { ASSISTANT_HOME_EVENT } from "@/lib/assistant-home";
-import { formatAiToolTraceLabel } from "@/lib/ai-tool-labels";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import {
   ACTIVE_TEXT_DARK,
@@ -257,14 +256,14 @@ function SuggestionPromptCards({
     // После полного раскрытия жесты отдаём скроллу списка.
     if (fullyOpen) return;
     stopAnim();
-    notifyExpand(true);
+    // Не notifyExpand на down: иначе второй стэк исчезает до анимации раскрытия.
     pointerRef.current = {
       id: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
       startProgress: progressRef.current,
       active: true,
-      dragging: true,
+      dragging: false,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
@@ -279,6 +278,7 @@ function SuggestionPromptCards({
     if (Math.abs(dy) >= SUGGESTION_TAP_MAX_PX) {
       start.dragging = true;
       suppressClickRef.current = true;
+      if (next > 0.02) notifyExpand(true);
     }
     progressRef.current = next;
     setProgress(next);
@@ -450,7 +450,7 @@ function UserChatMessage({ message }: { message: AiMessageOut }) {
       ) : null}
       {showBubble ? (
         <div
-          className="max-w-[min(92%,42rem)] space-y-[8px] rounded-[9px] px-[15px] py-[10px] text-base font-normal text-left"
+          className="max-w-[min(92%,42rem)] space-y-[8px] rounded-[9px] px-[15px] py-[10px] text-base font-normal leading-relaxed text-left"
           style={{
             backgroundColor: ACCENT,
             color: "#FFFFFF",
@@ -461,7 +461,7 @@ function UserChatMessage({ message }: { message: AiMessageOut }) {
               {chipAtts.map((att, idx) => (
                 <span
                   key={`${message.id}-file-${att.filename}-${idx}`}
-                  className="inline-flex max-w-full items-center gap-[6px] rounded-[8px] px-[8px] py-[4px] text-sm"
+                  className="inline-flex max-w-full items-center gap-[6px] rounded-[8px] px-[8px] py-[4px] text-sm leading-relaxed"
                   style={{ backgroundColor: "rgba(255, 255, 255, 0.18)" }}
                 >
                   {att.kind === "image" || (att.mime || "").startsWith("image/") ? (
@@ -475,7 +475,7 @@ function UserChatMessage({ message }: { message: AiMessageOut }) {
             </div>
           ) : null}
           {message.content ? (
-            <div className="whitespace-pre-wrap">{message.content}</div>
+            <div className="whitespace-pre-wrap break-words">{message.content}</div>
           ) : null}
         </div>
       ) : null}
@@ -499,7 +499,6 @@ function AssistantPageInner() {
   const [threads, setThreads] = useState<AiThreadOut[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<number | null>(null);
   const [messages, setMessages] = useState<AiMessageOut[]>([]);
-  const [toolTrace, setToolTrace] = useState<AiToolTraceItem[]>([]);
   const [model, setModel] = useState("deepseek-chat");
   const [draft, setDraft] = useState("");
   const [pendingFiles, setPendingFiles] = useState<PendingAiChatFile[]>([]);
@@ -513,6 +512,12 @@ function AssistantPageInner() {
   >(null);
   /** Инкремент при возврате на главный экран — обе стопки монтируются свёрнутыми. */
   const [emptyStacksKey, setEmptyStacksKey] = useState(0);
+  /** Кнопка «вниз», как в ChatGPT — когда лента не у низа. */
+  const [showJumpToBottom, setShowJumpToBottom] = useState(false);
+  /** id ответов ассистента с анимацией появления (не при открытии истории). */
+  const [animateReplyIds, setAnimateReplyIds] = useState<Set<number>>(
+    () => new Set()
+  );
 
   const messagesScrollRef = useRef<HTMLDivElement | null>(null);
   const messagesContentRef = useRef<HTMLDivElement | null>(null);
@@ -559,27 +564,45 @@ function AssistantPageInner() {
     if (!el) return;
     const maxTop = () => Math.max(0, el.scrollHeight - el.clientHeight);
     const target = maxTop();
+    stickToBottomRef.current = true;
+    setShowJumpToBottom(false);
     // Уже у низа — не трогаем, иначе ResizeObserver + scroll дают цикл и вешают вкладку.
     if (Math.abs(el.scrollTop - target) < 2) return;
-    markProgrammaticScroll(behavior === "smooth" ? 480 : 32);
+
     if (behavior === "auto") {
+      markProgrammaticScroll(32);
       el.scrollTop = target;
-    } else {
-      el.scrollTo({ top: target, behavior: "smooth" });
+      return;
     }
-    // После layout/smooth — жёстко добить до низа (иначе остаётся хвост под градиентом).
-    window.requestAnimationFrame(() => {
-      el.scrollTop = maxTop();
-    });
+
+    // Не ставить scrollTop в rAF — это убивает smooth и даёт скачок.
+    markProgrammaticScroll(700);
+    el.scrollTo({ top: target, behavior: "smooth" });
     if (programmaticScrollTimerRef.current != null) {
       window.clearTimeout(programmaticScrollTimerRef.current);
     }
+    // После анимации добить хвост, если браузер остановился чуть выше низа.
     programmaticScrollTimerRef.current = window.setTimeout(() => {
-      el.scrollTop = maxTop();
+      const end = maxTop();
+      if (Math.abs(el.scrollTop - end) > 1) {
+        el.scrollTop = end;
+      }
       programmaticScrollRef.current = false;
       programmaticScrollTimerRef.current = null;
-    }, behavior === "smooth" ? 480 : 32);
+    }, 700);
   }, [markProgrammaticScroll]);
+
+  const updateJumpToBottomVisibility = useCallback(() => {
+    const el = messagesScrollRef.current;
+    if (!el) {
+      setShowJumpToBottom(false);
+      return;
+    }
+    const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = gap < CHAT_BOTTOM_SPACER_PX;
+    stickToBottomRef.current = nearBottom;
+    setShowJumpToBottom(!nearBottom && (messages.length > 0 || showThinking));
+  }, [messages.length, showThinking]);
 
   /** Прокрутить к началу последнего ответа ассистента — без уезда в самый низ. */
   const scrollChatToLatestAssistant = useCallback(() => {
@@ -691,13 +714,22 @@ function AssistantPageInner() {
       stickToBottomRef.current = false;
       scrollInstantRef.current = false;
       scrollChatToLatestAssistant();
+      // После показа начала ответа — кнопка «вниз», если хвост ещё ниже.
+      window.requestAnimationFrame(() => updateJumpToBottomVisibility());
       return;
     }
     if (!stickToBottomRef.current) return;
     const behavior: ScrollBehavior = scrollInstantRef.current ? "auto" : "smooth";
     scrollInstantRef.current = false;
     scrollChatToBottom(behavior);
-  }, [messages, toolTrace, showThinking, pendingFiles, scrollChatToBottom, scrollChatToLatestAssistant]);
+  }, [
+    messages,
+    showThinking,
+    pendingFiles,
+    scrollChatToBottom,
+    scrollChatToLatestAssistant,
+    updateJumpToBottomVisibility,
+  ]);
 
   // Пока ответ растёт (индикатор / markdown / карточки) — держим низ ленты.
   useEffect(() => {
@@ -825,10 +857,14 @@ function AssistantPageInner() {
   };
 
   const onSelectThread = async (id: number) => {
+    // Сразу уходим с empty-state: иначе на время loadMessages снова вспыхивают пресеты.
     setEmptyStackFocus(null);
+    setAnimateReplyIds(new Set());
     setActiveThreadId(id);
-    setToolTrace([]);
+    setMessages([]);
     setError(null);
+    setShowJumpToBottom(false);
+    stickToBottomRef.current = true;
     const t = threads.find((x) => x.id === id);
     if (t?.model) setModel(t.model);
     try {
@@ -842,9 +878,11 @@ function AssistantPageInner() {
   const onNewThread = useCallback(() => {
     setEmptyStackFocus(null);
     setEmptyStacksKey((k) => k + 1);
+    setAnimateReplyIds(new Set());
+    setShowJumpToBottom(false);
+    stickToBottomRef.current = true;
     setActiveThreadId(null);
     setMessages([]);
-    setToolTrace([]);
     setError(null);
     setDraft("");
     setPendingFiles((prev) => {
@@ -897,7 +935,6 @@ function AssistantPageInner() {
     // Пока нет id треда (новый чат) — помечаем «ожидание»; после ensureThread уточним id.
     setSendingThreadId(activeThreadId ?? -1);
     setError(null);
-    setToolTrace([]);
     stickToBottomRef.current = true;
     scrollInstantRef.current = true;
 
@@ -988,6 +1025,11 @@ function AssistantPageInner() {
         // Не уезжаем в самый низ: покажем начало ответа ассистента.
         stickToBottomRef.current = false;
         revealAssistantOnNextLayoutRef.current = true;
+        setAnimateReplyIds((prev) => {
+          const next = new Set(prev);
+          next.add(res.assistant_message.id);
+          return next;
+        });
         setMessages((prev) => {
           const withoutOptimistic = prev.filter((m) => m.id !== optimistic.id);
           return [
@@ -996,7 +1038,6 @@ function AssistantPageInner() {
             res.assistant_message,
           ].filter((m) => m.role === "user" || (m.role === "assistant" && !m.tool_calls_json));
         });
-        setToolTrace([]);
         setDraft("");
       }
       revokePendingAiChatFiles(filesToSend);
@@ -1009,7 +1050,6 @@ function AssistantPageInner() {
         setMessages((prev) => prev.filter((m) => m.id !== optimistic.id));
         setDraft(text);
         setPendingFiles(filesToSend);
-        setToolTrace([]);
         setError(err instanceof Error ? err.message : "Ошибка отправки");
       }
     } finally {
@@ -1045,6 +1085,15 @@ function AssistantPageInner() {
     });
   };
 
+  const clearReplyAnimation = useCallback((id: number) => {
+    setAnimateReplyIds((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+  }, []);
+
   // Стабильное дерево сообщений: при вводе в композер (draft) не пересоздаём markdown/иконки.
   const messageNodes = useMemo(
     () =>
@@ -1055,14 +1104,23 @@ function AssistantPageInner() {
           <div
             key={m.id}
             data-ai-role="assistant"
-            className="w-full min-w-0 space-y-[10px] text-base font-normal"
+            className={cn(
+              "w-full min-w-0 space-y-[10px] px-0.5 text-base font-normal leading-relaxed",
+              animateReplyIds.has(m.id) && "ai-chat-reply-enter"
+            )}
             style={{ color: ACTIVE_TEXT_DARK }}
           >
-            {m.content ? <AiChatMarkdown content={m.content} /> : null}
+            {m.content ? (
+              <AiChatRevealMarkdown
+                content={m.content}
+                animate={animateReplyIds.has(m.id)}
+                onDone={() => clearReplyAnimation(m.id)}
+              />
+            ) : null}
           </div>
         )
       ),
-    [messages]
+    [messages, animateReplyIds, clearReplyAnimation]
   );
 
   const chatPane = (
@@ -1075,10 +1133,7 @@ function AssistantPageInner() {
           ref={messagesScrollRef}
           onScroll={() => {
             if (programmaticScrollRef.current) return;
-            const el = messagesScrollRef.current;
-            if (!el) return;
-            const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
-            stickToBottomRef.current = gap < CHAT_BOTTOM_SPACER_PX;
+            updateJumpToBottomVisibility();
           }}
           className="scrollbar-app absolute inset-0 min-h-0 overflow-y-auto overscroll-y-none"
           data-app-scroll-container
@@ -1101,7 +1156,7 @@ function AssistantPageInner() {
                 : "space-y-[20px]"
             )}
           >
-            {messages.length === 0 && !showThinking ? (
+            {messages.length === 0 && !showThinking && activeThreadId === null ? (
               <div className="flex w-full max-w-[640px] flex-col items-center gap-[16px] px-1 md:max-w-none">
                 <div className="flex flex-col items-center gap-[10px] text-center">
                   <Image
@@ -1161,28 +1216,7 @@ function AssistantPageInner() {
 
             {messageNodes}
 
-            {showThinking ? (
-              toolTrace.length > 0 ? (
-                <div className="space-y-[6px]">
-                  {toolTrace.map((t, i) => (
-                    <div
-                      key={`${t.name}-${i}`}
-                      className="rounded-[9px] px-[15px] py-[8px] text-sm font-normal italic"
-                      style={{
-                        color: t.ok ? PLACEHOLDER_COLOR_DARK : "#FB4C4F",
-                        backgroundColor: "rgba(72, 59, 166, 0.08)",
-                      }}
-                    >
-                      {formatAiToolTraceLabel(t, i)}
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="text-base font-normal italic" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                  Финатик думает…
-                </div>
-              )
-            ) : null}
+            {showThinking ? <AiChatThinking /> : null}
             {error ? (
               <div className="text-base font-normal" style={{ color: "#FB4C4F" }}>
                 {error}
@@ -1199,6 +1233,7 @@ function AssistantPageInner() {
           </div>
           </div>
         </div>
+
       </div>
 
       <form
@@ -1233,6 +1268,22 @@ function AssistantPageInner() {
             }}
           />
         ) : null}
+        {showJumpToBottom ? (
+          <div className="pointer-events-none absolute inset-x-0 bottom-full z-[41] mb-2 flex justify-center">
+            <button
+              type="button"
+              aria-label="Прокрутить вниз"
+              onClick={() => scrollChatToBottom("smooth")}
+              className="pointer-events-auto flex size-10 items-center justify-center rounded-full border border-white/10 shadow-[0_4px_16px_rgba(0,0,0,0.45)] transition-transform active:scale-95"
+              style={{
+                backgroundColor: ACCENT_FILL_LIGHT_SOLID,
+                color: ACTIVE_TEXT_DARK,
+              }}
+            >
+              <ChevronDown className="size-5" strokeWidth={2} />
+            </button>
+          </div>
+        ) : null}
         <div className={cn(CONTENT_WIDTH_CLASS, "px-1 pt-[10px] md:px-4 md:pb-0")}>
           <AiChatComposerInput
             value={draft}
@@ -1246,7 +1297,8 @@ function AssistantPageInner() {
               modelOptions.length
                 ? modelOptions.map((m) => ({
                     value: m.value,
-                    label: formatAiModelMenuLabel(m),
+                    label: m.label,
+                    provider: m.provider,
                   }))
                 : [{ value: model, label: model }]
             }

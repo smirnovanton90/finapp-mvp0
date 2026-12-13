@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Image from "next/image";
+import { flushSync } from "react-dom";
 import { PeriodRangeSheet } from "@/components/period-range-sheet";
 import { MobileFilterSearchOverlay } from "@/components/mobile-filter-search-overlay";
 import { MobileAssetSearchOption } from "@/components/mobile-search-option-card";
@@ -199,14 +200,18 @@ export function TransactionsMobileFilterBar({
               label="Актив / пассив"
               active={accountActive}
               showChevron
-              onClick={() => setAccountOpen(true)}
+              onClick={() => {
+                flushSync(() => setAccountOpen(true));
+              }}
               ariaLabel="Фильтр по активу или пассиву"
             />
             <QuickFilterChip
               label="Категория"
               active={categoryActive}
               showChevron
-              onClick={() => setCategoryOpen(true)}
+              onClick={() => {
+                flushSync(() => setCategoryOpen(true));
+              }}
               ariaLabel="Фильтр по категории"
             />
           </div>

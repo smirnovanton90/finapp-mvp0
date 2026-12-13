@@ -16,6 +16,18 @@ export const AI_ASSISTANT_BLINK_PATH = `${IMAGES_BASE}/brand/ai-assistant-blink.
 /** Кадр с закрытыми глазами — для моргания по клику. */
 export const AI_ASSISTANT_CLOSED_PATH = `${IMAGES_BASE}/brand/ai-assistant-closed.png`;
 
+/** Иконки провайдеров AI-чата (те же, что в личном кабинете). */
+export const AI_PROVIDER_DEEPSEEK_ICON_PATH = `${IMAGES_BASE}/ai-providers/deepseek-icon.svg`;
+export const AI_PROVIDER_YANDEX_ICON_PATH = `${IMAGES_BASE}/ai-providers/yandex-icon.svg`;
+
+export function aiProviderIconPath(
+  provider: "deepseek" | "yandex"
+): string {
+  return provider === "yandex"
+    ? AI_PROVIDER_YANDEX_ICON_PATH
+    : AI_PROVIDER_DEEPSEEK_ICON_PATH;
+}
+
 /** PWA / манифест (прозрачный фон). */
 export const APP_ICON_192_PATH = "/icons/icon-192.png";
 export const APP_ICON_512_PATH = "/icons/icon-512.png";

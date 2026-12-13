@@ -152,6 +152,7 @@ def chat_completions(
     model: str,
     messages: list[dict[str, Any]],
     tools: list[dict[str, Any]] | None = None,
+    tool_choice: str | dict[str, Any] | None = None,
     base_url: str | None = None,
     timeout_s: float = 180.0,
 ) -> dict[str, Any]:
@@ -171,7 +172,7 @@ def chat_completions(
                 }
                 if tools:
                     body["tools"] = tools
-                    body["tool_choice"] = "auto"
+                    body["tool_choice"] = tool_choice if tool_choice is not None else "auto"
 
                 # Канонично для Yandex Cloud — Api-Key; Bearer тоже встречается в OpenAI SDK.
                 for scheme in ("api-key", "bearer"):

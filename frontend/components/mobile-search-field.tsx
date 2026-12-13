@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useState, forwardRef, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import React, {
+  useState,
+  forwardRef,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+} from "react";
 import Image from "next/image";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { SearchIcon } from "@/components/search-icon";
@@ -99,14 +105,24 @@ export const MobileSearchField = forwardRef<
     const [multilineExpanded, setMultilineExpanded] = useState(false);
     const innerRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
 
-    useEffect(() => {
+    useLayoutEffect(() => {
       if (!autoFocus || disabled) return;
-      const t = window.setTimeout(() => {
-        const el =
-          (typeof ref === "object" && ref?.current) || innerRef.current;
-        el?.focus();
-      }, 50);
-      return () => window.clearTimeout(t);
+      const el =
+        (typeof ref === "object" && ref?.current) || innerRef.current;
+      if (!el) return;
+      try {
+        el.focus({ preventScroll: true });
+      } catch {
+        el.focus();
+      }
+      const raf = window.requestAnimationFrame(() => {
+        try {
+          el.focus({ preventScroll: true });
+        } catch {
+          el.focus();
+        }
+      });
+      return () => window.cancelAnimationFrame(raf);
     }, [autoFocus, disabled, ref]);
 
     const setRefs = (node: HTMLInputElement | HTMLTextAreaElement | null) => {

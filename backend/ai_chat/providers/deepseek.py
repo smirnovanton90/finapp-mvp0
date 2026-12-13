@@ -42,6 +42,7 @@ def chat_completions(
     model: str,
     messages: list[dict[str, Any]],
     tools: list[dict[str, Any]] | None = None,
+    tool_choice: str | dict[str, Any] | None = None,
     base_url: str | None = None,
     timeout_s: float = 120.0,
 ) -> dict[str, Any]:
@@ -53,7 +54,7 @@ def chat_completions(
     }
     if tools:
         body["tools"] = tools
-        body["tool_choice"] = "auto"
+        body["tool_choice"] = tool_choice if tool_choice is not None else "auto"
 
     with httpx.Client(timeout=timeout_s) as client:
         resp = client.post(

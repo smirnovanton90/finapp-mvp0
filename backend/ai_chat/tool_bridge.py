@@ -446,11 +446,33 @@ def openai_tool_definitions(*, include_web: bool = False) -> list[dict[str, Any]
                                 "type": "integer",
                                 "description": "Attach to existing Plan (from get_plan / get_plans)",
                             },
+                            "related_item_id": {
+                                "type": "integer",
+                                "description": (
+                                    "Asset this INCOME/EXPENSE is about. Works for ACTUAL and PLANNED."
+                                ),
+                            },
+                            "asset_link_type": {
+                                "type": "string",
+                                "enum": [
+                                    "ASSET_PURCHASE",
+                                    "ASSET_INVESTMENT",
+                                    "ASSET_EXPENSE",
+                                    "ASSET_SALE",
+                                    "ASSET_INCOME",
+                                ],
+                                "description": (
+                                    "How the tx relates to related_item_id. "
+                                    "EXPENSE: ASSET_PURCHASE, ASSET_INVESTMENT, ASSET_EXPENSE. "
+                                    "INCOME: ASSET_SALE, ASSET_INCOME. Same for ACTUAL and PLANNED."
+                                ),
+                            },
                             "parts": {
                                 "type": "array",
                                 "description": (
                                     "Category parts of this ACTUAL or PLANNED tx. "
-                                    "Each: amount (minor units), category_id, comment?. "
+                                    "Each: amount (minor units), category_id, comment?, "
+                                    "optional related_item_id and asset_link_type (ACTUAL or PLANNED). "
                                     "Sum must not exceed amount. Parts are attached to the parent."
                                 ),
                                 "items": {"type": "object", "additionalProperties": True},
@@ -527,6 +549,19 @@ def openai_tool_definitions(*, include_web: bool = False) -> list[dict[str, Any]
                 },
                 "comment": {"type": "string"},
                 "timezone": {"type": "string"},
+                "expense_related_item_id": {
+                    "type": "integer",
+                    "description": (
+                        "Asset the payment is about, for example a car. "
+                        "Sets the link on the parent and on the interest expense. "
+                        "Works for ACTUAL and PLANNED. Principal transfer is not linked."
+                    ),
+                },
+                "expense_asset_link_type": {
+                    "type": "string",
+                    "enum": ["ASSET_EXPENSE", "ASSET_PURCHASE", "ASSET_INVESTMENT"],
+                    "description": "Default ASSET_EXPENSE (расход по активу)",
+                },
             },
             [
                 "pay_from_item_id",
@@ -1242,6 +1277,12 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
             timezone=payload.get("timezone"),
             transaction_type=str(payload.get("transaction_type") or "ACTUAL"),
             plan_id=int(plan_raw) if plan_raw is not None else None,
+            expense_related_item_id=(
+                int(payload["expense_related_item_id"])
+                if payload.get("expense_related_item_id") is not None
+                else None
+            ),
+            expense_asset_link_type=payload.get("expense_asset_link_type"),
         )
 
     def confirm_transactions(db: Session, user: User, a: dict[str, Any]) -> Any:

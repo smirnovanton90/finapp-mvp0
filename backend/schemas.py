@@ -873,6 +873,8 @@ class TransactionSplitPartCreate(BaseModel):
     )
     category_id: int | None = None
     comment: str | None = None
+    related_item_id: int | None = None
+    asset_link_type: AssetLinkType | None = None
 
 
 class TransactionSplitCreate(BaseModel):

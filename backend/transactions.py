@@ -2911,6 +2911,39 @@ def _split_transaction_impl(
             if tx.counterparty_quantity_units is not None:
                 part_counterparty_units = round(float(tx.counterparty_quantity_units) * part_data.amount_rub / tx.amount_primary_minor, 10)
 
+        part_related_id = tx.related_item_id
+        part_link_type = tx.asset_link_type
+        if part_data.related_item_id is not None or part_data.asset_link_type is not None:
+            if tx.direction == "TRANSFER":
+                raise HTTPException(
+                    status_code=400,
+                    detail="related_item_id is not allowed for TRANSFER",
+                )
+            if part_data.related_item_id is not None:
+                related_part = _load_item(
+                    db, user, part_data.related_item_id, True, "related_item"
+                )
+                part_related_id = related_part.id
+            link_type = part_data.asset_link_type or part_link_type
+            if link_type is None:
+                link_type = "ASSET_EXPENSE" if tx.direction == "EXPENSE" else "ASSET_INCOME"
+            allowed_links = (
+                {"ASSET_PURCHASE", "ASSET_INVESTMENT", "ASSET_EXPENSE"}
+                if tx.direction == "EXPENSE"
+                else {"ASSET_SALE", "ASSET_INCOME"}
+            )
+            if link_type not in allowed_links:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"asset_link_type {link_type} does not match direction {tx.direction}",
+                )
+            if part_related_id is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail="related_item_id is required when asset_link_type is set",
+                )
+            part_link_type = link_type
+
         part_tx = Transaction(
             user_id=user.id,
             transaction_date=tx.transaction_date,
@@ -2936,8 +2969,8 @@ def _split_transaction_impl(
             status=tx.status,
             category_id=cat_id,
             comment=part_data.comment if part_data.comment is not None else tx.comment,
-            related_item_id=tx.related_item_id,
-            asset_link_type=tx.asset_link_type,
+            related_item_id=part_related_id,
+            asset_link_type=part_link_type,
             parent_transaction_id=tx.id,
         )
         db.add(part_tx)

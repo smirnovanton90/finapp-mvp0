@@ -723,7 +723,10 @@ def register_tools(mcp: FastMCP) -> None:
             "Optional parts=[{amount, category_id, comment?}] splits an ACTUAL or PLANNED parent "
             "by category and attaches the parts to it (receipt: parent.comment=store; "
             "part.comment=items). Sum of parts must not exceed the parent amount. "
-            "Also supports asset_link_type, related_item_id, plan_id, is_split_parent, "
+            "related_item_id and asset_link_type work on both ACTUAL and PLANNED "
+            "(ASSET_EXPENSE = расход по активу, also ASSET_PURCHASE, ASSET_INVESTMENT, "
+            "ASSET_SALE, ASSET_INCOME). "
+            "Also supports plan_id, is_split_parent, "
             "parent_transaction_id, realizes_planned_id (ACTUAL only: 1:1 link to a PLANNED id; "
             "marks that planned REALIZED). Prefer link_actual_to_planned for existing txs. "
             "For a new named plan with many PLANNED rows prefer create_plan_with_transactions. "
@@ -978,6 +981,10 @@ def register_tools(mcp: FastMCP) -> None:
             "Args: pay_from_item_id (cash account), liability_item_id (loan/mortgage), "
             "total_amount and interest_amount in minor units, category_id, transaction_date (ISO). "
             "transaction_type=PLANNED (default ACTUAL) and optional plan_id attach the parent to a plan. "
+            "Optional expense_related_item_id links the payment and the interest to another asset "
+            "(for example a car) with expense_asset_link_type=ASSET_EXPENSE (default), "
+            "ASSET_PURCHASE or ASSET_INVESTMENT. Works for ACTUAL and PLANNED. "
+            "Without it, interest stays an expense on the liability. "
             "Same currency required. Principal = total - interest. "
             "Returns parent_id, interest_id, principal_id."
         ),
@@ -993,6 +1000,8 @@ def register_tools(mcp: FastMCP) -> None:
         timezone: str | None = None,
         transaction_type: str = "ACTUAL",
         plan_id: int | None = None,
+        expense_related_item_id: int | None = None,
+        expense_asset_link_type: str | None = None,
     ) -> dict[str, Any]:
         access = _access()
         require_scope(access, "mcp:write")
@@ -1015,6 +1024,8 @@ def register_tools(mcp: FastMCP) -> None:
                     timezone=timezone,
                     transaction_type=transaction_type,
                     plan_id=plan_id,
+                    expense_related_item_id=expense_related_item_id,
+                    expense_asset_link_type=expense_asset_link_type,
                 )
             except Exception as exc:  # noqa: BLE001
                 return _mcp_error(exc)

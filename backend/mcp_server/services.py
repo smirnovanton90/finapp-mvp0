@@ -1508,7 +1508,10 @@ def get_user_context(db: Session, user: User) -> dict[str, Any]:
             "Parts keep the parent direction and cannot be a transfer.",
             "Mortgage/loan payment (fact or schedule): create_loan_repayment, not parts. "
             "PLANNED needs transaction_type=PLANNED and plan_id. Parent is the full payment, "
-            "children are interest expense and principal transfer to the liability.",
+            "children are interest expense and principal transfer to the liability. "
+            "Asset link works on ACTUAL and PLANNED: related_item_id + asset_link_type "
+            "(ASSET_EXPENSE and the other ASSET_* values). "
+            "For a loan payment about a car, pass expense_related_item_id to create_loan_repayment.",
             "category.scope must be INCOME/BOTH for income and EXPENSE/BOTH for expense.",
             "For TRANSFER set counterparty_item_id and leave category_id/counterparty_id/related_item_id null.",
             "Resolve item/category/counterparty IDs via tools before create_transactions.",
@@ -1877,6 +1880,8 @@ def create_loan_repayment_mcp(
     timezone: str | None = None,
     transaction_type: str = "ACTUAL",
     plan_id: int | None = None,
+    expense_related_item_id: int | None = None,
+    expense_asset_link_type: str | None = None,
 ) -> dict[str, Any]:
     """Как кнопка «Погашение кредитов»: родитель + расход процентов + перевод основного долга.
 
@@ -1902,6 +1907,16 @@ def create_loan_repayment_mcp(
     if (pay_from.currency_code or "RUB").upper() != (liability.currency_code or "RUB").upper():
         raise HTTPException(status_code=400, detail="pay_from and liability must share the same currency")
     principal = total_amount - interest_amount
+    expense_link_type = str(expense_asset_link_type or "ASSET_EXPENSE").strip().upper()
+    if expense_link_type not in ("ASSET_PURCHASE", "ASSET_INVESTMENT", "ASSET_EXPENSE"):
+        raise HTTPException(
+            status_code=400,
+            detail="expense_asset_link_type must be ASSET_EXPENSE, ASSET_PURCHASE or ASSET_INVESTMENT",
+        )
+    if expense_related_item_id is not None:
+        linked_asset = db.get(Item, expense_related_item_id)
+        if not linked_asset or linked_asset.user_id != user.id:
+            raise HTTPException(status_code=400, detail="expense_related_item_id not found")
     # Факт из ИИ остаётся на подтверждении. Плановое совпадает с кнопкой в приложении: CONFIRMED.
     status = "CONFIRMED" if tx_type == "PLANNED" else "UNCONFIRMED"
     base = {
@@ -1919,6 +1934,9 @@ def create_loan_repayment_mcp(
         "category_id": category_id,
         "is_split_parent": True,
     }
+    if expense_related_item_id is not None:
+        parent_body["related_item_id"] = expense_related_item_id
+        parent_body["asset_link_type"] = expense_link_type
     if plan_id is not None:
         parent_body["plan_id"] = plan_id
     parent = _create_transaction_impl(
@@ -1940,8 +1958,8 @@ def create_loan_repayment_mcp(
                     "amount_primary_minor": interest_amount,
                     "direction": "EXPENSE",
                     "category_id": category_id,
-                    "related_item_id": liability_item_id,
-                    "asset_link_type": "ASSET_EXPENSE",
+                    "related_item_id": expense_related_item_id or liability_item_id,
+                    "asset_link_type": expense_link_type if expense_related_item_id else "ASSET_EXPENSE",
                     "parent_transaction_id": parent.id,
                 }
             ),

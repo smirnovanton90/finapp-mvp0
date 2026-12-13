@@ -36,10 +36,11 @@ import { useSidebar } from "@/components/ui/sidebar-context";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import { cn } from "@/lib/utils";
 import {
+  cashflowPresetMatchBuckets,
   classifyCashflowBucket,
   getCashflowApiDateRange,
+  parseCashflowPresetBucket,
   resolveCashflowPeriodFromParams,
-  type CashflowBucket,
 } from "@/lib/cashflow-buckets";
 import {
   ACCENT,
@@ -2769,17 +2770,14 @@ function TransactionsView({
     cashflowDirectionParam === "INCOME" || cashflowDirectionParam === "EXPENSE"
       ? cashflowDirectionParam
       : null;
-  const cashflowBucket = ((): CashflowBucket | null => {
-    if (
-      cashflowBucketParam === "actual" ||
-      cashflowBucketParam === "planned" ||
-      cashflowBucketParam === "overdue_month" ||
-      cashflowBucketParam === "overdue_prev"
-    ) {
-      return cashflowBucketParam;
-    }
-    return null;
-  })();
+  const cashflowBucket = parseCashflowPresetBucket(cashflowBucketParam);
+  const cashflowMatchBuckets = cashflowBucket
+    ? cashflowPresetMatchBuckets(cashflowBucket)
+    : [];
+  const cashflowIncludesActual = cashflowMatchBuckets.includes("actual");
+  const cashflowIncludesOpenPlan = cashflowMatchBuckets.some(
+    (bucket) => bucket !== "actual"
+  );
   const cashflowPeriodRange = resolveCashflowPeriodFromParams({
     dateFrom: cashflowDateFromParam,
     dateTo: cashflowDateToParam,
@@ -2849,7 +2847,7 @@ function TransactionsView({
       : isOverduePreset || isTodayPlannedPreset || isPlannedPreset
         ? false
         : cashflowPresetActive
-          ? cashflowBucket === "actual"
+          ? cashflowIncludesActual
           : defaultShowActual;
   const initialShowPlannedRealized = isIdsPreset
     ? true
@@ -2860,7 +2858,7 @@ function TransactionsView({
         : isPlannedPreset
           ? true
           : cashflowPresetActive
-            ? cashflowBucket === "actual"
+            ? cashflowIncludesActual
             : defaultShowPlannedRealized;
   const initialShowPlannedUnrealized = isIdsPreset
     ? true
@@ -2869,7 +2867,7 @@ function TransactionsView({
       : isOverduePreset || isTodayPlannedPreset || isPlannedPreset
         ? true
         : cashflowPresetActive
-          ? cashflowBucket !== "actual"
+          ? cashflowIncludesOpenPlan
           : defaultShowPlannedUnrealized;
   const initialFormTransactionType = isIdsPreset
     ? "ACTUAL"
@@ -2877,7 +2875,7 @@ function TransactionsView({
       ? "PLANNED"
       : isOverduePreset || isTodayPlannedPreset || isPlannedPreset
         ? "PLANNED"
-        : cashflowPresetActive && cashflowBucket !== "actual"
+        : cashflowPresetActive && !cashflowIncludesActual
           ? "PLANNED"
           : defaultShowActual
             ? "ACTUAL"
@@ -5459,8 +5457,14 @@ function TransactionsView({
       });
     }
 
-    if (cashflowPresetActive && cashflowDirection && cashflowBucket && cashflowPeriodRange) {
+    if (
+      cashflowPresetActive &&
+      cashflowDirection &&
+      cashflowMatchBuckets.length > 0 &&
+      cashflowPeriodRange
+    ) {
       const { startKey, endKey } = cashflowPeriodRange;
+      const allowedBuckets = new Set(cashflowMatchBuckets);
       return enriched.filter((tx) => {
         if (tx.isDeleted) return false;
         const bucket = classifyCashflowBucket(
@@ -5470,7 +5474,7 @@ function TransactionsView({
           endKey,
           todayKey
         );
-        if (bucket !== cashflowBucket) return false;
+        if (!bucket || !allowedBuckets.has(bucket)) return false;
         if (cashflowUncategorized) {
           return !tx.category_id;
         }

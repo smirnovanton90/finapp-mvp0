@@ -2728,7 +2728,12 @@ export default function DashboardPage() {
     if (rows.length === 0) {
       return <p className="text-sm leading-4 text-white/55">Нет операций</p>;
     }
-    const bucket: CashflowBucket = viewMode === "plan" ? "planned" : "actual";
+    const bucket =
+      viewMode === "plan"
+        ? ("planned" as const)
+        : viewMode === "fact_plan"
+          ? ("fact_plan" as const)
+          : ("actual" as const);
     return (
       <div className="flex flex-col">
         {rows.map((row) => {

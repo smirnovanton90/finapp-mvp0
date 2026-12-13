@@ -84,16 +84,42 @@ function isValidDateKey(value: string | null | undefined): value is string {
   return Boolean(value && /^\d{4}-\d{2}-\d{2}$/.test(value));
 }
 
+/** Bucket в URL cashflow-пресета: один сегмент или факт+план (как на дашборде). */
+export type CashflowPresetBucket = CashflowBucket | "fact_plan";
+
+export function parseCashflowPresetBucket(
+  value: string | null | undefined
+): CashflowPresetBucket | null {
+  if (
+    value === "actual" ||
+    value === "planned" ||
+    value === "overdue_month" ||
+    value === "overdue_prev" ||
+    value === "fact_plan"
+  ) {
+    return value;
+  }
+  return null;
+}
+
+/** Какие classifyCashflowBucket-сегменты входят в пресет. */
+export function cashflowPresetMatchBuckets(
+  preset: CashflowPresetBucket
+): CashflowBucket[] {
+  if (preset === "fact_plan") return ["actual", "planned"];
+  return [preset];
+}
+
 /** Диапазон дат для API-запроса под bucket (дополнительно уточняется client-side). */
 export function getCashflowApiDateRange(
   periodStartKey: string,
   periodEndKey: string,
-  bucket: CashflowBucket,
+  bucket: CashflowPresetBucket,
   todayKey: string
 ) {
   if (!periodStartKey || !periodEndKey) return { dateFrom: "", dateTo: "" };
 
-  if (bucket === "actual") {
+  if (bucket === "actual" || bucket === "fact_plan") {
     return { dateFrom: periodStartKey, dateTo: periodEndKey };
   }
   if (bucket === "planned") {
@@ -114,7 +140,7 @@ export function getCashflowApiDateRange(
 
 export type CashflowTransactionsHrefParams = {
   direction: "INCOME" | "EXPENSE";
-  bucket: CashflowBucket;
+  bucket: CashflowPresetBucket;
   periodStartKey: string;
   periodEndKey: string;
   categoryL1?: string | null;

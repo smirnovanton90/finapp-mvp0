@@ -77,6 +77,7 @@ import { cn } from "@/lib/utils";
 import {
   CASHFLOW_BUCKET_ORDER,
   CASHFLOW_LABELS,
+  buildCashflowTransactionsHref,
   classifyCashflowBucket,
   type CashflowBucket,
 } from "@/lib/cashflow-buckets";
@@ -197,6 +198,133 @@ function excludedCategoryNote(count: number) {
         ? "категории"
         : "категорий";
   return `${count} ${noun} не в сумме`;
+}
+
+const CASHFLOW_SWIPE_EXCLUDE_THRESHOLD_PX = 64;
+const CASHFLOW_SWIPE_MAX_PX = 88;
+const CASHFLOW_SWIPE_DIRECTION_LOCK_PX = 10;
+
+/**
+ * Свайп влево — исключить/вернуть категорию в сумме.
+ * Короткий тап без горизонтального сдвига — переход по href (фильтр транзакций).
+ */
+function CashflowCategorySwipeRow({
+  href,
+  isExcluded,
+  onExcludeToggle,
+  children,
+}: {
+  href: string;
+  isExcluded: boolean;
+  onExcludeToggle: () => void;
+  children: React.ReactNode;
+}) {
+  const [offsetX, setOffsetX] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const startRef = useRef<{ x: number; y: number; id: number } | null>(null);
+  const offsetRef = useRef(0);
+  const axisRef = useRef<"pending" | "h" | "v">("pending");
+  const suppressClickRef = useRef(false);
+
+  const setOffset = (value: number) => {
+    offsetRef.current = value;
+    setOffsetX(value);
+  };
+
+  const resetOffset = () => {
+    setDragging(false);
+    setOffset(0);
+  };
+
+  return (
+    <div className="relative overflow-hidden rounded-[6px]">
+      <div
+        className="pointer-events-none absolute inset-y-0 right-0 flex w-[88px] items-center justify-center"
+        aria-hidden
+      >
+        <span
+          className={cn(
+            "text-[11px] font-medium leading-3 tracking-[-0.1px]",
+            isExcluded ? "text-white/70" : "text-[#F87171]"
+          )}
+          style={{
+            opacity: Math.min(1, Math.abs(offsetX) / CASHFLOW_SWIPE_EXCLUDE_THRESHOLD_PX),
+          }}
+        >
+          {isExcluded ? "Вернуть" : "Исключить"}
+        </span>
+      </div>
+      <Link
+        href={href}
+        data-card-press-ignore=""
+        aria-pressed={isExcluded}
+        onClick={(event) => {
+          if (suppressClickRef.current) {
+            event.preventDefault();
+            suppressClickRef.current = false;
+          }
+        }}
+        onPointerDown={(event) => {
+          if (event.pointerType === "mouse" && event.button !== 0) return;
+          startRef.current = { x: event.clientX, y: event.clientY, id: event.pointerId };
+          axisRef.current = "pending";
+          setDragging(true);
+        }}
+        onPointerMove={(event) => {
+          const start = startRef.current;
+          if (!start || event.pointerId !== start.id) return;
+          const dx = event.clientX - start.x;
+          const dy = event.clientY - start.y;
+          if (axisRef.current === "pending") {
+            if (Math.hypot(dx, dy) < CASHFLOW_SWIPE_DIRECTION_LOCK_PX) return;
+            axisRef.current = Math.abs(dx) > Math.abs(dy) ? "h" : "v";
+            if (axisRef.current === "h") {
+              try {
+                event.currentTarget.setPointerCapture(event.pointerId);
+              } catch {
+                /* ignore */
+              }
+            }
+          }
+          if (axisRef.current !== "h") return;
+          // Только свайп справа налево.
+          const next = Math.max(-CASHFLOW_SWIPE_MAX_PX, Math.min(0, dx));
+          setOffset(next);
+          if (event.cancelable) event.preventDefault();
+        }}
+        onPointerUp={(event) => {
+          const start = startRef.current;
+          if (!start || event.pointerId !== start.id) return;
+          const swiped = axisRef.current === "h" && offsetRef.current <= -CASHFLOW_SWIPE_EXCLUDE_THRESHOLD_PX;
+          const movedHorizontally =
+            axisRef.current === "h" && Math.abs(offsetRef.current) > CASHFLOW_SWIPE_DIRECTION_LOCK_PX;
+          startRef.current = null;
+          axisRef.current = "pending";
+          if (swiped) {
+            suppressClickRef.current = true;
+            onExcludeToggle();
+          } else if (movedHorizontally) {
+            suppressClickRef.current = true;
+          }
+          resetOffset();
+        }}
+        onPointerCancel={() => {
+          startRef.current = null;
+          axisRef.current = "pending";
+          suppressClickRef.current = true;
+          resetOffset();
+        }}
+        className={cn(
+          "relative z-[1] flex min-h-11 w-full items-center gap-2 rounded-[6px] text-left touch-pan-y",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7F5CFF] active:bg-white/5",
+          dragging ? "transition-none" : "transition-transform duration-200 ease-out motion-reduce:transition-none"
+        )}
+        style={{ transform: `translate3d(${offsetX}px, 0, 0)` }}
+      >
+        {children}
+      </Link>
+    </div>
+  );
 }
 
 function CashflowStrike({
@@ -2600,10 +2728,12 @@ export default function DashboardPage() {
     if (rows.length === 0) {
       return <p className="text-sm leading-4 text-white/55">Нет операций</p>;
     }
+    const bucket: CashflowBucket = viewMode === "plan" ? "planned" : "actual";
     return (
       <div className="flex flex-col">
         {rows.map((row) => {
           const isExcluded = Boolean(excluded[row.label]);
+          const isUncategorized = row.label === UNCATEGORIZED_LABEL;
           const categoryId =
             categoryLookup.pathToId.get(makeCategoryPathKey(row.label)) ?? null;
           const configuredIconName = CATEGORY_ICON_NAME_BY_L1[row.label];
@@ -2620,14 +2750,22 @@ export default function DashboardPage() {
             direction === "expense"
               ? `−${formatRub(displayAmount)}`
               : formatRub(displayAmount);
+          const href = buildCashflowTransactionsHref({
+            direction: apiDirection,
+            bucket,
+            periodStartKey,
+            periodEndKey,
+            categoryL1: isUncategorized ? null : row.label,
+            uncategorized: isUncategorized,
+          });
           return (
-            <button
+            <CashflowCategorySwipeRow
               key={`${row.bucket}-${row.label}`}
-              type="button"
-              data-card-press-ignore=""
-              aria-pressed={isExcluded}
-              onClick={() => toggleExcludedCashflowCategory(direction, row.label)}
-              className="flex min-h-11 w-full items-center gap-2 rounded-[6px] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7F5CFF] active:bg-white/5"
+              href={href}
+              isExcluded={isExcluded}
+              onExcludeToggle={() =>
+                toggleExcludedCashflowCategory(direction, row.label)
+              }
             >
               <span
                 className={cn(
@@ -2660,8 +2798,8 @@ export default function DashboardPage() {
               </span>
               <span className="sr-only">
                 {isExcluded
-                  ? ", не в сумме. Нажмите, чтобы вернуть"
-                  : ". Нажмите, чтобы исключить из суммы"}
+                  ? ", не в сумме. Свайп влево — вернуть в сумму. Нажмите — открыть транзакции"
+                  : ". Свайп влево — исключить из суммы. Нажмите — открыть транзакции"}
               </span>
               <span className="relative shrink-0">
                 <span
@@ -2679,7 +2817,7 @@ export default function DashboardPage() {
                 </span>
                 <CashflowStrike on={isExcluded} delay />
               </span>
-            </button>
+            </CashflowCategorySwipeRow>
           );
         })}
       </div>

@@ -206,6 +206,7 @@ const CASHFLOW_SWIPE_DIRECTION_LOCK_PX = 10;
 
 /**
  * Свайп влево — исключить/вернуть категорию в сумме.
+ * На десктопе: кнопка по ховеру (свайп мышкой тоже работает).
  * Короткий тап без горизонтального сдвига — переход по href (фильтр транзакций).
  */
 function CashflowCategorySwipeRow({
@@ -236,10 +237,12 @@ function CashflowCategorySwipeRow({
     setOffset(0);
   };
 
+  const actionLabel = isExcluded ? "Вернуть" : "Исключить";
+
   return (
-    <div className="relative overflow-hidden rounded-[6px]">
+    <div className="group/cashflow relative overflow-hidden rounded-[6px]">
       <div
-        className="pointer-events-none absolute inset-y-0 right-0 flex w-[88px] items-center justify-center"
+        className="pointer-events-none absolute inset-y-0 right-0 flex w-[88px] items-center justify-center md:hidden"
         aria-hidden
       >
         <span
@@ -251,13 +254,18 @@ function CashflowCategorySwipeRow({
             opacity: Math.min(1, Math.abs(offsetX) / CASHFLOW_SWIPE_EXCLUDE_THRESHOLD_PX),
           }}
         >
-          {isExcluded ? "Вернуть" : "Исключить"}
+          {actionLabel}
         </span>
       </div>
       <Link
         href={href}
+        draggable={false}
         data-card-press-ignore=""
         aria-pressed={isExcluded}
+        onDragStart={(event) => {
+          // Без этого браузер начинает drag ссылки и срывает свайп мышкой.
+          event.preventDefault();
+        }}
         onClick={(event) => {
           if (suppressClickRef.current) {
             event.preventDefault();
@@ -315,7 +323,7 @@ function CashflowCategorySwipeRow({
           resetOffset();
         }}
         className={cn(
-          "relative z-[1] flex min-h-11 w-full items-center gap-2 rounded-[6px] text-left touch-pan-y",
+          "relative z-[1] flex min-h-11 w-full items-center gap-2 rounded-[6px] text-left touch-pan-y select-none",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7F5CFF] active:bg-white/5",
           dragging ? "transition-none" : "transition-transform duration-200 ease-out motion-reduce:transition-none"
         )}
@@ -323,6 +331,29 @@ function CashflowCategorySwipeRow({
       >
         {children}
       </Link>
+      <button
+        type="button"
+        data-card-press-ignore=""
+        aria-label={isExcluded ? "Вернуть в сумму" : "Исключить из суммы"}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          onExcludeToggle();
+        }}
+        className={cn(
+          "pointer-events-none absolute inset-y-0 right-0 z-[2] hidden items-center pl-6 pr-1",
+          "bg-gradient-to-l from-[#14152F] from-60% to-transparent",
+          "text-[11px] font-medium leading-3 tracking-[-0.1px]",
+          "opacity-0 transition-opacity duration-150",
+          "md:flex md:group-hover/cashflow:opacity-100 md:focus-visible:opacity-100",
+          "focus-visible:outline-none",
+          isExcluded ? "text-white/70" : "text-[#F87171]"
+        )}
+      >
+        <span className="pointer-events-none rounded-[6px] px-2 py-1.5 hover:bg-white/5 focus-visible:ring-2 focus-visible:ring-[#7F5CFF] md:group-hover/cashflow:pointer-events-auto md:focus-visible:pointer-events-auto">
+          {actionLabel}
+        </span>
+      </button>
     </div>
   );
 }
@@ -2803,8 +2834,8 @@ export default function DashboardPage() {
               </span>
               <span className="sr-only">
                 {isExcluded
-                  ? ", не в сумме. Свайп влево — вернуть в сумму. Нажмите — открыть транзакции"
-                  : ". Свайп влево — исключить из суммы. Нажмите — открыть транзакции"}
+                  ? ", не в сумме. Свайп влево или кнопка «Вернуть» — вернуть в сумму. Нажмите — открыть транзакции"
+                  : ". Свайп влево или кнопка «Исключить» — исключить из суммы. Нажмите — открыть транзакции"}
               </span>
               <span className="relative shrink-0">
                 <span

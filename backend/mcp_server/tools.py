@@ -970,11 +970,16 @@ def register_tools(mcp: FastMCP) -> None:
     @mcp.tool(
         name="create_loan_repayment",
         description=(
-            "Create a credit/loan repayment like the app wizard: total EXPENSE split into "
-            "interest (ASSET_EXPENSE on liability) + principal TRANSFER to liability. "
-            "Args: pay_from_item_id, liability_item_id, total_amount, interest_amount, "
-            "category_id, transaction_date (ISO), optional comment. Same currency required. "
-            "Returns parent_id, interest_id, principal_id (UNCONFIRMED)."
+            "Create a credit/loan/mortgage repayment like the app button «Погашение кредитов». "
+            "One parent EXPENSE for the full payment, plus a child EXPENSE for interest "
+            "(linked to the liability) and a child TRANSFER of principal onto the liability. "
+            "Use this for ACTUAL and for PLANNED schedules. parts[] cannot do this: split parts "
+            "keep the parent direction and cannot be a transfer. "
+            "Args: pay_from_item_id (cash account), liability_item_id (loan/mortgage), "
+            "total_amount and interest_amount in minor units, category_id, transaction_date (ISO). "
+            "transaction_type=PLANNED (default ACTUAL) and optional plan_id attach the parent to a plan. "
+            "Same currency required. Principal = total - interest. "
+            "Returns parent_id, interest_id, principal_id."
         ),
     )
     def create_loan_repayment(
@@ -986,6 +991,8 @@ def register_tools(mcp: FastMCP) -> None:
         category_id: int | None = None,
         comment: str | None = None,
         timezone: str | None = None,
+        transaction_type: str = "ACTUAL",
+        plan_id: int | None = None,
     ) -> dict[str, Any]:
         access = _access()
         require_scope(access, "mcp:write")
@@ -1006,6 +1013,8 @@ def register_tools(mcp: FastMCP) -> None:
                     transaction_date=datetime.fromisoformat(transaction_date),
                     comment=comment,
                     timezone=timezone,
+                    transaction_type=transaction_type,
+                    plan_id=plan_id,
                 )
             except Exception as exc:  # noqa: BLE001
                 return _mcp_error(exc)

@@ -1425,12 +1425,17 @@ def _create_transaction_impl(db: Session, user: User, data: TransactionCreate) -
     due = data.transaction_type == "ACTUAL" and is_occurred(wall, tx_timezone)
 
     plan_id = data.plan_id
-    if (
+    # Часть разбиения остаётся в плане матери, в том числе перевод основного долга.
+    inherit_plan = (
         plan_id is None
         and parent is not None
         and parent.plan_id is not None
-        and data.direction in ("INCOME", "EXPENSE")
-    ):
+        and (
+            data.direction in ("INCOME", "EXPENSE")
+            or data.direction == "TRANSFER"
+        )
+    )
+    if inherit_plan:
         plan_id = parent.plan_id
     if plan_id is not None:
         plan = (
@@ -1440,7 +1445,8 @@ def _create_transaction_impl(db: Session, user: User, data: TransactionCreate) -
         )
         if not plan:
             raise HTTPException(status_code=400, detail="Invalid plan_id")
-        ensure_plan_direction_compatible(plan, data.direction)
+        if not (parent is not None and data.direction == "TRANSFER"):
+            ensure_plan_direction_compatible(plan, data.direction)
 
     planned_to_realize: Transaction | None = None
     if data.realizes_planned_id is not None:

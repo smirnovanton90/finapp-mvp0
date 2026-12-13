@@ -1504,7 +1504,11 @@ def get_user_context(db: Session, user: User) -> dict[str, Any]:
             "Direction is INCOME, EXPENSE or TRANSFER — never encode direction in the amount sign.",
             "transaction_type is ACTUAL (default) or PLANNED. MCP writes status=UNCONFIRMED.",
             "Optional parts=[{amount, category_id, comment?}] splits ACTUAL or PLANNED into "
-            "category parts attached to the parent. Sum of parts must not exceed the parent amount.",
+            "category parts attached to the parent. Sum of parts must not exceed the parent amount. "
+            "Parts keep the parent direction and cannot be a transfer.",
+            "Mortgage/loan payment (fact or schedule): create_loan_repayment, not parts. "
+            "PLANNED needs transaction_type=PLANNED and plan_id. Parent is the full payment, "
+            "children are interest expense and principal transfer to the liability.",
             "category.scope must be INCOME/BOTH for income and EXPENSE/BOTH for expense.",
             "For TRANSFER set counterparty_item_id and leave category_id/counterparty_id/related_item_id null.",
             "Resolve item/category/counterparty IDs via tools before create_transactions.",
@@ -1871,9 +1875,22 @@ def create_loan_repayment_mcp(
     transaction_date: datetime,
     comment: str | None = None,
     timezone: str | None = None,
+    transaction_type: str = "ACTUAL",
+    plan_id: int | None = None,
 ) -> dict[str, Any]:
-    if total_amount < 0 or interest_amount < 0:
-        raise HTTPException(status_code=400, detail="Amounts must be non-negative")
+    """Как кнопка «Погашение кредитов»: родитель + расход процентов + перевод основного долга.
+
+    transaction_type=PLANNED — тот же состав для графика. plan_id вешается на родителя
+    (расход процентов наследует план, перевод на обязательство к плану не привязывается).
+    """
+    tx_type = str(transaction_type or "ACTUAL").strip().upper()
+    if tx_type not in ("ACTUAL", "PLANNED"):
+        raise HTTPException(
+            status_code=400,
+            detail="transaction_type must be ACTUAL or PLANNED",
+        )
+    if total_amount <= 0 or interest_amount < 0:
+        raise HTTPException(status_code=400, detail="Amounts must be non-negative and total_amount > 0")
     if interest_amount > total_amount:
         raise HTTPException(status_code=400, detail="interest_amount cannot exceed total_amount")
     pay_from = db.get(Item, pay_from_item_id)
@@ -1885,26 +1902,29 @@ def create_loan_repayment_mcp(
     if (pay_from.currency_code or "RUB").upper() != (liability.currency_code or "RUB").upper():
         raise HTTPException(status_code=400, detail="pay_from and liability must share the same currency")
     principal = total_amount - interest_amount
+    # Факт из ИИ остаётся на подтверждении. Плановое совпадает с кнопкой в приложении: CONFIRMED.
+    status = "CONFIRMED" if tx_type == "PLANNED" else "UNCONFIRMED"
     base = {
         "transaction_date": transaction_date,
         "timezone": timezone,
         "primary_item_id": pay_from_item_id,
-        "transaction_type": "ACTUAL",
-        "status": "UNCONFIRMED",
+        "transaction_type": tx_type,
+        "status": status,
         "comment": comment,
     }
+    parent_body: dict[str, Any] = {
+        **base,
+        "amount_primary_minor": total_amount,
+        "direction": "EXPENSE",
+        "category_id": category_id,
+        "is_split_parent": True,
+    }
+    if plan_id is not None:
+        parent_body["plan_id"] = plan_id
     parent = _create_transaction_impl(
         db,
         user,
-        TransactionCreate.model_validate(
-            {
-                **base,
-                "amount_primary_minor": total_amount,
-                "direction": "EXPENSE",
-                "category_id": category_id,
-                "is_split_parent": True,
-            }
-        ),
+        TransactionCreate.model_validate(parent_body),
     )
     parent.source = AI_MCP_IMPORT_SOURCE
     db.add(parent)
@@ -1954,7 +1974,9 @@ def create_loan_repayment_mcp(
         "parent_id": parent.id,
         "interest_id": interest_tx.id if interest_tx else None,
         "principal_id": principal_tx.id if principal_tx else None,
-        "status": "UNCONFIRMED",
+        "status": status,
+        "transaction_type": tx_type,
+        "plan_id": parent.plan_id,
     }
 
 

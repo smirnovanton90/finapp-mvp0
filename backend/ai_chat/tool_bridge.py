@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from typing import Any, Callable
 
 from fastapi import HTTPException
@@ -491,9 +492,49 @@ def openai_tool_definitions(*, include_web: bool = False) -> list[dict[str, Any]
         ),
         _tool(
             "create_loan_repayment",
-            "Loan/credit repayment (interest + principal).",
-            {"payload": {"type": "object", "additionalProperties": True}},
-            ["payload"],
+            "Loan/mortgage repayment like the app button «Погашение кредитов». "
+            "Parent EXPENSE for the full payment, child EXPENSE for interest, "
+            "child TRANSFER of principal onto the liability. "
+            "Works for ACTUAL and PLANNED. Do not use parts[] for this: parts cannot be a transfer. "
+            "Amounts are minor units (100 RUB = 10000). One call per installment.",
+            {
+                "pay_from_item_id": {
+                    "type": "integer",
+                    "description": "Cash account the payment leaves",
+                },
+                "liability_item_id": {
+                    "type": "integer",
+                    "description": "Loan or mortgage liability item",
+                },
+                "total_amount": {
+                    "type": "integer",
+                    "description": "Full payment in minor units",
+                },
+                "interest_amount": {
+                    "type": "integer",
+                    "description": "Interest part in minor units. Principal = total - interest",
+                },
+                "category_id": {"type": "integer"},
+                "transaction_date": {"type": "string", "description": "ISO date or datetime"},
+                "transaction_type": {
+                    "type": "string",
+                    "enum": ["ACTUAL", "PLANNED"],
+                    "description": "Default ACTUAL. Use PLANNED for a schedule",
+                },
+                "plan_id": {
+                    "type": "integer",
+                    "description": "Plan to attach a PLANNED repayment to",
+                },
+                "comment": {"type": "string"},
+                "timezone": {"type": "string"},
+            },
+            [
+                "pay_from_item_id",
+                "liability_item_id",
+                "total_amount",
+                "interest_amount",
+                "transaction_date",
+            ],
         ),
         _tool(
             "confirm_transactions",
@@ -1180,7 +1221,28 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
         return services.create_they_paid_for_me_mcp(db, user, a.get("payload") or a)
 
     def create_loan_repayment(db: Session, user: User, a: dict[str, Any]) -> Any:
-        return services.create_loan_repayment_mcp(db, user, a.get("payload") or a)
+        payload = a.get("payload") if isinstance(a.get("payload"), dict) else a
+        raw_date = payload.get("transaction_date")
+        if isinstance(raw_date, datetime):
+            when = raw_date
+        else:
+            when = datetime.fromisoformat(str(raw_date))
+        plan_raw = payload.get("plan_id")
+        category_raw = payload.get("category_id")
+        return services.create_loan_repayment_mcp(
+            db,
+            user,
+            pay_from_item_id=int(payload["pay_from_item_id"]),
+            liability_item_id=int(payload["liability_item_id"]),
+            total_amount=int(payload["total_amount"]),
+            interest_amount=int(payload["interest_amount"]),
+            category_id=int(category_raw) if category_raw is not None else None,
+            transaction_date=when,
+            comment=payload.get("comment"),
+            timezone=payload.get("timezone"),
+            transaction_type=str(payload.get("transaction_type") or "ACTUAL"),
+            plan_id=int(plan_raw) if plan_raw is not None else None,
+        )
 
     def confirm_transactions(db: Session, user: User, a: dict[str, Any]) -> Any:
         return services.confirm_transactions_batch(

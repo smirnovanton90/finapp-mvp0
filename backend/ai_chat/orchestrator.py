@@ -21,7 +21,7 @@ from models import AiChatMessage, AiChatThread, AiProviderConnection, User
 
 logger = logging.getLogger(__name__)
 
-MAX_TOOL_ROUNDS = 16
+MAX_TOOL_ROUNDS = 32
 # Карточки сущностей / автолинк в тексте временно отключены — вернём позже.
 # Синхронный Reasoner на минуты держит worker/DB; без лимита остальные запросы «висят».
 MAX_CONCURRENT_AI_TURNS = 2

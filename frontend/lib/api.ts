@@ -2383,6 +2383,15 @@ export async function deleteTransaction(id: number): Promise<void> {
   invalidateReferenceCache("items");
 }
 
+export async function restoreTransaction(id: number): Promise<TransactionOut> {
+  const res = await authFetch(`${API_BASE}/transactions/${id}/restore`, {
+    method: "POST",
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("items");
+  return mapTransactionFromApi(await res.json());
+}
+
 export async function updateTransaction(
   id: number,
   payload: TransactionCreate

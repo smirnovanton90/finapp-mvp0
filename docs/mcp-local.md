@@ -15,7 +15,8 @@ MCP-сервер встроен в FastAPI backend и доступен по пу
 - Write-tools:
   - `create_transactions` — `ACTUAL` (по умолчанию) или `PLANNED`, `status=UNCONFIRMED`, `source=AI_MCP_IMPORT`; опционально `parts[]` для split по категориям (чек)
   - `split_transaction`, `create_debt_transaction`, `create_they_paid_for_me`, `create_loan_repayment`
-  - `confirm_transactions`, `update_transaction`, `update_transactions`, `delete_transaction`, `delete_transactions`
+  - `confirm_transactions`, `update_transaction`, `update_transactions`, `delete_transaction`, `delete_transactions`, `restore_transaction`, `restore_transactions`
+  - Recycle bin: `search_transactions` / `get_transaction_stats` принимают `include_deleted` и `deleted_only`; `get_transaction` отдаёт soft-deleted (поле `deleted_at`)
   - Entities: `create|update|delete_counterparty`, `add_counterparty_synonyms` (для default CP — персональные синонимы пользователя, без изменения глобального справочника), `create|update|delete_category`, `create|update|delete_goal`, `create|update_item`, `archive_item`, `close_item`, `add_item_synonyms`
   - Plans: `create_plan`, `create_plan_with_transactions`, `update_plan`, `delete_plan` (`soft_delete_planned`), `attach_transactions_to_plan`; плюс `link_actual_to_planned` / `unlink_actual_from_planned`
   - Photos:

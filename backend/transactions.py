@@ -2619,6 +2619,65 @@ def _apply_transaction_soft_delete(db: Session, user: User, tx: Transaction) -> 
     tx.deleted_at = datetime.now(timezone.utc)
 
 
+def _apply_transaction_restore(
+    db: Session,
+    user: User,
+    tx: Transaction,
+    *,
+    restore_split_children: bool = True,
+) -> None:
+    """Снять soft-delete и вернуть влияние ACTUAL на остатки (если дата уже наступила)."""
+    if tx.deleted_at is None:
+        return
+
+    if tx.parent_transaction_id is not None:
+        parent = (
+            db.query(Transaction)
+            .filter(
+                Transaction.id == tx.parent_transaction_id,
+                Transaction.user_id == user.id,
+            )
+            .with_for_update()
+            .first()
+        )
+        if (
+            parent is not None
+            and parent.deleted_at is None
+            and not parent.is_split_parent
+        ):
+            _rollback_transaction_balance(db, user, parent)
+            parent.balance_applied = False
+            parent.is_split_parent = True
+
+    apply_balance = (
+        tx.transaction_type == "ACTUAL"
+        and not tx.is_split_parent
+        and is_occurred(tx.transaction_date, tx.timezone)
+    )
+    if apply_balance:
+        _apply_transaction_balance(db, user, tx)
+        tx.balance_applied = True
+    else:
+        tx.balance_applied = False
+    tx.deleted_at = None
+
+    if restore_split_children and tx.is_split_parent:
+        children = (
+            db.query(Transaction)
+            .filter(
+                Transaction.parent_transaction_id == tx.id,
+                Transaction.user_id == user.id,
+                Transaction.deleted_at.isnot(None),
+            )
+            .with_for_update()
+            .all()
+        )
+        for child in children:
+            _apply_transaction_restore(
+                db, user, child, restore_split_children=False
+            )
+
+
 def purge_card_transactions(db: Session, user: User, card_item_id: int) -> int:
     txs = (
         db.query(Transaction)
@@ -2936,6 +2995,28 @@ def unsplit_transaction(
     db.commit()
     db.refresh(parent)
     return parent
+
+
+@router.post("/{tx_id}/restore", response_model=TransactionOut)
+def restore_transaction(
+    tx_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    tx = (
+        db.query(Transaction)
+        .filter(Transaction.id == tx_id, Transaction.user_id == user.id)
+        .with_for_update()
+        .first()
+    )
+    if not tx:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    if tx.deleted_at is None:
+        return _to_transaction_out(db, user, tx)
+    _apply_transaction_restore(db, user, tx)
+    db.commit()
+    db.refresh(tx)
+    return _to_transaction_out(db, user, tx)
 
 
 @router.delete("/{tx_id}")

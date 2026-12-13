@@ -35,6 +35,7 @@ import { buildCategoryLookup, type CategoryNode } from "@/lib/categories";
 import {
   API_BASE,
   deleteTransaction,
+  restoreTransaction,
   fetchCategories,
   fetchCounterparties,
   fetchCounterpartyTransactionCounts,
@@ -84,6 +85,7 @@ import {
   counterpartyNoneIconPath,
   deleteIconPath,
   editIconPath,
+  refreshIconPath,
   splitIconPath,
   transactionTypeIconPath,
   transferIconPath,
@@ -1106,6 +1108,33 @@ export default function TransactionDetailPage() {
     !linkedMatchesCurrent;
 
   const squareActions: DetailAction[] = [];
+  if (isDeleted) {
+    squareActions.push({
+      key: "restore",
+      label: "Восстановить",
+      ariaLabel: "Восстановить транзакцию",
+      iconSrc: refreshIconPath(),
+      iconPx: 30,
+      disabled: actionBusy,
+      onClick: () => {
+        void (async () => {
+          if (actionBusy) return;
+          setActionBusy(true);
+          setError(null);
+          try {
+            const restored = await restoreTransaction(tx.id);
+            setTx(restored);
+          } catch (cause: unknown) {
+            setError(
+              cause instanceof Error ? cause.message : "Не удалось восстановить транзакцию"
+            );
+          } finally {
+            setActionBusy(false);
+          }
+        })();
+      },
+    });
+  }
   if (!isDeleted) {
     if (isPlanned) {
       squareActions.push({

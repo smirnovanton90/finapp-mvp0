@@ -118,6 +118,8 @@ def create_mcp() -> FastMCP:
             "(stated_balance_cents in minor units; status OK|MISMATCH vs computed).\n"
             "Edit/delete: update_transaction, update_transactions (safe bulk + comment "
             "replace; filters need apply=true), delete_transaction(s). "
+            "Soft-deleted txs: search_transactions(deleted_only=true or include_deleted=true), "
+            "get_transaction works for deleted ids, restore_transaction / restore_transactions. "
             "For filter bulk ops preview with apply=false first.\n"
             "Plans: get_plans / get_plan; create_plan (empty) or create_plan_with_transactions; "
             "update_plan; delete_plan(soft_delete_planned=true by default); "

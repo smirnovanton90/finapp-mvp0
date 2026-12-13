@@ -67,6 +67,8 @@ SYSTEM_PROMPT = (
     "когда пользователь явно просит создать план. "
     "Правка плана: update_plan; удаление: delete_plan; прикрепить существующие операции: "
     "attach_transactions_to_plan; фото плана: set_plan_photo / upload_entity_image(entity_type=plan). "
+    "Удалённые операции: search_transactions с deleted_only=true или include_deleted=true; "
+    "get_transaction работает и для удалённых; восстановить — restore_transaction / restore_transactions. "
     "Создание операций: create_transactions. Обязательные поля: "
     "primary_item_id, direction (INCOME|EXPENSE|TRANSFER), "
     "amount в копейках (100 руб = 10000), transaction_date (ISO), "

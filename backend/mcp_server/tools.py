@@ -125,6 +125,8 @@ def _bulk_filters(
     transaction_type: list[str] | None = None,
     sources: list[str] | None = None,
     exclude_sources: list[str] | None = None,
+    include_deleted: bool | None = None,
+    deleted_only: bool | None = None,
 ) -> dict[str, Any] | None:
     filters = {
         "comment_query": comment_query,
@@ -138,6 +140,8 @@ def _bulk_filters(
         "transaction_type": transaction_type,
         "sources": sources,
         "exclude_sources": exclude_sources,
+        "include_deleted": include_deleted,
+        "deleted_only": deleted_only,
     }
     if not any(v is not None for v in filters.values()):
         return None
@@ -533,7 +537,8 @@ def register_tools(mcp: FastMCP) -> None:
     @mcp.tool(
         name="get_transaction",
         description=(
-            "Get one transaction card by id and render the Finatic UI widget in ChatGPT. "
+            "Get one transaction card by id (including soft-deleted) and render the Finatic UI widget. "
+            "deleted_at is set when the tx is in the recycle bin; restore with restore_transaction. "
             "With include_image=true (default), embeds category photo thumbnail when available."
         ),
         meta=transaction_widget_meta(),
@@ -578,8 +583,10 @@ def register_tools(mcp: FastMCP) -> None:
             "(AUTO_ITEM_OPENING is opening balance, not earned cash). "
             "Other sources: MANUAL, TBANK_IMPORT, AI_MCP_IMPORT. "
             "For habits use transaction_type=['ACTUAL'] and status=['CONFIRMED']. "
+            "include_deleted=true also returns soft-deleted txs (deleted_at set). "
+            "deleted_only=true returns only the recycle bin. Default hides deleted. "
             "amount_minor is minor units of currency_code (kopecks/cents). "
-            "Response includes ids plus *_name / category_path / currency_code / source."
+            "Response includes ids plus *_name / category_path / currency_code / source / deleted_at."
         ),
     )
     def search_transactions(
@@ -595,6 +602,8 @@ def register_tools(mcp: FastMCP) -> None:
         transaction_type: list[str] | None = None,
         sources: list[str] | None = None,
         exclude_sources: list[str] | None = None,
+        include_deleted: bool = False,
+        deleted_only: bool = False,
     ) -> dict[str, Any]:
         access = _access()
         require_scope(access, "mcp:read")
@@ -620,6 +629,8 @@ def register_tools(mcp: FastMCP) -> None:
                 transaction_type=transaction_type,
                 sources=sources,
                 exclude_sources=exclude_sources,
+                include_deleted=include_deleted,
+                deleted_only=deleted_only,
             )
         finally:
             db.close()
@@ -632,7 +643,7 @@ def register_tools(mcp: FastMCP) -> None:
             "by_currency sums (amount_minor never mixed across currencies), top_categories, "
             "date_min/date_max. Same filters as search_transactions: date_from, date_to, "
             "item_ids, category_ids, counterparty_ids, comment_query, direction, status, "
-            "transaction_type, sources, exclude_sources. "
+            "transaction_type, sources, exclude_sources, include_deleted, deleted_only. "
             "For P&L without opening balances use "
             "exclude_sources=['AUTO_ITEM_OPENING','AUTO_ITEM_CLOSING','AUTO_ITEM_COMMISSION']. "
             "Prefer this over paging search when you only need counts."
@@ -650,6 +661,8 @@ def register_tools(mcp: FastMCP) -> None:
         transaction_type: list[str] | None = None,
         sources: list[str] | None = None,
         exclude_sources: list[str] | None = None,
+        include_deleted: bool = False,
+        deleted_only: bool = False,
     ) -> dict[str, Any]:
         access = _access()
         require_scope(access, "mcp:read")
@@ -674,6 +687,8 @@ def register_tools(mcp: FastMCP) -> None:
                 transaction_type=transaction_type,
                 sources=sources,
                 exclude_sources=exclude_sources,
+                include_deleted=include_deleted,
+                deleted_only=deleted_only,
             )
         finally:
             db.close()
@@ -1255,6 +1270,85 @@ def register_tools(mcp: FastMCP) -> None:
                         transaction_type=transaction_type,
                         sources=sources,
                         exclude_sources=exclude_sources,
+                    ),
+                    apply=apply,
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="restore_transaction",
+        description=(
+            "Restore one soft-deleted transaction by id (clears deleted_at, re-applies ACTUAL "
+            "balances if the date has occurred). Split parents also restore their deleted parts. "
+            "No-op if the transaction is already active."
+        ),
+    )
+    def restore_transaction(tx_id: int) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.restore_transaction_mcp(db, user, tx_id)
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="restore_transactions",
+        description=(
+            "Restore many soft-deleted transactions by ids or search filters. "
+            "Filter search is recycle-bin only (deleted_only). "
+            "Filters without ids: apply defaults false (preview); set apply=true to restore. Max 200."
+        ),
+    )
+    def restore_transactions(
+        ids: list[int] | None = None,
+        apply: bool | None = None,
+        comment_query: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        item_ids: list[int] | None = None,
+        category_ids: list[int] | None = None,
+        counterparty_ids: list[int] | None = None,
+        direction: list[str] | None = None,
+        status: list[str] | None = None,
+        transaction_type: list[str] | None = None,
+        sources: list[str] | None = None,
+        exclude_sources: list[str] | None = None,
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.restore_transactions_batch(
+                    db,
+                    user,
+                    ids=ids,
+                    filters=_bulk_filters(
+                        comment_query=comment_query,
+                        date_from=date_from,
+                        date_to=date_to,
+                        item_ids=item_ids,
+                        category_ids=category_ids,
+                        counterparty_ids=counterparty_ids,
+                        direction=direction,
+                        status=status,
+                        transaction_type=transaction_type,
+                        sources=sources,
+                        exclude_sources=exclude_sources,
+                        deleted_only=True,
                     ),
                     apply=apply,
                 )

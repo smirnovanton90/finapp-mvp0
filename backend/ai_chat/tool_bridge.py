@@ -298,19 +298,26 @@ def openai_tool_definitions(*, include_web: bool = False) -> list[dict[str, Any]
         _tool(
             "search_transactions",
             "Search transactions (max limit 100). total_matching is full count. "
-            "amount/amount_minor are kopecks; use *_major in user answers.",
+            "amount/amount_minor are kopecks; use *_major in user answers. "
+            "include_deleted / deleted_only for recycle bin.",
             {
                 **filt,
                 "limit": {"type": "integer"},
                 "offset": {"type": "integer"},
                 "include_deleted": {"type": "boolean"},
+                "deleted_only": {"type": "boolean"},
             },
         ),
         _tool(
             "get_transaction_stats",
             "Aggregate transaction stats without downloading rows. "
-            "sum_amount_minor is kopecks; use *_major for user text.",
-            dict(filt),
+            "sum_amount_minor is kopecks; use *_major for user text. "
+            "include_deleted / deleted_only for recycle bin.",
+            {
+                **filt,
+                "include_deleted": {"type": "boolean"},
+                "deleted_only": {"type": "boolean"},
+            },
         ),
         _tool(
             "get_user_context",
@@ -470,6 +477,21 @@ def openai_tool_definitions(*, include_web: bool = False) -> list[dict[str, Any]
         _tool(
             "delete_transactions",
             "Soft-delete many by ids/filters. filters need apply=true.",
+            {
+                "ids": {"type": "array", "items": {"type": "integer"}},
+                "filters": {"type": "object", "additionalProperties": True},
+                "apply": {"type": "boolean"},
+            },
+        ),
+        _tool(
+            "restore_transaction",
+            "Restore one soft-deleted transaction by id (re-applies ACTUAL balances).",
+            {"tx_id": {"type": "integer"}},
+            ["tx_id"],
+        ),
+        _tool(
+            "restore_transactions",
+            "Restore many soft-deleted txs by ids/filters. filters need apply=true.",
             {
                 "ids": {"type": "array", "items": {"type": "integer"}},
                 "filters": {"type": "object", "additionalProperties": True},
@@ -988,6 +1010,8 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
             transaction_type=a.get("transaction_type"),
             sources=a.get("sources"),
             exclude_sources=a.get("exclude_sources"),
+            include_deleted=bool(a.get("include_deleted")),
+            deleted_only=bool(a.get("deleted_only")),
             limit=int(a.get("limit") or 30),
         )
 
@@ -1006,6 +1030,8 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
             transaction_type=a.get("transaction_type"),
             sources=a.get("sources"),
             exclude_sources=a.get("exclude_sources"),
+            include_deleted=bool(a.get("include_deleted")),
+            deleted_only=bool(a.get("deleted_only")),
         )
 
     def get_user_context(db: Session, user: User, a: dict[str, Any]) -> Any:
@@ -1077,6 +1103,18 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
 
     def delete_transactions(db: Session, user: User, a: dict[str, Any]) -> Any:
         return services.delete_transactions_batch(
+            db,
+            user,
+            ids=a.get("ids"),
+            filters=a.get("filters"),
+            apply=bool(a.get("apply", True if a.get("ids") else False)),
+        )
+
+    def restore_transaction(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.restore_transaction_mcp(db, user, int(a["tx_id"]))
+
+    def restore_transactions(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.restore_transactions_batch(
             db,
             user,
             ids=a.get("ids"),
@@ -1271,6 +1309,8 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
         "update_transactions": update_transactions,
         "delete_transaction": delete_transaction,
         "delete_transactions": delete_transactions,
+        "restore_transaction": restore_transaction,
+        "restore_transactions": restore_transactions,
         "create_counterparty": create_counterparty,
         "update_counterparty": update_counterparty,
         "delete_counterparty": delete_counterparty,

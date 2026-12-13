@@ -815,7 +815,6 @@ def get_transaction(db: Session, user: User, transaction_id: int) -> dict[str, A
         .where(
             Transaction.id == transaction_id,
             Transaction.user_id == user.id,
-            Transaction.deleted_at.is_(None),
         )
         .options(
             selectinload(Transaction.primary_item).selectinload(Item.counterparty),
@@ -900,6 +899,7 @@ def get_transaction(db: Session, user: User, transaction_id: int) -> dict[str, A
             if tx.transaction_type == "PLANNED"
             else None
         ),
+        "deleted_at": tx.deleted_at.isoformat() if tx.deleted_at else None,
         "has_photo": bool(getattr(category, "photo_data", None)) if category else False,
     }
 
@@ -1156,12 +1156,17 @@ def _apply_transaction_filters(
     transaction_type: list[str] | None = None,
     sources: list[str] | None = None,
     exclude_sources: list[str] | None = None,
+    include_deleted: bool = False,
+    deleted_only: bool = False,
 ):
     stmt = stmt.where(
         Transaction.user_id == user.id,
-        Transaction.deleted_at.is_(None),
         Transaction.is_split_parent.is_(False),
     )
+    if deleted_only:
+        stmt = stmt.where(Transaction.deleted_at.isnot(None))
+    elif not include_deleted:
+        stmt = stmt.where(Transaction.deleted_at.is_(None))
     if date_from:
         stmt = stmt.where(Transaction.transaction_date >= datetime.combine(date_from, time.min))
     if date_to:
@@ -1212,6 +1217,8 @@ def search_transactions(
     transaction_type: list[str] | None = None,
     sources: list[str] | None = None,
     exclude_sources: list[str] | None = None,
+    include_deleted: bool = False,
+    deleted_only: bool = False,
 ) -> dict[str, Any]:
     limit = max(1, min(limit, 100))
     filter_kwargs = dict(
@@ -1226,6 +1233,8 @@ def search_transactions(
         transaction_type=transaction_type,
         sources=sources,
         exclude_sources=exclude_sources,
+        include_deleted=include_deleted,
+        deleted_only=deleted_only,
     )
     stmt = _apply_transaction_filters(select(Transaction), user, **filter_kwargs)
     stmt = (
@@ -1290,6 +1299,7 @@ def search_transactions(
                 "source": t.source,
                 "plan_id": t.plan_id,
                 "realizes_planned_id": t.realizes_planned_id,
+                "deleted_at": t.deleted_at.isoformat() if t.deleted_at else None,
             }
         )
     return {
@@ -1316,6 +1326,8 @@ def get_transaction_stats(
     transaction_type: list[str] | None = None,
     sources: list[str] | None = None,
     exclude_sources: list[str] | None = None,
+    include_deleted: bool = False,
+    deleted_only: bool = False,
 ) -> dict[str, Any]:
     """Aggregate transaction counts/sums in DB — use instead of paging search for totals."""
     filter_kwargs = dict(
@@ -1330,6 +1342,8 @@ def get_transaction_stats(
         transaction_type=transaction_type,
         sources=sources,
         exclude_sources=exclude_sources,
+        include_deleted=include_deleted,
+        deleted_only=deleted_only,
     )
 
     total_stmt = _apply_transaction_filters(
@@ -1965,6 +1979,7 @@ def _tx_sample_row(tx: Transaction) -> dict[str, Any]:
         "comment": tx.comment,
         "category_id": tx.category_id,
         "source": tx.source,
+        "deleted_at": tx.deleted_at.isoformat() if tx.deleted_at else None,
     }
 
 
@@ -1975,17 +1990,19 @@ def _select_transactions_for_bulk(
     ids: list[int] | None,
     filters: dict[str, Any] | None,
     limit: int = BULK_MAX,
+    include_deleted: bool = False,
+    deleted_only: bool = False,
 ) -> list[Transaction]:
     if ids:
-        rows = list(
-            db.execute(
-                select(Transaction).where(
-                    Transaction.user_id == user.id,
-                    Transaction.id.in_(ids),
-                    Transaction.deleted_at.is_(None),
-                )
-            ).scalars()
-        )
+        cond = [
+            Transaction.user_id == user.id,
+            Transaction.id.in_(ids),
+        ]
+        if deleted_only:
+            cond.append(Transaction.deleted_at.isnot(None))
+        elif not include_deleted:
+            cond.append(Transaction.deleted_at.is_(None))
+        rows = list(db.execute(select(Transaction).where(*cond)).scalars())
         by_id = {t.id: t for t in rows}
         return [by_id[i] for i in ids if i in by_id]
     flt = filters or {}
@@ -2003,6 +2020,8 @@ def _select_transactions_for_bulk(
         transaction_type=flt.get("transaction_type"),
         sources=flt.get("sources"),
         exclude_sources=flt.get("exclude_sources"),
+        include_deleted=bool(flt.get("include_deleted", include_deleted)),
+        deleted_only=bool(flt.get("deleted_only", deleted_only)),
     ).order_by(Transaction.id.asc()).limit(max(1, min(limit, BULK_MAX)))
     return list(db.execute(stmt).scalars())
 
@@ -2404,6 +2423,82 @@ def delete_transactions_batch(
         "apply": True,
         "matched": len(rows),
         "deleted": deleted,
+        "skipped": skipped,
+        "results": results,
+    }
+
+
+def restore_transaction_mcp(db: Session, user: User, tx_id: int) -> dict[str, Any]:
+    from transactions import restore_transaction
+
+    out = restore_transaction(tx_id, db, user)
+    dumped = out.model_dump(mode="json") if hasattr(out, "model_dump") else dict(out)
+    return {"ok": True, "transaction": dumped, "id": dumped.get("id", tx_id)}
+
+
+def restore_transactions_batch(
+    db: Session,
+    user: User,
+    *,
+    ids: list[int] | None = None,
+    filters: dict[str, Any] | None = None,
+    apply: bool | None = None,
+) -> dict[str, Any]:
+    from transactions import _apply_transaction_restore
+
+    using_filters = bool(filters) and not ids
+    do_apply = True if ids and apply is None else bool(apply)
+    flt = dict(filters or {})
+    if using_filters and not flt.get("include_deleted"):
+        flt["deleted_only"] = True
+    rows = _select_transactions_for_bulk(
+        db,
+        user,
+        ids=ids,
+        filters=flt if using_filters else None,
+        include_deleted=True,
+        deleted_only=bool(ids) or bool(flt.get("deleted_only", using_filters)),
+    )
+    sample = [_tx_sample_row(t) for t in rows[:20]]
+    if not do_apply:
+        return {
+            "apply": False,
+            "matched": len(rows),
+            "sample": sample,
+            "using_filters": using_filters,
+        }
+    if len(rows) > BULK_MAX:
+        raise HTTPException(status_code=400, detail=f"Batch too large; max {BULK_MAX}")
+
+    restored = 0
+    skipped = 0
+    results: list[dict[str, Any]] = []
+    for tx in rows:
+        locked = (
+            db.query(Transaction)
+            .filter(Transaction.id == tx.id, Transaction.user_id == user.id)
+            .with_for_update()
+            .first()
+        )
+        if not locked:
+            skipped += 1
+            results.append({"id": tx.id, "ok": False, "skipped": True})
+            continue
+        if locked.deleted_at is None:
+            skipped += 1
+            results.append({"id": locked.id, "ok": True, "skipped": True, "already_active": True})
+            continue
+        try:
+            _apply_transaction_restore(db, user, locked)
+            restored += 1
+            results.append({"id": locked.id, "ok": True, "restored": True})
+        except Exception as exc:  # noqa: BLE001
+            results.append({"id": locked.id, "ok": False, "error": str(exc)})
+    db.commit()
+    return {
+        "apply": True,
+        "matched": len(rows),
+        "restored": restored,
         "skipped": skipped,
         "results": results,
     }

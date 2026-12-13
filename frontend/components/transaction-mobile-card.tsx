@@ -508,6 +508,7 @@ export function TransactionMobileCard({
   onCreateFrom,
   onEdit,
   onDelete,
+  onRestore,
   onUnsplit,
   onAddChild,
   actionsDisabled,
@@ -531,6 +532,7 @@ export function TransactionMobileCard({
   onCreateFrom?: (tx: TransactionMobileCardTx, trigger?: HTMLElement | null) => void;
   onEdit?: (tx: TransactionMobileCardTx, trigger?: HTMLElement | null) => void;
   onDelete?: (id: number) => void;
+  onRestore?: (id: number) => void;
   onUnsplit?: (tx: TransactionMobileCardTx) => void;
   onAddChild?: (tx: TransactionMobileCardTx, trigger?: HTMLElement | null) => void;
   actionsDisabled?: boolean;
@@ -624,7 +626,6 @@ export function TransactionMobileCard({
     rubCents == null ? "" : `${isIncome ? "+" : "-"}${formatAmount(Math.abs(rubCents))} RUB`;
 
   const openDetails = () => {
-    if (tx.isDeleted) return;
     router.push(`/transactions/${tx.id}`);
   };
 
@@ -705,7 +706,15 @@ export function TransactionMobileCard({
       onSelect: (trigger) => onEdit(tx, trigger),
     });
   }
-  if (onDelete) {
+  if (tx.isDeleted && onRestore) {
+    contextActions.push({
+      key: "restore",
+      label: "Восстановить",
+      icon: Undo2,
+      disabled: !!actionsDisabled,
+      onSelect: () => onRestore(tx.id),
+    });
+  } else if (onDelete) {
     contextActions.push({
       key: "delete",
       label: "Удалить",
@@ -719,8 +728,8 @@ export function TransactionMobileCard({
   return (
     <>
     <article
-      role={onActivate ? "button" : tx.isDeleted ? undefined : "link"}
-      tabIndex={onActivate || !tx.isDeleted ? 0 : undefined}
+      role={onActivate ? "button" : "link"}
+      tabIndex={0}
       aria-expanded={onActivate ? expanded : undefined}
       onClick={(event) => {
         if (suppressClickRef.current) {
@@ -973,6 +982,7 @@ type TransactionMobileSplitShared = {
   onCreateFrom?: (tx: TransactionMobileCardTx, trigger?: HTMLElement | null) => void;
   onEdit?: (tx: TransactionMobileCardTx, trigger?: HTMLElement | null) => void;
   onDelete?: (id: number) => void;
+  onRestore?: (id: number) => void;
   onUnsplit?: (tx: TransactionMobileCardTx) => void;
   onAddChild?: (tx: TransactionMobileCardTx, trigger?: HTMLElement | null) => void;
   actionsDisabled?: boolean;

@@ -191,6 +191,7 @@ import {
   createDebtsTransaction,
   createTheyPaidForMeTransaction,
   deleteTransaction,
+  restoreTransaction,
   fetchBanks,
   fetchCategories,
   fetchCounterparties,
@@ -1421,6 +1422,7 @@ function TransactionMobileCard({
   onCreateFrom,
   onEdit,
   onDelete,
+  onRestore,
   onUnsplit,
   onAddChild,
   actionsDisabled,
@@ -1439,6 +1441,7 @@ function TransactionMobileCard({
   onCreateFrom?: (tx: TransactionCard, trigger?: HTMLElement | null) => void;
   onEdit?: (tx: TransactionCard, trigger?: HTMLElement | null) => void;
   onDelete?: (id: number) => void;
+  onRestore?: (id: number) => void;
   onUnsplit?: (tx: TransactionCard) => void;
   onAddChild?: (tx: TransactionCard, trigger?: HTMLElement | null) => void;
   actionsDisabled?: boolean;
@@ -1459,6 +1462,7 @@ function TransactionMobileCard({
       onCreateFrom={onCreateFrom}
       onEdit={onEdit}
       onDelete={onDelete}
+      onRestore={onRestore}
       onUnsplit={onUnsplit}
       onAddChild={onAddChild}
       actionsDisabled={actionsDisabled}
@@ -1545,7 +1549,7 @@ function TransactionMobileTableRow({
   return (
     <TableRow
       className="border-b border-border bg-transparent hover:bg-transparent cursor-pointer"
-      onClick={() => !tx.isDeleted && onEdit(tx)}
+      onClick={() => onEdit(tx)}
     >
       <TableCell colSpan={2} className="py-2 px-0 align-top">
         <div className="flex flex-col gap-0 rounded-none overflow-hidden min-w-0 w-full">
@@ -1790,6 +1794,7 @@ function TransactionCardRow({
   onRealize,
   onEdit,
   onDelete,
+  onRestore,
   isDeleting,
   onConfirm,
   isConfirming,
@@ -1822,6 +1827,7 @@ function TransactionCardRow({
   onRealize: (tx: TransactionCard, trigger?: HTMLElement | null) => void;
   onEdit: (tx: TransactionCard, trigger?: HTMLElement | null) => void;
   onDelete: (id: number) => void;
+  onRestore?: (id: number) => void;
   isDeleting: boolean;
   onConfirm: (tx: TransactionCard) => void;
   isConfirming: boolean;
@@ -2132,7 +2138,7 @@ function TransactionCardRow({
         transition: "opacity 0.2s ease-in-out",
       }}
       onClick={(event) => {
-        if (tx.isDeleted || (event.target as HTMLElement).closest("button, input, a, [role=button], [role=menuitem], [role=menu]")) return;
+        if ((event.target as HTMLElement).closest("button, input, a, [role=button], [role=menuitem], [role=menu]")) return;
         router.push(`/transactions/${tx.id}`);
       }}
     >
@@ -2700,14 +2706,24 @@ function TransactionCardRow({
                 <Pencil className="h-4 w-4" />
                 Редактировать
               </DropdownMenuItem>
-              <DropdownMenuItem
-                variant="destructive"
-                onSelect={() => onDelete(tx.id)}
-                disabled={isDeleteDisabled}
-              >
-                <Trash2 className="h-4 w-4" />
-                Удалить
-              </DropdownMenuItem>
+              {tx.isDeleted ? (
+                <DropdownMenuItem
+                  onSelect={() => onRestore?.(tx.id)}
+                  disabled={isDeleting || !onRestore}
+                >
+                  <Undo2 className="h-4 w-4" />
+                  Восстановить
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem
+                  variant="destructive"
+                  onSelect={() => onDelete(tx.id)}
+                  disabled={isDeleteDisabled}
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Удалить
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -4149,6 +4165,10 @@ function TransactionsView({
   }, [pathname, searchParams, router, isFilterPanelCollapsed, toggleFilterPanel]);
 
   const openEditDialog = (tx: TransactionCard, trigger?: HTMLElement | null) => {
+    if (tx.isDeleted || tx.deleted_at) {
+      router.push(`/transactions/${tx.id}`);
+      return;
+    }
     if (!isDesktop) {
       router.push(`/transactions/${tx.id}`);
       return;
@@ -5947,6 +5967,24 @@ function TransactionsView({
     if (ids.length === 0) return;
     setDeleteIds(ids);
   };
+
+  const handleRestoreTransaction = async (id: number) => {
+    if (isDeleting) return;
+    setIsDeleting(true);
+    setError(null);
+    try {
+      await restoreTransaction(id);
+      await loadAll();
+    } catch (e: unknown) {
+      setError(
+        e && typeof e === "object" && "message" in e
+          ? String((e as { message: string }).message)
+          : "Не удалось восстановить транзакцию."
+      );
+    } finally {
+      setIsDeleting(false);
+    }
+  };
   const resetItemFilters = () => {
     setSelectedItemIds(new Set());
     setItemFilterResetKey((prev) => prev + 1);
@@ -6309,6 +6347,7 @@ function TransactionsView({
       onRealize={openRealizeDialog}
       onEdit={openEditDialog}
       onDelete={(id) => openDeleteDialog([id])}
+      onRestore={handleRestoreTransaction}
       isDeleting={isDeleting}
       onConfirm={handleConfirmStatus}
       isConfirming={
@@ -6331,6 +6370,7 @@ function TransactionsView({
     },
     onEdit: openEditDialog,
     onDelete: (id: number) => openDeleteDialog([id]),
+    onRestore: handleRestoreTransaction,
     onUnsplit: (tx: TransactionCard) => setUnsplitConfirmTxId(tx.id),
     onAddChild: openAddChildDialog,
     actionsDisabled: isDeleting,

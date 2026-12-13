@@ -7352,7 +7352,7 @@ function TransactionsView({
                   }}
                 >
                   <div className="grid gap-4">
-                    {!isBulkEdit && !isRealizeMode && (
+                    {!isBulkEdit && !isRealizeMode && !addChildParentTx && (
                       <FormField label="Фактическая/плановая">
                         <SegmentedSelector
                           options={[

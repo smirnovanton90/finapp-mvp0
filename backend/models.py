@@ -90,6 +90,9 @@ class User(Base):
     ai_chat_threads: Mapped[list["AiChatThread"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
+    ai_chat_actions: Mapped[list["AiChatAction"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
 
 
 class AiProviderConnection(Base):
@@ -173,6 +176,52 @@ class AiChatMessage(Base):
     )
 
     thread: Mapped["AiChatThread"] = relationship(back_populates="messages")
+
+
+class AiChatAction(Base):
+    """Журнал изменений данных, которые сделал ИИ в чатах пользователя.
+
+    Строка живёт отдельно от переписки: удаление чата не стирает след,
+    чтобы другой чат мог найти действие и откатить его.
+    """
+
+    __tablename__ = "ai_chat_actions"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    thread_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("ai_chat_threads.id", ondelete="SET NULL"), nullable=True
+    )
+    thread_title: Mapped[str] = mapped_column(String(200), nullable=False, server_default="")
+    tool_message_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("ai_chat_messages.id", ondelete="SET NULL"), nullable=True
+    )
+    tool_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    entity_type: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    entity_ids: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    args_json: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    effect_json: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    undo_json: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    reversible: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    ok: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+    rolled_back_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rolled_back_by_action_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    user: Mapped["User"] = relationship(back_populates="ai_chat_actions")
+    thread: Mapped[Optional["AiChatThread"]] = relationship(
+        foreign_keys=[thread_id],
+        passive_deletes=True,
+    )
+
+    __table_args__ = (
+        UniqueConstraint("tool_message_id", name="ux_ai_chat_actions_tool_message_id"),
+        Index("ix_ai_chat_actions_user_created", "user_id", "created_at"),
+        Index("ix_ai_chat_actions_thread_id", "thread_id"),
+    )
 
 
 class McpPersonalAccessToken(Base):

@@ -1217,6 +1217,7 @@ def create_they_paid_for_me_transaction(
 
 
 def _create_transaction_impl(db: Session, user: User, data: TransactionCreate) -> Transaction:
+    parent: Transaction | None = None
     if data.parent_transaction_id is not None:
         parent = (
             db.query(Transaction)
@@ -1232,6 +1233,11 @@ def _create_transaction_impl(db: Session, user: User, data: TransactionCreate) -
             raise HTTPException(
                 status_code=400,
                 detail="Invalid parent_transaction_id: parent must exist, belong to user, not be deleted, and be a split parent.",
+            )
+        if parent.transaction_type != data.transaction_type:
+            raise HTTPException(
+                status_code=400,
+                detail="PART_TYPE_MISMATCH: child transaction_type must match the parent",
             )
 
     primary_side = _resolve_effective_side(db, user, data.primary_item_id, True, "primary")
@@ -1419,6 +1425,13 @@ def _create_transaction_impl(db: Session, user: User, data: TransactionCreate) -
     due = data.transaction_type == "ACTUAL" and is_occurred(wall, tx_timezone)
 
     plan_id = data.plan_id
+    if (
+        plan_id is None
+        and parent is not None
+        and parent.plan_id is not None
+        and data.direction in ("INCOME", "EXPENSE")
+    ):
+        plan_id = parent.plan_id
     if plan_id is not None:
         plan = (
             db.query(Plan)
@@ -2838,8 +2851,8 @@ def _split_transaction_impl(
     *,
     commit: bool = True,
 ) -> TransactionSplitOut:
-    if tx.transaction_type != "ACTUAL":
-        raise HTTPException(status_code=400, detail="Can only split ACTUAL transactions")
+    if tx.transaction_type not in ("ACTUAL", "PLANNED"):
+        raise HTTPException(status_code=400, detail="Can only split ACTUAL or PLANNED transactions")
     if tx.parent_transaction_id is not None:
         raise HTTPException(status_code=400, detail="Cannot split a transaction that is already a part")
 
@@ -2895,6 +2908,12 @@ def _split_transaction_impl(
         part_tx = Transaction(
             user_id=user.id,
             transaction_date=tx.transaction_date,
+            timezone=tx.timezone,
+            # Плановая часть баланс не двигает. Фактическая — да, как и раньше.
+            balance_applied=tx.transaction_type == "ACTUAL",
+            source=tx.source,
+            # План только у плановых частей: фактические части в метриках плана не дублируем.
+            plan_id=tx.plan_id if tx.transaction_type == "PLANNED" else None,
             primary_item_id=tx.primary_item_id,
             primary_card_item_id=tx.primary_card_item_id,
             counterparty_item_id=tx.counterparty_item_id,

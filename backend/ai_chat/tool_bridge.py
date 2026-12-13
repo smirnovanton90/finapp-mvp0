@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from ai_chat.providers import deepseek as deepseek_provider
 from ai_chat.providers import yandex as yandex_provider
+from ai_chat import journal
 from mcp_server import services
 from models import User
 
@@ -165,6 +166,67 @@ def openai_tool_definitions(*, include_web: bool = False) -> list[dict[str, Any]
     tools = [
         *web_tools,
         _tool(
+            "list_chats",
+            "List this user's AI chats (thread_id, title, dates), including chats other than "
+            "the current one. Use to see where past work happened.",
+            {"limit": {"type": "integer"}},
+        ),
+        _tool(
+            "read_chat",
+            "Read one chat by thread_id. Any chat of this user, not only the current one. "
+            "User and assistant text, tool names, and that chat's data-change journal. "
+            "Paginate older messages with before_message_id.",
+            {
+                "thread_id": {"type": "integer"},
+                "limit": {"type": "integer"},
+                "before_message_id": {"type": "integer"},
+            },
+            ["thread_id"],
+        ),
+        _tool(
+            "search_chats",
+            "Search text across all of this user's chats and the action journal. "
+            "Use when the user asks what was said or done in another chat.",
+            {
+                "query": {"type": "string"},
+                "thread_id": {"type": "integer", "description": "Optional: only this chat"},
+                "limit": {"type": "integer"},
+            },
+            ["query"],
+        ),
+        _tool(
+            "list_chat_actions",
+            "Journal of data changes made from AI chats: which chat, when, which tool, "
+            "entity ids, and whether rollback is possible. Includes older chats, so past "
+            "deletes show up here. Call this first when something disappeared or the user "
+            "asks who changed data. Newest first. Then rollback_chat_actions.",
+            {
+                "thread_id": {"type": "integer"},
+                "tool_name": {"type": "string"},
+                "query": {"type": "string"},
+                "date_from": {"type": "string", "description": "ISO date or datetime"},
+                "date_to": {"type": "string", "description": "ISO date or datetime"},
+                "include_rolled_back": {"type": "boolean"},
+                "only_reversible": {"type": "boolean"},
+                "limit": {"type": "integer"},
+            },
+        ),
+        _tool(
+            "rollback_chat_actions",
+            "Undo journal rows by action_ids from list_chat_actions. "
+            "Restores soft-deleted transactions and their balance effect, "
+            "deletes transactions that chat created, or writes back the previous field values "
+            "when a snapshot was stored. Pass ids newest-first if they overlap. "
+            "Call only when the user explicitly asks to restore, undo, or roll back.",
+            {
+                "action_ids": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                },
+            },
+            ["action_ids"],
+        ),
+        _tool(
             "get_items",
             "List assets and liabilities with full valuations "
             "(cash, cards, deposits, brokerage cash, property, cars, valuables, other_asset/"
@@ -235,7 +297,8 @@ def openai_tool_definitions(*, include_web: bool = False) -> list[dict[str, Any]
         _tool(
             "create_plan_with_transactions",
             "Create a NEW Plan + PLANNED txs. Only for a brand-new plan. "
-            "If plan_id is already known, use create_transactions with that plan_id instead.",
+            "If plan_id is already known, use create_transactions with that plan_id instead. "
+            "Each tx may include parts[] to split that PLANNED payment into category parts.",
             {
                 "plan": {
                     "type": "object",
@@ -343,6 +406,8 @@ def openai_tool_definitions(*, include_web: bool = False) -> list[dict[str, Any]
             "amount is ALWAYS minor units: 100 RUB = 10000. "
             "Required per item: primary_item_id, direction, amount, transaction_date. "
             "transaction_type defaults to ACTUAL (not EXPENSE). "
+            "Optional parts=[{amount, category_id, comment?}] splits ACTUAL or PLANNED "
+            "into category parts attached to the parent (sum must not exceed amount). "
             "Optional realizes_planned_id on ACTUAL links it 1:1 to a PLANNED id "
             "(prefer link_actual_to_planned for existing txs).",
             {
@@ -380,6 +445,15 @@ def openai_tool_definitions(*, include_web: bool = False) -> list[dict[str, Any]
                                 "type": "integer",
                                 "description": "Attach to existing Plan (from get_plan / get_plans)",
                             },
+                            "parts": {
+                                "type": "array",
+                                "description": (
+                                    "Category parts of this ACTUAL or PLANNED tx. "
+                                    "Each: amount (minor units), category_id, comment?. "
+                                    "Sum must not exceed amount. Parts are attached to the parent."
+                                ),
+                                "items": {"type": "object", "additionalProperties": True},
+                            },
                         },
                         "required": [
                             "primary_item_id",
@@ -395,7 +469,8 @@ def openai_tool_definitions(*, include_web: bool = False) -> list[dict[str, Any]
         ),
         _tool(
             "split_transaction",
-            "Split ACTUAL tx into category parts.",
+            "Split an existing ACTUAL or PLANNED tx into category parts attached to it. "
+            "parts=[{amount, category_id, comment?}]. Sum must not exceed the parent amount.",
             {
                 "tx_id": {"type": "integer"},
                 "parts": {"type": "array", "items": {"type": "object", "additionalProperties": True}},
@@ -871,6 +946,7 @@ def dispatch_tool(
     deepseek_base_url: str | None = None,
     yandex_api_key: str | None = None,
     yandex_folder_id: str | None = None,
+    truncate_result: bool = True,
 ) -> dict[str, Any]:
     args = arguments or {}
     try:
@@ -888,7 +964,10 @@ def dispatch_tool(
             result = _DISPATCH[name](db, user, args)
         if isinstance(result, dict) and result.get("ok") is False:
             return result
-        return _truncate(result if isinstance(result, dict) else {"result": result})
+        full = result if isinstance(result, dict) else {"result": result}
+        if not truncate_result:
+            return full
+        return _truncate(full)
     except KeyError:
         return {"ok": False, "error": f"Unknown tool: {name}", "error_code": "UNKNOWN_TOOL"}
     except Exception as exc:  # noqa: BLE001
@@ -973,6 +1052,50 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
             int(a["plan_id"]),
             list(a.get("transaction_ids") or []),
         )
+
+    def list_chats(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return journal.list_chats(db, user, limit=int(a.get("limit") or 40))
+
+    def read_chat(db: Session, user: User, a: dict[str, Any]) -> Any:
+        before = a.get("before_message_id")
+        return journal.read_chat(
+            db,
+            user,
+            int(a["thread_id"]),
+            limit=int(a.get("limit") or 40),
+            before_message_id=int(before) if before is not None else None,
+        )
+
+    def search_chats(db: Session, user: User, a: dict[str, Any]) -> Any:
+        thread_id = a.get("thread_id")
+        return journal.search_chats(
+            db,
+            user,
+            str(a.get("query") or ""),
+            thread_id=int(thread_id) if thread_id is not None else None,
+            limit=int(a.get("limit") or 20),
+        )
+
+    def list_chat_actions(db: Session, user: User, a: dict[str, Any]) -> Any:
+        thread_id = a.get("thread_id")
+        return journal.list_chat_actions(
+            db,
+            user,
+            thread_id=int(thread_id) if thread_id is not None else None,
+            tool_name=a.get("tool_name"),
+            query=a.get("query"),
+            date_from=a.get("date_from"),
+            date_to=a.get("date_to"),
+            include_rolled_back=bool(a.get("include_rolled_back")),
+            only_reversible=bool(a.get("only_reversible")),
+            limit=int(a.get("limit") or 30),
+        )
+
+    def rollback_chat_actions(db: Session, user: User, a: dict[str, Any]) -> Any:
+        raw = a.get("action_ids") or []
+        if not isinstance(raw, list):
+            raw = [raw]
+        return journal.rollback_chat_actions(db, user, raw)
 
     def set_plan_photo(db: Session, user: User, a: dict[str, Any]) -> Any:
         return services.set_plan_photo_mcp(
@@ -1340,6 +1463,11 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
         "set_category_photo": set_category_photo,
         "set_item_photo": set_item_photo,
         "set_plan_photo": set_plan_photo,
+        "list_chats": list_chats,
+        "read_chat": read_chat,
+        "search_chats": search_chats,
+        "list_chat_actions": list_chat_actions,
+        "rollback_chat_actions": rollback_chat_actions,
     }
 
 

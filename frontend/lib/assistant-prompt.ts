@@ -84,6 +84,7 @@ export function buildPlanCreatedAssistantPrompt(plan: {
     `План «${plan.name}» УЖЕ создан (plan_id=${plan.id}, вид=${directionLabel}).`,
     "Сначала вызови get_plan(plan_id) — не создавай второй план.",
     "Добавь плановые транзакции через create_transactions: transaction_type=PLANNED и plan_id этого плана.",
+    "Если платёж нужно разбить по категориям, передай parts=[{amount, category_id, comment?}] — части прикрепятся к этой плановой.",
     "Уточни счета, категории, суммы и даты при необходимости.",
   ];
   if (plan.comment?.trim()) {

@@ -163,7 +163,7 @@ export default function PlanDetailPage() {
           }),
         ]);
         const activePlanned = planned
-          .filter((tx) => !tx.deleted_at)
+          .filter((tx) => !tx.deleted_at && tx.parent_transaction_id == null)
           .sort((a, b) =>
             txDateKey(a.transaction_date).localeCompare(txDateKey(b.transaction_date))
           );
@@ -406,8 +406,9 @@ export default function PlanDetailPage() {
                 [
                   `План «${plan.name}» УЖЕ существует (plan_id=${plan.id}, direction=${plan.direction}).`,
                   "Сначала вызови get_plan с этим plan_id — не создавай новый план.",
-                  "Добавь недостающие плановые транзакции через create_transactions с plan_id и transaction_type=PLANNED,",
-                  "или скорректируй суммы/даты существующих.",
+                  "Добавь недостающие плановые транзакции через create_transactions с plan_id и transaction_type=PLANNED.",
+                  "Платёж можно разбить на части через parts (сумма, категория) — они прикрепятся к плановой.",
+                  "Можно скорректировать суммы и даты существующих.",
                 ].join(" ")
               ),
           },

@@ -13,7 +13,7 @@ MCP-сервер встроен в FastAPI backend и доступен по пу
   - `get_transaction` → `ui://finatic/transaction-card.v3.html` (mobile layout 1:1, PNG icons with alpha)
   - tools возвращают plain dict → `structuredContent` / `window.openai.toolOutput` с thumbnail `photo_data_url`
 - Write-tools:
-  - `create_transactions` — `ACTUAL` (по умолчанию) или `PLANNED`, `status=UNCONFIRMED`, `source=AI_MCP_IMPORT`; опционально `parts[]` для split по категориям (чек)
+  - `create_transactions` — `ACTUAL` (по умолчанию) или `PLANNED`, `status=UNCONFIRMED`, `source=AI_MCP_IMPORT`; опционально `parts[]` делит фактическую или плановую на части по категориям и прикрепляет их к материнской
   - `split_transaction`, `create_debt_transaction`, `create_they_paid_for_me`, `create_loan_repayment`
   - `confirm_transactions`, `update_transaction`, `update_transactions`, `delete_transaction`, `delete_transactions`, `restore_transaction`, `restore_transactions`
   - Recycle bin: `search_transactions` / `get_transaction_stats` принимают `include_deleted` и `deleted_only`; `get_transaction` отдаёт soft-deleted (поле `deleted_at`)

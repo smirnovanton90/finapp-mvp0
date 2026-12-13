@@ -1502,7 +1502,9 @@ def get_user_context(db: Session, user: User) -> dict[str, Any]:
         "rules": [
             "Amounts are non-negative integers in minor currency units (kopecks/cents).",
             "Direction is INCOME, EXPENSE or TRANSFER — never encode direction in the amount sign.",
-            "Create only ACTUAL transactions; MCP always writes status=UNCONFIRMED.",
+            "transaction_type is ACTUAL (default) or PLANNED. MCP writes status=UNCONFIRMED.",
+            "Optional parts=[{amount, category_id, comment?}] splits ACTUAL or PLANNED into "
+            "category parts attached to the parent. Sum of parts must not exceed the parent amount.",
             "category.scope must be INCOME/BOTH for income and EXPENSE/BOTH for expense.",
             "For TRANSFER set counterparty_item_id and leave category_id/counterparty_id/related_item_id null.",
             "Resolve item/category/counterparty IDs via tools before create_transactions.",
@@ -1652,11 +1654,12 @@ def create_plan_with_transactions_mcp(
     plan_body.pop("related_item_id", None)  # план не привязан к одному активу
     plan_body.setdefault("source", "AI")
     tx_payloads: list[TransactionCreate] = []
+    parts_by_index: list[list[TransactionSplitPartCreate] | None] = []
     income_count = 0
     expense_count = 0
     for raw in transactions or []:
         payload = _coerce_ai_transaction_payload(dict(raw or {}))
-        payload.pop("parts", None)
+        parts_by_index.append(_parse_parts(payload.pop("parts", None)))
         payload["transaction_type"] = str(
             payload.get("transaction_type") or "PLANNED"
         ).strip().upper()
@@ -1687,11 +1690,33 @@ def create_plan_with_transactions_mcp(
         transactions=tx_payloads,
     )
     out = create_plan_with_transactions(data, db, user)
+    tx_rows: list[dict[str, Any]] = []
+    for tx_model, parts in zip(out.transactions, parts_by_index):
+        row = tx_model.model_dump(mode="json")
+        if parts:
+            parent_tx = (
+                db.query(Transaction)
+                .filter(Transaction.id == tx_model.id, Transaction.user_id == user.id)
+                .with_for_update()
+                .first()
+            )
+            if parent_tx is None:
+                raise HTTPException(status_code=400, detail="Created transaction not found")
+            split_out = _split_transaction_impl(
+                db,
+                user,
+                parent_tx,
+                TransactionSplitCreate(parts=parts),
+                commit=True,
+            )
+            row["is_split_parent"] = True
+            row["part_ids"] = [p.id for p in split_out.parts]
+        tx_rows.append(row)
     return {
         "ok": True,
         "plan": out.plan.model_dump(mode="json"),
-        "transactions": [t.model_dump(mode="json") for t in out.transactions],
-        "created_transactions": len(out.transactions),
+        "transactions": tx_rows,
+        "created_transactions": len(tx_rows),
     }
 
 
@@ -1713,11 +1738,6 @@ def create_transactions_batch(
                     detail="transaction_type must be ACTUAL or PLANNED",
                 )
             parts = _parse_parts(parts_raw)
-            if parts is not None and tx_type != "ACTUAL":
-                raise HTTPException(
-                    status_code=400,
-                    detail="SPLIT_REQUIRES_ACTUAL: parts are only allowed for ACTUAL transactions",
-                )
             data = TransactionCreate.model_validate(
                 {
                     **payload,

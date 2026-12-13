@@ -720,8 +720,9 @@ def register_tools(mcp: FastMCP) -> None:
             "Each item needs resolved IDs: primary_item_id, category_id (scope must match "
             "direction: INCOME/BOTH or EXPENSE/BOTH), counterparty_id or counterparty_item_id "
             "for TRANSFER, amount in minor units, direction, transaction_date (ISO-8601). "
-            "Optional parts=[{amount, category_id, comment?}] splits an ACTUAL parent by category "
-            "(receipt flow: parent.comment=store; part.comment=items). "
+            "Optional parts=[{amount, category_id, comment?}] splits an ACTUAL or PLANNED parent "
+            "by category and attaches the parts to it (receipt: parent.comment=store; "
+            "part.comment=items). Sum of parts must not exceed the parent amount. "
             "Also supports asset_link_type, related_item_id, plan_id, is_split_parent, "
             "parent_transaction_id, realizes_planned_id (ACTUAL only: 1:1 link to a PLANNED id; "
             "marks that planned REALIZED). Prefer link_actual_to_planned for existing txs. "
@@ -761,6 +762,8 @@ def register_tools(mcp: FastMCP) -> None:
             "(direction=INCOME|EXPENSE, defaults from tx majority or EXPENSE; source defaults to AI). "
             "transactions=[] of PLANNED (preferred) or ACTUAL rows with primary_item_id, "
             "amount, direction, transaction_date, category_id for INCOME/EXPENSE, etc. "
+            "Optional parts=[{amount, category_id, comment?}] on a row splits that PLANNED or ACTUAL "
+            "into category parts attached to the parent (sum must not exceed the row amount). "
             "Example: rent every 1st — one plan 'Аренда' direction=EXPENSE + N monthly PLANNED expenses. "
             "Salary — plan direction=INCOME + PLANNED incomes. "
             "Mortgage schedule photo — one plan + one PLANNED per installment. "
@@ -895,9 +898,10 @@ def register_tools(mcp: FastMCP) -> None:
     @mcp.tool(
         name="split_transaction",
         description=(
-            "Split an existing ACTUAL transaction into category parts. "
+            "Split an existing ACTUAL or PLANNED transaction into category parts attached to it. "
             "parts=[{amount|amount_rub, category_id, comment?}]. "
-            "Sum of parts must not exceed parent amount."
+            "Sum of parts must not exceed parent amount. "
+            "PLANNED parts stay PLANNED and keep the parent's plan."
         ),
     )
     def split_transaction(tx_id: int, parts: list[dict[str, Any]]) -> dict[str, Any]:

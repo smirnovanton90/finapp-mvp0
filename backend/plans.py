@@ -68,6 +68,9 @@ def _plan_metrics(txs: list[Transaction]) -> dict:
             continue
         tx_date = as_wall_clock(tx.transaction_date).date()
         if tx.transaction_type == "PLANNED":
+            # Часть разбиения не отдельный платёж: сумма графика сидит на материнской.
+            if tx.parent_transaction_id is not None:
+                continue
             # Период — min/max дат плановых, в т.ч. уже реализованных.
             if first_date is None or tx_date < first_date:
                 first_date = tx_date

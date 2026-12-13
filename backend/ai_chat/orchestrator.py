@@ -9,12 +9,14 @@ import threading
 import uuid
 from typing import Any
 
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from ai_chat.journal import cross_chat_preamble, prepare_undo, record_tool_action
 from ai_chat.providers import deepseek as deepseek_provider
 from ai_chat.providers import yandex as yandex_provider
 from ai_chat.schemas import AiEntityCard, AiToolTraceItem
-from ai_chat.tool_bridge import WEB_TOOL_NAMES, dispatch_tool, openai_tool_definitions
+from ai_chat.tool_bridge import WEB_TOOL_NAMES, _truncate, dispatch_tool, openai_tool_definitions
 from ai_chat.widgets import humanize_money_for_model, strip_images_for_model
 from integration_token_crypto import decrypt_token
 from models import AiChatMessage, AiChatThread, AiProviderConnection, User
@@ -73,6 +75,9 @@ SYSTEM_PROMPT = (
     "primary_item_id, direction (INCOME|EXPENSE|TRANSFER), "
     "amount в копейках (100 руб = 10000), transaction_date (ISO), "
     "transaction_type=ACTUAL или PLANNED; для плановых укажи plan_id. "
+    "Плановую тоже можно разбить на части: parts=[{amount, category_id, comment?}] "
+    "в create_transactions или create_plan_with_transactions, либо split_transaction "
+    "для уже созданной. Сумма частей не больше суммы операции, части прикрепляются к ней. "
     "После created>0 скажи пользователю простым языком, что записал (счёт, сумма RUB, категория) "
     "и предложи подтвердить, затем confirm_transactions. "
     "Контрольные точки баланса (не путать с изменением баланса через операции): "
@@ -165,6 +170,47 @@ SYSTEM_PROMPT = (
     "Не выдумывай свежие цифры и новости. В ответе кратко ссылайся на источники (название + URL). "
     "Данные пользователя в Финатике по-прежнему только через финансовые tools."
 )
+
+CROSS_CHAT_RULES = (
+    "Память между чатами. У этого пользователя есть и другие чаты, и тебе доступны все они, "
+    "не только текущий. Инструменты: list_chats, read_chat, search_chats. "
+    "Каждое изменение данных пишется в общий журнал list_chat_actions: номер записи, чат, время, "
+    "что изменилось и можно ли откатить. Туда же попадают старые чаты, в том числе уже случившиеся удаления. "
+    "Если пользователь спрашивает, куда делись операции, кто что удалил или просит найти концы, "
+    "сначала вызови list_chat_actions и при необходимости search_chats или read_chat. "
+    "Не говори, что других чатов не видишь и что истории нет. "
+    "Откат: rollback_chat_actions с action_ids из журнала. "
+    "Откат удаления восстанавливает операции и их влияние на баланс. "
+    "Если пользователь только спрашивает, что случилось, покажи журнал и дождись явной просьбы откатить. "
+    "Если он прямо просит вернуть, отменить или откатить, сразу вызови rollback_chat_actions. "
+    "Несколько записей откатывай от более новых к более старым. "
+    "В начале хода уже есть короткий список других чатов и последних действий. "
+    "Это не вся история: за полной перепиской и полным журналом ходи в tools."
+)
+
+
+def _public_tool_result(name: str, result: Any) -> Any:
+    """В контекст модели не кладём сырой undo: для отката хватает id записи журнала."""
+    if name != "rollback_chat_actions" or not isinstance(result, dict):
+        return result
+    compact = []
+    for row in result.get("results") or []:
+        if not isinstance(row, dict):
+            continue
+        compact.append(
+            {
+                "action_id": row.get("action_id"),
+                "ok": row.get("ok"),
+                "summary": row.get("summary"),
+                "error": row.get("error"),
+            }
+        )
+    return {
+        "ok": result.get("ok"),
+        "rolled_back": result.get("rolled_back"),
+        "failed": result.get("failed"),
+        "results": compact,
+    }
 
 
 def _looks_like_web_refusal(text: str | None) -> bool:
@@ -546,9 +592,18 @@ def _run_chat_turn_locked(
     include_web = bool(deepseek_search_key) or bool(
         yandex_search_key and yandex_search_folder
     )
-    system_content = SYSTEM_PROMPT
+    system_content = f"{SYSTEM_PROMPT}\n\n{CROSS_CHAT_RULES}"
     if include_web:
-        system_content = f"{SYSTEM_PROMPT}\n\n{WEB_ENABLED_NOTICE}"
+        system_content = f"{system_content}\n\n{WEB_ENABLED_NOTICE}"
+    try:
+        preamble = cross_chat_preamble(db, user, thread)
+        if preamble:
+            system_content = f"{system_content}\n\n{preamble}"
+    except SQLAlchemyError:
+        logger.exception("ai_chat cross-chat preamble failed user=%s", user.id)
+        db.rollback()
+    except Exception:
+        logger.exception("ai_chat cross-chat preamble failed user=%s", user.id)
     messages: list[dict[str, Any]] = [{"role": "system", "content": system_content}]
     for m in history:
         if m.role in ("user", "assistant", "tool"):
@@ -592,6 +647,14 @@ def _run_chat_turn_locked(
         tool_call_id: str,
     ) -> None:
         nonlocal tool_trace
+        undo_prep = None
+        try:
+            undo_prep = prepare_undo(db, user, name, args)
+        except SQLAlchemyError:
+            logger.exception("ai_chat undo prep failed tool=%s", name)
+            db.rollback()
+        except Exception:
+            logger.exception("ai_chat undo prep failed tool=%s", name)
         result = dispatch_tool(
             db,
             user,
@@ -602,6 +665,7 @@ def _run_chat_turn_locked(
             deepseek_base_url=deepseek_search_base,
             yandex_api_key=yandex_search_key,
             yandex_folder_id=yandex_search_folder,
+            truncate_result=False,
         )
         ok = True
         summary = name
@@ -638,7 +702,8 @@ def _run_chat_turn_locked(
                 ok = False
                 summary = f"{name}: {result.get('error')}"
         tool_trace.append(AiToolTraceItem(name=name, ok=ok, summary=summary))
-        model_result = humanize_money_for_model(strip_images_for_model(result))
+        public_result = _public_tool_result(name, result)
+        model_result = humanize_money_for_model(strip_images_for_model(_truncate(public_result)))
         tool_content = json.dumps(model_result, ensure_ascii=False, default=str)
         tool_row = _persist(
             db,
@@ -649,6 +714,22 @@ def _run_chat_turn_locked(
             name=name,
         )
         messages.append(_msg_to_openai(tool_row))
+        try:
+            record_tool_action(
+                db,
+                user,
+                thread,
+                tool_message=tool_row,
+                name=name,
+                args=args,
+                result=result if isinstance(result, dict) else {"result": result},
+                undo_prep=undo_prep,
+            )
+        except SQLAlchemyError:
+            logger.exception("ai_chat journal failed tool=%s", name)
+            db.rollback()
+        except Exception:
+            logger.exception("ai_chat journal failed tool=%s", name)
 
     for _round in range(MAX_TOOL_ROUNDS):
         raw = _call_model(messages)

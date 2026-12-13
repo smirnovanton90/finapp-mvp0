@@ -4,7 +4,7 @@ MCP-сервер встроен в FastAPI backend и доступен по пу
 
 ## Что уже есть
 
-- Read-tools: `get_items` (все активы/пассивы), `get_categories`, `get_counterparties`, `get_counterparty`, `get_item`, `get_category`, `get_goal`, `get_transaction` (карточки + MCP Apps UI widgets), `get_entity_image`, `get_goals`, `search_transactions`, `get_transaction_stats`, `get_user_context`
+- Read-tools: `get_items` (все активы/пассивы), `get_categories`, `get_counterparties`, `get_counterparty`, `get_item`, `get_category`, `get_goal`, `get_plans`, `get_plan`, `get_transaction` (карточки + MCP Apps UI widgets), `get_entity_image` (`counterparty|category|item|plan`), `get_goals`, `search_transactions`, `get_transaction_stats`, `get_user_context`
 - MCP Apps UI (`text/html+skybridge`, `openai/outputTemplate` + `openai/widgetAccessible`): HTML-виджеты в дизайне карточек приложения
   - `get_counterparty` → `ui://finatic/counterparty-card.v4.html`
   - `get_item` → `ui://finatic/item-card.v1.html` (актив / счёт / обязательство)
@@ -17,10 +17,11 @@ MCP-сервер встроен в FastAPI backend и доступен по пу
   - `split_transaction`, `create_debt_transaction`, `create_they_paid_for_me`, `create_loan_repayment`
   - `confirm_transactions`, `update_transaction`, `update_transactions`, `delete_transaction`, `delete_transactions`
   - Entities: `create|update|delete_counterparty`, `add_counterparty_synonyms` (для default CP — персональные синонимы пользователя, без изменения глобального справочника), `create|update|delete_category`, `create|update|delete_goal`, `create|update_item`, `archive_item`, `close_item`, `add_item_synonyms`
+  - Plans: `create_plan`, `create_plan_with_transactions`, `update_plan`, `delete_plan` (`soft_delete_planned`), `attach_transactions_to_plan`; плюс `link_actual_to_planned` / `unlink_actual_from_planned`
   - Photos:
-    - **ChatGPT / вложения:** `upload_entity_image` (`entity_type`, `entity_id`, `file`) с `_meta["openai/fileParams"]=["file"]` — клиент передаёт временный `download_url`, сервер скачивает, ресайзит до 1024px, снимает EXIF и сохраняет; в ответе — метаданные + MCP Image (inline в чате)
+    - **ChatGPT / вложения:** `upload_entity_image` (`entity_type`, `entity_id`, `file`) с `_meta["openai/fileParams"]=["file"]` — клиент передаёт временный `download_url`, сервер скачивает, ресайзит до 1024px, снимает EXIF и сохраняет; в ответе — метаданные + MCP Image (inline в чате); `entity_type`: `counterparty|category|item|plan`
     - **Показ в чате:** `get_counterparty` / `get_item` / `get_category` / `get_goal` / `get_transaction` (`include_image=true`) или `get_entity_image` — не полагаться на `photo_url` (ChatGPT часто не встраивает внешние URL)
-    - Fallback: `set_counterparty_logo` / `set_counterparty_photo` / `set_category_photo` / `set_item_photo` (`image_base64` или `image_url`); также `logo_base64`/`photo_base64` в create/update
+    - Fallback: `set_counterparty_logo` / `set_counterparty_photo` / `set_category_photo` / `set_item_photo` / `set_plan_photo` (`image_base64` или `image_url`); также `logo_base64`/`photo_base64` в create/update
 - `search_transactions` / `get_transaction_stats` принимают `sources` и `exclude_sources`. Для аналитики доходов/расходов без начальных остатков: `exclude_sources=["AUTO_ITEM_OPENING","AUTO_ITEM_CLOSING","AUTO_ITEM_COMMISSION"]`
 - Массовые update/delete/confirm по фильтрам: сначала `apply=false` (preview), затем `apply=true`
 - **OAuth 2.1** (по умолчанию): ChatGPT подключается с OAuth; пользователь логинится логином/паролем Finatic; tools работают от его `user_id`

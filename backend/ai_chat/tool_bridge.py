@@ -250,6 +250,46 @@ def openai_tool_definitions(*, include_web: bool = False) -> list[dict[str, Any]
             ["plan"],
         ),
         _tool(
+            "create_plan",
+            "Create an empty Plan without transactions. "
+            "payload={name, direction?=INCOME|EXPENSE, comment?}. "
+            "Prefer create_plan_with_transactions when also creating PLANNED rows.",
+            {"payload": {"type": "object", "additionalProperties": True}},
+            ["payload"],
+        ),
+        _tool(
+            "update_plan",
+            "Update Plan name/comment/direction. payload={name?, comment?, direction?}.",
+            {
+                "plan_id": {"type": "integer"},
+                "payload": {"type": "object", "additionalProperties": True},
+            },
+            ["plan_id", "payload"],
+        ),
+        _tool(
+            "delete_plan",
+            "Soft-delete a Plan. soft_delete_planned=true (default) also soft-deletes "
+            "non-REALIZED PLANNED txs under the plan.",
+            {
+                "plan_id": {"type": "integer"},
+                "soft_delete_planned": {"type": "boolean"},
+            },
+            ["plan_id"],
+        ),
+        _tool(
+            "attach_transactions_to_plan",
+            "Attach existing transactions to a Plan (set plan_id). "
+            "transaction_ids required; directions must match plan.direction.",
+            {
+                "plan_id": {"type": "integer"},
+                "transaction_ids": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                },
+            },
+            ["plan_id", "transaction_ids"],
+        ),
+        _tool(
             "get_transaction",
             "Get one transaction by id.",
             {"transaction_id": {"type": "integer"}, "include_image": {"type": "boolean"}},
@@ -281,7 +321,10 @@ def openai_tool_definitions(*, include_web: bool = False) -> list[dict[str, Any]
             "get_entity_image",
             "Return whether an entity has an image and a short metadata summary (no binary).",
             {
-                "entity_type": {"type": "string", "enum": ["counterparty", "category", "item"]},
+                "entity_type": {
+                    "type": "string",
+                    "enum": ["counterparty", "category", "item", "plan"],
+                },
                 "entity_id": {"type": "integer"},
             },
             ["entity_type", "entity_id"],
@@ -666,6 +709,16 @@ def openai_tool_definitions(*, include_web: bool = False) -> list[dict[str, Any]
             },
             ["item_id"],
         ),
+        _tool(
+            "set_plan_photo",
+            "Set Plan photo via image_base64 or image_url.",
+            {
+                "plan_id": {"type": "integer"},
+                "image_base64": {"type": "string"},
+                "image_url": {"type": "string"},
+            },
+            ["plan_id"],
+        ),
     ]
     return tools
 
@@ -875,6 +928,37 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
             user,
             a.get("plan") or {},
             txs,
+        )
+
+    def create_plan(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.create_plan_mcp(db, user, a.get("payload") or a)
+
+    def update_plan(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.update_plan_mcp(db, user, int(a["plan_id"]), a.get("payload") or {})
+
+    def delete_plan(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.delete_plan_mcp(
+            db,
+            user,
+            int(a["plan_id"]),
+            soft_delete_planned=bool(a.get("soft_delete_planned", True)),
+        )
+
+    def attach_transactions_to_plan(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.attach_transactions_to_plan_mcp(
+            db,
+            user,
+            int(a["plan_id"]),
+            list(a.get("transaction_ids") or []),
+        )
+
+    def set_plan_photo(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.set_plan_photo_mcp(
+            db,
+            user,
+            int(a["plan_id"]),
+            a.get("image_base64"),
+            image_url=a.get("image_url"),
         )
 
     def get_transaction(db: Session, user: User, a: dict[str, Any]) -> Any:
@@ -1166,6 +1250,10 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
         "get_plans": get_plans,
         "get_plan": get_plan,
         "create_plan_with_transactions": create_plan_with_transactions,
+        "create_plan": create_plan,
+        "update_plan": update_plan,
+        "delete_plan": delete_plan,
+        "attach_transactions_to_plan": attach_transactions_to_plan,
         "get_transaction": get_transaction,
         "search_transactions": search_transactions,
         "get_transaction_stats": get_transaction_stats,
@@ -1211,6 +1299,7 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
         "set_counterparty_photo": set_counterparty_photo,
         "set_category_photo": set_category_photo,
         "set_item_photo": set_item_photo,
+        "set_plan_photo": set_plan_photo,
     }
 
 

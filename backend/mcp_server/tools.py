@@ -310,13 +310,13 @@ def register_tools(mcp: FastMCP) -> None:
     @mcp.tool(
         name="get_entity_image",
         description=(
-            "Return the stored image for counterparty | category | item as an MCP image "
+            "Return the stored image for counterparty | category | item | plan as an MCP image "
             "(inline in chat). Prefer this over opening photo_url."
         ),
         structured_output=False,
     )
     def get_entity_image(
-        entity_type: Literal["counterparty", "category", "item"],
+        entity_type: Literal["counterparty", "category", "item", "plan"],
         entity_id: int,
     ) -> Any:
         access = _access()
@@ -766,6 +766,111 @@ def register_tools(mcp: FastMCP) -> None:
             try:
                 return services.create_plan_with_transactions_mcp(
                     db, user, plan, transactions or []
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="create_plan",
+        description=(
+            "Create an empty Plan (named container for PLANNED/ACTUAL txs) without transactions. "
+            "payload={name, direction?=INCOME|EXPENSE, comment?}. source defaults to AI. "
+            "Prefer create_plan_with_transactions when creating a plan together with PLANNED rows. "
+            "To add txs later: create_transactions with plan_id, or attach_transactions_to_plan."
+        ),
+    )
+    def create_plan(payload: dict[str, Any]) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.create_plan_mcp(db, user, payload)
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="update_plan",
+        description=(
+            "Update a Plan: name, comment, and/or direction (INCOME|EXPENSE). "
+            "payload={name?, comment?, direction?}. Does not change transactions."
+        ),
+    )
+    def update_plan(plan_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.update_plan_mcp(db, user, plan_id, payload)
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="delete_plan",
+        description=(
+            "Soft-delete a Plan. soft_delete_planned=true (default) also soft-deletes "
+            "non-REALIZED PLANNED transactions under the plan; set false to keep them. "
+            "ACTUAL txs stay; their plan_id remains but the plan is marked deleted."
+        ),
+    )
+    def delete_plan(
+        plan_id: int,
+        soft_delete_planned: bool = True,
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.delete_plan_mcp(
+                    db,
+                    user,
+                    plan_id,
+                    soft_delete_planned=soft_delete_planned,
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="attach_transactions_to_plan",
+        description=(
+            "Attach existing transactions to a Plan (set plan_id). "
+            "transaction_ids=[...]. Direction of each tx must match plan.direction. "
+            "Prefer create_transactions with plan_id for brand-new PLANNED rows."
+        ),
+    )
+    def attach_transactions_to_plan(
+        plan_id: int,
+        transaction_ids: list[int],
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.attach_transactions_to_plan_mcp(
+                    db, user, plan_id, transaction_ids
                 )
             except Exception as exc:  # noqa: BLE001
                 return _mcp_error(exc)
@@ -1812,7 +1917,7 @@ def register_tools(mcp: FastMCP) -> None:
         description=(
             "Upload or replace an image on a Finatic entity from a ChatGPT-attached file. "
             "Prefer this over base64 tools when the user attaches a photo in chat. "
-            "entity_type: counterparty | category | item. "
+            "entity_type: counterparty | category | item | plan. "
             "For counterparties: LEGAL→logo, PERSON→photo. "
             "Server downloads file.download_url, resizes to max 1024px, strips EXIF, stores. "
             "On success returns JSON metadata plus the saved image as MCP image content "
@@ -1828,7 +1933,7 @@ def register_tools(mcp: FastMCP) -> None:
         structured_output=False,
     )
     def upload_entity_image(
-        entity_type: Literal["counterparty", "category", "item"],
+        entity_type: Literal["counterparty", "category", "item", "plan"],
         entity_id: int,
         file: OpenAIFile,
     ) -> Any:
@@ -1977,6 +2082,35 @@ def register_tools(mcp: FastMCP) -> None:
             try:
                 return services.set_item_photo_mcp(
                     db, user, item_id, image_base64, image_url=image_url
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="set_plan_photo",
+        description=(
+            "Upload/replace photo for a Plan. "
+            "Prefer upload_entity_image(entity_type=plan) when the user attaches a file in ChatGPT. "
+            "Fallback: image_base64 or image_url (PNG/JPEG/WebP)."
+        ),
+    )
+    def set_plan_photo(
+        plan_id: int,
+        image_base64: str | None = None,
+        image_url: str | None = None,
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.set_plan_photo_mcp(
+                    db, user, plan_id, image_base64, image_url=image_url
                 )
             except Exception as exc:  # noqa: BLE001
                 return _mcp_error(exc)

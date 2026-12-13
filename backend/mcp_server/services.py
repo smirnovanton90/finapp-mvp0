@@ -1109,9 +1109,19 @@ def get_entity_image_bytes(
         fmt = "JPEG" if "jpeg" in mime else "PNG" if "png" in mime else "WEBP"
         return bytes(item.photo_data), fmt, mime
 
+    if kind == "plan":
+        from plans import get_plan_or_404
+
+        plan = get_plan_or_404(db, user, entity_id)
+        if not plan.photo_data:
+            raise HTTPException(status_code=404, detail="У плана нет фото.")
+        mime = plan.photo_mime or "image/png"
+        fmt = "JPEG" if "jpeg" in mime else "PNG" if "png" in mime else "WEBP"
+        return bytes(plan.photo_data), fmt, mime
+
     raise HTTPException(
         status_code=400,
-        detail="entity_type must be counterparty | category | item",
+        detail="entity_type must be counterparty | category | item | plan",
     )
 
 
@@ -2644,12 +2654,12 @@ def upload_entity_image_mcp(
     image_base64: str | None = None,
     image_url: str | None = None,
 ) -> dict[str, Any]:
-    """Upload/replace image for counterparty / category / item (ChatGPT fileParams-friendly)."""
+    """Upload/replace image for counterparty / category / item / plan (ChatGPT fileParams-friendly)."""
     kind = (entity_type or "").strip().lower()
-    if kind not in {"counterparty", "category", "item"}:
+    if kind not in {"counterparty", "category", "item", "plan"}:
         raise HTTPException(
             status_code=400,
-            detail="entity_type must be counterparty | category | item",
+            detail="entity_type must be counterparty | category | item | plan",
         )
 
     if kind == "counterparty":
@@ -2674,6 +2684,14 @@ def upload_entity_image_mcp(
             db, user, entity_id, image_base64, file=file, image_url=image_url
         )
         result["entity_type"] = "category"
+        result["image_kind"] = "photo"
+        return result
+
+    if kind == "plan":
+        result = set_plan_photo_mcp(
+            db, user, entity_id, image_base64, file=file, image_url=image_url
+        )
+        result["entity_type"] = "plan"
         result["image_kind"] = "photo"
         return result
 
@@ -2791,6 +2809,115 @@ def get_plan(db: Session, user: User, plan_id: int) -> dict[str, Any]:
 
     plan = get_plan_or_404(db, user, plan_id)
     return _to_plan_out(plan).model_dump(mode="json")
+
+
+def create_plan_mcp(db: Session, user: User, payload: dict[str, Any]) -> dict[str, Any]:
+    """Создать пустой Plan (без транзакций). source по умолчанию AI."""
+    from plans import create_plan
+    from schemas import PlanCreate
+
+    body = dict(payload or {})
+    body.pop("related_item_id", None)
+    body.setdefault("source", "AI")
+    data = PlanCreate.model_validate(body)
+    out = create_plan(data, db, user)
+    return {"ok": True, "plan": out.model_dump(mode="json")}
+
+
+def update_plan_mcp(
+    db: Session, user: User, plan_id: int, payload: dict[str, Any]
+) -> dict[str, Any]:
+    """Обновить name / comment / direction плана."""
+    from plans import update_plan
+    from schemas import PlanUpdate
+
+    body = dict(payload or {})
+    body.pop("related_item_id", None)
+    body.pop("source", None)  # source не меняется через update API
+    data = PlanUpdate.model_validate(body)
+    out = update_plan(plan_id, data, db, user)
+    return {"ok": True, "plan": out.model_dump(mode="json")}
+
+
+def delete_plan_mcp(
+    db: Session,
+    user: User,
+    plan_id: int,
+    *,
+    soft_delete_planned: bool = True,
+) -> dict[str, Any]:
+    """Soft-delete плана; по умолчанию также soft-delete нереализованных PLANNED."""
+    from plans import delete_plan
+
+    delete_plan(plan_id, soft_delete_planned=soft_delete_planned, db=db, user=user)
+    return {
+        "ok": True,
+        "id": plan_id,
+        "soft_delete_planned": soft_delete_planned,
+    }
+
+
+def attach_transactions_to_plan_mcp(
+    db: Session,
+    user: User,
+    plan_id: int,
+    transaction_ids: list[int],
+) -> dict[str, Any]:
+    """Прикрепить существующие транзакции к плану (выставить plan_id)."""
+    from plans import attach_transactions_to_plan
+    from schemas import PlanAttachTransactions
+
+    ids = [int(x) for x in (transaction_ids or [])]
+    data = PlanAttachTransactions(transaction_ids=ids)
+    out = attach_transactions_to_plan(plan_id, data, db, user)
+    return {
+        "ok": True,
+        "plan": out.plan.model_dump(mode="json"),
+        "attached": out.attached,
+        "transaction_ids": out.transaction_ids,
+    }
+
+
+def set_plan_photo_mcp(
+    db: Session,
+    user: User,
+    plan_id: int,
+    image_base64: str | None = None,
+    *,
+    file: Any = None,
+    image_url: str | None = None,
+) -> dict[str, Any]:
+    from plans import (
+        ALLOWED_PHOTO_FORMATS,
+        FORMAT_TO_MIME,
+        MAX_PHOTO_BYTES,
+        MAX_PHOTO_DIM,
+        apply_plan_photo_url,
+        get_plan_or_404,
+        _to_plan_out,
+    )
+    from sqlalchemy import func
+
+    plan = get_plan_or_404(db, user, plan_id)
+    data, fmt, mime = _resolve_image_input(
+        image_base64=image_base64,
+        file=file,
+        image_url=image_url,
+        max_bytes=MAX_PHOTO_BYTES,
+        max_dim=MAX_PHOTO_DIM,
+        label="фотографии",
+    )
+    if fmt not in ALLOWED_PHOTO_FORMATS:
+        raise HTTPException(status_code=400, detail="Недопустимый формат изображения.")
+    plan.photo_mime = FORMAT_TO_MIME.get(fmt, mime)
+    plan.photo_data = data
+    plan.photo_updated_at = func.now()
+    db.commit()
+    db.refresh(plan)
+    out = _to_plan_out(get_plan_or_404(db, user, plan.id))
+    brief = out.model_dump(mode="json")
+    brief["photo_url"] = apply_plan_photo_url(plan)
+    return {"ok": True, "plan": brief}
 
 
 def create_counterparty_mcp(db: Session, user: User, payload: dict[str, Any]) -> dict[str, Any]:

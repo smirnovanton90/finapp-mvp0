@@ -55,6 +55,8 @@ const TOOL_LABELS: Record<string, string[]> = {
   set_counterparty_photo: ["Обновляю фото контрагента…"],
   set_category_photo: ["Обновляю фото категории…"],
   set_item_photo: ["Обновляю фото счёта…"],
+  web_search: ["Ищу в интернете…", "Смотрю свежие источники…", "Гуляю по вебу…"],
+  web_fetch: ["Читаю страницу…", "Открываю источник…"],
 };
 
 function pickLabel(name: string, index: number): string {

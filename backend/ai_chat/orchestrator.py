@@ -141,7 +141,13 @@ SYSTEM_PROMPT = (
     "Текстовые файлы — после маркеров «--- Файл: … ---». "
     "По выписке/чеку разбирай операции и предлагай записать их через create_transactions "
     "(счёт, суммы в копейках, даты, категории по смыслу). Перед массовой записью "
-    "кратко покажи, что понял, и спроси подтверждение, если неоднозначно."
+    "кратко покажи, что понял, и спроси подтверждение, если неоднозначно. "
+    "Актуальные факты из интернета (курсы, новости, законы, условия банков, "
+    "рынок, сайты): web_search (Яндекс Search API или DeepSeek Search по сохранённым ключам), "
+    "при необходимости web_fetch по лучшим URL (нужен ключ DeepSeek). "
+    "Не выдумывай свежие цифры и новости без этих tools. "
+    "В ответе кратко ссылайся на источники (название + URL). "
+    "Данные пользователя в Финатике по-прежнему только через финансовые tools."
 )
 
 VISION_MODEL_DEEPSEEK = "deepseek-flash"
@@ -458,6 +464,26 @@ def _run_chat_turn_locked(
     )
     requested_model = (model or thread.model or default_model).strip()
 
+    # Веб-поиск: DeepSeek Search/Fetch и/или Yandex Search API (отдельно от chat).
+    deepseek_search_key: str | None = None
+    deepseek_search_base: str | None = None
+    yandex_search_key: str | None = None
+    yandex_search_folder: str | None = None
+    if use_provider == PROVIDER_DEEPSEEK:
+        deepseek_search_key = api_key
+        deepseek_search_base = conn.base_url
+        ya_conn = _connection_for(db, user, PROVIDER_YANDEX)
+        if ya_conn and ya_conn.api_key_ciphertext:
+            yandex_search_key = decrypt_token(ya_conn.api_key_ciphertext)
+            yandex_search_folder = _folder_id_from_conn(ya_conn) or None
+    else:
+        yandex_search_key = api_key
+        yandex_search_folder = folder_id or None
+        ds_conn = _connection_for(db, user, PROVIDER_DEEPSEEK)
+        if ds_conn and ds_conn.api_key_ciphertext:
+            deepseek_search_key = decrypt_token(ds_conn.api_key_ciphertext)
+            deepseek_search_base = ds_conn.base_url
+
     dirty_thread = False
     if model and model != thread.model:
         thread.model = model
@@ -500,7 +526,10 @@ def _run_chat_turn_locked(
         if m.role in ("user", "assistant", "tool"):
             messages.append(_msg_to_openai(m))
 
-    tools = openai_tool_definitions()
+    include_web = bool(deepseek_search_key) or bool(
+        yandex_search_key and yandex_search_folder
+    )
+    tools = openai_tool_definitions(include_web=include_web)
     tool_trace: list[AiToolTraceItem] = []
     entity_cards: list[AiEntityCard] = []
     assistant_msg: AiChatMessage | None = None
@@ -550,7 +579,17 @@ def _run_chat_turn_locked(
                     args = {}
                     result = {"ok": False, "error": "Invalid tool arguments JSON"}
                 else:
-                    result = dispatch_tool(db, user, name, args if isinstance(args, dict) else {})
+                    result = dispatch_tool(
+                        db,
+                        user,
+                        name,
+                        args if isinstance(args, dict) else {},
+                        preferred_search_provider=use_provider,
+                        deepseek_api_key=deepseek_search_key,
+                        deepseek_base_url=deepseek_search_base,
+                        yandex_api_key=yandex_search_key,
+                        yandex_folder_id=yandex_search_folder,
+                    )
 
                 ok = True
                 summary = name
@@ -558,6 +597,17 @@ def _run_chat_turn_locked(
                     if result.get("ok") is False:
                         ok = False
                         summary = f"{name}: {result.get('error') or 'ошибка'}"
+                    elif name == "web_search" and isinstance(result.get("results"), list):
+                        src = str(result.get("provider") or "").strip()
+                        n = len(result.get("results") or [])
+                        summary = (
+                            f"{name}/{src}: {n} результатов"
+                            if src
+                            else f"{name}: {n} результатов"
+                        )
+                    elif name == "web_fetch":
+                        title = str(result.get("title") or "").strip()
+                        summary = f"{name}: {title}" if title else name
                     elif "items" in result and isinstance(result.get("items"), list):
                         summary = f"{name}: {len(result.get('items') or [])} позиций"
                     elif "created" in result:

@@ -8,10 +8,13 @@ from typing import Any, Callable
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from ai_chat.providers import deepseek as deepseek_provider
+from ai_chat.providers import yandex as yandex_provider
 from mcp_server import services
 from models import User
 
 MAX_TOOL_RESULT_CHARS = 24_000
+WEB_TOOL_NAMES = frozenset({"web_search", "web_fetch"})
 
 
 def _normalize_tx_payload(raw: Any) -> dict[str, Any]:
@@ -99,7 +102,7 @@ def _tool(name: str, description: str, properties: dict[str, Any], required: lis
     }
 
 
-def openai_tool_definitions() -> list[dict[str, Any]]:
+def openai_tool_definitions(*, include_web: bool = False) -> list[dict[str, Any]]:
     """Subset schemas covering full MCP capability surface for DeepSeek/OpenAI tools."""
     filt = {
         "comment_query": {"type": "string"},
@@ -114,7 +117,7 @@ def openai_tool_definitions() -> list[dict[str, Any]]:
         "sources": {"type": "array", "items": {"type": "string"}},
         "exclude_sources": {"type": "array", "items": {"type": "string"}},
     }
-    return [
+    tools = [
         _tool(
             "get_items",
             "List assets and liabilities with full valuations "
@@ -618,6 +621,53 @@ def openai_tool_definitions() -> list[dict[str, Any]]:
             ["item_id"],
         ),
     ]
+    if include_web:
+        tools.extend(
+            [
+                _tool(
+                    "web_search",
+                    "Search the live web. Backend is Yandex Search API or DeepSeek Search "
+                    "(chosen by saved keys / chat provider). "
+                    "Use for rates, news, laws, product pages, FX, market facts "
+                    "not in the user's Finatic data. "
+                    "Prefer need_content=false first; then web_fetch on best URLs "
+                    "(web_fetch needs DeepSeek key). Cite sources with URL.",
+                    {
+                        "query": {
+                            "type": "string",
+                            "description": "Search query (Yandex up to 400 chars, DeepSeek 128)",
+                        },
+                        "count": {
+                            "type": "integer",
+                            "description": "Number of results, 1–20 (default 8)",
+                        },
+                        "need_content": {
+                            "type": "boolean",
+                            "description": "DeepSeek only: include page body snippets",
+                        },
+                        "ori_question": {
+                            "type": "string",
+                            "description": "DeepSeek only: original user question for ranking",
+                        },
+                    },
+                    ["query"],
+                ),
+                _tool(
+                    "web_fetch",
+                    "Fetch one HTTP(S) page as Markdown via DeepSeek Fetch API. "
+                    "Use after web_search when you need the full page. "
+                    "Requires DeepSeek API key. Do not invent page content.",
+                    {
+                        "url": {
+                            "type": "string",
+                            "description": "Absolute http(s) URL to fetch",
+                        },
+                    },
+                    ["url"],
+                ),
+            ]
+        )
+    return tools
 
 
 def _truncate(result: Any) -> Any:
@@ -640,15 +690,127 @@ def _err(exc: Exception) -> dict[str, Any]:
     return {"ok": False, **services._normalize_mcp_error(str(exc))}
 
 
+def _pick_web_search_backend(
+    preferred: str | None,
+    *,
+    deepseek_api_key: str | None,
+    yandex_api_key: str | None,
+    yandex_folder_id: str | None,
+) -> str | None:
+    """Return 'yandex' | 'deepseek' | None. Prefer chat provider, else fallback."""
+    yandex_ok = bool(yandex_api_key and (yandex_folder_id or "").strip())
+    deepseek_ok = bool(deepseek_api_key)
+    pref = (preferred or "").strip().lower()
+
+    if pref == "yandex":
+        if yandex_ok:
+            return "yandex"
+        return "deepseek" if deepseek_ok else None
+    if pref == "deepseek":
+        if deepseek_ok:
+            return "deepseek"
+        return "yandex" if yandex_ok else None
+    if deepseek_ok:
+        return "deepseek"
+    if yandex_ok:
+        return "yandex"
+    return None
+
+
+def _dispatch_web_tool(
+    name: str,
+    args: dict[str, Any],
+    *,
+    preferred_search_provider: str | None,
+    deepseek_api_key: str | None,
+    deepseek_base_url: str | None,
+    yandex_api_key: str | None,
+    yandex_folder_id: str | None,
+) -> dict[str, Any]:
+    if name == "web_fetch":
+        if not deepseek_api_key:
+            return {
+                "ok": False,
+                "error": (
+                    "Чтение страницы (web_fetch) доступно через DeepSeek Fetch. "
+                    "Сохраните API-ключ DeepSeek или опирайтесь на сниппеты web_search."
+                ),
+                "error_code": "NO_DEEPSEEK_KEY",
+            }
+        return deepseek_provider.web_fetch(
+            api_key=deepseek_api_key,
+            page_url=str(args.get("url") or ""),
+            base_url=deepseek_base_url,
+        )
+
+    if name != "web_search":
+        return {"ok": False, "error": f"Unknown tool: {name}", "error_code": "UNKNOWN_TOOL"}
+
+    backend = _pick_web_search_backend(
+        preferred_search_provider,
+        deepseek_api_key=deepseek_api_key,
+        yandex_api_key=yandex_api_key,
+        yandex_folder_id=yandex_folder_id,
+    )
+    if backend is None:
+        return {
+            "ok": False,
+            "error": (
+                "Веб-поиск недоступен: сохраните ключ DeepSeek и/или "
+                "ключ + Folder ID Яндекса (с доступом к Search API)"
+            ),
+            "error_code": "NO_SEARCH_KEY",
+        }
+
+    query = str(args.get("query") or "")
+    count = int(args.get("count") or 8)
+    if backend == "yandex":
+        return yandex_provider.web_search(
+            api_key=yandex_api_key or "",
+            folder_id=yandex_folder_id or "",
+            query=query,
+            count=count,
+        )
+    return deepseek_provider.web_search(
+        api_key=deepseek_api_key or "",
+        query=query,
+        count=count,
+        need_content=bool(args.get("need_content")),
+        ori_question=(
+            str(args.get("ori_question")).strip()
+            if args.get("ori_question") is not None
+            else None
+        ),
+        base_url=deepseek_base_url,
+    )
+
+
 def dispatch_tool(
     db: Session,
     user: User,
     name: str,
     arguments: dict[str, Any] | None,
+    *,
+    preferred_search_provider: str | None = None,
+    deepseek_api_key: str | None = None,
+    deepseek_base_url: str | None = None,
+    yandex_api_key: str | None = None,
+    yandex_folder_id: str | None = None,
 ) -> dict[str, Any]:
     args = arguments or {}
     try:
-        result = _DISPATCH[name](db, user, args)
+        if name in WEB_TOOL_NAMES:
+            result = _dispatch_web_tool(
+                name,
+                args,
+                preferred_search_provider=preferred_search_provider,
+                deepseek_api_key=deepseek_api_key,
+                deepseek_base_url=deepseek_base_url,
+                yandex_api_key=yandex_api_key,
+                yandex_folder_id=yandex_folder_id,
+            )
+        else:
+            result = _DISPATCH[name](db, user, args)
         if isinstance(result, dict) and result.get("ok") is False:
             return result
         return _truncate(result if isinstance(result, dict) else {"result": result})

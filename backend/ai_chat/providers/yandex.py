@@ -1,8 +1,11 @@
-"""Yandex AI Studio OpenAI-compatible chat completions client."""
+"""Yandex AI Studio OpenAI-compatible chat completions + Search API client."""
 
 from __future__ import annotations
 
+import base64
 import json
+import re
+import xml.etree.ElementTree as ET
 from typing import Any
 
 import httpx
@@ -10,6 +13,8 @@ import httpx
 from config import settings
 
 DEFAULT_BASE_URL = "https://ai.api.cloud.yandex.net"
+SEARCH_API_URL = "https://searchapi.api.cloud.yandex.net/v2/web/search"
+_HLWORD_RE = re.compile(r"</?hlword>", re.IGNORECASE)
 FALLBACK_BASE_URLS = (
     "https://ai.api.cloud.yandex.net",
     "https://llm.api.cloud.yandex.net",
@@ -216,3 +221,130 @@ def probe_key(
         )
     except RuntimeError as exc:
         raise RuntimeError(str(exc)) from exc
+
+
+def _xml_plain(el: ET.Element | None) -> str:
+    if el is None:
+        return ""
+    text = "".join(el.itertext())
+    return _HLWORD_RE.sub("", text).strip()
+
+
+def _parse_search_xml(xml_bytes: bytes, *, limit: int) -> list[dict[str, Any]]:
+    root = ET.fromstring(xml_bytes)
+    err = root.find(".//error")
+    if err is not None:
+        code = err.get("code") or "?"
+        if code == "15":
+            return []
+        msg = (err.text or "").strip() or "ошибка поиска"
+        raise RuntimeError(f"Yandex Search API error {code}: {msg}")
+
+    results: list[dict[str, Any]] = []
+    for doc in root.iter("doc"):
+        url = _xml_plain(doc.find("url"))
+        title = _xml_plain(doc.find("title"))
+        if not url or not title:
+            continue
+        snippet = _xml_plain(doc.find("headline"))
+        if not snippet:
+            passages = doc.find("passages")
+            if passages is not None:
+                parts = [_xml_plain(p) for p in passages.findall("passage")]
+                snippet = " ".join(p for p in parts if p)
+        domain = _xml_plain(doc.find("domain"))
+        results.append(
+            {
+                "title": title,
+                "url": url,
+                "snippet": snippet,
+                "summary": snippet,
+                "site_name": domain or None,
+            }
+        )
+        if len(results) >= limit:
+            break
+    return results
+
+
+def web_search(
+    *,
+    api_key: str,
+    folder_id: str,
+    query: str,
+    count: int = 8,
+    timeout_s: float = 45.0,
+) -> dict[str, Any]:
+    """POST /v2/web/search — выдача Яндекса для agent tools (BYOK)."""
+    q = (query or "").strip()
+    if not q:
+        raise RuntimeError("Пустой поисковый запрос")
+    if len(q) > 400:
+        q = q[:400]
+    folder = (folder_id or "").strip()
+    if not folder:
+        raise RuntimeError("Для Yandex Search нужен Folder ID")
+    key = (api_key or "").strip()
+    if not key:
+        raise RuntimeError("Пустой API-ключ Yandex")
+    n = max(1, min(int(count or 8), 20))
+
+    body: dict[str, Any] = {
+        "query": {
+            "searchType": "SEARCH_TYPE_RU",
+            "queryText": q,
+            "familyMode": "FAMILY_MODE_MODERATE",
+            "page": "0",
+            "fixTypoMode": "FIX_TYPO_MODE_ON",
+        },
+        "sortSpec": {
+            "sortMode": "SORT_MODE_BY_RELEVANCE",
+            "sortOrder": "SORT_ORDER_DESC",
+        },
+        "groupSpec": {
+            "groupMode": "GROUP_MODE_DEEP",
+            "groupsOnPage": str(n),
+            "docsInGroup": "1",
+        },
+        "maxPassages": "2",
+        "l10n": "LOCALIZATION_RU",
+        "folderId": folder,
+        "responseFormat": "FORMAT_XML",
+    }
+
+    with httpx.Client(timeout=timeout_s) as client:
+        resp = client.post(
+            SEARCH_API_URL,
+            headers={
+                "Authorization": f"Api-Key {key}",
+                "Content-Type": "application/json",
+            },
+            json=body,
+        )
+        if resp.status_code >= 400:
+            detail = (resp.text or "")[:600]
+            hint = ""
+            if resp.status_code in (401, 403):
+                hint = (
+                    " Проверьте, что у ключа есть доступ к Yandex Search API "
+                    "(роль search-api.webSearch.user / scope yc.search-api.execute)."
+                )
+            raise RuntimeError(f"Yandex Search API {resp.status_code}: {detail}{hint}")
+        data = resp.json()
+
+    raw = data.get("rawData") if isinstance(data, dict) else None
+    if not raw:
+        raise RuntimeError("Yandex Search API: в ответе нет rawData")
+    try:
+        xml_bytes = base64.b64decode(raw)
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError("Yandex Search API: не удалось декодировать rawData") from exc
+
+    results = _parse_search_xml(xml_bytes, limit=n)
+    return {
+        "ok": True,
+        "provider": "yandex",
+        "query": q,
+        "count": len(results),
+        "results": results,
+    }

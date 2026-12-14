@@ -45,6 +45,9 @@ export const GREEN_TRANSACTION = "#009A62";
 export const ORANGE = "#FF8D28";
 export const ORANGE_FILL = "rgba(255, 141, 40, 0.22)";
 
+/** Заливка тела карточки просроченных — тот же оттенок, что у overdue shimmer. */
+export const OVERDUE_FILL = "rgba(223, 30, 104, 0.22)";
+
 // T-Bank brand yellow
 export const TBANK = "#FFDD2D";
 

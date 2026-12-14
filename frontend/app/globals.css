@@ -916,6 +916,57 @@
   }
 }
 
+/* Карточка «Просроченные»: мягкий бесшовный перелив в малиново-розовой логике просрочки. */
+@keyframes asset-overdue-nav-shimmer {
+  from {
+    transform: translate3d(-50%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+.asset-overdue-nav-shimmer {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background-color: #191732;
+}
+.asset-overdue-nav-shimmer::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 0;
+  width: 400%;
+  pointer-events: none;
+  background-image: linear-gradient(
+    90deg,
+    rgba(223, 30, 104, 0.4) 0%,
+    rgba(121, 16, 56, 0.28) 12.5%,
+    rgba(251, 76, 79, 0.34) 25%,
+    rgba(121, 16, 56, 0.28) 37.5%,
+    rgba(223, 30, 104, 0.4) 50%,
+    rgba(121, 16, 56, 0.28) 62.5%,
+    rgba(251, 76, 79, 0.34) 75%,
+    rgba(121, 16, 56, 0.28) 87.5%,
+    rgba(223, 30, 104, 0.4) 100%
+  );
+  animation: asset-overdue-nav-shimmer 14s linear infinite;
+  animation-delay: -7s;
+  will-change: transform;
+}
+.asset-overdue-nav-shimmer > * {
+  position: relative;
+  z-index: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .asset-overdue-nav-shimmer::before {
+    animation: none;
+    transform: none;
+  }
+}
+
 /* Зачёркивание категории в бюджете: линия дорисовывается слева направо и уходит обратно справа. */
 .cashflow-strike {
   position: absolute;

@@ -786,7 +786,7 @@ def get_goal(db: Session, user: User, goal_id: int) -> dict[str, Any]:
 
     goal = db.get(Goal, goal_id)
     if not goal or goal.user_id != user.id or goal.deleted_at is not None:
-        raise HTTPException(status_code=404, detail="Цель не найдена.")
+        raise HTTPException(status_code=404, detail="Бюджет не найден.")
     brief = _goal_brief(goal)
     cat_names, cat_paths = _category_name_maps(db, user)
     category = db.get(Category, goal.category_id)

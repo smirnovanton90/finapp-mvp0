@@ -600,7 +600,7 @@ export function PlanSummaryCard({
             className="truncate text-base font-semibold leading-[18px]"
             style={{ color: ACTIVE_TEXT_DARK }}
           >
-            План vs факт
+            План платежей vs факт
           </p>
         </div>
         <div
@@ -645,7 +645,7 @@ export function PlanSummaryCard({
           className="truncate text-base font-semibold leading-[18px]"
           style={{ color: ACTIVE_TEXT_DARK }}
         >
-          План vs факт
+          План платежей vs факт
         </p>
       </div>
       <div className="px-4 pb-4">
@@ -844,7 +844,7 @@ export function PlanSummaryCardSkeleton({
 /** Скелетон страницы деталей плана. */
 export function PlanDetailPageSkeleton() {
   return (
-    <main className="w-full max-w-none min-h-screen px-0 pb-28 pt-0" aria-busy aria-label="Загрузка плана">
+    <main className="w-full max-w-none min-h-screen px-0 pb-28 pt-0" aria-busy aria-label="Загрузка плана платежей">
       <div className="relative mx-auto flex w-full flex-col">
         <div
           className="relative flex w-screen max-w-none flex-col gap-5 px-4 pb-10 ml-[calc(-50vw+50%)]"

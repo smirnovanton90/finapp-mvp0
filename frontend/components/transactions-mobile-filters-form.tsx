@@ -666,7 +666,7 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
       </FilterSectionTitle>
 
       <FilterSectionTitle
-        title="Планы"
+        title="Планы платежей"
         iconSrc="/images/transaction-type/planned.png"
         showReset={props.selectedPlanIds.size > 0 || props.planMissing}
         onReset={() => {

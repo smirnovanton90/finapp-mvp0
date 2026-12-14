@@ -5,7 +5,7 @@ import Image from "next/image";
 import { MODAL_BG } from "@/lib/colors";
 import { commentIconPath } from "@/lib/image-paths";
 
-/** Чип комментария в стиле карточек транзакций / целей / планов. */
+/** Чип комментария в стиле карточек транзакций / бюджетов / планов. */
 export function CommentChip({ text }: { text: string }) {
   return (
     <div

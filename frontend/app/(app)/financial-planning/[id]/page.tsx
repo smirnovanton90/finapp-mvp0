@@ -147,7 +147,7 @@ export default function PlanDetailPage() {
   const load = useCallback(
     async (silent = false) => {
       if (!Number.isFinite(planId)) {
-        setError("План не найден");
+        setError("План платежей не найден");
         setLoading(false);
         return;
       }
@@ -192,7 +192,7 @@ export default function PlanDetailPage() {
         setPlan(null);
         setPlannedOps([]);
         setActualByPlannedId({});
-        setError(cause instanceof Error ? cause.message : "Не удалось загрузить план");
+        setError(cause instanceof Error ? cause.message : "Не удалось загрузить план платежей");
       } finally {
         if (!silent) setLoading(false);
       }
@@ -292,7 +292,7 @@ export default function PlanDetailPage() {
   );
 
   const backButton = (
-    <IconButton variant="ghost" size="icon" asChild aria-label="К планам">
+    <IconButton variant="ghost" size="icon" asChild aria-label="К планам платежей">
       <Link
         href="/financial-planning"
         className="text-white/90 hover:text-white active:scale-90"
@@ -334,7 +334,7 @@ export default function PlanDetailPage() {
     if (!plan) return;
     const name = editName.trim();
     if (!name) {
-      setEditError("Укажите название плана");
+      setEditError("Укажите название плана платежей");
       return;
     }
     setEditBusy(true);
@@ -387,7 +387,7 @@ export default function PlanDetailPage() {
           {
             key: "attach",
             label: "Прикрепить",
-            ariaLabel: "Прикрепить транзакции к плану",
+            ariaLabel: "Прикрепить транзакции к плану платежей",
             iconSrc: addIconPath(),
             iconPx: 30,
             disabled: actionBusy,
@@ -423,7 +423,7 @@ export default function PlanDetailPage() {
         ]}
         confirmOpen={deleteOpen}
         onConfirmOpenChange={setDeleteOpen}
-        confirmMessage="План и его нереализованные плановые операции будут удалены."
+        confirmMessage="План платежей и его нереализованные плановые операции будут удалены."
         onConfirm={() => void confirmDelete()}
         confirmBusy={actionBusy}
       />
@@ -688,7 +688,7 @@ export default function PlanDetailPage() {
     <FormModal
       open={editOpen}
       onOpenChange={setEditOpen}
-      title="Изменить план"
+      title="Изменить план платежей"
       onSubmit={handleEditSubmit}
       onCancel={() => setEditOpen(false)}
       submitLabel="Сохранить"
@@ -744,7 +744,7 @@ export default function PlanDetailPage() {
       open={attachPickerOpen}
       mode="multi"
       title="Прикрепить транзакции"
-      description="Выберите операции, которые нужно привязать к этому плану."
+      description="Выберите операции, которые нужно привязать к этому плану платежей."
       primaryLabel="Прикрепить"
       preset={{
         planMissing: true,

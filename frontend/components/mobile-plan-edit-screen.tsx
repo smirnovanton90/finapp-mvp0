@@ -59,7 +59,7 @@ export function MobilePlanEditScreen({
   const save = async () => {
     const trimmedName = name.trim();
     if (!trimmedName) {
-      setError("Укажите название плана.");
+      setError("Укажите название плана платежей.");
       return;
     }
     setSaving(true);
@@ -83,7 +83,7 @@ export function MobilePlanEditScreen({
     <MobileFieldFlowShell
       open={open}
       mode="edit-field"
-      ariaLabel="Редактировать план"
+      ariaLabel="Редактировать план платежей"
       title="Редактировать"
       description="Измените нужные поля — механика как при создании."
       error={error}

@@ -610,32 +610,38 @@ export type RealizePlannedOut = {
   actual: TransactionOut;
 };
 
-export type GoalPeriod = "MONTHLY" | "WEEKLY" | "YEARLY" | "CUSTOM";
+export type BudgetPeriod = "MONTHLY" | "WEEKLY" | "YEARLY" | "CUSTOM";
+/** @deprecated используйте BudgetPeriod */
+export type GoalPeriod = BudgetPeriod;
 
-export type GoalOut = {
+export type BudgetOut = {
   id: number;
   name: string;
-  period: GoalPeriod;
+  period: BudgetPeriod;
   custom_start_date: string | null;
   custom_end_date: string | null;
   category_id: number;
-  /** Сумма в валюте цели: рубли в копейках или иностранная валюта в центах. */
+  /** Сумма бюджета: рубли в копейках или иностранная валюта в центах. */
   amount: number;
   created_at: string;
   deleted_at: string | null;
   /** MANUAL | AI | IMPORTED — происхождение записи. */
   source?: EntitySource;
 };
+/** @deprecated используйте BudgetOut */
+export type GoalOut = BudgetOut;
 
-export type GoalCreate = {
+export type BudgetCreate = {
   name: string;
-  period: GoalPeriod;
+  period: BudgetPeriod;
   custom_start_date?: string | null;
   custom_end_date?: string | null;
   category_id: number;
-  /** Сумма в валюте цели: рубли в копейках или иностранная валюта в центах. */
+  /** Сумма бюджета: рубли в копейках или иностранная валюта в центах. */
   amount: number;
 };
+/** @deprecated используйте BudgetCreate */
+export type GoalCreate = BudgetCreate;
 
 export type TransactionCreate = {
   transaction_date: string; // YYYY-MM-DD or YYYY-MM-DDTHH:mm:ss
@@ -1844,10 +1850,12 @@ function mapReceiptRecognizeFromApi(raw: unknown): ReceiptRecognizeOut {
   return { ...r, amount: (r.amount ?? r.amount_rub) as number | null } as ReceiptRecognizeOut;
 }
 
-function mapGoalFromApi(raw: unknown): GoalOut {
+function mapBudgetFromApi(raw: unknown): BudgetOut {
   const r = raw as Record<string, unknown>;
-  return { ...r, amount: (r.amount ?? r.amount_rub) as number } as GoalOut;
+  return { ...r, amount: (r.amount ?? r.amount_rub) as number } as BudgetOut;
 }
+/** @deprecated используйте mapBudgetFromApi */
+const mapGoalFromApi = mapBudgetFromApi;
 
 export async function fetchItemCosts(itemId: number): Promise<ItemCostsOut> {
   const res = await authFetch(`${API_BASE}/items/${itemId}/costs`);
@@ -2626,91 +2634,107 @@ export async function realizePlannedTransaction(
   };
 }
 
-export async function fetchGoals(options?: {
+export async function fetchBudgets(options?: {
   include_deleted?: boolean;
   deleted_only?: boolean;
-}): Promise<GoalOut[]> {
+}): Promise<BudgetOut[]> {
   const params = new URLSearchParams();
   if (options?.include_deleted) params.set("include_deleted", "true");
   if (options?.deleted_only) params.set("deleted_only", "true");
   const qs = params.toString();
-  const res = await authFetch(`${API_BASE}/goals${qs ? `?${qs}` : ""}`);
+  const res = await authFetch(`${API_BASE}/budgets${qs ? `?${qs}` : ""}`);
   if (!res.ok) throw new Error(await readError(res));
   const raw = await res.json() as unknown[];
-  return raw.map(mapGoalFromApi);
+  return raw.map(mapBudgetFromApi);
 }
+/** @deprecated используйте fetchBudgets */
+export const fetchGoals = fetchBudgets;
 
-export type GoalProgressPeriod = {
+export type BudgetProgressPeriod = {
   start_date: string;
   end_date: string;
   rub_cents: number;
 };
+/** @deprecated используйте BudgetProgressPeriod */
+export type GoalProgressPeriod = BudgetProgressPeriod;
 
-export type GoalProgress = {
+export type BudgetProgress = {
   goal_id: number;
   rub_cents: number;
-  history: GoalProgressPeriod[];
+  history: BudgetProgressPeriod[];
 };
+/** @deprecated используйте BudgetProgress */
+export type GoalProgress = BudgetProgress;
 
-export async function fetchGoalProgress(options?: {
+export async function fetchBudgetProgress(options?: {
   include_deleted?: boolean;
   include_history?: boolean;
-}): Promise<GoalProgress[]> {
+}): Promise<BudgetProgress[]> {
   const params = new URLSearchParams();
   if (options?.include_deleted) params.set("include_deleted", "true");
   if (options?.include_history) params.set("include_history", "true");
   const qs = params.toString();
-  const res = await authFetch(`${API_BASE}/goals/progress${qs ? `?${qs}` : ""}`);
+  const res = await authFetch(`${API_BASE}/budgets/progress${qs ? `?${qs}` : ""}`);
   if (!res.ok) throw new Error(await readError(res));
   return res.json();
 }
+/** @deprecated используйте fetchBudgetProgress */
+export const fetchGoalProgress = fetchBudgetProgress;
 
-export async function createGoal(payload: GoalCreate): Promise<GoalOut> {
+export async function createBudget(payload: BudgetCreate): Promise<BudgetOut> {
   const { amount, ...rest } = payload;
   const body = { ...rest, amount_rub: amount };
-  const res = await authFetch(`${API_BASE}/goals`, {
+  const res = await authFetch(`${API_BASE}/budgets`, {
     method: "POST",
     body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(await readError(res));
   const raw = await res.json();
-  return mapGoalFromApi(raw);
+  return mapBudgetFromApi(raw);
 }
+/** @deprecated используйте createBudget */
+export const createGoal = createBudget;
 
-export async function updateGoal(
+export async function updateBudget(
   id: number,
-  payload: GoalCreate
-): Promise<GoalOut> {
+  payload: BudgetCreate
+): Promise<BudgetOut> {
   const { amount, ...rest } = payload;
   const body = { ...rest, amount_rub: amount };
-  const res = await authFetch(`${API_BASE}/goals/${id}`, {
+  const res = await authFetch(`${API_BASE}/budgets/${id}`, {
     method: "PATCH",
     body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(await readError(res));
   const raw = await res.json();
-  return mapGoalFromApi(raw);
+  return mapBudgetFromApi(raw);
 }
+/** @deprecated используйте updateBudget */
+export const updateGoal = updateBudget;
 
-export async function deleteGoal(id: number): Promise<void> {
-  const res = await authFetch(`${API_BASE}/goals/${id}`, {
+export async function deleteBudget(id: number): Promise<void> {
+  const res = await authFetch(`${API_BASE}/budgets/${id}`, {
     method: "DELETE",
   });
   if (!res.ok) throw new Error(await readError(res));
 }
+/** @deprecated используйте deleteBudget */
+export const deleteGoal = deleteBudget;
 
-export async function updateGoalDeletedAt(
+export async function updateBudgetDeletedAt(
   id: number,
   deleted_date: string
-): Promise<GoalOut> {
-  const res = await authFetch(`${API_BASE}/goals/${id}/deleted_at`, {
+): Promise<BudgetOut> {
+  const res = await authFetch(`${API_BASE}/budgets/${id}/deleted_at`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ deleted_date }),
   });
   if (!res.ok) throw new Error(await readError(res));
-  return mapGoalFromApi(await res.json());
+  return mapBudgetFromApi(await res.json());
 }
+/** @deprecated используйте updateBudgetDeletedAt */
+export const updateGoalDeletedAt = updateBudgetDeletedAt;
 
 /* ─── AI chat (DeepSeek / Yandex AI Studio BYOK) ─── */
 

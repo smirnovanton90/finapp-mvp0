@@ -424,7 +424,7 @@ def register_tools(mcp: FastMCP) -> None:
     @mcp.tool(
         name="get_goals",
         description=(
-            "List user goals (id, name, period, category_id, amount_rub). "
+            "List user budgets (id, name, period, category_id, amount_rub). "
             "Use before update_goal / delete_goal. For a UI card call get_goal."
         ),
     )
@@ -498,7 +498,7 @@ def register_tools(mcp: FastMCP) -> None:
     @mcp.tool(
         name="get_goal",
         description=(
-            "Get one goal card by id and render the Finatic UI widget (progress for current period). "
+            "Get one budget card by id and render the Finatic UI widget (progress for current period). "
             "With include_image=true (default), embeds the linked category photo when available."
         ),
         meta=goal_widget_meta(),
@@ -1435,8 +1435,8 @@ def register_tools(mcp: FastMCP) -> None:
     @mcp.tool(
         name="create_goal",
         description=(
-            "Create a savings/income goal. Requires name, period (MONTHLY|WEEKLY|YEARLY|CUSTOM), "
-            "category_id (INCOME/BOTH category), amount_rub in kopecks (>=0). "
+            "Create a budget (expense or income limit). Requires name, period (MONTHLY|WEEKLY|YEARLY|CUSTOM), "
+            "category_id (EXPENSE, INCOME or BOTH), amount_rub in kopecks (>=0). "
             "For CUSTOM also custom_start_date and custom_end_date (YYYY-MM-DD)."
         ),
     )
@@ -1596,7 +1596,7 @@ def register_tools(mcp: FastMCP) -> None:
     @mcp.tool(
         name="update_goal",
         description=(
-            "Update a goal. Payload same as create_goal: name, period, category_id, "
+            "Update a budget. Payload same as create_goal: name, period, category_id, "
             "amount_rub; CUSTOM needs custom_start_date/custom_end_date."
         ),
     )
@@ -1617,7 +1617,7 @@ def register_tools(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="delete_goal",
-        description="Soft-delete a goal.",
+        description="Soft-delete a budget.",
     )
     def delete_goal(goal_id: int) -> dict[str, Any]:
         access = _access()

@@ -119,7 +119,7 @@ export function GoalsMobileFiltersForm(props: GoalsMobileFiltersFormProps) {
       </FilterSectionTitle>
 
       <FilterSectionTitle
-        title="Сумма цели"
+        title="Сумма бюджета"
         iconSrc="/images/assets/deposit.png"
         showReset={Boolean(props.filterAmountFrom || props.filterAmountTo)}
         onReset={() => {

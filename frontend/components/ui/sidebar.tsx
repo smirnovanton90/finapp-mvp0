@@ -119,7 +119,7 @@ function IconFrame({ children }: { children: React.ReactNode }) {
   );
 }
 
-const FILTER_PAGES = ["/assets", "/transactions", "/financial-planning", "/goals", "/categories", "/counterparties"];
+const FILTER_PAGES = ["/assets", "/transactions", "/financial-planning", "/budgets", "/goals", "/categories", "/counterparties"];
 
 /** Страница детального просмотра актива /assets/[id] — без панели фильтров. */
 function isAssetDetailPage(pathname: string): boolean {

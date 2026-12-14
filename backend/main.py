@@ -210,7 +210,8 @@ _BANK_INDUSTRY_NAME = "Банки"
 app.include_router(transactions_router)
 app.include_router(plans_router)
 app.include_router(categories_router)
-app.include_router(goals_router)
+app.include_router(goals_router, prefix="/budgets")
+app.include_router(goals_router, prefix="/goals", include_in_schema=False)  # alias
 app.include_router(counterparties_router)
 app.include_router(receipts_router)
 app.include_router(market_router)

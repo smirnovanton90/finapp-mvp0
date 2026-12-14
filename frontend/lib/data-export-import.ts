@@ -1,7 +1,7 @@
 /**
  * Экспорт пользовательских данных в CSV и импорт из ранее экспортированного файла.
  * Секции: контрагенты (добавленные пользователем), категории (добавленные пользователем),
- * активы/обязательства, планы, транзакции, цели.
+ * активы/обязательства, планы, транзакции, бюджеты.
  */
 
 import {
@@ -11,7 +11,7 @@ import {
   fetchCategories,
   fetchTransactionsPage,
   fetchPlans,
-  fetchGoals,
+  fetchBudgets,
   fetchBalanceCheckpointsForItems,
   fetchItemMarketValues,
   setAccountingStartDate,
@@ -24,8 +24,8 @@ import {
   updateItemArchivedAt,
   createPlan,
   createTransaction,
-  createGoal,
-  updateGoalDeletedAt,
+  createBudget,
+  updateBudgetDeletedAt,
   createBalanceCheckpoint,
   createItemMarketValue,
   type ItemOut,
@@ -33,19 +33,19 @@ import {
   type CategoryNode,
   type TransactionOut,
   type PlanOut,
-  type GoalOut,
+  type BudgetOut,
   type CounterpartyCreate,
   type CategoryCreate,
   type ItemCreate,
   type TransactionCreate,
-  type GoalCreate,
+  type BudgetCreate,
   type CategoryScope,
   type TransactionDirection,
   type TransactionType,
   type TransactionStatus,
   type ItemKind,
   type CardKind,
-  type GoalPeriod,
+  type BudgetPeriod,
 } from "@/lib/api";
 
 const SECTION_ACCOUNTING_START_DATE = "[ACCOUNTING_START_DATE]";
@@ -57,6 +57,8 @@ const SECTION_PLANS = "[PLANS]";
 /** Старый заголовок секции планов в ранее выгруженных файлах. */
 const SECTION_TRANSACTION_CHAINS = "[TRANSACTION_CHAINS]";
 const SECTION_TRANSACTIONS = "[TRANSACTIONS]";
+const SECTION_BUDGETS = "[BUDGETS]";
+/** Старый заголовок секции бюджетов в ранее выгруженных файлах. */
 const SECTION_GOALS = "[GOALS]";
 const SECTION_BALANCE_CHECKPOINTS = "[BALANCE_CHECKPOINTS]";
 
@@ -102,7 +104,7 @@ function flattenAllCategories(nodes: CategoryNode[]): CategoryNode[] {
   return out;
 }
 
-/** Собрать id категорий, на которые ссылаются транзакции и цели, плюс все их предки. */
+/** Собрать id категорий, на которые ссылаются транзакции и бюджеты, плюс все их предки. */
 function getCategoryIdsToExport(
   allCategoriesFlat: CategoryNode[],
   transactions: { category_id?: number | null }[],
@@ -368,7 +370,7 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
     fetchCategories({ includeArchived: true }),
     fetchAllTransactions(),
     fetchPlans(),
-    fetchGoals({ include_deleted: true }),
+    fetchBudgets({ include_deleted: true }),
     fetchBalanceCheckpointsForItems(undefined, {
       includeClosed: true,
       includeArchived: true,
@@ -681,10 +683,10 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
   }
   lines.push("");
 
-  // GOALS
+  // BUDGETS
   const goalDateOnly = (d: string | null | undefined): string =>
     d ? (typeof d === "string" ? d.slice(0, 10) : "") : "";
-  lines.push(SECTION_GOALS);
+  lines.push(SECTION_BUDGETS);
   lines.push(
     csvRow([
       "id",
@@ -911,7 +913,7 @@ export function parseExportCsv(csvText: string): ParsedExport {
       i = nextIndex;
       continue;
     }
-    if (line === SECTION_GOALS) {
+    if (line === SECTION_BUDGETS || line === SECTION_GOALS) {
       i += 1;
       const { rows, nextIndex } = parseCsvSection(lines, i);
       result.goals = rows;
@@ -1552,27 +1554,27 @@ export async function runImport(
       }
     }
 
-    // 7. Цели
+    // 7. Бюджеты
     const totalGoals = data.goals.length;
     for (let i = 0; i < totalGoals; i++) {
       const row = data.goals[i];
-      report("Цели", i + 1, totalGoals);
+      report("Бюджеты", i + 1, totalGoals);
       const categoryId = num(row.category_id);
       if (categoryId == null || !categoryIdMap.has(categoryId)) continue;
-      const payload: GoalCreate = {
-        name: str(row.name) || "Цель",
-        period: (str(row.period) || "MONTHLY") as GoalPeriod,
+      const payload: BudgetCreate = {
+        name: str(row.name) || "Бюджет",
+        period: (str(row.period) || "MONTHLY") as BudgetPeriod,
         custom_start_date: str(row.custom_start_date) || null,
         custom_end_date: str(row.custom_end_date) || null,
         category_id: categoryIdMap.get(categoryId)!,
         amount: num(row.amount) ?? 0,
       };
-      const created = await createGoal(payload);
+      const created = await createBudget(payload);
       counts.goals += 1;
       const deletedAtRaw = str(row.deleted_at).trim().slice(0, 10);
       if (/^\d{4}-\d{2}-\d{2}$/.test(deletedAtRaw)) {
         try {
-          await updateGoalDeletedAt(created.id, deletedAtRaw);
+          await updateBudgetDeletedAt(created.id, deletedAtRaw);
         } catch {
           // игнорируем ошибку
         }

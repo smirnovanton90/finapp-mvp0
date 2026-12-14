@@ -45,9 +45,9 @@ export function MobilePlanFieldEditor({
   const meta = PLAN_FIELD_META[field];
 
   const validate = (): string | null => {
-    if (field === "name" && !name.trim()) return "Укажите название плана.";
+    if (field === "name" && !name.trim()) return "Укажите название плана платежей.";
     if (field === "direction" && direction !== "INCOME" && direction !== "EXPENSE") {
-      return "Выберите тип плана.";
+      return "Выберите тип плана платежей.";
     }
     return null;
   };

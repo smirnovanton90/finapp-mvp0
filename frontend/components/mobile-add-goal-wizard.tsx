@@ -116,7 +116,7 @@ export function MobileAddGoalWizard({
     categoryId != null && Number.isFinite(amountCents) && amountCents > 0
       ? {
           id: -1,
-          name: name.trim() || "Цель",
+          name: name.trim() || "Бюджет",
           period,
           custom_start_date: period === "CUSTOM" ? customStartDate || null : null,
           custom_end_date: period === "CUSTOM" ? customEndDate || null : null,
@@ -129,20 +129,20 @@ export function MobileAddGoalWizard({
       : null;
 
   const validateCurrent = (): string | null => {
-    if (step === "name" && !name.trim()) return "Укажите название цели.";
+    if (step === "name" && !name.trim()) return "Укажите название бюджета.";
     if (step === "dates") {
-      if (!customStartDate || !customEndDate) return "Укажите период для цели.";
+      if (!customStartDate || !customEndDate) return "Укажите период для бюджета.";
       if (customEndDate < customStartDate) return "Дата окончания не может быть раньше даты начала.";
       if (accountingStartDate && customStartDate < accountingStartDate) {
-        return "Дата начала цели не может быть раньше даты начала учета.";
+        return "Дата начала бюджета не может быть раньше даты начала учета.";
       }
     }
     if (step === "category" && !resolveCategoryId()) return "Выберите категорию.";
     if (step === "amount") {
       const cents = parseRubToCents(amountStr);
-      if (!Number.isFinite(cents) || cents <= 0) return "Укажите сумму цели.";
+      if (!Number.isFinite(cents) || cents <= 0) return "Укажите сумму бюджета.";
     }
-    if (step === "confirm" && !previewGoal) return "Проверьте данные цели.";
+    if (step === "confirm" && !previewGoal) return "Проверьте данные бюджета.";
     return null;
   };
 
@@ -178,7 +178,7 @@ export function MobileAddGoalWizard({
     }
 
     if (!previewGoal) {
-      setError("Проверьте данные цели.");
+      setError("Проверьте данные бюджета.");
       return;
     }
 
@@ -197,7 +197,7 @@ export function MobileAddGoalWizard({
       await onSuccess(created);
       onClose();
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Не удалось добавить цель.");
+      setError(err instanceof Error ? err.message : "Не удалось добавить бюджет.");
     } finally {
       setSaving(false);
     }
@@ -208,7 +208,7 @@ export function MobileAddGoalWizard({
       <MobileFieldFlowShell
         open={open}
         mode="create"
-        ariaLabel="Добавление цели"
+        ariaLabel="Добавление бюджета"
         title={meta.title}
         description={meta.description}
         progress={{ current: stepIndex, total: steps.length, label: meta.editLabel }}
@@ -217,7 +217,7 @@ export function MobileAddGoalWizard({
         error={error}
         onClose={onClose}
         onBack={goBack}
-        primaryLabel={step === "confirm" ? "Добавить цель" : "Далее"}
+        primaryLabel={step === "confirm" ? "Добавить бюджет" : "Далее"}
         onPrimary={() => void goNext()}
         primaryBusy={saving}
       >

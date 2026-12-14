@@ -15,18 +15,18 @@ export const PLAN_FIELD_META: Record<
   { title: string; description: string; editLabel: string }
 > = {
   direction: {
-    title: "Вид плана",
-    description: "Это план по доходам или расходам?",
+    title: "Вид плана платежей",
+    description: "Это план платежей по доходам или расходам?",
     editLabel: "Тип",
   },
   name: {
-    title: "Как назвать план?",
+    title: "Как назвать план платежей?",
     description: "Например: аренда, зарплата или платежи по ипотеке.",
     editLabel: "Название",
   },
   comment: {
     title: "Добавите комментарий?",
-    description: "Любая заметка, чтобы позже было понятнее, что это за план.",
+    description: "Любая заметка, чтобы позже было понятнее, что это за план платежей.",
     editLabel: "Комментарий",
   },
 };
@@ -65,7 +65,7 @@ export function PlanNameField({
           ? "Например: Зарплата"
           : "Например: Аренда квартиры"
       }
-      aria-label="Название плана"
+      aria-label="Название плана платежей"
       clearAriaLabel="Очистить название"
       onKeyDown={(e) => {
         if (e.key === "Enter") onSubmit?.();

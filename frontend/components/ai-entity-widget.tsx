@@ -117,7 +117,7 @@ export function AiEntityWidget({ card }: { card: AiEntityCardData }) {
   return (
     <iframe
       ref={iframeRef}
-      title={`Finatic ${card.kind}`}
+      title={card.kind === "goal" ? "Бюджет" : `Finatic ${card.kind}`}
       srcDoc={srcDoc}
       sandbox="allow-scripts"
       className="w-full max-w-full border-0 rounded-[9px] overflow-hidden"

@@ -30,14 +30,14 @@ export const APP_NAV: AppNavItem[] = [
   },
   {
     href: "/financial-planning",
-    label: "Планирование",
-    shortLabel: "Планы",
+    label: "Планы платежей",
+    shortLabel: "Планы платежей",
     iconSrc: "/images/assistant-prompts/scheduled.png",
   },
   {
-    href: "/goals",
-    label: "Цели",
-    shortLabel: "Цели",
+    href: "/budgets",
+    label: "Бюджеты",
+    shortLabel: "Бюджеты",
     iconSrc: "/images/dashboard-widgets/goals.png",
   },
   {

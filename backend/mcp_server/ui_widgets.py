@@ -76,9 +76,9 @@ def register_ui_widgets(mcp: FastMCP) -> None:
         ),
         (
             GOAL_CARD_URI,
-            "Finatic goal card",
-            "Карточка цели",
-            "ChatGPT widget: goal progress card.",
+            "Finatic budget card",
+            "Карточка бюджета",
+            "ChatGPT widget: budget progress card.",
             "goal-card.html",
             goal_widget_meta(),
         ),

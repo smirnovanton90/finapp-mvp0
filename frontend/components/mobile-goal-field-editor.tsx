@@ -138,20 +138,20 @@ export function MobileGoalFieldEditor({
   };
 
   const validate = (): string | null => {
-    if (field === "name" && !name.trim()) return "Укажите название цели.";
+    if (field === "name" && !name.trim()) return "Укажите название бюджета.";
     if (field === "amount") {
       const cents = parseRubToCents(amountStr);
-      if (!Number.isFinite(cents) || cents <= 0) return "Укажите сумму цели.";
+      if (!Number.isFinite(cents) || cents <= 0) return "Укажите сумму бюджета.";
     }
     if (field === "category" && !resolveCategoryId(selectedPath)) return "Выберите категорию.";
     if (field === "period" && period === "CUSTOM") {
-      if (!customStartDate || !customEndDate) return "Укажите период для цели.";
+      if (!customStartDate || !customEndDate) return "Укажите период для бюджета.";
     }
     if (field === "dates" || (field === "period" && period === "CUSTOM")) {
-      if (!customStartDate || !customEndDate) return "Укажите период для цели.";
+      if (!customStartDate || !customEndDate) return "Укажите период для бюджета.";
       if (customEndDate < customStartDate) return "Дата окончания не может быть раньше даты начала.";
       if (accountingStartDate && customStartDate < accountingStartDate) {
-        return "Дата начала цели не может быть раньше даты начала учета.";
+        return "Дата начала бюджета не может быть раньше даты начала учета.";
       }
     }
     return null;
@@ -165,7 +165,7 @@ export function MobileGoalFieldEditor({
     }
     const payload = buildPayload();
     if (!payload || !Number.isFinite(payload.amount) || payload.amount <= 0) {
-      setError("Проверьте данные цели.");
+      setError("Проверьте данные бюджета.");
       return;
     }
     setSaving(true);

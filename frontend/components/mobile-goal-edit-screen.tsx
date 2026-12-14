@@ -114,13 +114,13 @@ export function MobileGoalEditScreen({
   const save = async () => {
     const trimmedName = name.trim();
     if (!trimmedName) {
-      setError("Укажите название цели.");
+      setError("Укажите название бюджета.");
       return;
     }
 
     const amountCents = parseRubToCents(normalizeRubOnBlur(amountStr));
     if (!Number.isFinite(amountCents) || amountCents <= 0) {
-      setError("Укажите сумму цели.");
+      setError("Укажите сумму бюджета.");
       return;
     }
 
@@ -132,7 +132,7 @@ export function MobileGoalEditScreen({
 
     if (period === "CUSTOM") {
       if (!customStartDate || !customEndDate) {
-        setError("Укажите период для цели.");
+        setError("Укажите период для бюджета.");
         return;
       }
       if (customEndDate < customStartDate) {
@@ -140,7 +140,7 @@ export function MobileGoalEditScreen({
         return;
       }
       if (accountingStartDate && customStartDate < accountingStartDate) {
-        setError("Дата начала цели не может быть раньше даты начала учета.");
+        setError("Дата начала бюджета не может быть раньше даты начала учета.");
         return;
       }
     }
@@ -172,7 +172,7 @@ export function MobileGoalEditScreen({
       <MobileFieldFlowShell
         open={open}
         mode="edit-field"
-        ariaLabel="Редактировать цель"
+        ariaLabel="Редактировать бюджет"
         title="Редактировать"
         description="Измените нужные поля — механика как при создании."
         error={error}

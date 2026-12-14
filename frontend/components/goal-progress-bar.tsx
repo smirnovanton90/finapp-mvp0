@@ -39,7 +39,7 @@ export function GoalProgressBar({
       aria-valuenow={progressPct}
       aria-valuemin={0}
       aria-valuemax={100}
-      aria-label="Прогресс цели"
+      aria-label="Прогресс бюджета"
     >
       <div
         className="absolute inset-y-0 left-0 rounded-full transition-[width] duration-500 ease-out"

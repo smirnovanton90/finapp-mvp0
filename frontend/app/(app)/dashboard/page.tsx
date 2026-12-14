@@ -41,9 +41,9 @@ import {
 import {
   API_BASE,
   fetchCategories,
-  fetchGoals,
-  fetchGoalProgress,
-  type GoalProgress,
+  fetchBudgets,
+  fetchBudgetProgress,
+  type BudgetProgress,
   fetchFxRates,
   fetchFxRatesBatch,
   fetchItems,
@@ -56,7 +56,7 @@ import {
   FxRateOut,
   ItemKind,
   ItemOut,
-  GoalOut,
+  BudgetOut,
   TransactionOut,
   UserMeOut,
 } from "@/lib/api";
@@ -73,8 +73,9 @@ import { getGoalProgressColor } from "@/lib/goal-progress-color";
 import {
   AI_ASSISTANT_CLOSED_PATH,
   AI_ASSISTANT_ICON_PATH,
+  transactionTypeIconPath,
 } from "@/lib/image-paths";
-import { ACCENT, ACCENT_FILL_LIGHT_SOLID, GREEN, MODAL_BG, ORANGE, RED, TX_HEADER_EXPENSE_BG, TX_HEADER_INCOME_BG } from "@/lib/colors";
+import { ACCENT, ACCENT_FILL_LIGHT_SOLID, ACTIVE_TEXT_DARK, GREEN, MODAL_BG, ORANGE, ORANGE_FILL, OVERDUE_FILL, RED, TX_HEADER_EXPENSE_BG, TX_HEADER_INCOME_BG } from "@/lib/colors";
 import { cn } from "@/lib/utils";
 import {
   CASHFLOW_BUCKET_ORDER,
@@ -83,30 +84,18 @@ import {
   classifyCashflowBucket,
   type CashflowBucket,
 } from "@/lib/cashflow-buckets";
-import { plannedDueBucket } from "@/lib/planned-due";
 import {
-  NO_OVERDUE_TRANSACTIONS_GRADIENT,
-  OVERDUE_TRANSACTIONS_GRADIENT,
-} from "@/lib/gradients";
-
-/** Режим отображения сумм на дашборде: факт / план / сумма. */
-type DashboardViewMode = "fact" | "plan" | "fact_plan";
-
-const DASHBOARD_VIEW_MODE_OPTIONS = [
-  { value: "fact", label: "Ф", ariaLabel: "Факт" },
-  { value: "plan", label: "П", ariaLabel: "План" },
-  { value: "fact_plan", label: "Ф+П", ariaLabel: "Факт плюс план" },
-] as const;
-
-function cashflowAmountForMode(
-  value: number,
-  planned: number,
-  mode: DashboardViewMode
-) {
-  if (mode === "fact") return value;
-  if (mode === "plan") return planned;
-  return value + planned;
-}
+  DEFAULT_DASHBOARD_LAYERS,
+  DASHBOARD_LAYER_OPTIONS,
+  buildBudgetGapsByLabel,
+  cashflowAmountForLayers,
+  displayWealthForLayers,
+  rangesOverlap,
+  toggleDashboardLayer,
+  type BudgetLayerInput,
+  type DashboardLayers,
+} from "@/lib/dashboard-layers";
+import { plannedDueBucket } from "@/lib/planned-due";
 
 /** Подложка в стиле карточки актива: MODAL_BG, rounded-lg, без бордера. */
 const assetCardSurfaceClass =
@@ -453,7 +442,7 @@ type CashflowBucketGroup = {
   label: string;
   color: string;
   total: number;
-  categories: { label: string; value: number; planned?: number }[];
+  categories: { label: string; value: number; planned?: number; budgetGap?: number }[];
 };
 
 const INCOME_SEGMENT_COLORS: Record<CashflowBucket, string> = {
@@ -714,7 +703,7 @@ const LOCAL_ADVISOR_TIPS = [
   "Загляните в доходы и расходы — там самое важное на сегодня.",
   "Кратко: сверьте крупные траты с планом и отложите лишнее.",
   "Проверьте обязательства: платежи по кредитам не должны съедать весь запас.",
-  "Если есть свободный остаток — направьте часть на цель или подушку.",
+  "Если есть свободный остаток — направьте часть в бюджет накоплений или подушку.",
   "Сравните этот период с прошлым: где расходы выросли без причины?",
   "Отметьте 1–2 категории, которые можно сократить на этой неделе.",
 ] as const;
@@ -815,17 +804,17 @@ function formatRangeLabel(startKey: string, endKey: string) {
   return `${formatDateLabel(startKey)} - ${formatDateLabel(endKey)}`;
 }
 
-function getGoalRange(goal: GoalOut, today: Date) {
-  if (goal.period === "CUSTOM") {
-    if (!goal.custom_start_date || !goal.custom_end_date) return null;
+function getBudgetRange(budget: BudgetOut, today: Date) {
+  if (budget.period === "CUSTOM") {
+    if (!budget.custom_start_date || !budget.custom_end_date) return null;
     return {
-      startKey: goal.custom_start_date,
-      endKey: goal.custom_end_date,
-      rangeLabel: formatRangeLabel(goal.custom_start_date, goal.custom_end_date),
+      startKey: budget.custom_start_date,
+      endKey: budget.custom_end_date,
+      rangeLabel: formatRangeLabel(budget.custom_start_date, budget.custom_end_date),
     };
   }
 
-  if (goal.period === "WEEKLY") {
+  if (budget.period === "WEEKLY") {
     const start = getWeekStart(today);
     const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
     const startKey = toDateKey(start);
@@ -833,7 +822,7 @@ function getGoalRange(goal: GoalOut, today: Date) {
     return { startKey, endKey, rangeLabel: formatRangeLabel(startKey, endKey) };
   }
 
-  if (goal.period === "MONTHLY") {
+  if (budget.period === "MONTHLY") {
     const start = new Date(today.getFullYear(), today.getMonth(), 1);
     const end = new Date(today.getFullYear(), today.getMonth() + 1, 0);
     const startKey = toDateKey(start);
@@ -1059,6 +1048,8 @@ type CategoryBreakdownRow = {
   value: number;
   /** Открытый план по категории до конца периода (ещё предстоит). */
   planned?: number;
+  /** Остаток бюджетов по top-level категории. */
+  budgetGap?: number;
 };
 
 type CategoryBreakdown = {
@@ -1091,18 +1082,26 @@ function collapseCategoryRows(
 }
 
 function categoryRows(
-  direction: DashboardCashflowOut["income"] | null | undefined
+  direction: DashboardCashflowOut["income"] | null | undefined,
+  budgetGapByLabel?: Map<string, number>
 ): CategoryBreakdownRow[] {
-  return (direction?.categories ?? [])
-    .filter(
-      (category) =>
-        category.rub_cents > 0 || (category.planned_rub_cents ?? 0) > 0
-    )
-    .map((category) => ({
-      label: category.name,
-      value: category.rub_cents,
-      planned: category.planned_rub_cents ?? 0,
-    }));
+  const rows = (direction?.categories ?? []).map((category) => ({
+    label: category.name,
+    value: category.rub_cents,
+    planned: category.planned_rub_cents ?? 0,
+    budgetGap: budgetGapByLabel?.get(category.name) ?? 0,
+  }));
+  if (budgetGapByLabel) {
+    for (const [label, gap] of budgetGapByLabel) {
+      if (gap <= 0) continue;
+      if (rows.some((row) => row.label === label)) continue;
+      rows.push({ label, value: 0, planned: 0, budgetGap: gap });
+    }
+  }
+  return rows.filter(
+    (category) =>
+      category.value > 0 || category.planned > 0 || (category.budgetGap ?? 0) > 0
+  );
 }
 
 function categoryTotalMap(
@@ -1476,11 +1475,12 @@ function sumDeltaRange(
   return sums[hi] - sums[lo];
 }
 
-const TODAY_PLANNED_VISIBLE = 4;
+const TODAY_PLANNED_VISIBLE = 3;
 
 type PlannedPaymentRow = {
   id: number;
   label: string;
+  categoryName: string | null;
   categoryId: number | null;
   amountCents: number;
   currency: string;
@@ -1505,20 +1505,110 @@ function amountTone(direction: TransactionOut["direction"]): CurrencyChipTone {
   return "expense";
 }
 
+function PlannedPaymentRowsList({
+  rows,
+  hiddenCount,
+  categoryLookup,
+}: {
+  rows: PlannedPaymentRow[];
+  hiddenCount: number;
+  categoryLookup: ReturnType<typeof buildCategoryLookup>;
+}) {
+  return (
+    <span className="flex flex-col gap-3">
+      {rows.map((row) => (
+        <span key={row.id} className="flex items-center gap-3">
+          <span className="grid size-7 shrink-0 place-items-center">
+            <CategoryIconImage
+              categoryId={row.categoryId}
+              categoryLookup={categoryLookup}
+              apiBase={API_BASE}
+              size={28}
+              className="size-7 rounded-[6px] object-contain"
+              fallbackIconColor={ACCENT}
+            />
+          </span>
+          <span className="min-w-0 flex-1">
+            {row.categoryName ? (
+              <span className="block truncate text-sm leading-4 text-white/55">
+                {row.categoryName}
+              </span>
+            ) : null}
+            <span className="block truncate text-sm leading-4 text-white/85">
+              {row.label}
+            </span>
+          </span>
+          <span className="flex shrink-0 items-center gap-1.5 text-sm font-medium leading-4 tabular-nums">
+            <span
+              style={{
+                color:
+                  row.direction === "INCOME"
+                    ? GREEN
+                    : row.direction === "TRANSFER"
+                      ? ACTIVE_TEXT_DARK
+                      : RED,
+              }}
+            >
+              {formatAmount(row.amountCents)}
+            </span>
+            <CurrencyChip code={row.currency} tone={amountTone(row.direction)} />
+          </span>
+        </span>
+      ))}
+      {hiddenCount > 0 ? (
+        <span className="text-sm font-medium leading-4 text-white/70">Посмотреть все</span>
+      ) : null}
+    </span>
+  );
+}
+
+function PlannedPaymentPlateSkeleton({
+  headerClassName,
+  bodyFill,
+}: {
+  headerClassName: string;
+  bodyFill: string;
+}) {
+  return (
+    <div className="overflow-hidden rounded-[10px]" aria-hidden>
+      <div className={cn(headerClassName, "flex items-center gap-3 px-6 py-3")}>
+        <MobileNumberSkeleton className="size-7 shrink-0 rounded-[6px]" />
+        <MobileNumberSkeleton className="h-5 flex-1 max-w-[140px]" />
+        <MobileNumberSkeleton className="ml-auto h-4 w-16 shrink-0" />
+      </div>
+      <div className="flex flex-col gap-3 px-6 py-[18px]" style={{ backgroundColor: bodyFill }}>
+        <div className="flex items-center gap-3">
+          <MobileNumberSkeleton className="size-7 shrink-0 rounded-[6px]" />
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <MobileNumberSkeleton className="h-3.5 w-28" />
+            <MobileNumberSkeleton className="h-4 w-36" />
+          </div>
+          <MobileNumberSkeleton className="h-4 w-16 shrink-0" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function PlannedPaymentsWidget({
   loading,
   todayRows,
   todayTotal,
+  overdueRows,
   overdueCount,
   categoryLookup,
 }: {
   loading: boolean;
   todayRows: PlannedPaymentRow[];
   todayTotal: number;
+  overdueRows: PlannedPaymentRow[];
   overdueCount: number;
   categoryLookup: ReturnType<typeof buildCategoryLookup>;
 }) {
   const hiddenToday = Math.max(todayTotal - todayRows.length, 0);
+  const hiddenOverdue = Math.max(overdueCount - overdueRows.length, 0);
+  const showToday = !loading && todayTotal > 0;
+  const showOverdue = !loading && overdueCount > 0;
   return (
     <section className="flex flex-col gap-3">
       <div className="flex items-center gap-3">
@@ -1526,7 +1616,7 @@ function PlannedPaymentsWidget({
           src="/images/transaction-type/planned.png"
           width={44}
           height={44}
-          className="size-11 shrink-0"
+          className="size-11 shrink-0 object-contain"
           alt=""
           draggable={false}
           unoptimized
@@ -1538,84 +1628,100 @@ function PlannedPaymentsWidget({
         </WidgetDragHandle>
       </div>
 
-      <MobileCardPress className="overflow-hidden rounded-[10px]">
-        <Link
-          href="/transactions?preset=today-planned"
-          className="flex flex-col gap-3 px-6 py-[18px]"
-          style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
-          aria-label="Плановые транзакции на сегодня"
-        >
-          <span className="flex items-center justify-between gap-3">
-            <span className="text-sm leading-4 text-white/55">На сегодня</span>
-            {loading ? (
-              <MobileNumberSkeleton className="h-4 w-16" />
-            ) : (
-              <span className="text-sm font-medium leading-4 text-white/90">
+      {loading ? (
+        <>
+          <PlannedPaymentPlateSkeleton
+            headerClassName="asset-plan-nav-shimmer"
+            bodyFill={ORANGE_FILL}
+          />
+          <PlannedPaymentPlateSkeleton
+            headerClassName="asset-overdue-nav-shimmer"
+            bodyFill={OVERDUE_FILL}
+          />
+        </>
+      ) : null}
+
+      {showToday ? (
+        <MobileCardPress className="overflow-hidden rounded-[10px]">
+          <Link
+            href="/transactions?preset=today-planned"
+            className="flex flex-col overflow-hidden"
+            aria-label="Плановые транзакции на сегодня"
+          >
+            <span className="asset-plan-nav-shimmer flex items-center gap-3 px-6 py-3">
+              <Image
+                src={transactionTypeIconPath("PLANNED")}
+                alt=""
+                width={28}
+                height={28}
+                unoptimized
+                className="size-7 shrink-0 object-contain"
+                aria-hidden
+              />
+              <span
+                className="min-w-0 flex-1 truncate text-lg font-medium"
+                style={{ color: ACTIVE_TEXT_DARK }}
+              >
+                На сегодня
+              </span>
+              <span className="shrink-0 text-sm font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
                 {paymentCountLabel(todayTotal)}
               </span>
-            )}
-          </span>
-          {loading ? (
-            <span className="flex flex-col gap-3">
-              <MobileNumberSkeleton className="h-5 w-full" />
-              <MobileNumberSkeleton className="h-5 w-4/5" />
             </span>
-          ) : todayTotal === 0 ? (
-            <span className="text-sm leading-5 text-white/70">Плановых платежей нет</span>
-          ) : (
-            <span className="flex flex-col gap-3">
-              {todayRows.map((row) => (
-                <span key={row.id} className="flex items-center gap-3">
-                  <span className="grid size-7 shrink-0 place-items-center">
-                    <CategoryIconImage
-                      categoryId={row.categoryId}
-                      categoryLookup={categoryLookup}
-                      apiBase={API_BASE}
-                      size={28}
-                      className="size-7 rounded-[6px] object-contain"
-                      fallbackIconColor={ACCENT}
-                    />
-                  </span>
-                  <span className="min-w-0 flex-1 truncate text-sm leading-4 text-white/85">
-                    {row.label}
-                  </span>
-                  <span className="flex shrink-0 items-center gap-1.5 text-sm font-medium leading-4 tabular-nums text-white/90">
-                    <CurrencyChip code={row.currency} tone={amountTone(row.direction)} />
-                    {formatAmount(row.amountCents)}
-                  </span>
-                </span>
-              ))}
-              {hiddenToday > 0 ? (
-                <span className="text-sm leading-4 text-white/55">Ещё {hiddenToday}</span>
-              ) : null}
+            <span
+              className="flex flex-col gap-3 px-6 py-[18px]"
+              style={{ backgroundColor: ORANGE_FILL }}
+            >
+              <PlannedPaymentRowsList
+                rows={todayRows}
+                hiddenCount={hiddenToday}
+                categoryLookup={categoryLookup}
+              />
             </span>
-          )}
-        </Link>
-      </MobileCardPress>
+          </Link>
+        </MobileCardPress>
+      ) : null}
 
-      <MobileCardPress className="overflow-hidden rounded-[10px]">
-        <Link
-          href="/transactions?preset=overdue-planned"
-          className="flex items-center justify-between gap-3 px-6 py-[18px]"
-          style={{
-            background:
-              overdueCount > 0
-                ? OVERDUE_TRANSACTIONS_GRADIENT
-                : NO_OVERDUE_TRANSACTIONS_GRADIENT,
-          }}
-          aria-label="Просроченные транзакции"
-        >
-          <span className="text-base font-medium leading-5 text-white/95">Просроченные</span>
-          {loading ? (
-            <MobileNumberSkeleton className="h-5 w-8" />
-          ) : (
-            <span className="flex items-center gap-2 text-base font-semibold leading-5 tabular-nums text-white">
-              {overdueCount}
-              <ArrowRight className="size-4" strokeWidth={1.5} />
+      {showOverdue ? (
+        <MobileCardPress className="overflow-hidden rounded-[10px]">
+          <Link
+            href="/transactions?preset=overdue-planned"
+            className="flex flex-col overflow-hidden"
+            aria-label="Просроченные транзакции"
+          >
+            <span className="asset-overdue-nav-shimmer flex items-center gap-3 px-6 py-3">
+              <Image
+                src="/images/assistant-prompts/scheduled.png"
+                alt=""
+                width={28}
+                height={28}
+                unoptimized
+                className="size-7 shrink-0 object-contain"
+                aria-hidden
+              />
+              <span
+                className="min-w-0 flex-1 truncate text-lg font-medium"
+                style={{ color: ACTIVE_TEXT_DARK }}
+              >
+                Просроченные
+              </span>
+              <span className="shrink-0 text-sm font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+                {paymentCountLabel(overdueCount)}
+              </span>
             </span>
-          )}
-        </Link>
-      </MobileCardPress>
+            <span
+              className="flex flex-col gap-3 px-6 py-[18px]"
+              style={{ backgroundColor: OVERDUE_FILL }}
+            >
+              <PlannedPaymentRowsList
+                rows={overdueRows}
+                hiddenCount={hiddenOverdue}
+                categoryLookup={categoryLookup}
+              />
+            </span>
+          </Link>
+        </MobileCardPress>
+      ) : null}
     </section>
   );
 }
@@ -1633,9 +1739,9 @@ export default function DashboardPage() {
   const [comparisonCashflow, setComparisonCashflow] = useState<DashboardCashflowOut | null>(null);
   const [cashflowLoading, setCashflowLoading] = useState(true);
   const [comparisonReady, setComparisonReady] = useState(false);
-  const [goals, setGoals] = useState<GoalOut[]>([]);
-  const [goalProgress, setGoalProgress] = useState<GoalProgress[]>([]);
-  const [goalsProgressLoading, setGoalsProgressLoading] = useState(true);
+  const [budgets, setBudgets] = useState<BudgetOut[]>([]);
+  const [budgetProgress, setBudgetProgress] = useState<BudgetProgress[]>([]);
+  const [budgetsProgressLoading, setBudgetsProgressLoading] = useState(true);
   const [userProfile, setUserProfile] = useState<UserMeOut | null>(null);
   /** Кэш имени: чтобы на мобилке сразу «Антон», а не логин из сессии до fetchUserMe. */
   const [cachedGreetingName, setCachedGreetingName] = useState(() => {
@@ -1666,8 +1772,8 @@ export default function DashboardPage() {
   const [expenseHover, setExpenseHover] = useState<CategorySegment | null>(null);
   const [mobileDetail, setMobileDetail] = useState<"structure" | null>(null);
   const [mobileDetailExpanded, setMobileDetailExpanded] = useState(false);
-  const [viewMode, setViewMode] = useState<DashboardViewMode>("fact_plan");
-  /** Проекцию dailyRows всегда считаем с планом — нужна для режимов plan / fact_plan. */
+  const [layers, setLayers] = useState<DashboardLayers>(DEFAULT_DASHBOARD_LAYERS);
+  /** Проекцию dailyRows всегда считаем с плановыми — нужна для слоя planned. */
   const showPlan = true;
   const [cashflowExpanded, setCashflowExpanded] = useState({
     income: false,
@@ -1710,13 +1816,13 @@ export default function DashboardPage() {
   const twelveMonthEndKey = previousMonthEndKey;
   const feedStartKey = useMemo(() => {
     const keys = [periodStartKey, twelveMonthStartKey, priorMonthStartKey];
-    goals.forEach((goal) => {
-      if (goal.deleted_at) return;
-      const range = getGoalRange(goal, new Date());
+    budgets.forEach((budget) => {
+      if (budget.deleted_at) return;
+      const range = getBudgetRange(budget, new Date());
       if (range?.startKey) keys.push(range.startKey);
     });
     return keys.filter(Boolean).sort()[0] ?? periodStartKey;
-  }, [goals, periodStartKey, priorMonthStartKey, twelveMonthStartKey]);
+  }, [budgets, periodStartKey, priorMonthStartKey, twelveMonthStartKey]);
 
   useEffect(() => {
     if (!session) return;
@@ -1731,14 +1837,14 @@ export default function DashboardPage() {
       fetchItems({ includeArchived: true }),
       fetchFxRates().catch(() => [] as FxRateOut[]),
       fetchCategories({ includeArchived: false }),
-      fetchGoals(),
+      fetchBudgets(),
     ])
-      .then(([itemsData, fxRatesData, categoriesData, goalsData]) => {
+      .then(([itemsData, fxRatesData, categoriesData, budgetsData]) => {
         if (!active) return;
         setItems(itemsData);
         setFxRates(fxRatesData);
         setCategoryNodes(categoriesData);
-        setGoals(goalsData);
+        setBudgets(budgetsData);
       })
       .catch((e: any) => {
         if (!active) return;
@@ -1819,16 +1925,16 @@ export default function DashboardPage() {
   useEffect(() => {
     if (!session) return;
     let active = true;
-    setGoalsProgressLoading(true);
-    fetchGoalProgress()
+    setBudgetsProgressLoading(true);
+    fetchBudgetProgress()
       .then((data) => {
-        if (active) setGoalProgress(data);
+        if (active) setBudgetProgress(data);
       })
       .catch(() => {
-        if (active) setGoalProgress([]);
+        if (active) setBudgetProgress([]);
       })
       .finally(() => {
-        if (active) setGoalsProgressLoading(false);
+        if (active) setBudgetsProgressLoading(false);
       });
     return () => {
       active = false;
@@ -1895,52 +2001,59 @@ export default function DashboardPage() {
   const plannedPayments = useMemo(() => {
     const itemById = new Map(items.map((item) => [item.id, item]));
     const today: (PlannedPaymentRow & { sortKey: string })[] = [];
-    let overdueCount = 0;
-    txs.forEach((tx) => {
-      if (tx.deleted_at) return;
-      const bucket = plannedDueBucket(tx, paymentsTodayKey, displayTimezone);
-      if (bucket === "overdue") {
-        overdueCount += 1;
-        return;
-      }
-      if (bucket !== "upcoming") return;
-      const dateKey = transactionDateKey(tx.transaction_date, tx.timezone, displayTimezone);
-      if (dateKey !== paymentsTodayKey) return;
+    const overdue: (PlannedPaymentRow & { sortKey: string })[] = [];
+    const toRow = (tx: TransactionOut): PlannedPaymentRow & { sortKey: string } => {
       const itemId = tx.primary_card_item_id ?? tx.primary_item_id;
       const currency = (itemById.get(itemId)?.currency_code || "RUB").toUpperCase();
       const path = tx.category_id ? categoryLookup.idToPath.get(tx.category_id) : undefined;
-      const leaf = path?.[path.length - 1]?.trim();
+      const categoryName = path?.[path.length - 1]?.trim() || null;
       const comment = tx.comment?.trim();
-      const label =
-        comment ||
-        leaf ||
-        (tx.direction === "TRANSFER"
+      const fallbackLabel =
+        tx.direction === "TRANSFER"
           ? "Перевод"
           : tx.direction === "INCOME"
             ? "Поступление"
-            : "Платёж");
-      today.push({
+            : "Платёж";
+      const label = comment || categoryName || fallbackLabel;
+      return {
         id: tx.id,
         label,
+        categoryName: categoryName && categoryName !== label ? categoryName : null,
         categoryId: tx.category_id,
         amountCents: Math.abs(tx.amount),
         currency,
         direction: tx.direction,
         sortKey: tx.transaction_date,
-      });
+      };
+    };
+    const stripSortKey = (row: PlannedPaymentRow & { sortKey: string }): PlannedPaymentRow => ({
+      id: row.id,
+      label: row.label,
+      categoryName: row.categoryName,
+      categoryId: row.categoryId,
+      amountCents: row.amountCents,
+      currency: row.currency,
+      direction: row.direction,
+    });
+    txs.forEach((tx) => {
+      if (tx.deleted_at) return;
+      const bucket = plannedDueBucket(tx, paymentsTodayKey, displayTimezone);
+      if (bucket === "overdue") {
+        overdue.push(toRow(tx));
+        return;
+      }
+      if (bucket !== "upcoming") return;
+      const dateKey = transactionDateKey(tx.transaction_date, tx.timezone, displayTimezone);
+      if (dateKey !== paymentsTodayKey) return;
+      today.push(toRow(tx));
     });
     today.sort((a, b) => a.sortKey.localeCompare(b.sortKey) || a.id - b.id);
+    overdue.sort((a, b) => a.sortKey.localeCompare(b.sortKey) || a.id - b.id);
     return {
-      todayRows: today.slice(0, TODAY_PLANNED_VISIBLE).map((row) => ({
-        id: row.id,
-        label: row.label,
-        categoryId: row.categoryId,
-        amountCents: row.amountCents,
-        currency: row.currency,
-        direction: row.direction,
-      })),
+      todayRows: today.slice(0, TODAY_PLANNED_VISIBLE).map(stripSortKey),
       todayTotal: today.length,
-      overdueCount,
+      overdueRows: overdue.slice(0, TODAY_PLANNED_VISIBLE).map(stripSortKey),
+      overdueCount: overdue.length,
     };
   }, [categoryLookup, displayTimezone, items, paymentsTodayKey, txs]);
   const topLevelIconByLabel = useMemo(() => {
@@ -1957,37 +2070,51 @@ export default function DashboardPage() {
     return map;
   }, [categoryNodes]);
 
-  const activeGoals = useMemo(
-    () => goals.filter((goal) => !goal.deleted_at),
-    [goals]
+  const activeBudgets = useMemo(
+    () => budgets.filter((budget) => !budget.deleted_at),
+    [budgets]
   );
 
-  const goalSummaryById = useMemo(() => {
-    const progressById = new Map(goalProgress.map((row) => [row.goal_id, row.rub_cents]));
+  const budgetSummaryById = useMemo(() => {
+    const progressById = new Map(budgetProgress.map((row) => [row.goal_id, row.rub_cents]));
     const now = new Date();
-    const map = new Map<number, { amount: number; progress: number; rangeLabel: string }>();
-    activeGoals.forEach((goal) => {
-      const range = getGoalRange(goal, now);
-      const amount = progressById.get(goal.id) ?? 0;
-      const progress = goal.amount > 0 ? Math.min(amount / goal.amount, 1) : 0;
-      map.set(goal.id, {
+    const map = new Map<
+      number,
+      { amount: number; progress: number; rangeLabel: string; endLabel: string }
+    >();
+    activeBudgets.forEach((budget) => {
+      const range = getBudgetRange(budget, now);
+      const amount = progressById.get(budget.id) ?? 0;
+      const progress = budget.amount > 0 ? Math.min(amount / budget.amount, 1) : 0;
+      map.set(budget.id, {
         amount,
         progress,
         rangeLabel: range?.rangeLabel ?? "",
+        endLabel: range ? `до ${formatForecastDateLabel(range.endKey)}` : "",
       });
     });
     return map;
-  }, [activeGoals, goalProgress]);
+  }, [activeBudgets, budgetProgress]);
 
-  const formatGoalCategoryLabel = (categoryId: number | null) => {
-    if (!categoryId) return "-";
-    const parts = categoryLookup.idToPath.get(categoryId) ?? [];
-    const label = parts
-      .map((part) => part?.trim())
-      .filter((part) => part)
-      .join(" / ");
-    return label || "-";
-  };
+  const budgetLayerInputs = useMemo((): BudgetLayerInput[] => {
+    const progressById = new Map(budgetProgress.map((row) => [row.goal_id, row.rub_cents]));
+    const now = new Date();
+    return activeBudgets.map((budget) => {
+      const range = getBudgetRange(budget, now);
+      const scope = categoryLookup.idToScope?.get(budget.category_id);
+      const direction: "INCOME" | "EXPENSE" = scope === "INCOME" ? "INCOME" : "EXPENSE";
+      return {
+        id: budget.id,
+        amount: budget.amount,
+        factRubCents: progressById.get(budget.id) ?? 0,
+        topLevelLabel: resolveTopLevelLabel(budget.category_id, categoryLookup),
+        direction,
+        overlapsDashboardPeriod: range
+          ? rangesOverlap(range.startKey, range.endKey, periodStartKey, periodEndKey)
+          : false,
+      };
+    });
+  }, [activeBudgets, budgetProgress, categoryLookup, periodEndKey, periodStartKey]);
 
   useEffect(() => {
     if (fxRates.length === 0) return;
@@ -2087,22 +2214,64 @@ export default function DashboardPage() {
     [otherAssetItems, rateByCode]
   );
 
+  const plannedByLabelIncome = useMemo(() => {
+    const map = new Map<string, number>();
+    periodCashflow?.income.categories.forEach((category) => {
+      map.set(category.name, category.planned_rub_cents ?? 0);
+    });
+    return map;
+  }, [periodCashflow]);
+
+  const plannedByLabelExpense = useMemo(() => {
+    const map = new Map<string, number>();
+    periodCashflow?.expense.categories.forEach((category) => {
+      map.set(category.name, category.planned_rub_cents ?? 0);
+    });
+    return map;
+  }, [periodCashflow]);
+
+  const incomeBudgetGaps = useMemo(
+    () =>
+      buildBudgetGapsByLabel({
+        budgets: budgetLayerInputs.filter((b) => b.direction === "INCOME"),
+        plannedByLabel: plannedByLabelIncome,
+        layers,
+      }),
+    [budgetLayerInputs, layers, plannedByLabelIncome]
+  );
+
+  const expenseBudgetGaps = useMemo(
+    () =>
+      buildBudgetGapsByLabel({
+        budgets: budgetLayerInputs.filter((b) => b.direction === "EXPENSE"),
+        plannedByLabel: plannedByLabelExpense,
+        layers,
+      }),
+    [budgetLayerInputs, layers, plannedByLabelExpense]
+  );
+
   const incomeBreakdown = useMemo(
     () =>
       collapseCategoryRows(
-        categoryRows(periodCashflow?.income),
+        categoryRows(
+          periodCashflow?.income,
+          layers.budgets ? incomeBudgetGaps.gapByLabel : undefined
+        ),
         CATEGORY_BREAKDOWN_LIMIT
       ),
-    [periodCashflow]
+    [incomeBudgetGaps.gapByLabel, layers.budgets, periodCashflow]
   );
 
   const expenseBreakdown = useMemo(
     () =>
       collapseCategoryRows(
-        categoryRows(periodCashflow?.expense),
+        categoryRows(
+          periodCashflow?.expense,
+          layers.budgets ? expenseBudgetGaps.gapByLabel : undefined
+        ),
         CATEGORY_BREAKDOWN_LIMIT
       ),
-    [periodCashflow]
+    [expenseBudgetGaps.gapByLabel, layers.budgets, periodCashflow]
   );
 
   const incomeCashflow = useMemo(() => {
@@ -2153,7 +2322,10 @@ export default function DashboardPage() {
   const displayExpenseCashflow = expenseCashflow;
 
   const incomeBucketGroups = useMemo<CashflowBucketGroup[]>(() => {
-    const categories = categoryRows(periodCashflow?.income);
+    const categories = categoryRows(
+      periodCashflow?.income,
+      layers.budgets ? incomeBudgetGaps.gapByLabel : undefined
+    );
     return [
       {
         key: "actual",
@@ -2163,10 +2335,13 @@ export default function DashboardPage() {
         categories,
       },
     ];
-  }, [periodCashflow]);
+  }, [incomeBudgetGaps.gapByLabel, layers.budgets, periodCashflow]);
 
   const expenseBucketGroups = useMemo<CashflowBucketGroup[]>(() => {
-    const categories = categoryRows(periodCashflow?.expense);
+    const categories = categoryRows(
+      periodCashflow?.expense,
+      layers.budgets ? expenseBudgetGaps.gapByLabel : undefined
+    );
     return [
       {
         key: "actual",
@@ -2176,7 +2351,7 @@ export default function DashboardPage() {
         categories,
       },
     ];
-  }, [periodCashflow]);
+  }, [expenseBudgetGaps.gapByLabel, layers.budgets, periodCashflow]);
 
   const toggleCashflowExpand = useCallback((direction: "income" | "expense") => {
     setCashflowExpanded((prev) => ({ ...prev, [direction]: !prev[direction] }));
@@ -2658,23 +2833,44 @@ export default function DashboardPage() {
   const planLiabilitiesDelta =
     forecastLiabilities != null ? forecastLiabilities - totalLiabilities : 0;
 
-  const displayNetTotal = useMemo(() => {
-    if (viewMode === "fact") return netTotal;
-    if (viewMode === "plan") return planNetDelta;
-    return forecastNetTotal ?? netTotal;
-  }, [forecastNetTotal, netTotal, planNetDelta, viewMode]);
+  const netWorthBudgetDelta =
+    incomeBudgetGaps.netWorthBudgetDelta + expenseBudgetGaps.netWorthBudgetDelta;
 
-  const displayAssets = useMemo(() => {
-    if (viewMode === "fact") return totalAssets;
-    if (viewMode === "plan") return planAssetsDelta;
-    return forecastAssets ?? totalAssets;
-  }, [forecastAssets, planAssetsDelta, totalAssets, viewMode]);
+  const displayNetTotal = useMemo(
+    () =>
+      displayWealthForLayers({
+        factValue: netTotal,
+        plannedDelta: planNetDelta,
+        budgetDelta: netWorthBudgetDelta,
+        layers,
+      }),
+    [layers, netTotal, netWorthBudgetDelta, planNetDelta]
+  );
 
-  const displayLiabilities = useMemo(() => {
-    if (viewMode === "fact") return totalLiabilities;
-    if (viewMode === "plan") return planLiabilitiesDelta;
-    return forecastLiabilities ?? totalLiabilities;
-  }, [forecastLiabilities, planLiabilitiesDelta, totalLiabilities, viewMode]);
+  const displayAssets = useMemo(
+    () =>
+      displayWealthForLayers({
+        factValue: totalAssets,
+        plannedDelta: planAssetsDelta,
+        budgetDelta: 0,
+        layers: { ...layers, budgets: false },
+      }),
+    [layers, planAssetsDelta, totalAssets]
+  );
+
+  const displayLiabilities = useMemo(
+    () =>
+      displayWealthForLayers({
+        factValue: totalLiabilities,
+        plannedDelta: planLiabilitiesDelta,
+        budgetDelta: 0,
+        layers: { ...layers, budgets: false },
+      }),
+    [layers, planLiabilitiesDelta, totalLiabilities]
+  );
+
+  const showWealthDeltaFormat = !layers.fact;
+  const showForecastSubtitle = layers.planned || layers.budgets;
 
   const netTotalChangePercent = useMemo(() => {
     if (loading) return null;
@@ -2716,16 +2912,16 @@ export default function DashboardPage() {
     <div
       className="flex shrink-0 gap-1"
       role="group"
-      aria-label="Режим сумм: факт, план или факт плюс план"
+      aria-label="Слои сумм: факт, бюджеты, плановые платежи"
     >
-      {DASHBOARD_VIEW_MODE_OPTIONS.map((option) => (
+      {DASHBOARD_LAYER_OPTIONS.map((option) => (
         <QuickFilterChip
-          key={option.value}
+          key={option.key}
           label={option.label}
           ariaLabel={option.ariaLabel}
-          active={viewMode === option.value}
-          onClick={() => setViewMode(option.value)}
-          className="h-9 min-w-9 justify-center px-2"
+          active={layers[option.key]}
+          onClick={() => setLayers((prev) => toggleDashboardLayer(prev, option.key))}
+          className="h-9 justify-center px-2"
         />
       ))}
     </div>
@@ -2800,13 +2996,13 @@ export default function DashboardPage() {
   }, []);
 
   const refreshDashboard = useCallback(async () => {
-    const [itemsR, fxR, categoriesR, goalsR, progressR, profileR, txR, periodR, comparisonR] =
+    const [itemsR, fxR, categoriesR, budgetsR, progressR, profileR, txR, periodR, comparisonR] =
       await Promise.allSettled([
         fetchItems({ includeArchived: true }),
         fetchFxRates(),
         fetchCategories({ includeArchived: false }),
-        fetchGoals(),
-        fetchGoalProgress(),
+        fetchBudgets(),
+        fetchBudgetProgress(),
         fetchUserMe(),
         fetchDashboardTransactions(feedStartKey),
         fetchDashboardCashflow(periodStartKey, periodEndKey, false),
@@ -2815,10 +3011,10 @@ export default function DashboardPage() {
     if (itemsR.status === "fulfilled") setItems(itemsR.value);
     if (fxR.status === "fulfilled") setFxRates(fxR.value);
     if (categoriesR.status === "fulfilled") setCategoryNodes(categoriesR.value);
-    if (goalsR.status === "fulfilled") setGoals(goalsR.value);
+    if (budgetsR.status === "fulfilled") setBudgets(budgetsR.value);
     if (progressR.status === "fulfilled") {
-      setGoalProgress(progressR.value);
-      setGoalsProgressLoading(false);
+      setBudgetProgress(progressR.value);
+      setBudgetsProgressLoading(false);
     }
     if (profileR.status === "fulfilled") {
       setUserProfile(profileR.value);
@@ -2930,15 +3126,20 @@ export default function DashboardPage() {
 
   const mobileCashflowRows = (direction: "INCOME" | "EXPENSE") => {
     const groups = direction === "INCOME" ? incomeBucketGroups : expenseBucketGroups;
+    const gapMap =
+      direction === "INCOME"
+        ? incomeBudgetGaps.gapByLabel
+        : expenseBudgetGaps.gapByLabel;
     return (groups[0]?.categories ?? [])
       .map((row) => ({
         ...row,
         bucket: "actual" as const,
         planned: row.planned ?? 0,
+        budgetGap: row.budgetGap ?? gapMap.get(row.label) ?? 0,
       }))
       .filter(
         (row) =>
-          cashflowAmountForMode(row.value, row.planned, viewMode) > 0
+          cashflowAmountForLayers(row.value, row.planned, row.budgetGap, layers) > 0
       );
   };
 
@@ -2964,10 +3165,10 @@ export default function DashboardPage() {
       return <p className="text-sm leading-4 text-white/55">Нет операций</p>;
     }
     const bucket =
-      viewMode === "plan"
-        ? ("planned" as const)
-        : viewMode === "fact_plan"
-          ? ("fact_plan" as const)
+      layers.planned && layers.fact
+        ? ("fact_plan" as const)
+        : layers.planned && !layers.fact
+          ? ("planned" as const)
           : ("actual" as const);
     return (
       <div className="flex flex-col">
@@ -2981,10 +3182,11 @@ export default function DashboardPage() {
             (configuredIconName ? CATEGORY_ICON_BY_NAME[configuredIconName] : undefined) ??
             topLevelIconByLabel.get(row.label) ??
             CATEGORY_ICON_FALLBACK;
-          const displayAmount = cashflowAmountForMode(
+          const displayAmount = cashflowAmountForLayers(
             row.value,
             row.planned,
-            viewMode
+            row.budgetGap ?? 0,
+            layers
           );
           const amountLabel =
             direction === "expense"
@@ -3082,13 +3284,23 @@ export default function DashboardPage() {
         excludedLabels.has(row.label) ? sum + (row.planned ?? 0) : sum,
       0
     );
+    const excludedBudgetSum = rows.reduce(
+      (sum, row) =>
+        excludedLabels.has(row.label) ? sum + (row.budgetGap ?? 0) : sum,
+      0
+    );
     const factTotal = Math.max(0, fullTotal - excludedSum);
     const plannedFull =
       direction === "income"
         ? (periodCashflow?.planned_income_rub_cents ?? 0)
         : (periodCashflow?.planned_expense_rub_cents ?? 0);
     const planTotal = Math.max(0, plannedFull - excludedPlannedSum);
-    const total = cashflowAmountForMode(factTotal, planTotal, viewMode);
+    const budgetFull =
+      direction === "income"
+        ? incomeBudgetGaps.incomeGapTotal
+        : expenseBudgetGaps.expenseGapTotal;
+    const budgetTotal = Math.max(0, budgetFull - excludedBudgetSum);
+    const total = cashflowAmountForLayers(factTotal, planTotal, budgetTotal, layers);
     const sign = direction === "income" ? "+" : "−";
     const signColor = direction === "income" ? GREEN : RED;
     const headerBg = direction === "income" ? TX_HEADER_INCOME_BG : TX_HEADER_EXPENSE_BG;
@@ -3288,6 +3500,7 @@ export default function DashboardPage() {
                   loading={!txsLoaded}
                   todayRows={plannedPayments.todayRows}
                   todayTotal={plannedPayments.todayTotal}
+                  overdueRows={plannedPayments.overdueRows}
                   overdueCount={plannedPayments.overdueCount}
                   categoryLookup={categoryLookup}
                 />
@@ -3303,7 +3516,7 @@ export default function DashboardPage() {
                       Чистые активы
                     </h2>
                   </WidgetDragHandle>
-                  {viewMode === "fact" ? (
+                  {!showForecastSubtitle ? (
                     <p className="mt-1 text-sm leading-4 text-white/55">
                       на текущий момент
                     </p>
@@ -3342,7 +3555,7 @@ export default function DashboardPage() {
                   <MobileNumberSkeleton className="h-8 w-44" />
                 ) : (
                   <span className="block truncate text-[28px] font-semibold leading-8 tracking-[-0.6px] tabular-nums text-white/85">
-                    {viewMode === "plan"
+                    {showWealthDeltaFormat
                       ? formatDeltaRub(displayNetTotal)
                       : formatSignedRub(displayNetTotal)}
                   </span>
@@ -3358,7 +3571,7 @@ export default function DashboardPage() {
                     <MobileNumberSkeleton className="mt-1 h-[18px] w-24" />
                   ) : (
                     <span className="mt-1 block text-base font-medium leading-[18px] tabular-nums text-white/90">
-                      {viewMode === "plan"
+                      {showWealthDeltaFormat
                         ? formatDeltaRub(displayAssets)
                         : formatRub(displayAssets)}
                     </span>
@@ -3370,7 +3583,7 @@ export default function DashboardPage() {
                     <MobileNumberSkeleton className="mt-1 h-[18px] w-20" />
                   ) : (
                     <span className="mt-1 block text-base font-medium leading-[18px] tabular-nums text-white/90">
-                      {viewMode === "plan"
+                      {showWealthDeltaFormat
                         ? formatDeltaRub(displayLiabilities)
                         : formatLiabilityRub(displayLiabilities)}
                     </span>
@@ -3421,18 +3634,18 @@ export default function DashboardPage() {
           </section>
 
               ),
-              goals: (
+              budgets: (
           <section className="flex flex-col gap-3">
             <div className="flex items-center gap-3">
               <div className="flex min-w-0 flex-1 items-center gap-2">
                 <Image src="/images/dashboard-widgets/goals.png" width={44} height={44} className="size-11 shrink-0" alt="" draggable={false} unoptimized />
-                <WidgetDragHandle id="goals" className="min-w-0 flex-1">
+                <WidgetDragHandle id="budgets" className="min-w-0 flex-1">
                   <h2 className="text-[22px] font-semibold leading-[23px] tracking-[-0.3px] text-white/95">
-                    Цели
+                    Бюджеты
                   </h2>
                 </WidgetDragHandle>
               </div>
-              <MobilePlusLink href="/goals" label="Добавить цель" />
+              <MobilePlusLink href="/budgets" label="Добавить бюджет" />
             </div>
             {loading ? (
               <div
@@ -3447,54 +3660,62 @@ export default function DashboardPage() {
                   <MobileNumberSkeleton className="h-6 w-full" />
                 </div>
               </div>
-            ) : activeGoals.length === 0 ? (
+            ) : activeBudgets.length === 0 ? (
               <div
                 className="overflow-hidden rounded-[10px] px-6 py-[18px]"
                 style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
               >
-                <p className="text-sm leading-4 text-white/55">Целей пока нет</p>
+                <p className="text-sm leading-4 text-white/55">Бюджетов пока нет</p>
               </div>
             ) : (
-              activeGoals.map((goal) => {
-                const summary = goalSummaryById.get(goal.id) ?? {
+              activeBudgets.map((budget) => {
+                const summary = budgetSummaryById.get(budget.id) ?? {
                   amount: 0,
                   progress: 0,
                   rangeLabel: "",
+                  endLabel: "",
                 };
-                const ratio = goal.amount > 0 ? summary.amount / goal.amount : 0;
-                const isIncomeGoal =
-                  categoryLookup.idToScope?.get(goal.category_id) === "INCOME";
-                const progressColor = getGoalProgressColor(ratio, isIncomeGoal);
+                const ratio = budget.amount > 0 ? summary.amount / budget.amount : 0;
+                const isIncomeBudget =
+                  categoryLookup.idToScope?.get(budget.category_id) === "INCOME";
+                const progressColor = getGoalProgressColor(ratio, isIncomeBudget);
                 return (
-                  <MobileCardPress key={goal.id} className="overflow-hidden rounded-[10px]">
+                  <MobileCardPress key={budget.id} className="overflow-hidden rounded-[10px]">
                   <Link
-                    href="/goals"
+                    href="/budgets"
                     className="flex flex-col gap-3 px-6 py-[18px]"
                     style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
                   >
                     <span className="flex items-center gap-3">
                       <span className="flex min-w-0 flex-1 items-center gap-2.5">
                         <CategoryIconImage
-                          categoryId={goal.category_id}
+                          categoryId={budget.category_id}
                           categoryLookup={categoryLookup}
                           apiBase={API_BASE}
                           size={28}
                           className="size-7 shrink-0 rounded-[6px] object-contain"
                           fallbackIconColor={ACCENT}
                         />
-                        <span className="min-w-0 truncate text-sm leading-4 text-white/85">
-                          {goal.name}
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm leading-4 text-white/85">
+                            {budget.name}
+                          </span>
+                          {summary.endLabel ? (
+                            <span className="mt-0.5 block truncate text-sm leading-4 text-white/55">
+                              {summary.endLabel}
+                            </span>
+                          ) : null}
                         </span>
                       </span>
-                      {goalsProgressLoading ? (
+                      {budgetsProgressLoading ? (
                         <MobileNumberSkeleton className="h-[18px] w-28" />
                       ) : (
                         <span className="shrink-0 text-base font-medium leading-[18px] tabular-nums text-white/90">
-                          {formatRub(summary.amount)} / {formatRub(goal.amount)}
+                          {formatRub(summary.amount)} / {formatRub(budget.amount)}
                         </span>
                       )}
                     </span>
-                    {goalsProgressLoading ? (
+                    {budgetsProgressLoading ? (
                       <MobileNumberSkeleton className="h-5 w-full" />
                     ) : (
                       <GoalProgressBar

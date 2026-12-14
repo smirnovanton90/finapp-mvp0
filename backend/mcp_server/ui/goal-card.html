@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Finatic · Цель</title>
+    <title>Finatic · Бюджет</title>
     <style>
       :root {
         --modal-bg: #25243f;
@@ -103,7 +103,7 @@
         const isIncome = !!data.is_income_goal;
         const stripe = isIncome ? "var(--green-tx)" : "var(--red)";
         const photo = data.photo_data_url || null;
-        const name = data.name || "Цель";
+        const name = data.name || "Бюджет";
         const target = Number(data.amount_rub) || 0;
         const current = Number(data.current_rub_cents) || 0;
         const ratio = target > 0 ? current / target : 0;

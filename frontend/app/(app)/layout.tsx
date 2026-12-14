@@ -57,15 +57,20 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
     pathname?.startsWith("/financial-planning/") &&
     (pathname.split("/").filter(Boolean).length === 2);
   const isFinancialPlanningListPage = isFinancialPlanningPage && !isPlanDetailPage;
-  const isGoalsPage = pathname === "/goals" || pathname?.startsWith("/goals/");
-  const isGoalDetailPage =
-    pathname?.startsWith("/goals/") && (pathname.split("/").filter(Boolean).length === 2);
-  const isGoalsPageWithFilters = isGoalsPage && !isGoalDetailPage;
+  const isBudgetsPage =
+    pathname === "/budgets" ||
+    pathname?.startsWith("/budgets/") ||
+    pathname === "/goals" ||
+    pathname?.startsWith("/goals/");
+  const isBudgetDetailPage =
+    (pathname?.startsWith("/budgets/") || pathname?.startsWith("/goals/")) &&
+    pathname.split("/").filter(Boolean).length === 2;
+  const isBudgetsPageWithFilters = isBudgetsPage && !isBudgetDetailPage;
   const isCategoriesPage = pathname === "/categories" || pathname?.startsWith("/categories/");
   const isCounterpartiesPage = pathname === "/counterparties" || pathname?.startsWith("/counterparties/");
   const isAssistantPage = pathname === "/assistant" || pathname?.startsWith("/assistant/");
   const isCabinetPage = pathname === "/cabinet" || pathname?.startsWith("/cabinet/");
-  const isSpecialPage = isTransactionsPage || isAssetsPageWithFilters || isFinancialPlanningListPage || isGoalsPageWithFilters || isCategoriesPage || isCounterpartiesPage || isAssistantPage;
+  const isSpecialPage = isTransactionsPage || isAssetsPageWithFilters || isFinancialPlanningListPage || isBudgetsPageWithFilters || isCategoriesPage || isCounterpartiesPage || isAssistantPage;
   const filtersOpen = isSpecialPage && !isFilterPanelCollapsed;
   const showFiltersStrip = isSpecialPage && !isCollapsed;
   const asidePadding = 20;
@@ -194,11 +199,11 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
           !isDesktop
             ? ({
                 "--app-bg": mobileCanvasBg,
-                // На карточке актива / цели / транзакции отступ safe-area задаёт сама шапка.
+                // На карточке актива / бюджета / транзакции отступ safe-area задаёт сама шапка.
                 // Дэшборд / AI теперь используют MobileProfileHeader — safe-area на оболочке.
                 paddingTop:
                   isAssetDetailPage ||
-                  isGoalDetailPage ||
+                  isBudgetDetailPage ||
                   isTransactionDetailPage ||
                   isPlanDetailPage
                     ? 0
@@ -299,7 +304,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
             >
             {isSpecialPage ||
             isAssetDetailPage ||
-            isGoalDetailPage ||
+            isBudgetDetailPage ||
             isPlanDetailPage ? (
               <div className={cn("w-full min-w-0", !isDesktop && isAssistantPage && "flex min-h-0 flex-1 flex-col")}>
                 {children}

@@ -24,13 +24,13 @@ export const GOAL_FIELD_META: Record<
   { title: string; description: string; editLabel: string }
 > = {
   name: {
-    title: "Как назвать цель?",
-    description: "Короткое имя, по которому вы её узнаете.",
+    title: "Как назвать бюджет?",
+    description: "Короткое имя, по которому вы его узнаете.",
     editLabel: "Название",
   },
   period: {
     title: "Какой период?",
-    description: "Как часто обновляется лимит цели.",
+    description: "Как часто обновляется лимит бюджета.",
     editLabel: "Период",
   },
   dates: {
@@ -40,19 +40,19 @@ export const GOAL_FIELD_META: Record<
   },
   category: {
     title: "Какая категория?",
-    description: "Доходы или расходы, которые учитываются в цели.",
+    description: "Доходы или расходы, которые учитываются в бюджете.",
     editLabel: "Категория",
   },
   amount: {
     title: "Какая сумма?",
-    description: "Целевой лимит за период.",
+    description: "Лимит бюджета за период.",
     editLabel: "Сумма",
   },
 };
 
 export const GOAL_CONFIRM_META = {
-  title: "Проверьте цель",
-  description: "Так она появится в списке",
+  title: "Проверьте бюджет",
+  description: "Так он появится в списке",
   editLabel: "Подтверждение",
 };
 
@@ -90,7 +90,7 @@ export function GoalNameField({
         />
       }
       placeholder="Например, Рестораны"
-      aria-label="Название цели"
+      aria-label="Название бюджета"
       clearAriaLabel="Очистить название"
       onKeyDown={(e) => {
         if (e.key === "Enter") onSubmit?.();
@@ -199,7 +199,7 @@ export function GoalCategoryField({
       onChange={onChange}
       onAddCategory={onAddCategory}
       disabled={disabled}
-      ariaLabel="Категория цели"
+      ariaLabel="Категория бюджета"
     />
   );
 }
@@ -224,7 +224,7 @@ export function GoalAmountField({
       leading={<CurrencyChip code="RUB" />}
       inputMode="decimal"
       placeholder="0"
-      aria-label="Сумма цели"
+      aria-label="Сумма бюджета"
       clearAriaLabel="Очистить сумму"
       onKeyDown={(e) => {
         if (e.key === "Enter") onSubmit?.();

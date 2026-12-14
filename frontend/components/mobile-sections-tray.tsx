@@ -145,7 +145,7 @@ export function MobileSectionsTray() {
                     </picture>
                   </span>
                   <span
-                    className="w-full truncate text-center text-[15px] font-medium leading-tight"
+                    className="w-full text-center text-[15px] font-medium leading-tight whitespace-normal"
                     style={{ color: active ? ACCENT : PLACEHOLDER_COLOR_DARK }}
                   >
                     {item.shortLabel}

@@ -30,7 +30,7 @@ const RESTORE_ENTITY_ORDER: { key: string; label: string }[] = [
   { key: "marketValues", label: "Рыночные стоимости" },
   { key: "plans", label: "Планы" },
   { key: "transactions", label: "Транзакции" },
-  { key: "goals", label: "Цели" },
+  { key: "goals", label: "Бюджеты" },
   { key: "checkpoints", label: "Контрольные точки" },
 ];
 
@@ -43,6 +43,7 @@ const STAGE_TO_KEY: Record<string, string> = {
   "Планы": "plans",
   "Цепочки транзакций": "plans",
   "Транзакции": "transactions",
+  "Бюджеты": "goals",
   "Цели": "goals",
   "Контрольные точки": "checkpoints",
   "Готово": "done",
@@ -99,7 +100,7 @@ function formatCounts(data: ParsedExport): string {
       marketValues: "рыночных стоимостей",
       plans: "планов",
       transactions: "транзакций",
-      goals: "целей",
+      goals: "бюджетов",
       checkpoints: "контрольных точек",
     };
     return `${labels[entity.key] ?? entity.key}: ${n}`;
@@ -299,7 +300,7 @@ export function RestoreFromBackupModal({
             <>
               <p className="text-sm">
                 Все текущие данные будут безвозвратно удалены: активы и обязательства, транзакции
-                и планы, контрагенты и категории, цели, контрольные точки, дата начала учёта.
+                и планы, контрагенты и категории, бюджеты, контрольные точки, дата начала учёта.
                 Данные из выбранного файла будут импортированы.
               </p>
               <p className="text-sm font-medium" style={{ color: "#FB4C4F" }}>

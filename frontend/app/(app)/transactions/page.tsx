@@ -9161,7 +9161,7 @@ function TransactionsView({
                   if (items.length === 0) return null;
                   return (
                     <section key={dateKey} className="flex flex-col gap-3">
-                      <h2 className="text-[22px] font-semibold leading-[23px] tracking-[-0.3px] text-white/95">
+                      <h2 className="sticky top-[4.25rem] z-20 -mx-4 bg-black px-4 py-2 text-[22px] font-semibold leading-[23px] tracking-[-0.3px] text-white/95">
                         {formatDateSectionHeader(dateKey)}
                       </h2>
                       <div className="flex flex-col gap-3">

@@ -46,8 +46,8 @@ import { ACCENT, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
 const STEPS = ["direction", "name", "comment", "confirm"] as const;
 
 const CONFIRM_META = {
-  title: "Проверьте план",
-  description: "Опишите, какие транзакции нужно добавить в план — или создайте пустой.",
+  title: "Проверьте план платежей",
+  description: "Опишите, какие транзакции нужно добавить в план платежей — или создайте пустой.",
   editLabel: "Подтверждение",
 } as const;
 
@@ -62,7 +62,7 @@ function PlanConfirmPreview({
 }) {
   const previewPlan: PlanOut = {
     id: -1,
-    name: name.trim() || "План",
+    name: name.trim() || "План платежей",
     comment: comment.trim() || null,
     direction,
     source: "MANUAL",
@@ -248,7 +248,7 @@ export function MobileAddPlanWizard({
 
   const createPlanRecord = async () => {
     if (!direction) {
-      throw new Error("Выберите тип плана.");
+      throw new Error("Выберите тип плана платежей.");
     }
     const created = await createPlan({
       name: name.trim(),
@@ -268,7 +268,7 @@ export function MobileAddPlanWizard({
 
   const finishWithAssistant = async () => {
     if (!direction) {
-      setError("Выберите тип плана.");
+      setError("Выберите тип плана платежей.");
       return;
     }
     if (!hasAiInput) {
@@ -295,7 +295,7 @@ export function MobileAddPlanWizard({
       });
       onClose();
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Не удалось создать план.");
+      setError(err instanceof Error ? err.message : "Не удалось создать план платежей.");
     } finally {
       setSaving(false);
     }
@@ -303,11 +303,11 @@ export function MobileAddPlanWizard({
 
   const goNext = async () => {
     if (step === "direction" && !direction) {
-      setError("Выберите тип плана.");
+      setError("Выберите тип плана платежей.");
       return;
     }
     if (step === "name" && !name.trim()) {
-      setError("Укажите название плана.");
+      setError("Укажите название плана платежей.");
       return;
     }
     setError(null);
@@ -317,7 +317,7 @@ export function MobileAddPlanWizard({
     }
 
     if (!direction) {
-      setError("Выберите тип плана.");
+      setError("Выберите тип плана платежей.");
       return;
     }
 
@@ -333,7 +333,7 @@ export function MobileAddPlanWizard({
       await onSuccess(created);
       onClose();
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Не удалось создать план.");
+      setError(err instanceof Error ? err.message : "Не удалось создать план платежей.");
     } finally {
       setSaving(false);
     }
@@ -343,7 +343,7 @@ export function MobileAddPlanWizard({
     step === "confirm"
       ? hasAiInput
         ? "Создать и открыть ИИ"
-        : "Создать план"
+        : "Создать план платежей"
       : step === "comment" && !comment.trim()
         ? "Пропустить"
         : "Далее";
@@ -353,7 +353,7 @@ export function MobileAddPlanWizard({
     <MobileFieldFlowShell
       open={open && !attachPickerOpen}
       mode="create"
-      ariaLabel="Добавление плана"
+      ariaLabel="Добавление плана платежей"
       title={meta.title}
       description={meta.description}
       progress={{ current: stepIndex, total: STEPS.length, label: meta.editLabel }}
@@ -408,7 +408,7 @@ export function MobileAddPlanWizard({
               className="text-center text-sm leading-5"
               style={{ color: PLACEHOLDER_COLOR_DARK }}
             >
-              Опишите, какие транзакции нужно добавить в план
+              Опишите, какие транзакции нужно добавить в план платежей
             </p>
             <AiChatComposerInput
               value={aiDraft}
@@ -449,7 +449,7 @@ export function MobileAddPlanWizard({
                 className="text-center text-xs leading-4"
                 style={{ color: PLACEHOLDER_COLOR_DARK }}
               >
-                Чтобы отправить в ИИ, сохраните API-ключ в кабинете. Можно создать план без
+                Чтобы отправить в ИИ, сохраните API-ключ в кабинете. Можно создать план платежей без
                 запроса.
               </p>
             ) : null}
@@ -461,7 +461,7 @@ export function MobileAddPlanWizard({
       open={attachPickerOpen}
       mode="multi"
       title="Прикрепить транзакции"
-      description="Выберите операции, которые сразу привяжутся к новому плану."
+      description="Выберите операции, которые сразу привяжутся к новому плану платежей."
       primaryLabel="Готово"
       preset={{
         planMissing: true,

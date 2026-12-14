@@ -12,18 +12,19 @@ from models import Category, FxRate, Goal, Item, Transaction, User
 from schemas import GoalCreate, GoalDeletedAtUpdate, GoalOut, GoalProgressOut, GoalProgressPeriodOut
 from timezones import effective_timezone, transaction_instant
 
-router = APIRouter(prefix="/goals", tags=["goals"])
+# Prefix задаётся при include_router: /budgets (основной) и /goals (alias).
+router = APIRouter(tags=["budgets"])
 
 
 def _resolve_goal_category(db: Session, user: User, category_id: int | None):
-    """Категория цели: допускаются расходы (EXPENSE/BOTH) и доходы (INCOME/BOTH)."""
+    """Категория бюджета: расходы (EXPENSE/BOTH) и доходы (INCOME/BOTH)."""
     category = resolve_category_or_400(db, user, category_id)
     if not category:
         raise HTTPException(status_code=400, detail="category_id is required")
     if category.scope not in ("EXPENSE", "INCOME", "BOTH"):
         raise HTTPException(
             status_code=400,
-            detail="Goal category must be EXPENSE, INCOME or BOTH",
+            detail="Budget category must be EXPENSE, INCOME or BOTH",
         )
     return category
 

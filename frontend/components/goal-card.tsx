@@ -286,7 +286,7 @@ export function GoalCard({
   const menu = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <IconButton aria-label="Меню цели">
+        <IconButton aria-label="Меню бюджета">
           <MoreVertical />
         </IconButton>
       </DropdownMenuTrigger>
@@ -631,7 +631,7 @@ export function GoalMobileCardSkeleton() {
   );
 }
 
-/** Плейсхолдер десктопной карточки цели. */
+/** Плейсхолдер десктопной карточки бюджета. */
 export function GoalDesktopCardSkeleton() {
   return (
     <div

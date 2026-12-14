@@ -5,7 +5,7 @@ const STATIC_ASSET_CACHE = "public, max-age=31536000, immutable";
 
 const nextConfig: NextConfig = {
   async redirects() {
-    return [{ source: "/limits", destination: "/goals", permanent: true }];
+    return [{ source: "/limits", destination: "/budgets", permanent: true }];
   },
   async headers() {
     return [

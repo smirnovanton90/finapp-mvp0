@@ -73,7 +73,7 @@ export default function FinancialPlanningPage() {
       const plansData = await fetchPlans();
       setPlans(plansData);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось загрузить планы");
+      setError(e instanceof Error ? e.message : "Не удалось загрузить планы платежей");
     } finally {
       setLoading(false);
     }
@@ -124,7 +124,7 @@ export default function FinancialPlanningPage() {
     e.preventDefault();
     const name = planName.trim();
     if (!name) {
-      setFormError("Укажите название плана");
+      setFormError("Укажите название плана платежей");
       return;
     }
     setIsSubmitting(true);
@@ -165,11 +165,11 @@ export default function FinancialPlanningPage() {
           {!isDesktop ? (
             <MobileProfileHeader
               onAdd={() => setCreateOpen(true)}
-              addAriaLabel="Пустой план"
+              addAriaLabel="Пустой план платежей"
             />
           ) : (
             <h1 className="mb-4 text-2xl font-semibold" style={{ color: ACTIVE_TEXT_DARK }}>
-              Планы
+              Планы платежей
             </h1>
           )}
 
@@ -185,7 +185,7 @@ export default function FinancialPlanningPage() {
               style={{ backgroundColor: ACCENT_FILL_LIGHT }}
             >
               <p className="text-sm font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-                Сделаем план?
+                Сделаем план платежей?
               </p>
               <p className="mt-1 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
                 После активов и факта удобно спланировать регулярные операции через ИИ —
@@ -197,7 +197,7 @@ export default function FinancialPlanningPage() {
                 onClick={() =>
                   openAssistantWithPrompt(
                     router,
-                    "Я на шаге онбординга «Планирование». Давай создадим первый план: зарплата, аренда или платежи по активам. Уточни детали и создай план с PLANNED-транзакциями."
+                    "Я на шаге онбординга «Планы платежей». Давай создадим первый план платежей: зарплата, аренда или платежи по активам. Уточни детали и создай план с PLANNED-транзакциями."
                   )
                 }
               >
@@ -215,7 +215,7 @@ export default function FinancialPlanningPage() {
                 onClick={() => setCreateOpen(true)}
               >
                 <Plus className="h-4 w-4 mr-2" />
-                Пустой план
+                Пустой план платежей
               </Button>
             </div>
           ) : null}
@@ -224,7 +224,7 @@ export default function FinancialPlanningPage() {
             <div
               className={cn("flex flex-col gap-3", !isDesktop ? "mt-8" : null)}
               aria-busy
-              aria-label="Загрузка планов"
+              aria-label="Загрузка планов платежей"
             >
               <PlanSummaryCardSkeleton variant={cardVariant} />
               {(isDesktop ? [1, 2, 3, 4] : [1, 2, 3]).map((idx) =>
@@ -237,7 +237,7 @@ export default function FinancialPlanningPage() {
             </div>
           ) : plans.length === 0 ? (
             <div className={cn(!isDesktop && "mt-8")}>
-              <EmptyState message="Пока нет планов. Создайте через ИИ: зарплата, аренда, кредит…" />
+              <EmptyState message="Пока нет планов платежей. Создайте через ИИ: зарплата, аренда, кредит…" />
             </div>
           ) : (
             <div className={cn("flex flex-col gap-3", !isDesktop ? "mt-8" : null)}>
@@ -281,7 +281,7 @@ export default function FinancialPlanningPage() {
         <FormModal
           open={createOpen}
           onOpenChange={setCreateOpen}
-          title="Новый план"
+          title="Новый план платежей"
           onSubmit={handleCreateManual}
           onCancel={() => setCreateOpen(false)}
           submitLabel="Создать"

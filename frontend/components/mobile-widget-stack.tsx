@@ -13,8 +13,13 @@ import {
   type ReactNode,
 } from "react";
 
-export const DASHBOARD_WIDGET_IDS = ["advisor", "payments", "assets", "cashflow", "goals"] as const;
+export const DASHBOARD_WIDGET_IDS = ["advisor", "payments", "assets", "cashflow", "budgets"] as const;
 export type DashboardWidgetId = (typeof DASHBOARD_WIDGET_IDS)[number];
+
+/** Старый id виджета целей → бюджеты (порядок в localStorage). */
+const WIDGET_ID_ALIASES: Record<string, DashboardWidgetId> = {
+  goals: "budgets",
+};
 
 const GAP_PX = 32;
 
@@ -63,8 +68,10 @@ function readStoredOrder(storageKey: string, fallback: DashboardWidgetId[]): Das
     const allowed = new Set<string>(fallback);
     const seen = new Set<string>();
     const next: DashboardWidgetId[] = [];
-    for (const id of parsed) {
-      if (typeof id !== "string" || !allowed.has(id) || seen.has(id)) continue;
+    for (const rawId of parsed) {
+      if (typeof rawId !== "string") continue;
+      const id = (WIDGET_ID_ALIASES[rawId] ?? rawId) as string;
+      if (!allowed.has(id) || seen.has(id)) continue;
       seen.add(id);
       next.push(id as DashboardWidgetId);
     }

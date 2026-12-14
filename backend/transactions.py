@@ -255,6 +255,8 @@ def _apply_transaction_list_filters(
     realizes_planned_ids: list[int] | None = None,
     realize_link_missing: bool = False,
     realize_link_present: bool = False,
+    due_state: str | None = None,
+    due_as_of: date | None = None,
     min_amount: int | None = None,
     max_amount: int | None = None,
     omit: frozenset[str] = frozenset(),
@@ -305,6 +307,25 @@ def _apply_transaction_list_filters(
                     ),
                 )
             )
+    if due_state in ("overdue", "not_overdue"):
+        as_of = due_as_of or today_in_timezone(effective_timezone(user)).date()
+        boundary = datetime.combine(as_of, time.min)
+        DueRealizing = aliased(Transaction)
+        due_has_realizing_actual = exists().where(
+            DueRealizing.user_id == user.id,
+            DueRealizing.deleted_at.is_(None),
+            DueRealizing.realizes_planned_id == Transaction.id,
+        )
+        open_planned = and_(
+            Transaction.transaction_type == "PLANNED",
+            Transaction.status != "REALIZED",
+            Transaction.is_split_parent.is_(False),
+            ~due_has_realizing_actual,
+        )
+        if due_state == "overdue":
+            stmt = stmt.where(open_planned, Transaction.transaction_date < boundary)
+        else:
+            stmt = stmt.where(open_planned, Transaction.transaction_date >= boundary)
     if date_from:
         stmt = stmt.where(
             Transaction.transaction_date >= datetime.combine(date_from, time.min)
@@ -727,6 +748,8 @@ def list_transactions_page(
     realizes_planned_ids: list[int] | None = Query(default=None),
     realize_link_missing: bool = False,
     realize_link_present: bool = False,
+    due_state: str | None = None,
+    due_as_of: date | None = None,
     min_amount: int | None = Query(default=None, ge=0),
     max_amount: int | None = Query(default=None, ge=0),
     db: Session = Depends(get_db),
@@ -760,6 +783,8 @@ def list_transactions_page(
         realizes_planned_ids=realizes_planned_ids,
         realize_link_missing=realize_link_missing,
         realize_link_present=realize_link_present,
+        due_state=due_state,
+        due_as_of=due_as_of,
         min_amount=min_amount,
         max_amount=max_amount,
     )
@@ -840,6 +865,8 @@ def list_transactions_counts(
     search_query: str | None = None,
     related_item_ids: list[int] | None = Query(default=None),
     transfer_destination_item_ids: list[int] | None = Query(default=None),
+    due_state: str | None = None,
+    due_as_of: date | None = None,
     min_amount: int | None = Query(default=None, ge=0),
     max_amount: int | None = Query(default=None, ge=0),
     db: Session = Depends(get_db),
@@ -872,6 +899,8 @@ def list_transactions_counts(
         search_query=search_query,
         related_item_ids=related_item_ids,
         transfer_destination_item_ids=transfer_destination_item_ids,
+        due_state=due_state,
+        due_as_of=due_as_of,
         min_amount=min_amount,
         max_amount=max_amount,
     )
@@ -911,6 +940,8 @@ def list_transaction_filter_facets(
     search_query: str | None = None,
     related_item_ids: list[int] | None = Query(default=None),
     transfer_destination_item_ids: list[int] | None = Query(default=None),
+    due_state: str | None = None,
+    due_as_of: date | None = None,
     min_amount: int | None = Query(default=None, ge=0),
     max_amount: int | None = Query(default=None, ge=0),
     db: Session = Depends(get_db),
@@ -943,6 +974,8 @@ def list_transaction_filter_facets(
             search_query=search_query,
             related_item_ids=related_item_ids,
             transfer_destination_item_ids=transfer_destination_item_ids,
+            due_state=due_state,
+            due_as_of=due_as_of,
             min_amount=min_amount,
             max_amount=max_amount,
             omit=omit,

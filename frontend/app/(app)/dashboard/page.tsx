@@ -10,6 +10,7 @@ import {
 } from "react";
 import { useSession } from "next-auth/react";
 import { useAccountingStart } from "@/components/accounting-start-context";
+import { useDisplayTimezone } from "@/components/timezone-context";
 import { dateKeyInTimezone, hasTransactionOccurred, todayDateKey, transactionDateKey } from "@/lib/timezone";
 import Image from "next/image";
 import Link from "next/link";
@@ -60,6 +61,7 @@ import {
   UserMeOut,
 } from "@/lib/api";
 import { CategoryIconImage } from "@/components/category-icon-image";
+import { CurrencyChip, type CurrencyChipTone } from "@/components/currency-chip";
 import { GoalProgressBar } from "@/components/goal-progress-bar";
 import { MobileWidgetStack, WidgetDragHandle } from "@/components/mobile-widget-stack";
 import { MobileProfileHeader } from "@/components/mobile-profile-header";
@@ -81,6 +83,11 @@ import {
   classifyCashflowBucket,
   type CashflowBucket,
 } from "@/lib/cashflow-buckets";
+import { plannedDueBucket } from "@/lib/planned-due";
+import {
+  NO_OVERDUE_TRANSACTIONS_GRADIENT,
+  OVERDUE_TRANSACTIONS_GRADIENT,
+} from "@/lib/gradients";
 
 /** Режим отображения сумм на дашборде: факт / план / сумма. */
 type DashboardViewMode = "fact" | "plan" | "fact_plan";
@@ -1469,8 +1476,153 @@ function sumDeltaRange(
   return sums[hi] - sums[lo];
 }
 
+const TODAY_PLANNED_VISIBLE = 4;
+
+type PlannedPaymentRow = {
+  id: number;
+  label: string;
+  categoryId: number | null;
+  amountCents: number;
+  currency: string;
+  direction: TransactionOut["direction"];
+};
+
+function paymentCountLabel(count: number) {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  const word =
+    mod10 === 1 && mod100 !== 11
+      ? "платёж"
+      : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)
+        ? "платежа"
+        : "платежей";
+  return `${count} ${word}`;
+}
+
+function amountTone(direction: TransactionOut["direction"]): CurrencyChipTone {
+  if (direction === "INCOME") return "income";
+  if (direction === "TRANSFER") return "transfer";
+  return "expense";
+}
+
+function PlannedPaymentsWidget({
+  loading,
+  todayRows,
+  todayTotal,
+  overdueCount,
+  categoryLookup,
+}: {
+  loading: boolean;
+  todayRows: PlannedPaymentRow[];
+  todayTotal: number;
+  overdueCount: number;
+  categoryLookup: ReturnType<typeof buildCategoryLookup>;
+}) {
+  const hiddenToday = Math.max(todayTotal - todayRows.length, 0);
+  return (
+    <section className="flex flex-col gap-3">
+      <div className="flex items-center gap-3">
+        <Image
+          src="/images/transaction-type/planned.png"
+          width={44}
+          height={44}
+          className="size-11 shrink-0"
+          alt=""
+          draggable={false}
+          unoptimized
+        />
+        <WidgetDragHandle id="payments" className="min-w-0 flex-1">
+          <h2 className="text-[22px] font-semibold leading-[23px] tracking-[-0.3px] text-white/95">
+            Платежи
+          </h2>
+        </WidgetDragHandle>
+      </div>
+
+      <MobileCardPress className="overflow-hidden rounded-[10px]">
+        <Link
+          href="/transactions?preset=today-planned"
+          className="flex flex-col gap-3 px-6 py-[18px]"
+          style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+          aria-label="Плановые транзакции на сегодня"
+        >
+          <span className="flex items-center justify-between gap-3">
+            <span className="text-sm leading-4 text-white/55">На сегодня</span>
+            {loading ? (
+              <MobileNumberSkeleton className="h-4 w-16" />
+            ) : (
+              <span className="text-sm font-medium leading-4 text-white/90">
+                {paymentCountLabel(todayTotal)}
+              </span>
+            )}
+          </span>
+          {loading ? (
+            <span className="flex flex-col gap-3">
+              <MobileNumberSkeleton className="h-5 w-full" />
+              <MobileNumberSkeleton className="h-5 w-4/5" />
+            </span>
+          ) : todayTotal === 0 ? (
+            <span className="text-sm leading-5 text-white/70">Плановых платежей нет</span>
+          ) : (
+            <span className="flex flex-col gap-3">
+              {todayRows.map((row) => (
+                <span key={row.id} className="flex items-center gap-3">
+                  <span className="grid size-7 shrink-0 place-items-center">
+                    <CategoryIconImage
+                      categoryId={row.categoryId}
+                      categoryLookup={categoryLookup}
+                      apiBase={API_BASE}
+                      size={28}
+                      className="size-7 rounded-[6px] object-contain"
+                      fallbackIconColor={ACCENT}
+                    />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-sm leading-4 text-white/85">
+                    {row.label}
+                  </span>
+                  <span className="flex shrink-0 items-center gap-1.5 text-sm font-medium leading-4 tabular-nums text-white/90">
+                    <CurrencyChip code={row.currency} tone={amountTone(row.direction)} />
+                    {formatAmount(row.amountCents)}
+                  </span>
+                </span>
+              ))}
+              {hiddenToday > 0 ? (
+                <span className="text-sm leading-4 text-white/55">Ещё {hiddenToday}</span>
+              ) : null}
+            </span>
+          )}
+        </Link>
+      </MobileCardPress>
+
+      <MobileCardPress className="overflow-hidden rounded-[10px]">
+        <Link
+          href="/transactions?preset=overdue-planned"
+          className="flex items-center justify-between gap-3 px-6 py-[18px]"
+          style={{
+            background:
+              overdueCount > 0
+                ? OVERDUE_TRANSACTIONS_GRADIENT
+                : NO_OVERDUE_TRANSACTIONS_GRADIENT,
+          }}
+          aria-label="Просроченные транзакции"
+        >
+          <span className="text-base font-medium leading-5 text-white/95">Просроченные</span>
+          {loading ? (
+            <MobileNumberSkeleton className="h-5 w-8" />
+          ) : (
+            <span className="flex items-center gap-2 text-base font-semibold leading-5 tabular-nums text-white">
+              {overdueCount}
+              <ArrowRight className="size-4" strokeWidth={1.5} />
+            </span>
+          )}
+        </Link>
+      </MobileCardPress>
+    </section>
+  );
+}
+
 export default function DashboardPage() {
   const { isDesktop } = useSidebar();
+  const { timezone: displayTimezone } = useDisplayTimezone();
   const { data: session } = useSession();
   const { accountingStartDate } = useAccountingStart();
   const [items, setItems] = useState<ItemOut[]>([]);
@@ -1739,6 +1891,58 @@ export default function DashboardPage() {
     () => buildCategoryLookup(categoryNodes),
     [categoryNodes]
   );
+  const paymentsTodayKey = todayDateKey(displayTimezone);
+  const plannedPayments = useMemo(() => {
+    const itemById = new Map(items.map((item) => [item.id, item]));
+    const today: (PlannedPaymentRow & { sortKey: string })[] = [];
+    let overdueCount = 0;
+    txs.forEach((tx) => {
+      if (tx.deleted_at) return;
+      const bucket = plannedDueBucket(tx, paymentsTodayKey, displayTimezone);
+      if (bucket === "overdue") {
+        overdueCount += 1;
+        return;
+      }
+      if (bucket !== "upcoming") return;
+      const dateKey = transactionDateKey(tx.transaction_date, tx.timezone, displayTimezone);
+      if (dateKey !== paymentsTodayKey) return;
+      const itemId = tx.primary_card_item_id ?? tx.primary_item_id;
+      const currency = (itemById.get(itemId)?.currency_code || "RUB").toUpperCase();
+      const path = tx.category_id ? categoryLookup.idToPath.get(tx.category_id) : undefined;
+      const leaf = path?.[path.length - 1]?.trim();
+      const comment = tx.comment?.trim();
+      const label =
+        comment ||
+        leaf ||
+        (tx.direction === "TRANSFER"
+          ? "Перевод"
+          : tx.direction === "INCOME"
+            ? "Поступление"
+            : "Платёж");
+      today.push({
+        id: tx.id,
+        label,
+        categoryId: tx.category_id,
+        amountCents: Math.abs(tx.amount),
+        currency,
+        direction: tx.direction,
+        sortKey: tx.transaction_date,
+      });
+    });
+    today.sort((a, b) => a.sortKey.localeCompare(b.sortKey) || a.id - b.id);
+    return {
+      todayRows: today.slice(0, TODAY_PLANNED_VISIBLE).map((row) => ({
+        id: row.id,
+        label: row.label,
+        categoryId: row.categoryId,
+        amountCents: row.amountCents,
+        currency: row.currency,
+        direction: row.direction,
+      })),
+      todayTotal: today.length,
+      overdueCount,
+    };
+  }, [categoryLookup, displayTimezone, items, paymentsTodayKey, txs]);
   const topLevelIconByLabel = useMemo(() => {
     const map = new Map<string, CategoryIcon>();
     categoryNodes.forEach((node) => {
@@ -3078,6 +3282,15 @@ export default function DashboardPage() {
               </div>
             </MobileCardPress>
           </section>
+              ),
+              payments: (
+                <PlannedPaymentsWidget
+                  loading={!txsLoaded}
+                  todayRows={plannedPayments.todayRows}
+                  todayTotal={plannedPayments.todayTotal}
+                  overdueCount={plannedPayments.overdueCount}
+                  categoryLookup={categoryLookup}
+                />
               ),
               assets: (
           <section className="flex flex-col gap-3">

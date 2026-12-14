@@ -35,6 +35,7 @@ import type {
   PlanOut,
   TransactionOut,
 } from "@/lib/api";
+import type { PlannedDueFilter } from "@/lib/planned-due";
 
 function getWeekRangeKeys(todayKey: string) {
   const end = parseDateKey(todayKey);
@@ -189,6 +190,9 @@ export type TransactionsMobileFiltersFormProps = {
   /** Фильтр связи план↔факт: missing | present | null (все). */
   realizeLinkFilter: "missing" | "present" | null;
   setRealizeLinkFilter: (value: "missing" | "present" | null) => void;
+  /** Просрочено / не просрочено. Без setter раздел не показывается. */
+  dueFilter?: PlannedDueFilter | null;
+  setDueFilter?: (value: PlannedDueFilter | null) => void;
   planFilterResetKey: number;
   setPlanFilterResetKey: (value: number | ((prev: number) => number)) => void;
   planTxCounts?: Map<number, number>;
@@ -900,6 +904,34 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
           }}
         />
       </FilterSectionTitle>
+
+      {props.setDueFilter ? (
+        <FilterSectionTitle
+          title="Срок платежа"
+          iconSrc="/images/transaction-type/planned.png"
+          showReset={props.dueFilter != null}
+          onReset={() => props.setDueFilter?.(null)}
+        >
+          <div className="flex flex-wrap gap-2">
+            <QuickFilterChip
+              label="Просрочено"
+              active={props.dueFilter === "overdue"}
+              onClick={() =>
+                props.setDueFilter?.(props.dueFilter === "overdue" ? null : "overdue")
+              }
+            />
+            <QuickFilterChip
+              label="Не просрочено"
+              active={props.dueFilter === "not_overdue"}
+              onClick={() =>
+                props.setDueFilter?.(
+                  props.dueFilter === "not_overdue" ? null : "not_overdue"
+                )
+              }
+            />
+          </div>
+        </FilterSectionTitle>
+      ) : null}
 
       <FilterSectionTitle
         title="Связь план и факт"

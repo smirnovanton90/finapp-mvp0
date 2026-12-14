@@ -155,6 +155,7 @@ import {
   txFiltersStorageKey,
   type PersistedTxFilters,
 } from "@/lib/tx-filters-persistence";
+import { plannedDueBucket, type PlannedDueFilter } from "@/lib/planned-due";
 import { Switch } from "@/components/ui/switch";
 import { TextField, DateField, FormField, SelectField } from "@/components/ui/form-field";
 import {
@@ -446,6 +447,8 @@ function stableTransactionFilterKey(
     search_query: params.search_query ?? "",
     related_item_ids: ids(params.related_item_ids),
     transfer_destination_item_ids: ids(params.transfer_destination_item_ids),
+    due_state: params.due_state ?? "",
+    due_as_of: params.due_as_of ?? "",
     min_amount: params.min_amount ?? null,
     max_amount: params.max_amount ?? null,
   });
@@ -1212,12 +1215,6 @@ function formatDateForApi(date: Date) {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
-}
-
-function getYesterdayDateKey() {
-  const date = new Date();
-  date.setDate(date.getDate() - 1);
-  return formatDateForApi(date);
 }
 
 function formatDateTimeForApi(date: Date) {
@@ -2904,11 +2901,9 @@ function TransactionsView({
       : cashflowApiDates?.dateFrom ?? "";
   const initialDateTo = isIdsPreset
     ? ""
-    : isOverduePreset
-      ? getYesterdayDateKey()
-      : isTodayPlannedPreset
-        ? todayPlannedDateKey
-        : cashflowApiDates?.dateTo ?? "";
+    : isTodayPlannedPreset
+      ? todayPlannedDateKey
+      : cashflowApiDates?.dateTo ?? "";
   const initialSelectedDirections = ((): Set<TransactionOut["direction"]> => {
     if (cashflowPresetActive && cashflowDirection) {
       return new Set([cashflowDirection]);
@@ -3021,6 +3016,54 @@ function TransactionsView({
   const [realizeLinkFilter, setRealizeLinkFilter] = useState<
     "missing" | "present" | null
   >(null);
+  const [dueFilter, setDueFilter] = useState<PlannedDueFilter | null>(() =>
+    isOverduePreset ? "overdue" : null
+  );
+  const applyDueFilter = useCallback((next: PlannedDueFilter | null) => {
+    setDueFilter(next);
+    const params = new URLSearchParams(searchParams.toString());
+    const preset = params.get("preset");
+    const focusOpenPlanned = () => {
+      setShowActual(false);
+      setShowPlanned(true);
+      setShowPlannedRealized(false);
+      setShowPlannedUnrealized(true);
+    };
+    if (next === "overdue") {
+      params.set("preset", "overdue-planned");
+      focusOpenPlanned();
+      if (preset === "today-planned") {
+        setDateFrom("");
+        setDateTo("");
+      }
+    } else if (next === "not_overdue") {
+      if (preset === "overdue-planned" || preset === "today-planned") {
+        params.delete("preset");
+      }
+      focusOpenPlanned();
+      if (preset === "today-planned") {
+        setDateFrom("");
+        setDateTo("");
+      }
+    } else {
+      if (preset === "overdue-planned") params.delete("preset");
+      setShowActual(defaultShowActual);
+      setShowPlanned(defaultShowPlannedRealized || defaultShowPlannedUnrealized);
+      setShowPlannedRealized(defaultShowPlannedRealized);
+      setShowPlannedUnrealized(defaultShowPlannedUnrealized);
+    }
+    const nextQuery = params.toString();
+    if (nextQuery !== searchParams.toString()) {
+      router.replace(nextQuery ? `${pathname}?${nextQuery}` : pathname);
+    }
+  }, [
+    defaultShowActual,
+    defaultShowPlannedRealized,
+    defaultShowPlannedUnrealized,
+    pathname,
+    router,
+    searchParams,
+  ]);
   const [selectedTransferDestinationItemIds, setSelectedTransferDestinationItemIds] =
     useState<Set<number>>(() => new Set());
   const [amountFrom, setAmountFrom] = useState("");
@@ -5041,6 +5084,8 @@ function TransactionsView({
         plan_missing: planMissing || undefined,
         realize_link_missing: realizeLinkFilter === "missing" || undefined,
         realize_link_present: realizeLinkFilter === "present" || undefined,
+        due_state: dueFilter ?? undefined,
+        due_as_of: dueFilter ? todayDateKey(displayTimezone) : undefined,
         comment_query: commentQuery || undefined,
         search_query: searchQuery || undefined,
         related_item_ids: relatedItemFilterIds,
@@ -5055,6 +5100,8 @@ function TransactionsView({
     chainFilterIds,
     planMissing,
     realizeLinkFilter,
+    dueFilter,
+    displayTimezone,
     commentQuery,
     searchQuery,
     counterpartyFilterIds,
@@ -5112,6 +5159,7 @@ function TransactionsView({
       return true;
     if (planMissing) return true;
     if (realizeLinkFilter != null) return true;
+    if (dueFilter != null) return true;
     return false;
   }, [
     dateFrom,
@@ -5149,6 +5197,7 @@ function TransactionsView({
     cashflowPresetActive,
     planMissing,
     realizeLinkFilter,
+    dueFilter,
   ]);
 
   const loadItems = useCallback(async () => {
@@ -5468,7 +5517,14 @@ function TransactionsView({
       });
     }
 
-    if (isTodayPlannedPreset) {
+    if (dueFilter) {
+      enriched = enriched.filter((tx) => {
+        const bucket = plannedDueBucket(tx, todayKey, displayTimezone);
+        return dueFilter === "overdue" ? bucket === "overdue" : bucket === "upcoming";
+      });
+    }
+
+    if (isTodayPlannedPreset && dueFilter == null) {
       return enriched.filter((tx) => {
         if (tx.isDeleted || tx.is_split_parent) return false;
         if (tx.transaction_type !== "PLANNED") return false;
@@ -5540,6 +5596,7 @@ function TransactionsView({
     planPresetFilter,
     planMissing,
     realizeLinkFilter,
+    dueFilter,
     isTodayPlannedPreset,
     cashflowPresetActive,
     cashflowDirection,
@@ -6072,6 +6129,11 @@ function TransactionsView({
             ? saved.realizeLinkFilter
             : null
         );
+        setDueFilter(
+          saved.dueFilter === "overdue" || saved.dueFilter === "not_overdue"
+            ? saved.dueFilter
+            : null
+        );
         setPlanFilterResetKey((prev) => prev + 1);
         setSelectedCounterpartyIds(new Set(saved.selectedCounterpartyIds));
         setCounterpartyMissing(saved.counterpartyMissing);
@@ -6157,6 +6219,7 @@ function TransactionsView({
       selectedPlanIds: Array.from(selectedPlanIds),
       planMissing,
       realizeLinkFilter,
+      dueFilter,
       planPresetFilter,
       selectedCounterpartyIds: Array.from(selectedCounterpartyIds),
       counterpartyMissing,
@@ -6189,6 +6252,7 @@ function TransactionsView({
     selectedPlanIds,
     planMissing,
     realizeLinkFilter,
+    dueFilter,
     planPresetFilter,
     selectedCounterpartyIds,
     counterpartyMissing,
@@ -6221,6 +6285,7 @@ function TransactionsView({
     setPlanPresetFilter(null);
     setPlanMissing(false);
     setRealizeLinkFilter(null);
+    setDueFilter(null);
     setPlanFilterResetKey((prev) => prev + 1);
     setSelectedCounterpartyIds(new Set());
     setCounterpartyMissing(false);
@@ -6465,6 +6530,8 @@ function TransactionsView({
                   setPlanMissing={setPlanMissing}
                   realizeLinkFilter={realizeLinkFilter}
                   setRealizeLinkFilter={setRealizeLinkFilter}
+                  dueFilter={dueFilter}
+                  setDueFilter={applyDueFilter}
                   planFilterResetKey={planFilterResetKey}
                   setPlanFilterResetKey={setPlanFilterResetKey}
                   planTxCounts={planTxCounts}

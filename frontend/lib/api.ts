@@ -549,6 +549,10 @@ export type FetchTransactionsPageParams = {
   realize_link_missing?: boolean;
   /** Только со связью план↔факт. */
   realize_link_present?: boolean;
+  /** Открытые плановые: overdue — дата раньше due_as_of, not_overdue — в этот день и позже. */
+  due_state?: "overdue" | "not_overdue";
+  /** Сегодня пользователя (YYYY-MM-DD) для due_state. */
+  due_as_of?: string;
   min_amount?: number;
   max_amount?: number;
 };
@@ -2215,6 +2219,8 @@ function appendTransactionListFilters(
   );
   if (options.realize_link_missing) params.set("realize_link_missing", "true");
   if (options.realize_link_present) params.set("realize_link_present", "true");
+  if (options.due_state) params.set("due_state", options.due_state);
+  if (options.due_as_of) params.set("due_as_of", options.due_as_of);
 }
 
 /**

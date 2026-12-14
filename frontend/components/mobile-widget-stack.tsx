@@ -13,7 +13,7 @@ import {
   type ReactNode,
 } from "react";
 
-export const DASHBOARD_WIDGET_IDS = ["advisor", "assets", "cashflow", "goals"] as const;
+export const DASHBOARD_WIDGET_IDS = ["advisor", "payments", "assets", "cashflow", "goals"] as const;
 export type DashboardWidgetId = (typeof DASHBOARD_WIDGET_IDS)[number];
 
 const GAP_PX = 32;
@@ -61,11 +61,27 @@ function readStoredOrder(storageKey: string, fallback: DashboardWidgetId[]): Das
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return fallback;
     const allowed = new Set<string>(fallback);
-    const next = parsed.filter((id): id is DashboardWidgetId => typeof id === "string" && allowed.has(id));
-    for (const id of fallback) {
-      if (!next.includes(id)) next.push(id);
+    const seen = new Set<string>();
+    const next: DashboardWidgetId[] = [];
+    for (const id of parsed) {
+      if (typeof id !== "string" || !allowed.has(id) || seen.has(id)) continue;
+      seen.add(id);
+      next.push(id as DashboardWidgetId);
     }
-    return next.slice(0, fallback.length);
+    for (const id of fallback) {
+      if (next.includes(id)) continue;
+      const fallbackIndex = fallback.indexOf(id);
+      let insertAt = next.length;
+      for (let index = fallbackIndex - 1; index >= 0; index -= 1) {
+        const prevPos = next.indexOf(fallback[index]);
+        if (prevPos >= 0) {
+          insertAt = prevPos + 1;
+          break;
+        }
+      }
+      next.splice(insertAt, 0, id);
+    }
+    return next;
   } catch {
     return fallback;
   }

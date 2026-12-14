@@ -23,6 +23,8 @@ export type PersistedTxFilters = {
   planMissing: boolean;
   /** Фильтр связи план↔факт: нет связи / есть связь. */
   realizeLinkFilter?: "missing" | "present" | null;
+  /** Открытые плановые: просрочены или ещё не наступили. */
+  dueFilter?: "overdue" | "not_overdue" | null;
   /** @deprecated use planPresetFilter */
   chainPresetFilter?: "total" | "realized" | "overdue" | "upcoming" | "deleted" | null;
   planPresetFilter: "total" | "realized" | "overdue" | "upcoming" | "deleted" | null;

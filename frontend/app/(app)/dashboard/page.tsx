@@ -49,7 +49,10 @@ import {
   fetchItems,
   fetchDashboardTransactions,
   fetchDashboardCashflow,
+  fetchPlannedDueSummary,
   type DashboardCashflowOut,
+  type PlannedDueItemOut,
+  type PlannedDueSummaryOut,
   fetchUserMe,
   fetchUserPhotoAsBlob,
   fetchAiDashboardBrief,
@@ -95,7 +98,6 @@ import {
   type BudgetLayerInput,
   type DashboardLayers,
 } from "@/lib/dashboard-layers";
-import { plannedDueBucket } from "@/lib/planned-due";
 
 /** Подложка в стиле карточки актива: MODAL_BG, rounded-lg, без бордера. */
 const assetCardSurfaceClass =
@@ -1743,6 +1745,9 @@ export default function DashboardPage() {
   const [txs, setTxs] = useState<TransactionOut[]>([]);
   const [txsLoaded, setTxsLoaded] = useState(false);
   const [txWindowStartKey, setTxWindowStartKey] = useState<string | null>(null);
+  const [plannedDueSummary, setPlannedDueSummary] =
+    useState<PlannedDueSummaryOut | null>(null);
+  const [plannedDueLoaded, setPlannedDueLoaded] = useState(false);
   const [periodCashflow, setPeriodCashflow] = useState<DashboardCashflowOut | null>(null);
   const [comparisonCashflow, setComparisonCashflow] = useState<DashboardCashflowOut | null>(null);
   const [cashflowLoading, setCashflowLoading] = useState(true);
@@ -2006,64 +2011,70 @@ export default function DashboardPage() {
     [categoryNodes]
   );
   const paymentsTodayKey = todayDateKey(displayTimezone);
+
+  // Виджет плановых не ждёт полный dashboard-feed — отдельный лёгкий запрос.
+  useEffect(() => {
+    if (!session) return;
+    let active = true;
+    setPlannedDueLoaded(false);
+    fetchPlannedDueSummary({
+      limit: TODAY_PLANNED_VISIBLE,
+      today: paymentsTodayKey,
+      displayTimezone,
+    })
+      .then((data) => {
+        if (active) setPlannedDueSummary(data);
+      })
+      .catch(() => {
+        if (active) setPlannedDueSummary(null);
+      })
+      .finally(() => {
+        if (active) setPlannedDueLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [session, paymentsTodayKey, displayTimezone]);
+
   const plannedPayments = useMemo(() => {
-    const itemById = new Map(items.map((item) => [item.id, item]));
-    const today: (PlannedPaymentRow & { sortKey: string })[] = [];
-    const overdue: (PlannedPaymentRow & { sortKey: string })[] = [];
-    const toRow = (tx: TransactionOut): PlannedPaymentRow & { sortKey: string } => {
-      const itemId = tx.primary_card_item_id ?? tx.primary_item_id;
-      const currency = (itemById.get(itemId)?.currency_code || "RUB").toUpperCase();
-      const path = tx.category_id ? categoryLookup.idToPath.get(tx.category_id) : undefined;
+    const toRow = (item: PlannedDueItemOut): PlannedPaymentRow => {
+      const path = item.category_id
+        ? categoryLookup.idToPath.get(item.category_id)
+        : undefined;
       const categoryName = path?.[path.length - 1]?.trim() || null;
-      const comment = tx.comment?.trim();
+      const comment = item.comment?.trim();
       const fallbackLabel =
-        tx.direction === "TRANSFER"
+        item.direction === "TRANSFER"
           ? "Перевод"
-          : tx.direction === "INCOME"
+          : item.direction === "INCOME"
             ? "Поступление"
             : "Платёж";
       const label = comment || categoryName || fallbackLabel;
       return {
-        id: tx.id,
+        id: item.id,
         label,
         categoryName: categoryName && categoryName !== label ? categoryName : null,
-        categoryId: tx.category_id,
-        amountCents: Math.abs(tx.amount),
-        currency,
-        direction: tx.direction,
-        sortKey: tx.transaction_date,
+        categoryId: item.category_id,
+        amountCents: Math.abs(item.amount_primary_minor),
+        currency: (item.currency_code || "RUB").toUpperCase(),
+        direction: item.direction,
       };
     };
-    const stripSortKey = (row: PlannedPaymentRow & { sortKey: string }): PlannedPaymentRow => ({
-      id: row.id,
-      label: row.label,
-      categoryName: row.categoryName,
-      categoryId: row.categoryId,
-      amountCents: row.amountCents,
-      currency: row.currency,
-      direction: row.direction,
-    });
-    txs.forEach((tx) => {
-      if (tx.deleted_at) return;
-      const bucket = plannedDueBucket(tx, paymentsTodayKey, displayTimezone);
-      if (bucket === "overdue") {
-        overdue.push(toRow(tx));
-        return;
-      }
-      if (bucket !== "upcoming") return;
-      const dateKey = transactionDateKey(tx.transaction_date, tx.timezone, displayTimezone);
-      if (dateKey !== paymentsTodayKey) return;
-      today.push(toRow(tx));
-    });
-    today.sort((a, b) => a.sortKey.localeCompare(b.sortKey) || a.id - b.id);
-    overdue.sort((a, b) => a.sortKey.localeCompare(b.sortKey) || a.id - b.id);
+    if (!plannedDueSummary) {
+      return {
+        todayRows: [] as PlannedPaymentRow[],
+        todayTotal: 0,
+        overdueRows: [] as PlannedPaymentRow[],
+        overdueCount: 0,
+      };
+    }
     return {
-      todayRows: today.slice(0, TODAY_PLANNED_VISIBLE).map(stripSortKey),
-      todayTotal: today.length,
-      overdueRows: overdue.slice(0, TODAY_PLANNED_VISIBLE).map(stripSortKey),
-      overdueCount: overdue.length,
+      todayRows: plannedDueSummary.today.map(toRow),
+      todayTotal: plannedDueSummary.today_total,
+      overdueRows: plannedDueSummary.overdue.map(toRow),
+      overdueCount: plannedDueSummary.overdue_total,
     };
-  }, [categoryLookup, displayTimezone, items, paymentsTodayKey, txs]);
+  }, [categoryLookup, plannedDueSummary]);
   const topLevelIconByLabel = useMemo(() => {
     const map = new Map<string, CategoryIcon>();
     categoryNodes.forEach((node) => {
@@ -3004,18 +3015,33 @@ export default function DashboardPage() {
   }, []);
 
   const refreshDashboard = useCallback(async () => {
-    const [itemsR, fxR, categoriesR, budgetsR, progressR, profileR, txR, periodR, comparisonR] =
-      await Promise.allSettled([
-        fetchItems({ includeArchived: true }),
-        fetchFxRates(),
-        fetchCategories({ includeArchived: false }),
-        fetchBudgets(),
-        fetchBudgetProgress(),
-        fetchUserMe(),
-        fetchDashboardTransactions(feedStartKey),
-        fetchDashboardCashflow(periodStartKey, periodEndKey, false),
-        fetchDashboardCashflow(twelveMonthStartKey, twelveMonthEndKey, true),
-      ]);
+    const [
+      itemsR,
+      fxR,
+      categoriesR,
+      budgetsR,
+      progressR,
+      profileR,
+      txR,
+      periodR,
+      comparisonR,
+      plannedDueR,
+    ] = await Promise.allSettled([
+      fetchItems({ includeArchived: true }),
+      fetchFxRates(),
+      fetchCategories({ includeArchived: false }),
+      fetchBudgets(),
+      fetchBudgetProgress(),
+      fetchUserMe(),
+      fetchDashboardTransactions(feedStartKey),
+      fetchDashboardCashflow(periodStartKey, periodEndKey, false),
+      fetchDashboardCashflow(twelveMonthStartKey, twelveMonthEndKey, true),
+      fetchPlannedDueSummary({
+        limit: TODAY_PLANNED_VISIBLE,
+        today: todayDateKey(displayTimezone),
+        displayTimezone,
+      }),
+    ]);
     if (itemsR.status === "fulfilled") setItems(itemsR.value);
     if (fxR.status === "fulfilled") setFxRates(fxR.value);
     if (categoriesR.status === "fulfilled") setCategoryNodes(categoriesR.value);
@@ -3043,9 +3069,20 @@ export default function DashboardPage() {
       setComparisonCashflow(comparisonR.value);
       setComparisonReady(true);
     }
+    if (plannedDueR.status === "fulfilled") {
+      setPlannedDueSummary(plannedDueR.value);
+      setPlannedDueLoaded(true);
+    }
     setLoading(false);
     setAdvisorNonce((n) => n + 1);
-  }, [feedStartKey, periodEndKey, periodStartKey, twelveMonthEndKey, twelveMonthStartKey]);
+  }, [
+    displayTimezone,
+    feedStartKey,
+    periodEndKey,
+    periodStartKey,
+    twelveMonthEndKey,
+    twelveMonthStartKey,
+  ]);
 
   usePullToRefresh(refreshDashboard);
 
@@ -3521,7 +3558,7 @@ export default function DashboardPage() {
               ),
               payments: (
                 <PlannedPaymentsWidget
-                  loading={!txsLoaded}
+                  loading={!plannedDueLoaded}
                   todayRows={plannedPayments.todayRows}
                   todayTotal={plannedPayments.todayTotal}
                   overdueRows={plannedPayments.overdueRows}

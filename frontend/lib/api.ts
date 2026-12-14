@@ -2165,6 +2165,42 @@ export async function fetchDashboardTransactions(dateFrom: string): Promise<Tran
   return raw.map(mapTransactionFromApi);
 }
 
+export type PlannedDueItemOut = {
+  id: number;
+  direction: TransactionOut["direction"];
+  amount_primary_minor: number;
+  transaction_date: string;
+  timezone: string;
+  category_id: number | null;
+  comment: string | null;
+  currency_code: string;
+};
+
+export type PlannedDueSummaryOut = {
+  today: PlannedDueItemOut[];
+  today_total: number;
+  overdue: PlannedDueItemOut[];
+  overdue_total: number;
+};
+
+/** Лёгкая сводка открытых PLANNED для виджета «сегодня / просрочено». */
+export async function fetchPlannedDueSummary(options?: {
+  limit?: number;
+  today?: string;
+  displayTimezone?: string;
+}): Promise<PlannedDueSummaryOut> {
+  const params = new URLSearchParams();
+  if (options?.limit != null) params.set("limit", String(options.limit));
+  if (options?.today) params.set("today", options.today);
+  if (options?.displayTimezone) params.set("display_timezone", options.displayTimezone);
+  const qs = params.toString();
+  const res = await authFetch(
+    `${API_BASE}/transactions/planned-due-summary${qs ? `?${qs}` : ""}`
+  );
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json() as Promise<PlannedDueSummaryOut>;
+}
+
 export async function fetchTransaction(id: number): Promise<TransactionOut> {
   const res = await authFetch(`${API_BASE}/transactions/${id}`);
   if (!res.ok) throw new Error(await readError(res));

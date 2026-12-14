@@ -23,6 +23,8 @@ from schemas import (
     TransactionStatus,
     TransactionType,
     RealizePlannedOut,
+    PlannedDueItemOut,
+    PlannedDueSummaryOut,
 )
 from sqlalchemy import String, select, and_, or_, func, cast, exists
 from datetime import date, datetime, time, timedelta, timezone
@@ -34,6 +36,7 @@ from timezones import (
     is_occurred,
     resolve_timezone_name,
     today_in_timezone,
+    transaction_instant,
 )
 
 from counterparty_settlements import (
@@ -1690,6 +1693,66 @@ def list_dashboard_transactions(
         .order_by(Transaction.transaction_date.asc(), Transaction.id.asc())
     )
     return _to_transaction_outs(db, user, list(db.execute(stmt).scalars()))
+
+
+@router.get("/planned-due-summary", response_model=PlannedDueSummaryOut)
+def planned_due_summary(
+    limit: int = Query(default=3, ge=1, le=20),
+    today: date | None = Query(default=None),
+    display_timezone: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Лёгкая сводка для виджета плановых/просроченных на дашборде.
+
+    Только открытые PLANNED (без REALIZED и без полного dashboard-feed).
+    """
+    zone_name = resolve_timezone_name(display_timezone, user)
+    zone = ZoneInfo(zone_name)
+    today_key = today or datetime.now(zone).date()
+    rows = (
+        db.query(Transaction, Item.currency_code)
+        .join(Item, Item.id == Transaction.primary_item_id)
+        .filter(
+            Transaction.user_id == user.id,
+            Transaction.deleted_at.is_(None),
+            Transaction.transaction_type == "PLANNED",
+            Transaction.status != "REALIZED",
+            Transaction.is_split_parent.is_(False),
+        )
+        .order_by(Transaction.transaction_date.asc(), Transaction.id.asc())
+        .all()
+    )
+
+    today_items: list[PlannedDueItemOut] = []
+    overdue_items: list[PlannedDueItemOut] = []
+    for tx, currency_code in rows:
+        local_day = (
+            transaction_instant(tx.transaction_date, tx.timezone)
+            .astimezone(zone)
+            .date()
+        )
+        item = PlannedDueItemOut(
+            id=tx.id,
+            direction=tx.direction,  # type: ignore[arg-type]
+            amount_primary_minor=tx.amount_primary_minor,
+            transaction_date=tx.transaction_date,
+            timezone=tx.timezone,
+            category_id=tx.category_id,
+            comment=tx.comment,
+            currency_code=(currency_code or "RUB").upper(),
+        )
+        if local_day < today_key:
+            overdue_items.append(item)
+        elif local_day == today_key:
+            today_items.append(item)
+
+    return PlannedDueSummaryOut(
+        today=today_items[:limit],
+        today_total=len(today_items),
+        overdue=overdue_items[:limit],
+        overdue_total=len(overdue_items),
+    )
 
 
 def _find_realizing_actual_id(db: Session, user: User, planned_id: int) -> int | None:

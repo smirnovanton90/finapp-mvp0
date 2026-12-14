@@ -1409,6 +1409,28 @@ class DashboardCashflowOut(BaseModel):
     """Итог расходов за период: факт + остаток плана."""
 
 
+class PlannedDueItemOut(BaseModel):
+    """Короткая строка для виджета «плановые / просроченные» на дашборде."""
+
+    id: int
+    direction: TransactionDirection
+    amount_primary_minor: int
+    transaction_date: datetime
+    timezone: str
+    category_id: int | None = None
+    comment: str | None = None
+    currency_code: str = "RUB"
+
+
+class PlannedDueSummaryOut(BaseModel):
+    """Сегодняшние и просроченные открытые PLANNED без полного dashboard-feed."""
+
+    today: list[PlannedDueItemOut]
+    today_total: int
+    overdue: list[PlannedDueItemOut]
+    overdue_total: int
+
+
 class GoalProgressPeriodOut(BaseModel):
     start_date: date
     end_date: date

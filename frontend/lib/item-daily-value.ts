@@ -53,8 +53,9 @@ function buildDeltasByDate(
     const dateKey = toTxDateKey(tx.transaction_date);
     if (!dateKey) return;
     if (tx.source === "AUTO_ITEM_OPENING" || tx.source === "AUTO_ITEM_CLOSING") return;
-    const isRealized = tx.transaction_type === "ACTUAL" || tx.status === "REALIZED";
-    if (dateKey <= todayKey && !isRealized) return;
+    // Только ACTUAL влияют на факт; реализованные PLANNED не дублируем.
+    const isActual = tx.transaction_type === "ACTUAL";
+    if (dateKey <= todayKey && !isActual) return;
 
     const primarySelected = selectedIds.has(tx.primary_item_id);
     const counterSelected = tx.counterparty_item_id ? selectedIds.has(tx.counterparty_item_id) : false;

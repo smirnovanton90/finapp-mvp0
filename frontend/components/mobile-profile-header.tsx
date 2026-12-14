@@ -40,7 +40,7 @@ export function MobileProfileHeader({
   /** Кнопка добавления сущности справа (фиолетовая, 3D-плюс). */
   onAdd?: () => void;
   addAriaLabel?: string;
-  /** Доп. действия справа от имени (например список чатов). */
+  /** Доп. действия справа (после поиска/добавления) — например закрытие шита. */
   trailing?: ReactNode;
   /** Контент под строкой профиля (внутри sticky-шапки). */
   below?: ReactNode;
@@ -127,7 +127,6 @@ export function MobileProfileHeader({
         <p className="min-w-0 flex-1 truncate text-[22px] font-semibold leading-[26px] tracking-[-0.4px] text-white">
           {displayName || "Профиль"}
         </p>
-        {trailing}
         {showSearch && onToggleSearch && onSearchChange ? (
           <button
             type="button"
@@ -163,6 +162,7 @@ export function MobileProfileHeader({
             />
           </button>
         ) : null}
+        {trailing}
       </div>
       {showSearch && searchOpen ? (
         <div className="pt-3">

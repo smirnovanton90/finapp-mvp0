@@ -24,8 +24,9 @@ function toTxDateKey(value: string) {
   return value ? value.slice(0, 10) : "";
 }
 
-function isRealizedTransaction(tx: TransactionOut) {
-  return tx.transaction_type === "ACTUAL" || tx.status === "REALIZED";
+/** Факт в cashflow: только ACTUAL. Реализованные PLANNED никуда не входят. */
+function isActualCashflowTransaction(tx: TransactionOut) {
+  return tx.transaction_type === "ACTUAL";
 }
 
 function isOpenPlannedTransaction(tx: TransactionOut) {
@@ -44,7 +45,7 @@ export function classifyCashflowBucket(
   const dateKey = toTxDateKey(tx.transaction_date);
   if (!dateKey) return null;
 
-  if (isRealizedTransaction(tx)) {
+  if (isActualCashflowTransaction(tx)) {
     if (dateKey < periodStartKey || dateKey > periodEndKey) return null;
     return "actual";
   }

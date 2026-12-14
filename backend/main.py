@@ -1650,7 +1650,9 @@ def dashboard_cashflow(
 ):
     """Фактические доходы и расходы за период, уже переведённые в рубли.
 
-    Переводы, нереализованные планы и родительские сплиты не входят.
+    В факт входят только ACTUAL. Реализованные PLANNED не учитываются
+    (факт уже в связанной ACTUAL). Открытые планы — отдельно ниже.
+    Переводы и родительские сплиты не входят.
     Курс — последний сохранённый на дату операции или раньше.
     """
     if date_from > date_to:
@@ -1673,10 +1675,7 @@ def dashboard_cashflow(
             Transaction.deleted_at.is_(None),
             Transaction.is_split_parent.is_(False),
             Transaction.direction.in_(("INCOME", "EXPENSE")),
-            or_(
-                Transaction.transaction_type == "ACTUAL",
-                Transaction.status == "REALIZED",
-            ),
+            Transaction.transaction_type == "ACTUAL",
             Transaction.transaction_date >= start,
             Transaction.transaction_date <= end,
         )

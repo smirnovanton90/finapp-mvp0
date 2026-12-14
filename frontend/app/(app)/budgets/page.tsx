@@ -119,8 +119,9 @@ function formatCategoryPath(l1: string, l2: string, l3: string) {
   return parts.join(CATEGORY_PATH_SEPARATOR);
 }
 
+/** Факт по целям: только ACTUAL. Реализованные PLANNED не входят. */
 function isRealizedTransaction(tx: TransactionOut) {
-  return tx.transaction_type === "ACTUAL" || tx.status === "REALIZED";
+  return tx.transaction_type === "ACTUAL";
 }
 
 function getWeekStart(date: Date) {

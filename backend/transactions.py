@@ -1498,19 +1498,7 @@ def _create_transaction_impl(db: Session, user: User, data: TransactionCreate) -
             or planned_to_realize.transaction_type != "PLANNED"
         ):
             raise HTTPException(status_code=400, detail="Invalid realizes_planned_id")
-        existing_actual = (
-            db.query(Transaction)
-            .filter(
-                Transaction.realizes_planned_id == planned_to_realize.id,
-                Transaction.user_id == user.id,
-                Transaction.deleted_at.is_(None),
-            )
-            .first()
-        )
-        if existing_actual:
-            raise HTTPException(
-                status_code=400, detail="Planned transaction already has an ACTUAL"
-            )
+        _ensure_planned_available_for_realize(db, user, planned_to_realize)
         if plan_id is None:
             plan_id = planned_to_realize.plan_id
             if plan_id is not None:
@@ -1717,6 +1705,109 @@ def _find_realizing_actual_id(db: Session, user: User, planned_id: int) -> int |
     return int(row[0]) if row else None
 
 
+def _revert_planned_status_if_unlinked(
+    db: Session,
+    user: User,
+    planned_id: int,
+    *,
+    except_tx_id: int | None = None,
+) -> None:
+    """REALIZED → UNCONFIRMED, если живой ACTUAL больше не держит связь."""
+    # Flush, чтобы сброшенный в сессии realizes_planned_id был виден SELECT'у.
+    db.flush()
+    planned = (
+        db.query(Transaction)
+        .filter(
+            Transaction.id == planned_id,
+            Transaction.user_id == user.id,
+            Transaction.deleted_at.is_(None),
+        )
+        .with_for_update()
+        .first()
+    )
+    if (
+        not planned
+        or planned.transaction_type != "PLANNED"
+        or planned.status != "REALIZED"
+    ):
+        return
+    remaining_q = db.query(Transaction.id).filter(
+        Transaction.user_id == user.id,
+        Transaction.deleted_at.is_(None),
+        Transaction.realizes_planned_id == planned_id,
+    )
+    if except_tx_id is not None:
+        remaining_q = remaining_q.filter(Transaction.id != except_tx_id)
+    if remaining_q.first() is not None:
+        return
+    planned.status = "UNCONFIRMED"
+    db.add(planned)
+
+
+def _clear_actual_realize_link(
+    db: Session,
+    user: User,
+    actual: Transaction,
+    *,
+    revert_planned: bool = True,
+) -> int | None:
+    """Снять realizes_planned_id у ACTUAL. Вернуть прежний planned_id."""
+    previous_planned_id = actual.realizes_planned_id
+    if previous_planned_id is None:
+        return None
+    actual.realizes_planned_id = None
+    if revert_planned:
+        _revert_planned_status_if_unlinked(
+            db, user, previous_planned_id, except_tx_id=actual.id
+        )
+    return previous_planned_id
+
+
+def _release_deleted_realize_holders(
+    db: Session,
+    user: User,
+    planned_id: int,
+    *,
+    except_tx_id: int | None = None,
+) -> None:
+    """Освободить soft-deleted ACTUAL, держащие unique на realizes_planned_id."""
+    stmt = db.query(Transaction).filter(
+        Transaction.realizes_planned_id == planned_id,
+        Transaction.user_id == user.id,
+        Transaction.deleted_at.isnot(None),
+    )
+    if except_tx_id is not None:
+        stmt = stmt.filter(Transaction.id != except_tx_id)
+    holders = stmt.with_for_update().all()
+    for holder in holders:
+        holder.realizes_planned_id = None
+        db.add(holder)
+
+
+def _ensure_planned_available_for_realize(
+    db: Session,
+    user: User,
+    planned: Transaction,
+    *,
+    except_tx_id: int | None = None,
+) -> None:
+    """Освободить удалённых держателей связи; 400, если живой ACTUAL уже связан."""
+    _release_deleted_realize_holders(
+        db, user, planned.id, except_tx_id=except_tx_id
+    )
+    existing_q = db.query(Transaction).filter(
+        Transaction.realizes_planned_id == planned.id,
+        Transaction.user_id == user.id,
+        Transaction.deleted_at.is_(None),
+    )
+    if except_tx_id is not None:
+        existing_q = existing_q.filter(Transaction.id != except_tx_id)
+    if existing_q.first() is not None:
+        raise HTTPException(
+            status_code=400, detail="Planned transaction already has an ACTUAL"
+        )
+
+
 def _realizing_actual_ids_by_planned(
     db: Session, user: User, planned_ids: list[int]
 ) -> dict[int, int]:
@@ -1851,40 +1942,16 @@ def link_actual_to_planned_transaction(
     if not planned or planned.transaction_type != "PLANNED":
         raise HTTPException(status_code=400, detail="Invalid realizes_planned_id")
 
-    existing = (
-        db.query(Transaction)
-        .filter(
-            Transaction.realizes_planned_id == planned.id,
-            Transaction.user_id == user.id,
-            Transaction.deleted_at.is_(None),
-            Transaction.id != tx.id,
-        )
-        .first()
+    _ensure_planned_available_for_realize(
+        db, user, planned, except_tx_id=tx.id
     )
-    if existing:
-        raise HTTPException(
-            status_code=400, detail="Planned transaction already has an ACTUAL"
-        )
 
     previous_planned_id = tx.realizes_planned_id
     if previous_planned_id is not None and previous_planned_id != planned.id:
-        previous_planned = (
-            db.query(Transaction)
-            .filter(
-                Transaction.id == previous_planned_id,
-                Transaction.user_id == user.id,
-                Transaction.deleted_at.is_(None),
-            )
-            .with_for_update()
-            .first()
+        tx.realizes_planned_id = None
+        _revert_planned_status_if_unlinked(
+            db, user, previous_planned_id, except_tx_id=tx.id
         )
-        if (
-            previous_planned
-            and previous_planned.transaction_type == "PLANNED"
-            and previous_planned.status == "REALIZED"
-        ):
-            previous_planned.status = "UNCONFIRMED"
-            db.add(previous_planned)
 
     tx.realizes_planned_id = planned.id
     if tx.plan_id is None and planned.plan_id is not None:
@@ -1920,28 +1987,10 @@ def unlink_actual_from_planned_transaction(
             detail="Only ACTUAL transactions carry realizes_planned_id",
         )
 
-    previous_planned_id = tx.realizes_planned_id
-    if previous_planned_id is None:
+    if tx.realizes_planned_id is None:
         return _to_transaction_out(db, user, tx)
 
-    tx.realizes_planned_id = None
-    previous_planned = (
-        db.query(Transaction)
-        .filter(
-            Transaction.id == previous_planned_id,
-            Transaction.user_id == user.id,
-            Transaction.deleted_at.is_(None),
-        )
-        .with_for_update()
-        .first()
-    )
-    if (
-        previous_planned
-        and previous_planned.transaction_type == "PLANNED"
-        and previous_planned.status == "REALIZED"
-    ):
-        previous_planned.status = "UNCONFIRMED"
-        db.add(previous_planned)
+    _clear_actual_realize_link(db, user, tx)
     db.add(tx)
     db.commit()
     db.refresh(tx)
@@ -2369,25 +2418,8 @@ def _update_transaction_impl(
     ):
         previous_planned_id = tx.realizes_planned_id
         if data.realizes_planned_id is None:
-            tx.realizes_planned_id = None
             if previous_planned_id is not None:
-                previous_planned = (
-                    db.query(Transaction)
-                    .filter(
-                        Transaction.id == previous_planned_id,
-                        Transaction.user_id == user.id,
-                        Transaction.deleted_at.is_(None),
-                    )
-                    .with_for_update()
-                    .first()
-                )
-                if (
-                    previous_planned
-                    and previous_planned.transaction_type == "PLANNED"
-                    and previous_planned.status == "REALIZED"
-                ):
-                    previous_planned.status = "UNCONFIRMED"
-                    db.add(previous_planned)
+                _clear_actual_realize_link(db, user, tx)
         else:
             if tx.transaction_type != "ACTUAL":
                 raise HTTPException(
@@ -2406,41 +2438,17 @@ def _update_transaction_impl(
             )
             if not planned or planned.transaction_type != "PLANNED":
                 raise HTTPException(status_code=400, detail="Invalid realizes_planned_id")
-            existing = (
-                db.query(Transaction)
-                .filter(
-                    Transaction.realizes_planned_id == planned.id,
-                    Transaction.user_id == user.id,
-                    Transaction.deleted_at.is_(None),
-                    Transaction.id != tx.id,
-                )
-                .first()
+            _ensure_planned_available_for_realize(
+                db, user, planned, except_tx_id=tx.id
             )
-            if existing:
-                raise HTTPException(
-                    status_code=400, detail="Planned transaction already has an ACTUAL"
-                )
             if (
                 previous_planned_id is not None
                 and previous_planned_id != planned.id
             ):
-                previous_planned = (
-                    db.query(Transaction)
-                    .filter(
-                        Transaction.id == previous_planned_id,
-                        Transaction.user_id == user.id,
-                        Transaction.deleted_at.is_(None),
-                    )
-                    .with_for_update()
-                    .first()
+                tx.realizes_planned_id = None
+                _revert_planned_status_if_unlinked(
+                    db, user, previous_planned_id, except_tx_id=tx.id
                 )
-                if (
-                    previous_planned
-                    and previous_planned.transaction_type == "PLANNED"
-                    and previous_planned.status == "REALIZED"
-                ):
-                    previous_planned.status = "UNCONFIRMED"
-                    db.add(previous_planned)
             tx.realizes_planned_id = planned.id
             if tx.plan_id is None and planned.plan_id is not None:
                 tx.plan_id = planned.plan_id
@@ -2668,6 +2676,8 @@ def _apply_transaction_soft_delete(db: Session, user: User, tx: Transaction) -> 
         return
     _rollback_transaction_balance(db, user, tx)
     tx.balance_applied = False
+    # Unique на realizes_planned_id включает soft-deleted — связь надо снять.
+    _clear_actual_realize_link(db, user, tx)
     tx.deleted_at = datetime.now(timezone.utc)
 
 
@@ -2817,17 +2827,17 @@ def realize_planned_transaction(
         raise HTTPException(status_code=400, detail="Cannot realize deleted transaction")
     if planned.transaction_type != "PLANNED":
         raise HTTPException(status_code=400, detail="Only PLANNED transactions can be realized")
-    existing = (
-        db.query(Transaction)
-        .filter(
-            Transaction.realizes_planned_id == planned.id,
-            Transaction.user_id == user.id,
-            Transaction.deleted_at.is_(None),
-        )
-        .first()
-    )
-    if existing or planned.status == "REALIZED":
-        raise HTTPException(status_code=400, detail="Planned transaction already has an ACTUAL")
+    _release_deleted_realize_holders(db, user, planned.id)
+    existing = _find_realizing_actual_id(db, user, planned.id)
+    if existing is not None or planned.status == "REALIZED":
+        # После очистки soft-deleted holders статус REALIZED без живой связи — «осиротевший».
+        if existing is None and planned.status == "REALIZED":
+            planned.status = "UNCONFIRMED"
+            db.add(planned)
+        else:
+            raise HTTPException(
+                status_code=400, detail="Planned transaction already has an ACTUAL"
+            )
 
     payload = TransactionCreate(
         transaction_date=planned.transaction_date,
@@ -3046,6 +3056,7 @@ def _do_unsplit(db: Session, user: User, parent: Transaction) -> None:
     )
     for child in children:
         _rollback_transaction_balance(db, user, child)
+        _clear_actual_realize_link(db, user, child)
         child.deleted_at = datetime.now(timezone.utc)
     parent.is_split_parent = False
     _apply_transaction_balance(db, user, parent)
@@ -3141,6 +3152,7 @@ def delete_transaction(
         )
         for child in children:
             _apply_transaction_soft_delete(db, user, child)
+        _clear_actual_realize_link(db, user, tx)
         tx.deleted_at = datetime.now(timezone.utc)
     else:
         parent_id = tx.parent_transaction_id

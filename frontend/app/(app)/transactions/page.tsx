@@ -2871,7 +2871,7 @@ function TransactionsView({
         : isPlannedPreset
           ? true
           : cashflowPresetActive
-            ? cashflowIncludesActual
+            ? false // реализованные PLANNED не входят ни в факт, ни в план cashflow
             : defaultShowPlannedRealized;
   const initialShowPlannedUnrealized = isIdsPreset
     ? true

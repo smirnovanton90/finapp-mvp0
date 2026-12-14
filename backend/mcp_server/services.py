@@ -49,6 +49,7 @@ from transactions import (
     _split_transaction_impl,
     _update_transaction_impl,
     _apply_transaction_soft_delete,
+    _clear_actual_realize_link,
     _do_unsplit,
     create_debts_transaction,
     create_they_paid_for_me_transaction,
@@ -2448,6 +2449,8 @@ def delete_transactions_batch(
             )
             for child in children:
                 _apply_transaction_soft_delete(db, user, child)
+            # Split-parent обходит полный soft-delete; связь план↔факт всё равно снять.
+            _clear_actual_realize_link(db, user, locked)
             locked.deleted_at = datetime.now(timezone.utc)
             deleted += 1
         else:

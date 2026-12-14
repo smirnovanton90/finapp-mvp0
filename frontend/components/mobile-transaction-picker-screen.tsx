@@ -9,7 +9,8 @@ import {
   type TouchEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import { Check, X } from "lucide-react";
+import Image from "next/image";
+import { Check } from "lucide-react";
 
 import { buildCategoryPaths } from "@/components/category-selector";
 import { useMobileWizardOpen } from "@/components/mobile-wizard-open-context";
@@ -22,17 +23,18 @@ import {
   type FilterFacetLoading,
 } from "@/components/transactions-mobile-filters-form";
 import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
 import { useMobileSheetSlide } from "@/hooks/use-mobile-sheet-slide";
 import { useStableSafeAreaBottom } from "@/hooks/use-stable-safe-area-bottom";
 import {
   API_BASE,
-  fetchAllTransactionsPaged,
   fetchCategories,
   fetchCounterparties,
   fetchCounterpartyIndustries,
   fetchItems,
   fetchPlans,
   fetchTransactionFilterFacets,
+  fetchTransactionsPage,
   type CounterpartyIndustryOut,
   type CounterpartyOut,
   type FetchTransactionsPageParams,
@@ -85,6 +87,8 @@ export type TransactionPickerPreset = {
 const CATEGORY_PLACEHOLDER = "-";
 const SHEET_BG = "#1C1B2E";
 const SWIPE_CLOSE_THRESHOLD_PX = 80;
+/** Как на экране транзакций: страницы по 50, догрузка по скроллу. */
+const PAGE_SIZE = 50;
 const EMPTY_FACET_LOADING: FilterFacetLoading = {
   items: false,
   related: false,
@@ -351,10 +355,16 @@ export function MobileTransactionPickerScreen({
   const [plans, setPlans] = useState<PlanOut[]>([]);
   const [industries, setIndustries] = useState<CounterpartyIndustryOut[]>([]);
   const [txs, setTxs] = useState<TransactionOut[]>([]);
+  const [txCursor, setTxCursor] = useState<string | null>(null);
+  const [hasMoreTxs, setHasMoreTxs] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [refsLoading, setRefsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const txRequestIdRef = useRef(0);
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const [facetLoading, setFacetLoading] =
     useState<FilterFacetLoading>(EMPTY_FACET_LOADING);
   const [itemTxCounts, setItemTxCounts] = useState<Map<number, number>>(() => new Map());
@@ -775,37 +785,77 @@ export function MobileTransactionPickerScreen({
     statusFilter.length === 0 ||
     transactionTypeFilter.length === 0;
 
-  const loadList = useCallback(async () => {
-    if (!open || queryDisabled) {
-      setTxs([]);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
-      const list = await fetchAllTransactionsPaged(queryParams);
-      setTxs(list.filter((tx) => !exclude.has(tx.id)));
-      setSelectedById((prev) => {
-        if (prev.size === 0) return prev;
-        const next = new Map(prev);
-        for (const tx of list) {
-          if (next.has(tx.id)) next.set(tx.id, tx);
+  const loadList = useCallback(
+    async ({
+      cursor = null,
+      append = false,
+    }: {
+      cursor?: string | null;
+      append?: boolean;
+    } = {}) => {
+      if (!open || queryDisabled) {
+        setTxs([]);
+        setTxCursor(null);
+        setHasMoreTxs(false);
+        setLoading(false);
+        setIsLoadingMore(false);
+        return;
+      }
+      const requestId = (txRequestIdRef.current += 1);
+      if (append) {
+        setIsLoadingMore(true);
+      } else {
+        setLoading(true);
+        setIsLoadingMore(false);
+      }
+      setError(null);
+      try {
+        const page = await fetchTransactionsPage({
+          ...queryParams,
+          limit: PAGE_SIZE,
+          cursor: cursor ?? undefined,
+        });
+        if (requestId !== txRequestIdRef.current) return;
+        const list = page.items.filter((tx) => !exclude.has(tx.id));
+        setTxs((prev) => (append ? [...prev, ...list] : list));
+        setTxCursor(page.next_cursor);
+        setHasMoreTxs(page.has_more);
+        setSelectedById((prev) => {
+          if (prev.size === 0) return prev;
+          const next = new Map(prev);
+          for (const tx of list) {
+            if (next.has(tx.id)) next.set(tx.id, tx);
+          }
+          return next;
+        });
+      } catch (cause) {
+        if (requestId !== txRequestIdRef.current) return;
+        if (!append) setTxs([]);
+        setError(
+          cause instanceof Error ? cause.message : "Не удалось загрузить операции"
+        );
+      } finally {
+        if (requestId !== txRequestIdRef.current) return;
+        if (append) {
+          setIsLoadingMore(false);
+        } else {
+          setLoading(false);
         }
-        return next;
-      });
-    } catch (cause) {
-      setTxs([]);
-      setError(cause instanceof Error ? cause.message : "Не удалось загрузить операции");
-    } finally {
-      setLoading(false);
-    }
-  }, [open, queryDisabled, queryParams, exclude]);
+      }
+    },
+    [open, queryDisabled, queryParams, exclude]
+  );
 
   useEffect(() => {
     if (!open) return;
-    const t = window.setTimeout(() => void loadList(), 220);
+    const t = window.setTimeout(() => void loadList({ append: false }), 220);
     return () => window.clearTimeout(t);
   }, [open, loadList]);
+
+  const handleLoadMore = useCallback(() => {
+    if (!hasMoreTxs || isLoadingMore || loading || !txCursor) return;
+    void loadList({ cursor: txCursor, append: true });
+  }, [hasMoreTxs, isLoadingMore, loading, txCursor, loadList]);
 
   useEffect(() => {
     if (!open || queryDisabled) return;
@@ -849,6 +899,21 @@ export function MobileTransactionPickerScreen({
         ),
       }));
   }, [txs]);
+
+  useEffect(() => {
+    if (!open || !hasMoreTxs || loading) return;
+    const el = loadMoreSentinelRef.current;
+    const root = listScrollRef.current;
+    if (!el || !root) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) handleLoadMore();
+      },
+      { root, rootMargin: "240px", threshold: 0 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [open, hasMoreTxs, handleLoadMore, txs.length, loading]);
 
   const hasAnyFilter = useMemo(() => {
     return Boolean(
@@ -1028,15 +1093,22 @@ export function MobileTransactionPickerScreen({
           onSearchChange={setSearch}
           searchAriaLabel="Поиск транзакций"
           trailing={
-            <button
+            <IconButton
               type="button"
               aria-label="Закрыть"
               onClick={onClose}
-              className="inline-flex size-9 shrink-0 items-center justify-center rounded-[9px] text-white/85 active:scale-95"
-              style={{ backgroundColor: "rgba(93,95,215,0.22)" }}
+              appearance="default"
+              className="size-9"
             >
-              <X className="size-5" strokeWidth={2} />
-            </button>
+              <Image
+                src="/images/chat-controls/close.png"
+                alt=""
+                width={20}
+                height={20}
+                unoptimized
+                className="size-5 object-contain"
+              />
+            </IconButton>
           }
         />
 
@@ -1092,7 +1164,10 @@ export function MobileTransactionPickerScreen({
           </p>
         ) : null}
 
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4">
+        <div
+          ref={listScrollRef}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4"
+        >
           {loading || refsLoading ? (
             <p className="py-10 text-center text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
               Загрузка…
@@ -1166,6 +1241,19 @@ export function MobileTransactionPickerScreen({
                   </div>
                 </section>
               ))}
+              {hasMoreTxs ? (
+                <div
+                  ref={loadMoreSentinelRef}
+                  className="flex h-10 items-center justify-center"
+                  aria-hidden={!isLoadingMore}
+                >
+                  {isLoadingMore ? (
+                    <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                      Загрузка…
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           )}
         </div>

@@ -201,8 +201,7 @@ function buildReportData(
     const cid = tx.counterparty_item_id ?? tx.counterparty_card_item_id;
     return (pid != null && allItemIds.has(pid)) || (cid != null && allItemIds.has(cid));
   };
-  const isRealized = (tx: TransactionOut) =>
-    tx.transaction_type === "ACTUAL" || tx.status === "REALIZED";
+  const isRealized = (tx: TransactionOut) => tx.transaction_type === "ACTUAL";
   const relevantTxs = transactions.filter(
     (tx) => !tx.is_split_parent && isRelevantTx(tx) && isRealized(tx)
   );

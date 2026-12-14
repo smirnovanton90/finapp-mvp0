@@ -2,7 +2,7 @@ from datetime import datetime, time, timedelta, timezone, date as date_type
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from auth import get_current_user
@@ -199,10 +199,8 @@ def goal_progress(
                 Transaction.is_split_parent.is_(False),
                 Transaction.category_id.isnot(None),
                 Transaction.direction.in_(("INCOME", "EXPENSE")),
-                or_(
-                    Transaction.transaction_type == "ACTUAL",
-                    Transaction.status == "REALIZED",
-                ),
+                # Только ACTUAL: реализованные PLANNED не входят в факт целей.
+                Transaction.transaction_type == "ACTUAL",
                 Transaction.transaction_date >= datetime.combine(window_start, time.min) - timedelta(days=1),
                 Transaction.transaction_date <= datetime.combine(window_end, time.max) + timedelta(days=1),
             )

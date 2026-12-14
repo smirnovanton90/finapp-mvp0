@@ -1909,7 +1909,7 @@ export default function AssetDetailPage() {
 
   /** Только фактические/реализованные транзакции для блока «Количество» (плановые не показываем). */
   const quantityHistoryTxActual = useMemo(
-    () => quantityHistoryTx.filter((tx) => tx.transaction_type === "ACTUAL" || tx.status === "REALIZED"),
+    () => quantityHistoryTx.filter((tx) => tx.transaction_type === "ACTUAL"),
     [quantityHistoryTx]
   );
 
@@ -2250,9 +2250,7 @@ export default function AssetDetailPage() {
       const dKey = toTxDateKey(tx.transaction_date);
       if (!dKey || dKey < dateStart || dKey > dateEnd) return false;
       if (tx.related_item_id !== itemId) return false;
-      const isRealized =
-        tx.transaction_type === "ACTUAL" || tx.status === "REALIZED";
-      if (!isRealized) return false;
+      if (tx.transaction_type !== "ACTUAL") return false;
       return Boolean(tx.asset_link_type);
     });
 

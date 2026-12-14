@@ -898,8 +898,9 @@ function getPreviousMonthRange(date: Date) {
   return { start, end };
 }
 
-function isRealizedTransaction(tx: TransactionOut) {
-  return tx.transaction_type === "ACTUAL" || tx.status === "REALIZED";
+/** Факт на дашборде: только ACTUAL. Реализованные PLANNED не учитываются. */
+function isActualDashboardTransaction(tx: TransactionOut) {
+  return tx.transaction_type === "ACTUAL";
 }
 
 function isOpenPlannedTransaction(tx: TransactionOut) {
@@ -908,7 +909,7 @@ function isOpenPlannedTransaction(tx: TransactionOut) {
 
 /** Учитывать ли транзакцию в цифрах дашборда при включённом/выключенном «Плане». */
 function isDashboardTxIncluded(tx: TransactionOut, includePlan: boolean) {
-  if (isRealizedTransaction(tx)) return true;
+  if (isActualDashboardTransaction(tx)) return true;
   return includePlan && isOpenPlannedTransaction(tx);
 }
 
@@ -1401,7 +1402,7 @@ function buildDeltasByDate(
     if (tx.source === "AUTO_ITEM_OPENING" || tx.source === "AUTO_ITEM_CLOSING") {
       return;
     }
-    const actual = isRealizedTransaction(tx);
+    const actual = isActualDashboardTransaction(tx);
     const planned = isOpenPlannedTransaction(tx);
     if (kind === "actual" && !actual) return;
     if (kind === "planned" && !planned) return;
@@ -1530,16 +1531,23 @@ function PlannedPaymentRowsList({
           </span>
           <span className="min-w-0 flex-1">
             {row.categoryName ? (
-              <span className="block truncate text-sm leading-4 text-white/55">
-                {row.categoryName}
+              <>
+                <span className="block truncate text-sm font-semibold leading-4 text-white/85">
+                  {row.categoryName}
+                </span>
+                <span className="block truncate text-sm leading-4 text-white/55">
+                  {row.label}
+                </span>
+              </>
+            ) : (
+              <span className="block truncate text-sm font-semibold leading-4 text-white/85">
+                {row.label}
               </span>
-            ) : null}
-            <span className="block truncate text-sm leading-4 text-white/85">
-              {row.label}
-            </span>
+            )}
           </span>
-          <span className="flex shrink-0 items-center gap-1.5 text-sm font-medium leading-4 tabular-nums">
+          <span className="flex shrink-0 items-center gap-1.5">
             <span
+              className="text-base font-medium leading-[18px] tabular-nums"
               style={{
                 color:
                   row.direction === "INCOME"

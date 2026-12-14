@@ -1699,7 +1699,8 @@ export default function IncomeExpenseDynamicsPage() {
     chartTxList.forEach((tx) => {
       if (tx.is_split_parent) return;
       if (tx.direction !== "INCOME") return;
-      if (showForecast && tx.transaction_type !== "ACTUAL") return;
+      // Факт: только ACTUAL. Реализованные PLANNED не входят.
+      if (tx.transaction_type !== "ACTUAL") return;
       const dateKey = toTxDateKey(tx.transaction_date, tx.timezone);
       if (!dateKey) return;
       const periodKey = getPeriodKey(dateKey, granularity);
@@ -1708,7 +1709,7 @@ export default function IncomeExpenseDynamicsPage() {
       if (cents > 0) map.set(periodKey, (map.get(periodKey) ?? 0) + cents);
     });
     return map;
-  }, [chartTxList, chartPeriodPoints, granularity, showForecast, sumTxToRubCents]);
+  }, [chartTxList, chartPeriodPoints, granularity, sumTxToRubCents]);
 
   const chartSumsByPeriodExpense = useMemo(() => {
     const map = new Map<string, number>();
@@ -1716,7 +1717,7 @@ export default function IncomeExpenseDynamicsPage() {
     chartTxList.forEach((tx) => {
       if (tx.is_split_parent) return;
       if (tx.direction !== "EXPENSE") return;
-      if (showForecast && tx.transaction_type !== "ACTUAL") return;
+      if (tx.transaction_type !== "ACTUAL") return;
       const dateKey = toTxDateKey(tx.transaction_date, tx.timezone);
       if (!dateKey) return;
       const periodKey = getPeriodKey(dateKey, granularity);
@@ -1725,7 +1726,7 @@ export default function IncomeExpenseDynamicsPage() {
       if (cents > 0) map.set(periodKey, (map.get(periodKey) ?? 0) + cents);
     });
     return map;
-  }, [chartTxList, chartPeriodPoints, granularity, showForecast, sumTxToRubCents]);
+  }, [chartTxList, chartPeriodPoints, granularity, sumTxToRubCents]);
 
   const chartSumsByPeriodForecastIncome = useMemo(() => {
     if (!showForecast) return new Map<string, number>();
@@ -1734,6 +1735,14 @@ export default function IncomeExpenseDynamicsPage() {
     chartTxList.forEach((tx) => {
       if (tx.is_split_parent) return;
       if (tx.direction !== "INCOME") return;
+      // Прогноз: ACTUAL + открытые PLANNED. Реализованные PLANNED не входят.
+      if (tx.transaction_type === "ACTUAL") {
+        /* ok */
+      } else if (tx.transaction_type === "PLANNED" && tx.status !== "REALIZED") {
+        /* ok */
+      } else {
+        return;
+      }
       const dateKey = toTxDateKey(tx.transaction_date, tx.timezone);
       if (!dateKey) return;
       const periodKey = getPeriodKey(dateKey, granularity);
@@ -1751,6 +1760,13 @@ export default function IncomeExpenseDynamicsPage() {
     chartTxList.forEach((tx) => {
       if (tx.is_split_parent) return;
       if (tx.direction !== "EXPENSE") return;
+      if (tx.transaction_type === "ACTUAL") {
+        /* ok */
+      } else if (tx.transaction_type === "PLANNED" && tx.status !== "REALIZED") {
+        /* ok */
+      } else {
+        return;
+      }
       const dateKey = toTxDateKey(tx.transaction_date, tx.timezone);
       if (!dateKey) return;
       const periodKey = getPeriodKey(dateKey, granularity);

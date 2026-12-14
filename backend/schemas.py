@@ -1396,7 +1396,7 @@ class DashboardCashflowOut(BaseModel):
 
     income: DashboardCashflowDirectionOut
     expense: DashboardCashflowDirectionOut
-    """Факт до сегодня (и REALIZED legacy) в периоде."""
+    """Факт за период: только ACTUAL (реализованные PLANNED не входят)."""
     planned_income_rub_cents: int = 0
     """Открытые PLANNED доходы в периоде (ещё предстоит)."""
     planned_expense_rub_cents: int = 0

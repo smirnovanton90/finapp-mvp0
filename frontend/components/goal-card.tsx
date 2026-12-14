@@ -188,8 +188,9 @@ function getPreviousPeriodRanges(
   return ranges;
 }
 
+/** Факт по цели: только ACTUAL. Реализованные PLANNED не входят. */
 function isRealizedTransaction(tx: TransactionOut) {
-  return tx.transaction_type === "ACTUAL" || tx.status === "REALIZED";
+  return tx.transaction_type === "ACTUAL";
 }
 
 function toTxDateKey(value: string, txTimezone?: string | null) {

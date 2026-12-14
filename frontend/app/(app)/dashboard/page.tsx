@@ -3148,7 +3148,23 @@ export default function DashboardPage() {
       .filter(
         (row) =>
           cashflowAmountForLayers(row.value, row.planned, row.budgetGap, layers) > 0
-      );
+      )
+      .sort((a, b) => {
+        // При смене слоёв (факт / плановые / бюджеты) пересортировываем по убыванию.
+        const amountA = cashflowAmountForLayers(
+          a.value,
+          a.planned,
+          a.budgetGap,
+          layers
+        );
+        const amountB = cashflowAmountForLayers(
+          b.value,
+          b.planned,
+          b.budgetGap,
+          layers
+        );
+        return amountB - amountA;
+      });
   };
 
   const renderMobileCategoryRows = (direction: "income" | "expense") => {

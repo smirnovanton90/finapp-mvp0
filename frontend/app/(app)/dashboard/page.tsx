@@ -3720,54 +3720,52 @@ export default function DashboardPage() {
               <MobilePlusLink href="/budgets" label="Добавить бюджет" />
             </div>
             {loading ? (
-              <div
-                className="overflow-hidden rounded-[10px] px-6 py-[18px]"
-                style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
-              >
-                <div className="flex flex-col gap-3">
-                  <span className="flex items-center gap-3">
-                    <MobileNumberSkeleton className="h-[18px] w-32" />
-                    <MobileNumberSkeleton className="ml-auto h-[18px] w-28" />
-                  </span>
-                  <MobileNumberSkeleton className="h-6 w-full" />
-                </div>
+              <div className="flex flex-col">
+                {[0, 1].map((row) => (
+                  <div key={row} className="flex items-center gap-2.5 py-2">
+                    <MobileNumberSkeleton className="size-7 shrink-0" />
+                    <MobileNumberSkeleton className="h-4 w-28" />
+                    <span className="ml-auto flex flex-col items-end gap-1">
+                      <MobileNumberSkeleton className="h-[18px] w-28" />
+                      <MobileNumberSkeleton className="h-1.5 w-28" />
+                    </span>
+                  </div>
+                ))}
               </div>
             ) : activeBudgets.length === 0 ? (
-              <div
-                className="overflow-hidden rounded-[10px] px-6 py-[18px]"
-                style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
-              >
-                <p className="text-sm leading-4 text-white/55">Бюджетов пока нет</p>
-              </div>
+              <p className="py-2 text-sm leading-4 text-white/55">Бюджетов пока нет</p>
             ) : (
-              activeBudgets.map((budget) => {
-                const summary = budgetSummaryById.get(budget.id) ?? {
-                  amount: 0,
-                  progress: 0,
-                  rangeLabel: "",
-                  endLabel: "",
-                };
-                const ratio =
-                  budget.amount > 0
-                    ? summary.amount / budget.amount
-                    : summary.amount > 0
-                      ? Number.POSITIVE_INFINITY
-                      : 0;
-                const isIncomeBudget =
-                  categoryLookup.idToScope?.get(budget.category_id) === "INCOME";
-                const progressColor = getGoalProgressColor(
-                  Number.isFinite(ratio) ? ratio : 1,
-                  isIncomeBudget
-                );
-                return (
-                  <MobileCardPress key={budget.id} className="overflow-hidden rounded-[10px]">
-                  <Link
-                    href="/budgets"
-                    className="flex flex-col gap-3 px-6 py-[18px]"
-                    style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
-                  >
-                    <span className="flex items-center gap-3">
-                      <span className="flex min-w-0 flex-1 items-center gap-2.5">
+              <div className="flex flex-col">
+                {[...activeBudgets]
+                  .sort((a, b) => {
+                    if (b.amount !== a.amount) return b.amount - a.amount;
+                    return a.name.localeCompare(b.name, "ru", { sensitivity: "base" });
+                  })
+                  .map((budget) => {
+                    const summary = budgetSummaryById.get(budget.id) ?? {
+                      amount: 0,
+                      progress: 0,
+                      rangeLabel: "",
+                      endLabel: "",
+                    };
+                    const ratio =
+                      budget.amount > 0
+                        ? summary.amount / budget.amount
+                        : summary.amount > 0
+                          ? Number.POSITIVE_INFINITY
+                          : 0;
+                    const isIncomeBudget =
+                      categoryLookup.idToScope?.get(budget.category_id) === "INCOME";
+                    const progressColor = getGoalProgressColor(
+                      Number.isFinite(ratio) ? ratio : 1,
+                      isIncomeBudget
+                    );
+                    return (
+                      <Link
+                        key={budget.id}
+                        href="/budgets"
+                        className="flex items-center gap-2.5 py-2 transition-opacity active:opacity-70"
+                      >
                         <CategoryIconImage
                           categoryId={budget.category_id}
                           categoryLookup={categoryLookup}
@@ -3786,29 +3784,33 @@ export default function DashboardPage() {
                             </span>
                           ) : null}
                         </span>
-                      </span>
-                      {budgetsProgressLoading ? (
-                        <MobileNumberSkeleton className="h-[18px] w-28" />
-                      ) : (
-                        <span className="shrink-0 text-base font-medium leading-[18px] tabular-nums text-white/90">
-                          {formatRub(summary.amount)} / {formatRub(budget.amount)}
+                        <span className="flex w-[8.5rem] shrink-0 flex-col items-stretch gap-1">
+                          {budgetsProgressLoading ? (
+                            <>
+                              <MobileNumberSkeleton className="ml-auto h-[18px] w-28" />
+                              <MobileNumberSkeleton className="h-1.5 w-full" />
+                            </>
+                          ) : (
+                            <>
+                              <span className="text-right text-base font-medium leading-[18px] tabular-nums text-white/90">
+                                {formatRub(summary.amount)} / {formatRub(budget.amount)}
+                              </span>
+                              <GoalProgressBar
+                                progress={summary.progress}
+                                color={progressColor}
+                                showPercent={false}
+                                overageColor={
+                                  isIncomeBudget ? GREEN_TRANSACTION : BURGUNDY
+                                }
+                                trackClassName="h-1.5"
+                              />
+                            </>
+                          )}
                         </span>
-                      )}
-                    </span>
-                    {budgetsProgressLoading ? (
-                      <MobileNumberSkeleton className="h-5 w-full" />
-                    ) : (
-                      <GoalProgressBar
-                        progress={summary.progress}
-                        color={progressColor}
-                        percentPlacement="end"
-                        overageColor={isIncomeBudget ? GREEN_TRANSACTION : BURGUNDY}
-                      />
-                    )}
-                  </Link>
-                  </MobileCardPress>
-                );
-              })
+                      </Link>
+                    );
+                  })}
+              </div>
             )}
           </section>
               ),

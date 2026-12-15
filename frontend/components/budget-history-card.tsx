@@ -25,25 +25,6 @@ type BudgetHistoryCardProps = {
   error?: string | null;
 };
 
-function MoneyValue({
-  cents,
-  tone,
-  color,
-}: {
-  cents: number;
-  tone: "income" | "expense";
-  color: string;
-}) {
-  return (
-    <span className="inline-flex shrink-0 items-center gap-1.5">
-      <CurrencyChip code="RUB" tone={tone} />
-      <span className="text-base font-medium leading-5 tabular-nums" style={{ color }}>
-        {formatAmount(cents)}
-      </span>
-    </span>
-  );
-}
-
 export function BudgetHistoryCard({
   period,
   periods,
@@ -89,35 +70,43 @@ export function BudgetHistoryCard({
             return (
               <div
                 key={`${item.start_date}-${item.end_date}`}
-                className={cn("space-y-2", index > 0 && "mt-3 border-t border-white/10 pt-3")}
+                className={cn("space-y-1.5", index > 0 && "mt-3 border-t border-white/10 pt-3")}
               >
                 <div className="flex items-center justify-between gap-3">
-                  <span
-                    className="text-base font-medium leading-5"
-                    style={{ color: ACTIVE_TEXT_DARK }}
-                  >
-                    {label}
-                  </span>
-                  {item.is_current ? (
+                  <span className="flex min-w-0 items-baseline gap-2">
                     <span
-                      className="text-xs font-medium leading-4"
-                      style={{ color: PLACEHOLDER_COLOR_DARK }}
+                      className="truncate text-base font-medium leading-5"
+                      style={{ color: ACTIVE_TEXT_DARK }}
                     >
-                      текущий
+                      {label}
                     </span>
-                  ) : null}
-                </div>
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-sm font-normal leading-4" style={{ color: MUTED }}>
-                    План
+                    {item.is_current ? (
+                      <span
+                        className="shrink-0 text-xs font-medium leading-4"
+                        style={{ color: PLACEHOLDER_COLOR_DARK }}
+                      >
+                        текущий
+                      </span>
+                    ) : null}
                   </span>
-                  <MoneyValue cents={item.plan_rub} tone={tone} color={ACTIVE_TEXT_DARK} />
-                </div>
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-sm font-normal leading-4" style={{ color: MUTED }}>
-                    Выполнение
+                  <span className="inline-flex shrink-0 items-center gap-1.5">
+                    <CurrencyChip code="RUB" tone={tone} />
+                    <span
+                      className="text-base font-medium leading-5 tabular-nums"
+                      style={{ color: barColor }}
+                    >
+                      {formatAmount(item.rub_cents)}
+                    </span>
+                    <span className="text-sm font-medium" style={{ color: MUTED }}>
+                      /
+                    </span>
+                    <span
+                      className="text-base font-medium leading-5 tabular-nums"
+                      style={{ color: ACTIVE_TEXT_DARK }}
+                    >
+                      {formatAmount(item.plan_rub)}
+                    </span>
                   </span>
-                  <MoneyValue cents={item.rub_cents} tone={tone} color={barColor} />
                 </div>
                 <GoalProgressBar
                   progress={ratio}

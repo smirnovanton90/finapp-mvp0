@@ -31,6 +31,7 @@ import {
   TX_HEADER_INCOME_BG,
 } from "@/lib/colors";
 import { CommentChip } from "@/components/comment-chip";
+import { SelectionChip } from "@/components/selection-chip";
 import { PINK_GRADIENT } from "@/lib/gradients";
 import type { CategoryLookup } from "@/lib/categories";
 import { getGoalProgressColor } from "@/lib/goal-progress-color";
@@ -42,6 +43,12 @@ const PERIOD_LABELS: Record<GoalPeriod, string> = {
   WEEKLY: "Еженедельно",
   YEARLY: "Ежегодно",
   CUSTOM: "Произвольный период",
+};
+
+const PERIOD_CHIP_LABELS: Record<Exclude<GoalPeriod, "CUSTOM">, string> = {
+  WEEKLY: "Неделя",
+  MONTHLY: "Месяц",
+  YEARLY: "Год",
 };
 
 const MONTH_NAMES_RU = [
@@ -61,20 +68,6 @@ function toDateKey(date: Date) {
 function formatDateKeyToDisplay(dateKey: string): string {
   const [y, m, d] = dateKey.split("-");
   return `${d}.${m}.${y}`;
-}
-
-/** Как заголовки дней в транзакциях: «8 марта», год — только если не текущий. */
-function formatDateKeyDayMonth(dateKey: string): string {
-  if (!dateKey) return "";
-  const date = new Date(dateKey + "T12:00:00");
-  if (Number.isNaN(date.getTime())) return dateKey;
-  const currentYear = new Date().getFullYear();
-  if (date.getFullYear() === currentYear) {
-    return date.toLocaleDateString("ru-RU", { day: "numeric", month: "long" });
-  }
-  return date
-    .toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric" })
-    .replace(/\s*г\.?\s*$/i, "");
 }
 
 function getWeekStart(date: Date) {
@@ -433,33 +426,20 @@ export function GoalCard({
               </p>
             ) : null}
           </div>
+          <SelectionChip
+            label={
+              goal.period === "CUSTOM"
+                ? "Период"
+                : PERIOD_CHIP_LABELS[goal.period]
+            }
+            style={{
+              backgroundColor: ACCENT_FILL_LIGHT,
+              color: ACTIVE_TEXT_DARK,
+            }}
+          />
         </div>
 
         <div className="flex flex-col gap-3 px-4 py-3" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
-          <div
-            className="flex w-full flex-col gap-2 rounded-[10px] px-4 py-3"
-            style={{ backgroundColor: MODAL_BG }}
-          >
-            <div className="flex w-full items-center justify-between gap-3">
-              <span className="text-sm font-normal leading-4" style={{ color: MUTED }}>
-                Частота
-              </span>
-              <span className="text-base font-medium leading-5" style={{ color: ACTIVE_TEXT_DARK }}>
-                {periodLabel}
-              </span>
-            </div>
-            {currentRange ? (
-              <div className="flex w-full items-center justify-between gap-3">
-                <span className="text-sm font-normal leading-4" style={{ color: MUTED }}>
-                  Текущий лимит
-                </span>
-                <span className="text-base font-medium leading-5" style={{ color: ACTIVE_TEXT_DARK }}>
-                  до {formatDateKeyDayMonth(currentRange.endKey)}
-                </span>
-              </div>
-            ) : null}
-          </div>
-
           {currentRange ? (
             <div className="flex flex-col gap-2">
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -607,7 +587,7 @@ export function GoalCard({
   );
 }
 
-/** Плейсхолдер мобильной карточки: шапка, блок частота/лимит, сумма и прогресс. */
+/** Плейсхолдер мобильной карточки: шапка с чипами периода, сумма и прогресс. */
 export function GoalMobileCardSkeleton() {
   return (
     <div className="flex w-full flex-col overflow-hidden rounded-[10px]" aria-hidden>
@@ -617,21 +597,9 @@ export function GoalMobileCardSkeleton() {
           <Skeleton className="h-4 w-2/3 rounded-[4px]" />
           <Skeleton className="h-3 w-2/5 rounded-[4px]" />
         </div>
+        <Skeleton className="h-6 w-14 shrink-0 rounded-[4px]" />
       </div>
       <div className="flex flex-col gap-3 px-4 py-3" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
-        <div
-          className="flex w-full flex-col gap-2 rounded-[10px] px-4 py-3"
-          style={{ backgroundColor: MODAL_BG }}
-        >
-          <div className="flex w-full items-center justify-between gap-3">
-            <Skeleton className="h-3.5 w-16 rounded-[4px]" />
-            <Skeleton className="h-4 w-24 rounded-[4px]" />
-          </div>
-          <div className="flex w-full items-center justify-between gap-3">
-            <Skeleton className="h-3.5 w-28 rounded-[4px]" />
-            <Skeleton className="h-4 w-20 rounded-[4px]" />
-          </div>
-        </div>
         <div className="flex flex-col gap-2">
           <div className="flex items-center gap-1.5">
             <Skeleton className="h-7 w-16 rounded-[4px]" />

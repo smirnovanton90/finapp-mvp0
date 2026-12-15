@@ -664,7 +664,7 @@ export default function CounterpartiesPage() {
           if (!open) {
             setSynonymsTarget(null);
             setSynonymsFormError(null);
-            setDefaultUserSynonyms([]);
+            setDefaultSynonyms([]);
           }
         }}
         title="Синонимы контрагента"

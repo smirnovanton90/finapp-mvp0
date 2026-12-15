@@ -15,7 +15,7 @@ import { CategoryIconImage } from "@/components/category-icon-image";
 import { CurrencyChip } from "@/components/currency-chip";
 import { GoalProgressBar } from "@/components/goal-progress-bar";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { GoalOut, GoalPeriod, TransactionOut } from "@/lib/api";
+import type { GoalOut, TransactionOut } from "@/lib/api";
 import type { TransactionDirection } from "@/lib/api";
 import {
   MODAL_BG,
@@ -34,22 +34,10 @@ import { CommentChip } from "@/components/comment-chip";
 import { SelectionChip } from "@/components/selection-chip";
 import { PINK_GRADIENT } from "@/lib/gradients";
 import type { CategoryLookup } from "@/lib/categories";
+import { GOAL_PERIOD_LABELS } from "@/lib/goal-period";
 import { getGoalProgressColor } from "@/lib/goal-progress-color";
 import { formatAmount } from "@/lib/item-utils";
 import { cn } from "@/lib/utils";
-
-const PERIOD_LABELS: Record<GoalPeriod, string> = {
-  MONTHLY: "Ежемесячно",
-  WEEKLY: "Еженедельно",
-  YEARLY: "Ежегодно",
-  CUSTOM: "Произвольный период",
-};
-
-const PERIOD_CHIP_LABELS: Record<Exclude<GoalPeriod, "CUSTOM">, string> = {
-  WEEKLY: "Неделя",
-  MONTHLY: "Месяц",
-  YEARLY: "Год",
-};
 
 const MONTH_NAMES_RU = [
   "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
@@ -254,7 +242,7 @@ export function GoalCard({
 }: GoalCardProps) {
   const [expanded, setExpanded] = useState(false);
   const isDeleted = Boolean(goal.deleted_at);
-  const periodLabel = PERIOD_LABELS[goal.period];
+  const periodLabel = GOAL_PERIOD_LABELS[goal.period];
   const today = new Date();
   const currentRange = getCurrentPeriodRange(goal, today);
   const previousRanges = getPreviousPeriodRanges(goal, today, null);
@@ -427,11 +415,7 @@ export function GoalCard({
             ) : null}
           </div>
           <SelectionChip
-            label={
-              goal.period === "CUSTOM"
-                ? "Период"
-                : PERIOD_CHIP_LABELS[goal.period]
-            }
+            label={periodLabel}
             style={{
               backgroundColor: ACCENT_FILL_LIGHT,
               color: ACTIVE_TEXT_DARK,

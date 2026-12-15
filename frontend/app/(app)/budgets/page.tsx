@@ -61,7 +61,7 @@ import { GoalCard, GoalDesktopCardSkeleton, GoalMobileCardSkeleton } from "@/com
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { formatRubInput, normalizeRubOnBlur, parseRubToCents, formatCentsForInput } from "@/lib/format-rub";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
-import { PLACEHOLDER_COLOR_DARK, ACTIVE_TEXT_DARK, ACCENT, GREEN } from "@/lib/colors";
+import { PLACEHOLDER_COLOR_DARK, ACTIVE_TEXT_DARK, ACCENT } from "@/lib/colors";
 import { cn } from "@/lib/utils";
 
 const CATEGORY_PLACEHOLDER = "-";
@@ -81,13 +81,6 @@ type PersistedGoalsFilters = {
   status: string[];
 };
 const CATEGORY_PATH_SEPARATOR = " / ";
-
-const PERIOD_LABELS: Record<BudgetPeriod, string> = {
-  MONTHLY: "Ежемесячный",
-  WEEKLY: "Еженедельный",
-  YEARLY: "Ежегодный",
-  CUSTOM: "Произвольный период",
-};
 
 type CategoryPathOption = {
   l1: string;
@@ -692,13 +685,6 @@ export default function BudgetsPage() {
     setFilterPeriod(next);
   };
 
-  const toggleQuickStatus = (value: string) => {
-    const next = new Set(filterStatus);
-    if (next.has(value)) next.delete(value);
-    else next.add(value);
-    setFilterStatus(next);
-  };
-
   return (
     <main className={cn("min-h-0 pb-2 md:min-h-screen md:pb-8", isCollapsed ? "pl-0" : "pl-0")}>
       <MobileAddGoalWizard
@@ -941,15 +927,16 @@ export default function BudgetsPage() {
                 onClick={() => toggleQuickDirection("EXPENSE")}
               />
               <QuickFilterChip
-                label={PERIOD_LABELS.MONTHLY}
+                label="Месяц"
+                ariaLabel="Ежемесячный"
                 active={filterPeriod.has("MONTHLY")}
                 onClick={() => toggleQuickPeriod("MONTHLY")}
               />
               <QuickFilterChip
-                label="Активный"
-                active={filterStatus.has("active")}
-                activeColor={GREEN}
-                onClick={() => toggleQuickStatus("active")}
+                label="Год"
+                ariaLabel="Ежегодный"
+                active={filterPeriod.has("YEARLY")}
+                onClick={() => toggleQuickPeriod("YEARLY")}
               />
             </SimpleMobileFilterBar>
           ) : null}

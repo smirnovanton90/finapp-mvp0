@@ -12,7 +12,7 @@ import { PeriodRangeSheet } from "@/components/period-range-sheet";
 import { FilterSectionTitle } from "@/components/filter-section-title";
 import { CounterpartyIconImage } from "@/components/counterparty-icon-image";
 import { useDisplayTimezone } from "@/components/timezone-context";
-import { AuthInput } from "@/components/ui/auth-input";
+import { MobileSearchField } from "@/components/mobile-search-field";
 import {
   ACTIVE_TEXT_DARK,
   GREEN,
@@ -338,11 +338,13 @@ export function AssetsMobileFiltersForm(props: AssetsMobileFiltersFormProps) {
         showReset={Boolean(props.filterName)}
         onReset={() => props.setFilterName("")}
       >
-        <AuthInput
-          type="text"
-          placeholder="Начните вводить название"
+        <MobileSearchField
           value={props.filterName}
-          onChange={(e) => props.setFilterName(e.target.value)}
+          onChange={props.setFilterName}
+          placeholder="Начните вводить название"
+          aria-label="Название"
+          showSearchIcon={false}
+          noTapScale
         />
       </FilterSectionTitle>
 
@@ -357,26 +359,30 @@ export function AssetsMobileFiltersForm(props: AssetsMobileFiltersFormProps) {
       >
         <div className="flex min-w-0 items-center gap-2">
           <div className="min-w-0 flex-1 basis-0">
-            <AuthInput
-              type="text"
-              inputMode="decimal"
-              placeholder="От"
+            <MobileSearchField
               value={props.filterAmountFrom}
-              onChange={(e) => props.setFilterAmountFrom(formatRubInput(e.target.value))}
+              onChange={(next) => props.setFilterAmountFrom(formatRubInput(next))}
               onBlur={() => props.setFilterAmountFrom((prev) => normalizeRubOnBlur(prev))}
+              placeholder="От"
+              aria-label="Сумма от"
+              inputMode="decimal"
+              showSearchIcon={false}
+              noTapScale
             />
           </div>
           <span className="shrink-0" style={{ color: SIDEBAR_TEXT_INACTIVE }}>
             —
           </span>
           <div className="min-w-0 flex-1 basis-0">
-            <AuthInput
-              type="text"
-              inputMode="decimal"
-              placeholder="До"
+            <MobileSearchField
               value={props.filterAmountTo}
-              onChange={(e) => props.setFilterAmountTo(formatRubInput(e.target.value))}
+              onChange={(next) => props.setFilterAmountTo(formatRubInput(next))}
               onBlur={() => props.setFilterAmountTo((prev) => normalizeRubOnBlur(prev))}
+              placeholder="До"
+              aria-label="Сумма до"
+              inputMode="decimal"
+              showSearchIcon={false}
+              noTapScale
             />
           </div>
         </div>

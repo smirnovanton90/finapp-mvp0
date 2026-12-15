@@ -15,7 +15,7 @@ import { CounterpartyIconImage } from "@/components/counterparty-icon-image";
 import { MobileAssetSearchOption } from "@/components/mobile-search-option-card";
 import { buildCategoryPaths } from "@/components/category-selector";
 import { FilterSectionTitle } from "@/components/filter-section-title";
-import { AuthInput } from "@/components/ui/auth-input";
+import { MobileSearchField } from "@/components/mobile-search-field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { ACTIVE_TEXT_DARK, SIDEBAR_TEXT_INACTIVE } from "@/lib/colors";
@@ -478,26 +478,30 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
       >
         <div className="flex min-w-0 items-center gap-2">
           <div className="min-w-0 flex-1 basis-0">
-            <AuthInput
-              type="text"
-              inputMode="decimal"
-              placeholder="От"
+            <MobileSearchField
               value={props.amountFrom}
-              onChange={(e) => props.setAmountFrom(formatRubInput(e.target.value))}
+              onChange={(next) => props.setAmountFrom(formatRubInput(next))}
               onBlur={() => props.setAmountFrom((prev) => normalizeRubOnBlur(prev))}
+              placeholder="От"
+              aria-label="Сумма от"
+              inputMode="decimal"
+              showSearchIcon={false}
+              noTapScale
             />
           </div>
           <span className="shrink-0" style={{ color: SIDEBAR_TEXT_INACTIVE }}>
             —
           </span>
           <div className="min-w-0 flex-1 basis-0">
-            <AuthInput
-              type="text"
-              inputMode="decimal"
-              placeholder="До"
+            <MobileSearchField
               value={props.amountTo}
-              onChange={(e) => props.setAmountTo(formatRubInput(e.target.value))}
+              onChange={(next) => props.setAmountTo(formatRubInput(next))}
               onBlur={() => props.setAmountTo((prev) => normalizeRubOnBlur(prev))}
+              placeholder="До"
+              aria-label="Сумма до"
+              inputMode="decimal"
+              showSearchIcon={false}
+              noTapScale
             />
           </div>
         </div>
@@ -781,11 +785,13 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
         showReset={Boolean(props.commentFilter)}
         onReset={() => props.setCommentFilter("")}
       >
-        <AuthInput
-          type="text"
-          placeholder="Введите текст"
+        <MobileSearchField
           value={props.commentFilter}
-          onChange={(e) => props.setCommentFilter(e.target.value)}
+          onChange={props.setCommentFilter}
+          placeholder="Введите текст"
+          aria-label="Комментарий"
+          showSearchIcon={false}
+          noTapScale
         />
       </FilterSectionTitle>
 

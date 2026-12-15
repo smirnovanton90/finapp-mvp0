@@ -10,21 +10,15 @@ import { FilterSectionTitle } from "@/components/filter-section-title";
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { CounterpartyIconImage } from "@/components/counterparty-icon-image";
 import { buildCategoryPaths } from "@/components/category-selector";
-import { AuthInput } from "@/components/ui/auth-input";
+import { MobileSearchField } from "@/components/mobile-search-field";
 import { ACTIVE_TEXT_DARK, GREEN, RED, SIDEBAR_TEXT_INACTIVE } from "@/lib/colors";
 import { formatRubInput, normalizeRubOnBlur } from "@/lib/format-rub";
 import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
 import { buildCategoryLookup, type CategoryNode } from "@/lib/categories";
 import type { CounterpartyOut, GoalPeriod } from "@/lib/api";
+import { GOAL_PERIOD_LABELS } from "@/lib/goal-period";
 
 export type BudgetDirectionFilter = "INCOME" | "EXPENSE";
-
-const PERIOD_LABELS: Record<GoalPeriod, string> = {
-  MONTHLY: "Ежемесячно",
-  WEEKLY: "Еженедельно",
-  YEARLY: "Ежегодно",
-  CUSTOM: "Произвольный период",
-};
 
 function toggleIdInArray(ids: number[], id: number) {
   return ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
@@ -94,11 +88,13 @@ export function GoalsMobileFiltersForm(props: GoalsMobileFiltersFormProps) {
         showReset={Boolean(props.filterName)}
         onReset={() => props.setFilterName("")}
       >
-        <AuthInput
-          type="text"
-          placeholder="Начните вводить текст"
+        <MobileSearchField
           value={props.filterName}
-          onChange={(e) => props.setFilterName(e.target.value)}
+          onChange={props.setFilterName}
+          placeholder="Начните вводить текст"
+          aria-label="Название"
+          showSearchIcon={false}
+          noTapScale
         />
       </FilterSectionTitle>
 
@@ -141,9 +137,9 @@ export function GoalsMobileFiltersForm(props: GoalsMobileFiltersFormProps) {
       >
         <MobileFilterChips
           multiple
-          options={(Object.keys(PERIOD_LABELS) as GoalPeriod[]).map((value) => ({
+          options={(Object.keys(GOAL_PERIOD_LABELS) as GoalPeriod[]).map((value) => ({
             value,
-            label: PERIOD_LABELS[value],
+            label: GOAL_PERIOD_LABELS[value],
           }))}
           value={props.filterPeriod}
           onChange={(next) =>
@@ -167,26 +163,30 @@ export function GoalsMobileFiltersForm(props: GoalsMobileFiltersFormProps) {
       >
         <div className="flex min-w-0 items-center gap-2">
           <div className="min-w-0 flex-1 basis-0">
-            <AuthInput
-              type="text"
-              inputMode="decimal"
-              placeholder="От"
+            <MobileSearchField
               value={props.filterAmountFrom}
-              onChange={(e) => props.setFilterAmountFrom(formatRubInput(e.target.value))}
+              onChange={(next) => props.setFilterAmountFrom(formatRubInput(next))}
               onBlur={() => props.setFilterAmountFrom((prev) => normalizeRubOnBlur(prev))}
+              placeholder="От"
+              aria-label="Сумма от"
+              inputMode="decimal"
+              showSearchIcon={false}
+              noTapScale
             />
           </div>
           <span className="shrink-0" style={{ color: SIDEBAR_TEXT_INACTIVE }}>
             —
           </span>
           <div className="min-w-0 flex-1 basis-0">
-            <AuthInput
-              type="text"
-              inputMode="decimal"
-              placeholder="До"
+            <MobileSearchField
               value={props.filterAmountTo}
-              onChange={(e) => props.setFilterAmountTo(formatRubInput(e.target.value))}
+              onChange={(next) => props.setFilterAmountTo(formatRubInput(next))}
               onBlur={() => props.setFilterAmountTo((prev) => normalizeRubOnBlur(prev))}
+              placeholder="До"
+              aria-label="Сумма до"
+              inputMode="decimal"
+              showSearchIcon={false}
+              noTapScale
             />
           </div>
         </div>
@@ -271,11 +271,13 @@ export function GoalsMobileFiltersForm(props: GoalsMobileFiltersFormProps) {
         showReset={Boolean(props.filterComment)}
         onReset={() => props.setFilterComment("")}
       >
-        <AuthInput
-          type="text"
-          placeholder="Начните вводить текст"
+        <MobileSearchField
           value={props.filterComment}
-          onChange={(e) => props.setFilterComment(e.target.value)}
+          onChange={props.setFilterComment}
+          placeholder="Начните вводить текст"
+          aria-label="Комментарий"
+          showSearchIcon={false}
+          noTapScale
         />
       </FilterSectionTitle>
 

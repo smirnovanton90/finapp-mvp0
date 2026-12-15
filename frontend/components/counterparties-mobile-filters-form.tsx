@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import Image from "next/image";
 import { MobileFilterChips } from "@/components/mobile-filter-chips";
 import { FilterSectionTitle } from "@/components/filter-section-title";
-import { AuthInput } from "@/components/ui/auth-input";
+import { MobileSearchField } from "@/components/mobile-search-field";
 import { GREEN, RED } from "@/lib/colors";
 export type CounterpartiesMobileFiltersFormProps = {
   nameFilter: string;
@@ -58,11 +58,13 @@ export function CounterpartiesMobileFiltersForm(
         showReset={Boolean(props.nameFilter)}
         onReset={() => props.setNameFilter("")}
       >
-        <AuthInput
-          type="text"
-          placeholder="Начните вводить текст"
+        <MobileSearchField
           value={props.nameFilter}
-          onChange={(e) => props.setNameFilter(e.target.value)}
+          onChange={props.setNameFilter}
+          placeholder="Начните вводить текст"
+          aria-label="Название"
+          showSearchIcon={false}
+          noTapScale
         />
       </FilterSectionTitle>
 

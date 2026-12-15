@@ -1,9 +1,9 @@
 import type { GoalOut, GoalPeriod } from "@/lib/api";
 
 export const GOAL_PERIOD_LABELS: Record<GoalPeriod, string> = {
-  MONTHLY: "Ежемесячно",
-  WEEKLY: "Еженедельно",
-  YEARLY: "Ежегодно",
+  MONTHLY: "Месяц",
+  WEEKLY: "Неделя",
+  YEARLY: "Год",
   CUSTOM: "Произвольный период",
 };
 

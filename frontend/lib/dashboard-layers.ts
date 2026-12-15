@@ -1,8 +1,7 @@
-/** Независимые слои сумм на дашборде: факт / плановые платежи (для чистых активов). */
+/** Независимые слои сумм на дашборде: факт / бюджеты / плановые платежи. */
 
 export type DashboardLayers = {
   fact: boolean;
-  /** @deprecated Бюджеты больше не смешиваются в cashflow; поле оставлено для совместимости. */
   budgets: boolean;
   planned: boolean;
 };
@@ -15,24 +14,28 @@ export const DEFAULT_DASHBOARD_LAYERS: DashboardLayers = {
 
 export const DASHBOARD_LAYER_OPTIONS = [
   { key: "fact" as const, label: "Факт", ariaLabel: "Факт" },
+  { key: "budgets" as const, label: "Бюджеты", ariaLabel: "Бюджеты" },
   { key: "planned" as const, label: "Плановые", ariaLabel: "Плановые платежи" },
-] as const;
+];
 
-/** Сумма для cashflow: факт + плановые (бюджеты не входят). */
+/** Сумма для cashflow: включённые слои складываются. */
 export function cashflowAmountForLayers(
   fact: number,
   planned: number,
-  _budgetGap: number,
+  budgetGap: number,
   layers: DashboardLayers
 ): number {
   let total = 0;
   if (layers.fact) total += fact;
   if (layers.planned) total += planned;
+  if (layers.budgets) total += budgetGap;
   return total;
 }
 
 /**
- * Остаток бюджета для слоя «Бюджеты» (legacy; виджет cashflow больше не использует).
+ * Остаток бюджета для слоя «Бюджеты».
+ * Если факт и плановые выкл. — показываем полную сумму бюджета.
+ * Иначе вычитаем включённые слои, чтобы не двоить.
  */
 export function computeBudgetGap(params: {
   budgetAmount: number;
@@ -52,10 +55,10 @@ export function computeBudgetGap(params: {
 /** Переключить слой; нельзя выключить последний активный (тогда включаем факт). */
 export function toggleDashboardLayer(
   prev: DashboardLayers,
-  key: "fact" | "planned"
+  key: keyof DashboardLayers
 ): DashboardLayers {
   const next = { ...prev, [key]: !prev[key] };
-  if (!next.fact && !next.planned) {
+  if (!next.fact && !next.budgets && !next.planned) {
     return { ...next, fact: true };
   }
   return next;
@@ -63,9 +66,8 @@ export function toggleDashboardLayer(
 
 /**
  * NW / активы / обязательства:
- * при включённом факте — база + дельты плановых;
- * без факта — только дельта плановых.
- * Бюджеты в NW больше не добавляются.
+ * при включённом факте — база + дельты слоёв;
+ * без факта — только сумма дельт (как старый режим «П»).
  */
 export function displayWealthForLayers(params: {
   factValue: number;
@@ -73,10 +75,11 @@ export function displayWealthForLayers(params: {
   budgetDelta: number;
   layers: DashboardLayers;
 }): number {
-  const { factValue, plannedDelta, layers } = params;
+  const { factValue, plannedDelta, budgetDelta, layers } = params;
   const plannedPart = layers.planned ? plannedDelta : 0;
-  if (layers.fact) return factValue + plannedPart;
-  return plannedPart;
+  const budgetPart = layers.budgets ? budgetDelta : 0;
+  if (layers.fact) return factValue + plannedPart + budgetPart;
+  return plannedPart + budgetPart;
 }
 
 export type BudgetLayerInput = {
@@ -92,7 +95,7 @@ export type BudgetLayerInput = {
   overlapsDashboardPeriod: boolean;
 };
 
-/** Gap по top-level категориям (legacy helper; cashflow больше не смешивает бюджеты). */
+/** Gap по top-level категориям + суммарные дельты для NW. */
 export function buildBudgetGapsByLabel(params: {
   budgets: BudgetLayerInput[];
   plannedByLabel: Map<string, number>;
@@ -116,6 +119,7 @@ export function buildBudgetGapsByLabel(params: {
     if (prev) {
       prev.amount += b.amount;
       prev.fact += b.factRubCents;
+      // Если смешались направления на одном L1 — приоритет EXPENSE (как BOTH в целях).
       if (b.direction === "EXPENSE") prev.direction = "EXPENSE";
     } else {
       groups.set(b.topLevelLabel, {
@@ -161,4 +165,18 @@ export function rangesOverlap(
 ): boolean {
   if (!aStart || !aEnd || !bStart || !bEnd) return false;
   return aStart <= bEnd && bStart <= aEnd;
+}
+
+/**
+ * Бюджет в cashflow учитывается только если его период совпадает с периодом виджета.
+ * Иначе годовой попадал бы в месяц, а месячный — в неделю (через overlap дат).
+ */
+export function rangesExactlyMatch(
+  aStart: string,
+  aEnd: string,
+  bStart: string,
+  bEnd: string
+): boolean {
+  if (!aStart || !aEnd || !bStart || !bEnd) return false;
+  return aStart === bStart && aEnd === bEnd;
 }

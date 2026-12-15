@@ -90,8 +90,12 @@ import {
 import {
   DEFAULT_DASHBOARD_LAYERS,
   DASHBOARD_LAYER_OPTIONS,
+  buildBudgetGapsByLabel,
+  cashflowAmountForLayers,
   displayWealthForLayers,
+  rangesExactlyMatch,
   toggleDashboardLayer,
+  type BudgetLayerInput,
   type DashboardLayers,
 } from "@/lib/dashboard-layers";
 
@@ -1081,16 +1085,26 @@ function collapseCategoryRows(
 }
 
 function categoryRows(
-  direction: DashboardCashflowOut["income"] | null | undefined
+  direction: DashboardCashflowOut["income"] | null | undefined,
+  budgetGapByLabel?: Map<string, number>
 ): CategoryBreakdownRow[] {
-  return (direction?.categories ?? [])
-    .map((category) => ({
-      label: category.name,
-      value: category.rub_cents,
-      planned: category.planned_rub_cents ?? 0,
-      budgetGap: 0,
-    }))
-    .filter((category) => category.value > 0 || category.planned > 0);
+  const rows = (direction?.categories ?? []).map((category) => ({
+    label: category.name,
+    value: category.rub_cents,
+    planned: category.planned_rub_cents ?? 0,
+    budgetGap: budgetGapByLabel?.get(category.name) ?? 0,
+  }));
+  if (budgetGapByLabel) {
+    for (const [label, gap] of budgetGapByLabel) {
+      if (gap <= 0) continue;
+      if (rows.some((row) => row.label === label)) continue;
+      rows.push({ label, value: 0, planned: 0, budgetGap: gap });
+    }
+  }
+  return rows.filter(
+    (category) =>
+      category.value > 0 || category.planned > 0 || (category.budgetGap ?? 0) > 0
+  );
 }
 
 function categoryTotalMap(
@@ -2106,6 +2120,32 @@ export default function DashboardPage() {
     return map;
   }, [activeBudgets, budgetProgress]);
 
+  const budgetLayerInputs = useMemo((): BudgetLayerInput[] => {
+    const progressById = new Map(budgetProgress.map((row) => [row.goal_id, row.rub_cents]));
+    const now = new Date();
+    return activeBudgets.map((budget) => {
+      const range = getBudgetRange(budget, now);
+      const scope = categoryLookup.idToScope?.get(budget.category_id);
+      const direction: "INCOME" | "EXPENSE" = scope === "INCOME" ? "INCOME" : "EXPENSE";
+      return {
+        id: budget.id,
+        amount: budget.amount,
+        factRubCents: progressById.get(budget.id) ?? 0,
+        topLevelLabel: resolveTopLevelLabel(budget.category_id, categoryLookup),
+        direction,
+        // Только точное совпадение периода: год ≠ месяц, месяц ≠ неделя.
+        overlapsDashboardPeriod: range
+          ? rangesExactlyMatch(
+              range.startKey,
+              range.endKey,
+              periodStartKey,
+              periodEndKey
+            )
+          : false,
+      };
+    });
+  }, [activeBudgets, budgetProgress, categoryLookup, periodEndKey, periodStartKey]);
+
   useEffect(() => {
     if (fxRates.length === 0) return;
     setFxRatesByDate((prev) => {
@@ -2204,58 +2244,144 @@ export default function DashboardPage() {
     [otherAssetItems, rateByCode]
   );
 
+  const plannedByLabelIncome = useMemo(() => {
+    const map = new Map<string, number>();
+    periodCashflow?.income.categories.forEach((category) => {
+      map.set(category.name, category.planned_rub_cents ?? 0);
+    });
+    return map;
+  }, [periodCashflow]);
+
+  const plannedByLabelExpense = useMemo(() => {
+    const map = new Map<string, number>();
+    periodCashflow?.expense.categories.forEach((category) => {
+      map.set(category.name, category.planned_rub_cents ?? 0);
+    });
+    return map;
+  }, [periodCashflow]);
+
+  const incomeBudgetGaps = useMemo(
+    () =>
+      buildBudgetGapsByLabel({
+        budgets: budgetLayerInputs.filter((b) => b.direction === "INCOME"),
+        plannedByLabel: plannedByLabelIncome,
+        layers,
+      }),
+    [budgetLayerInputs, layers, plannedByLabelIncome]
+  );
+
+  const expenseBudgetGaps = useMemo(
+    () =>
+      buildBudgetGapsByLabel({
+        budgets: budgetLayerInputs.filter((b) => b.direction === "EXPENSE"),
+        plannedByLabel: plannedByLabelExpense,
+        layers,
+      }),
+    [budgetLayerInputs, layers, plannedByLabelExpense]
+  );
+
   const incomeBreakdown = useMemo(
     () =>
       collapseCategoryRows(
-        categoryRows(periodCashflow?.income),
+        categoryRows(
+          periodCashflow?.income,
+          layers.budgets ? incomeBudgetGaps.gapByLabel : undefined
+        ),
         CATEGORY_BREAKDOWN_LIMIT
       ),
-    [periodCashflow]
+    [incomeBudgetGaps.gapByLabel, layers.budgets, periodCashflow]
   );
 
   const expenseBreakdown = useMemo(
     () =>
       collapseCategoryRows(
-        categoryRows(periodCashflow?.expense),
+        categoryRows(
+          periodCashflow?.expense,
+          layers.budgets ? expenseBudgetGaps.gapByLabel : undefined
+        ),
         CATEGORY_BREAKDOWN_LIMIT
       ),
-    [periodCashflow]
+    [expenseBudgetGaps.gapByLabel, layers.budgets, periodCashflow]
   );
 
+  const incomeCashflow = useMemo(() => {
+    const total = periodCashflow?.income.total_rub_cents ?? 0;
+    return {
+      actual: total,
+      planned: 0,
+      overdueMonth: 0,
+      overduePrev: 0,
+      total,
+      segments:
+        total > 0
+          ? [
+              {
+                key: "actual" as const,
+                label: CASHFLOW_LABELS.actual,
+                value: total,
+                color: INCOME_SEGMENT_COLORS.actual,
+              },
+            ]
+          : [],
+    };
+  }, [periodCashflow]);
+
+  const expenseCashflow = useMemo(() => {
+    const total = periodCashflow?.expense.total_rub_cents ?? 0;
+    return {
+      actual: total,
+      planned: 0,
+      overdueMonth: 0,
+      overduePrev: 0,
+      total,
+      segments:
+        total > 0
+          ? [
+              {
+                key: "actual" as const,
+                label: CASHFLOW_LABELS.actual,
+                value: total,
+                color: EXPENSE_SEGMENT_COLORS.actual,
+              },
+            ]
+          : [],
+    };
+  }, [periodCashflow]);
+
+  const displayIncomeCashflow = incomeCashflow;
+  const displayExpenseCashflow = expenseCashflow;
+
   const incomeBucketGroups = useMemo<CashflowBucketGroup[]>(() => {
-    const categories = categoryRows(periodCashflow?.income);
-    const projected =
-      periodCashflow?.projected_income_rub_cents ??
-      (periodCashflow?.income.total_rub_cents ?? 0) +
-        (periodCashflow?.planned_income_rub_cents ?? 0);
+    const categories = categoryRows(
+      periodCashflow?.income,
+      layers.budgets ? incomeBudgetGaps.gapByLabel : undefined
+    );
     return [
       {
         key: "actual",
         label: CASHFLOW_LABELS.actual,
         color: INCOME_SEGMENT_COLORS.actual,
-        total: projected,
+        total: periodCashflow?.income.total_rub_cents ?? 0,
         categories,
       },
     ];
-  }, [periodCashflow]);
+  }, [incomeBudgetGaps.gapByLabel, layers.budgets, periodCashflow]);
 
   const expenseBucketGroups = useMemo<CashflowBucketGroup[]>(() => {
-    const categories = categoryRows(periodCashflow?.expense);
-    const projected =
-      periodCashflow?.projected_expense_rub_cents ??
-      (periodCashflow?.expense.total_rub_cents ?? 0) +
-        (periodCashflow?.planned_expense_rub_cents ?? 0) +
-        (periodCashflow?.overdue_planned_expense_rub_cents ?? 0);
+    const categories = categoryRows(
+      periodCashflow?.expense,
+      layers.budgets ? expenseBudgetGaps.gapByLabel : undefined
+    );
     return [
       {
         key: "actual",
         label: CASHFLOW_LABELS.actual,
         color: EXPENSE_SEGMENT_COLORS.actual,
-        total: projected,
+        total: periodCashflow?.expense.total_rub_cents ?? 0,
         categories,
       },
     ];
-  }, [periodCashflow]);
+  }, [expenseBudgetGaps.gapByLabel, layers.budgets, periodCashflow]);
 
   const toggleCashflowExpand = useCallback((direction: "income" | "expense") => {
     setCashflowExpanded((prev) => ({ ...prev, [direction]: !prev[direction] }));
@@ -2737,15 +2863,18 @@ export default function DashboardPage() {
   const planLiabilitiesDelta =
     forecastLiabilities != null ? forecastLiabilities - totalLiabilities : 0;
 
+  const netWorthBudgetDelta =
+    incomeBudgetGaps.netWorthBudgetDelta + expenseBudgetGaps.netWorthBudgetDelta;
+
   const displayNetTotal = useMemo(
     () =>
       displayWealthForLayers({
         factValue: netTotal,
         plannedDelta: planNetDelta,
-        budgetDelta: 0,
+        budgetDelta: netWorthBudgetDelta,
         layers,
       }),
-    [layers, netTotal, planNetDelta]
+    [layers, netTotal, netWorthBudgetDelta, planNetDelta]
   );
 
   const displayAssets = useMemo(
@@ -2771,7 +2900,7 @@ export default function DashboardPage() {
   );
 
   const showWealthDeltaFormat = !layers.fact;
-  const showForecastSubtitle = layers.planned;
+  const showForecastSubtitle = layers.planned || layers.budgets;
 
   const netTotalChangePercent = useMemo(() => {
     if (loading) return null;
@@ -2813,7 +2942,7 @@ export default function DashboardPage() {
     <div
       className="flex shrink-0 gap-1"
       role="group"
-      aria-label="Слои сумм: факт и плановые платежи"
+      aria-label="Слои сумм: факт, бюджеты, плановые платежи"
     >
       {DASHBOARD_LAYER_OPTIONS.map((option) => (
         <QuickFilterChip
@@ -3053,15 +3182,37 @@ export default function DashboardPage() {
 
   const mobileCashflowRows = (direction: "INCOME" | "EXPENSE") => {
     const groups = direction === "INCOME" ? incomeBucketGroups : expenseBucketGroups;
+    const gapMap =
+      direction === "INCOME"
+        ? incomeBudgetGaps.gapByLabel
+        : expenseBudgetGaps.gapByLabel;
     return (groups[0]?.categories ?? [])
       .map((row) => ({
         ...row,
         bucket: "actual" as const,
         planned: row.planned ?? 0,
-        budgetGap: 0,
+        budgetGap: row.budgetGap ?? gapMap.get(row.label) ?? 0,
       }))
-      .filter((row) => row.value + row.planned > 0)
-      .sort((a, b) => b.value + b.planned - (a.value + a.planned));
+      .filter(
+        (row) =>
+          cashflowAmountForLayers(row.value, row.planned, row.budgetGap, layers) > 0
+      )
+      .sort((a, b) => {
+        // При смене слоёв (факт / плановые / бюджеты) пересортировываем по убыванию.
+        const amountA = cashflowAmountForLayers(
+          a.value,
+          a.planned,
+          a.budgetGap,
+          layers
+        );
+        const amountB = cashflowAmountForLayers(
+          b.value,
+          b.planned,
+          b.budgetGap,
+          layers
+        );
+        return amountB - amountA;
+      });
   };
 
   const renderMobileCategoryRows = (direction: "income" | "expense") => {
@@ -3085,7 +3236,12 @@ export default function DashboardPage() {
     if (rows.length === 0) {
       return <p className="text-sm leading-4 text-white/55">Нет операций</p>;
     }
-    const bucket = "fact_plan" as const;
+    const bucket =
+      layers.planned && layers.fact
+        ? ("fact_plan" as const)
+        : layers.planned && !layers.fact
+          ? ("planned" as const)
+          : ("actual" as const);
     return (
       <div className="flex flex-col">
         {rows.map((row) => {
@@ -3098,7 +3254,12 @@ export default function DashboardPage() {
             (configuredIconName ? CATEGORY_ICON_BY_NAME[configuredIconName] : undefined) ??
             topLevelIconByLabel.get(row.label) ??
             CATEGORY_ICON_FALLBACK;
-          const displayAmount = row.value + row.planned;
+          const displayAmount = cashflowAmountForLayers(
+            row.value,
+            row.planned,
+            row.budgetGap ?? 0,
+            layers
+          );
           const amountLabel =
             direction === "expense"
               ? `−${formatRub(displayAmount)}`
@@ -3179,6 +3340,8 @@ export default function DashboardPage() {
 
   const renderMobileCashflowCard = (direction: "income" | "expense") => {
     const expanded = cashflowExpanded[direction];
+    const fullTotal =
+      direction === "income" ? displayIncomeCashflow.total : displayExpenseCashflow.total;
     const rows = mobileCashflowRows(direction === "income" ? "INCOME" : "EXPENSE");
     const excluded = excludedCashflowLabels[direction];
     const excludedLabels = new Set(
@@ -3193,22 +3356,23 @@ export default function DashboardPage() {
         excludedLabels.has(row.label) ? sum + (row.planned ?? 0) : sum,
       0
     );
-    const factFull =
-      direction === "income"
-        ? (periodCashflow?.income.total_rub_cents ?? 0)
-        : (periodCashflow?.expense.total_rub_cents ?? 0);
+    const excludedBudgetSum = rows.reduce(
+      (sum, row) =>
+        excludedLabels.has(row.label) ? sum + (row.budgetGap ?? 0) : sum,
+      0
+    );
+    const factTotal = Math.max(0, fullTotal - excludedSum);
     const plannedFull =
       direction === "income"
         ? (periodCashflow?.planned_income_rub_cents ?? 0)
-        : (periodCashflow?.planned_expense_rub_cents ?? 0) +
-          (periodCashflow?.overdue_planned_expense_rub_cents ?? 0);
-    const factTotal = Math.max(0, factFull - excludedSum);
+        : (periodCashflow?.planned_expense_rub_cents ?? 0);
     const planTotal = Math.max(0, plannedFull - excludedPlannedSum);
-    const projectedFull =
+    const budgetFull =
       direction === "income"
-        ? (periodCashflow?.projected_income_rub_cents ?? factFull + plannedFull)
-        : (periodCashflow?.projected_expense_rub_cents ?? factFull + plannedFull);
-    const total = Math.max(0, projectedFull - excludedSum - excludedPlannedSum);
+        ? incomeBudgetGaps.incomeGapTotal
+        : expenseBudgetGaps.expenseGapTotal;
+    const budgetTotal = Math.max(0, budgetFull - excludedBudgetSum);
+    const total = cashflowAmountForLayers(factTotal, planTotal, budgetTotal, layers);
     const sign = direction === "income" ? "+" : "−";
     const signColor = direction === "income" ? GREEN : RED;
     const headerBg = direction === "income" ? TX_HEADER_INCOME_BG : TX_HEADER_EXPENSE_BG;
@@ -3216,11 +3380,6 @@ export default function DashboardPage() {
       !cashflowLoading && excludedLabels.size > 0
         ? excludedCategoryNote(excludedLabels.size)
         : null;
-    const detailNote = cashflowLoading
-      ? null
-      : planTotal > 0
-        ? `факт ${formatRub(factTotal)} · ещё по плану ${formatRub(planTotal)}`
-        : `факт ${formatRub(factTotal)}`;
     return (
       <MobileCardPress className="overflow-hidden rounded-[10px]">
         <div
@@ -3230,7 +3389,10 @@ export default function DashboardPage() {
           <button
             type="button"
             onClick={() => toggleCashflowExpand(direction)}
-            className="flex min-w-0 flex-1 items-start gap-3 text-left"
+            className={cn(
+              "flex min-w-0 flex-1 gap-3 text-left",
+              excludedNote ? "items-start" : "items-center"
+            )}
             aria-expanded={expanded}
           >
             <span className="text-[28px] font-semibold leading-7" style={{ color: signColor }}>
@@ -3247,12 +3409,7 @@ export default function DashboardPage() {
                   {formatRub(total)}
                 </span>
               )}
-              {detailNote ? (
-                <span className="mt-1 block truncate text-xs leading-4 text-white/70">
-                  {detailNote}
-                  {excludedNote ? ` · ${excludedNote}` : ""}
-                </span>
-              ) : excludedNote ? (
+              {excludedNote ? (
                 <span className="mt-1 block truncate text-xs leading-4 text-white/70">
                   {excludedNote}
                 </span>

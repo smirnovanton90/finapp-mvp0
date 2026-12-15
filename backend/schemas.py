@@ -1425,6 +1425,150 @@ class GoalProgressOut(BaseModel):
     history: list[GoalProgressPeriodOut] = []
 
 
+PlanSnapshotReason = Literal["period_start", "on_change", "manual"]
+PlanSnapshotPeriodType = Literal["WEEKLY", "MONTHLY", "YEARLY"]
+PlanSnapshotSection = Literal["plans", "planned_transactions", "budgets"]
+
+
+class PlanSnapshotSummaryOut(BaseModel):
+    plans_count: int = 0
+    planned_count: int = 0
+    planned_amount_by_currency: dict[str, int] = Field(default_factory=dict)
+    budgets_count: int = 0
+    budgets_target_rub: int = 0
+
+
+class PlanSnapshotListItemOut(BaseModel):
+    id: int
+    as_of: datetime
+    reason: PlanSnapshotReason
+    period_type: PlanSnapshotPeriodType | None = None
+    period_key: str | None = None
+    label: str | None = None
+    created_at: datetime
+    summary: PlanSnapshotSummaryOut
+    content_hash: str
+
+
+class PlanSnapshotOut(PlanSnapshotListItemOut):
+    payload: dict[str, Any]
+
+
+class PlanSnapshotCreate(BaseModel):
+    label: str | None = Field(default=None, max_length=200)
+
+
+class PlanSnapshotCompareCurrencyAmount(BaseModel):
+    currency: str
+    planned_minor: int = 0
+    actual_minor: int = 0
+    delta_minor: int = 0
+
+
+class PlanSnapshotComparePlansSection(BaseModel):
+    plans_count: int = 0
+    planned_count: int = 0
+    planned_amount_by_currency: dict[str, int] = Field(default_factory=dict)
+    actual_amount_by_currency: dict[str, int] = Field(default_factory=dict)
+    realized_planned_count: int = 0
+    unrealized_planned_count: int = 0
+    amounts: list[PlanSnapshotCompareCurrencyAmount] = Field(default_factory=list)
+    planned_transactions: list[dict[str, Any]] = Field(default_factory=list)
+    realizing_actuals: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class PlanSnapshotCompareBudgetsSection(BaseModel):
+    budgets_count: int = 0
+    budgets_target_rub: int = 0
+    budgets_actual_rub: int = 0
+    delta_rub: int = 0
+    items: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class PlanSnapshotCompareOut(BaseModel):
+    snapshot: PlanSnapshotListItemOut
+    period_type: PlanSnapshotPeriodType
+    period_key: str
+    start_date: date
+    end_date: date
+    sections: dict[str, Any]
+
+
+class PlanFactDirectionTotals(BaseModel):
+    planned_rub: int = 0
+    actual_rub: int = 0
+    delta_rub: int = 0
+
+
+class PlanFactTimelineBucket(BaseModel):
+    key: str
+    label: str
+    planned_rub: int = 0
+    actual_rub: int = 0
+
+
+class PlanFactPaymentsSection(BaseModel):
+    income: PlanFactDirectionTotals
+    expense: PlanFactDirectionTotals
+    timeline: list[PlanFactTimelineBucket] = Field(default_factory=list)
+
+
+class PlanFactBudgetItem(BaseModel):
+    id: int
+    name: str
+    period: str
+    category_id: int
+    target_rub: int
+    actual_rub: int
+    delta_rub: int
+
+
+class PlanFactBudgetsSection(BaseModel):
+    budgets_count: int = 0
+    budgets_target_rub: int = 0
+    budgets_actual_rub: int = 0
+    delta_rub: int = 0
+    items: list[PlanFactBudgetItem] = Field(default_factory=list)
+
+
+class PlanFactLiveCompareOut(BaseModel):
+    """Сравнение плана (текущего или из снапшота) с фактом за период."""
+
+    granularity: PlanSnapshotPeriodType
+    start_date: date
+    end_date: date
+    snapshot_id: int | None = None
+    snapshot_as_of: datetime | None = None
+    snapshot_label: str | None = None
+    payments: PlanFactPaymentsSection
+    budgets: PlanFactBudgetsSection
+
+
+class PlanFactTableRow(BaseModel):
+    category_id: int
+    category_name: str
+    direction: Literal["INCOME", "EXPENSE"]
+    planned_rub: int = 0
+    budget_rub: int = 0
+    month_budget_remaining_rub: int | None = None
+    year_budget_remaining_rub: int | None = None
+    fact_rub: int = 0
+
+
+class PlanFactTableOut(BaseModel):
+    period_type: PlanSnapshotPeriodType
+    period_key: str
+    start_date: date
+    end_date: date
+    snapshot_id: int | None = None
+    snapshot_as_of: datetime | None = None
+    snapshot_label: str | None = None
+    show_month_remainder: bool = False
+    show_year_remainder: bool = False
+    rows: list[PlanFactTableRow] = Field(default_factory=list)
+    totals: PlanFactTableRow
+
+
 class CounterpartyPageOut(BaseModel):
     items: list[CounterpartyOut]
     next_cursor: str | None = None

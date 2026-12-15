@@ -14,6 +14,7 @@ const REPORTS = [
     description:
       "Отчет, в котором можно отследить стоимость одного или нескольких активов / обязательств",
     imageSrc: "/reports/assets-dynamics.png",
+    desktopOnly: false,
   },
   {
     href: "/reports/income-expense-by-period",
@@ -21,12 +22,21 @@ const REPORTS = [
     description:
       "Динамика доходов и расходов за выбранный период с детализацией по категориям, контрагентам и счетам",
     imageSrc: "/reports/income-expense-by-period.png",
+    desktopOnly: false,
+  },
+  {
+    href: "/reports/plan-fact",
+    title: "Факт-план",
+    description:
+      "Факт к плану по категориям: плановые платежи и бюджет за неделю, месяц или год",
+    desktopOnly: false,
   },
   {
     href: "/reports/counterparty-settlements",
     title: "Расчёты с контрагентом",
     description: "Отчет о задолженностях и расчётах с контрагентами",
     imageSrc: "/reports/counterparty-settlements.png",
+    desktopOnly: false,
   },
 ] as const;
 
@@ -193,14 +203,15 @@ export default function ReportsPage() {
   const [mobileSearch, setMobileSearch] = useState("");
 
   const visibleReports = useMemo(() => {
+    const byDevice = REPORTS.filter((report) => isDesktop || !report.desktopOnly);
     const q = mobileSearch.trim().toLocaleLowerCase("ru");
-    if (!q) return REPORTS;
-    return REPORTS.filter(
+    if (!q) return byDevice;
+    return byDevice.filter(
       (report) =>
         report.title.toLocaleLowerCase("ru").includes(q) ||
         report.description.toLocaleLowerCase("ru").includes(q)
     );
-  }, [mobileSearch]);
+  }, [isDesktop, mobileSearch]);
 
   return (
     <main

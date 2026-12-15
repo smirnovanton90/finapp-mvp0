@@ -25,6 +25,7 @@ import {
   PLACEHOLDER_COLOR_DARK,
   ACTIVE_TEXT_DARK,
   GREEN_TRANSACTION,
+  BURGUNDY,
   RED,
   TX_HEADER_EXPENSE_BG,
   TX_HEADER_INCOME_BG,
@@ -268,8 +269,16 @@ export function GoalCard({
 
   const categoryIds = categoryDescendants.get(goal.category_id) ?? new Set([goal.category_id]);
 
-  const currentRatio = goal.amount > 0 ? currentAmount / goal.amount : 0;
-  const currentBarColor = getGoalProgressColor(currentRatio, isIncomeGoal);
+  const currentRatio =
+    goal.amount > 0
+      ? currentAmount / goal.amount
+      : currentAmount > 0
+        ? Number.POSITIVE_INFINITY
+        : 0;
+  const currentBarColor = getGoalProgressColor(
+    Number.isFinite(currentRatio) ? currentRatio : 1,
+    isIncomeGoal
+  );
 
   const cardBg = isDeleted ? BACKGROUND_DT : MODAL_BG;
   const stripeColor = isIncomeGoal ? GREEN_TRANSACTION : RED;
@@ -347,8 +356,16 @@ export function GoalCard({
                   direction,
                   toRubCents
                 );
-            const progress = goal.amount > 0 ? Math.min(amount / goal.amount, 1) : 0;
-            const barColor = getGoalProgressColor(progress, isIncomeGoal);
+            const progress =
+              goal.amount > 0
+                ? amount / goal.amount
+                : amount > 0
+                  ? Number.POSITIVE_INFINITY
+                  : 0;
+            const barColor = getGoalProgressColor(
+              Number.isFinite(progress) ? progress : 1,
+              isIncomeGoal
+            );
             return (
               <div key={range.startKey} className="space-y-1">
                 <div className="flex items-center justify-between text-sm font-normal">
@@ -357,15 +374,13 @@ export function GoalCard({
                     {formatAmount(amount)} / {formatAmount(goal.amount)}
                   </span>
                 </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                  <div
-                    className="h-full rounded-full"
-                    style={{
-                      width: `${progress * 100}%`,
-                      backgroundColor: barColor,
-                    }}
-                  />
-                </div>
+                <GoalProgressBar
+                  progress={progress}
+                  color={barColor}
+                  showPercent={false}
+                  overageColor={isIncomeGoal ? GREEN_TRANSACTION : BURGUNDY}
+                  trackClassName="h-1.5"
+                />
               </div>
             );
           })}
@@ -470,6 +485,7 @@ export function GoalCard({
                 color={currentBarColor}
                 percentPlacement="end"
                 mutedColor={MUTED}
+                overageColor={isIncomeGoal ? GREEN_TRANSACTION : BURGUNDY}
               />
             </div>
           ) : null}
@@ -574,6 +590,7 @@ export function GoalCard({
               progress={currentProgress}
               color={currentBarColor}
               showPercent={false}
+              overageColor={isIncomeGoal ? GREEN_TRANSACTION : BURGUNDY}
             />
           </div>
         )}

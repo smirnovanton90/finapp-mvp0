@@ -9,7 +9,7 @@ import { MobileAssetSearchOption } from "@/components/mobile-search-option-card"
 import { QuickFilterChip } from "@/components/quick-filter-chip";
 import { DIRECTION_CHIP_ACTIVE_COLORS } from "@/components/mobile-filter-chips";
 import { CategoryIconImage } from "@/components/category-icon-image";
-import { ACCENT, ACTIVE_TEXT_DARK, MODAL_BG } from "@/lib/colors";
+import { ACCENT, ACCENT_FILL_LIGHT, ACTIVE_TEXT_DARK } from "@/lib/colors";
 import { filterIconPath } from "@/lib/image-paths";
 import { buildCategoryLookup, makeCategoryPathKey, type CategoryNode } from "@/lib/categories";
 import type { CounterpartyOut, ItemOut } from "@/lib/api";
@@ -168,7 +168,7 @@ export function TransactionsMobileFilterBar({
               aria-label="Все фильтры"
               aria-pressed={filtersActive}
               className="inline-flex size-9 shrink-0 items-center justify-center rounded-[9px] text-white/85 active:scale-95"
-              style={{ backgroundColor: filtersActive ? ACCENT : MODAL_BG }}
+              style={{ backgroundColor: filtersActive ? ACCENT : ACCENT_FILL_LIGHT }}
             >
               <Image
                 src={filterIconPath()}

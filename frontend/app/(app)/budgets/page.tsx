@@ -318,7 +318,7 @@ export default function BudgetsPage() {
       const scope: CategoryScope | undefined = categoryLookup.idToScope?.get(goal.category_id);
       const isIncome = scope === "INCOME";
       const amount = progressById.get(goal.id)?.rub_cents ?? 0;
-      const progress = goal.amount > 0 ? Math.min(amount / goal.amount, 1) : 0;
+      const progress = goal.amount > 0 ? amount / goal.amount : 0;
       map.set(goal.id, {
         amount,
         progress,

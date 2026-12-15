@@ -3034,6 +3034,267 @@ export type AiDashboardBriefOut = {
   source: "ai" | "fallback";
 };
 
+export type PlanSnapshotReason = "period_start" | "on_change" | "manual";
+export type PlanSnapshotPeriodType = "WEEKLY" | "MONTHLY" | "YEARLY";
+export type PlanSnapshotSection = "plans" | "planned_transactions" | "budgets";
+
+export type PlanSnapshotSummary = {
+  plans_count: number;
+  planned_count: number;
+  planned_amount_by_currency: Record<string, number>;
+  budgets_count: number;
+  budgets_target_rub: number;
+};
+
+export type PlanSnapshotListItem = {
+  id: number;
+  as_of: string;
+  reason: PlanSnapshotReason;
+  period_type: PlanSnapshotPeriodType | null;
+  period_key: string | null;
+  label: string | null;
+  created_at: string;
+  summary: PlanSnapshotSummary;
+  content_hash: string;
+};
+
+export type PlanSnapshotOut = PlanSnapshotListItem & {
+  payload: {
+    sections: {
+      plans?: Array<{
+        id: number;
+        name: string;
+        direction: string;
+        comment: string | null;
+      }>;
+      planned_transactions?: Array<{
+        id: number;
+        plan_id: number | null;
+        date: string;
+        amount_minor: number;
+        currency: string;
+        category_id: number | null;
+        direction: string;
+        status: string;
+        comment: string | null;
+        parent_id: number | null;
+        is_split_parent?: boolean;
+      }>;
+      budgets?: Array<{
+        id: number;
+        name: string;
+        period: string;
+        category_id: number;
+        amount_rub: number;
+        custom_start_date: string | null;
+        custom_end_date: string | null;
+      }>;
+    };
+    summary: PlanSnapshotSummary;
+  };
+};
+
+export type PlanSnapshotCompareOut = {
+  snapshot: PlanSnapshotListItem;
+  period_type: PlanSnapshotPeriodType;
+  period_key: string;
+  start_date: string;
+  end_date: string;
+  sections: {
+    plans?: {
+      plans_count: number;
+      planned_count: number;
+      planned_amount_by_currency: Record<string, number>;
+      actual_amount_by_currency: Record<string, number>;
+      realized_planned_count: number;
+      unrealized_planned_count: number;
+      amounts: Array<{
+        currency: string;
+        planned_minor: number;
+        actual_minor: number;
+        delta_minor: number;
+      }>;
+      planned_transactions: Array<Record<string, unknown>>;
+      realizing_actuals: Array<Record<string, unknown>>;
+    };
+    budgets?: {
+      budgets_count: number;
+      budgets_target_rub: number;
+      budgets_actual_rub: number;
+      delta_rub: number;
+      items: Array<{
+        id: number;
+        name: string;
+        period: string;
+        category_id: number;
+        target_rub: number;
+        actual_rub: number;
+        delta_rub: number;
+      }>;
+    };
+  };
+};
+
+export async function fetchPlanSnapshots(params?: {
+  reason?: PlanSnapshotReason;
+  period_type?: PlanSnapshotPeriodType;
+  period_key?: string;
+  ensure_baselines?: boolean;
+  limit?: number;
+}): Promise<PlanSnapshotListItem[]> {
+  const qs = new URLSearchParams();
+  if (params?.reason) qs.set("reason", params.reason);
+  if (params?.period_type) qs.set("period_type", params.period_type);
+  if (params?.period_key) qs.set("period_key", params.period_key);
+  if (params?.ensure_baselines === false) qs.set("ensure_baselines", "false");
+  if (params?.limit != null) qs.set("limit", String(params.limit));
+  const res = await authFetch(
+    `${API_BASE}/plan-snapshots${qs.toString() ? `?${qs}` : ""}`
+  );
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json() as Promise<PlanSnapshotListItem[]>;
+}
+
+export async function fetchPlanSnapshot(
+  id: number,
+  sections?: PlanSnapshotSection[]
+): Promise<PlanSnapshotOut> {
+  const qs = new URLSearchParams();
+  if (sections?.length) qs.set("sections", sections.join(","));
+  const res = await authFetch(
+    `${API_BASE}/plan-snapshots/${id}${qs.toString() ? `?${qs}` : ""}`
+  );
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json() as Promise<PlanSnapshotOut>;
+}
+
+export async function createPlanSnapshot(label?: string | null): Promise<PlanSnapshotOut> {
+  const res = await authFetch(`${API_BASE}/plan-snapshots`, {
+    method: "POST",
+    body: JSON.stringify({ label: label ?? null }),
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json() as Promise<PlanSnapshotOut>;
+}
+
+export async function comparePlanSnapshot(
+  id: number,
+  periodType: PlanSnapshotPeriodType,
+  periodKey: string,
+  sections?: PlanSnapshotSection[]
+): Promise<PlanSnapshotCompareOut> {
+  const qs = new URLSearchParams();
+  qs.set("period_type", periodType);
+  qs.set("period_key", periodKey);
+  if (sections?.length) qs.set("sections", sections.join(","));
+  const res = await authFetch(
+    `${API_BASE}/plan-snapshots/${id}/compare?${qs}`
+  );
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json() as Promise<PlanSnapshotCompareOut>;
+}
+
+export type PlanFactDirectionTotals = {
+  planned_rub: number;
+  actual_rub: number;
+  delta_rub: number;
+};
+
+export type PlanFactTimelineBucket = {
+  key: string;
+  label: string;
+  planned_rub: number;
+  actual_rub: number;
+};
+
+export type PlanFactLiveCompareOut = {
+  granularity: PlanSnapshotPeriodType;
+  start_date: string;
+  end_date: string;
+  snapshot_id?: number | null;
+  snapshot_as_of?: string | null;
+  snapshot_label?: string | null;
+  payments: {
+    income: PlanFactDirectionTotals;
+    expense: PlanFactDirectionTotals;
+    timeline: PlanFactTimelineBucket[];
+  };
+  budgets: {
+    budgets_count: number;
+    budgets_target_rub: number;
+    budgets_actual_rub: number;
+    delta_rub: number;
+    items: Array<{
+      id: number;
+      name: string;
+      period: string;
+      category_id: number;
+      target_rub: number;
+      actual_rub: number;
+      delta_rub: number;
+    }>;
+  };
+};
+
+/** Сравнение плана с фактом: нарезка отдельно, период (date_from..date_to) отдельно. */
+export async function fetchPlanFactLiveCompare(params: {
+  granularity: PlanSnapshotPeriodType;
+  dateFrom: string;
+  dateTo: string;
+  snapshotId?: number | null;
+}): Promise<PlanFactLiveCompareOut> {
+  const qs = new URLSearchParams({
+    granularity: params.granularity,
+    date_from: params.dateFrom,
+    date_to: params.dateTo,
+  });
+  if (params.snapshotId != null) qs.set("snapshot_id", String(params.snapshotId));
+  const res = await authFetch(`${API_BASE}/plan-snapshots/live-compare?${qs}`);
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json() as Promise<PlanFactLiveCompareOut>;
+}
+
+export type PlanFactTableRow = {
+  category_id: number;
+  category_name: string;
+  direction: "INCOME" | "EXPENSE";
+  planned_rub: number;
+  budget_rub: number;
+  month_budget_remaining_rub: number | null;
+  year_budget_remaining_rub: number | null;
+  fact_rub: number;
+};
+
+export type PlanFactTableOut = {
+  period_type: PlanSnapshotPeriodType;
+  period_key: string;
+  start_date: string;
+  end_date: string;
+  snapshot_id?: number | null;
+  snapshot_as_of?: string | null;
+  snapshot_label?: string | null;
+  show_month_remainder: boolean;
+  show_year_remainder: boolean;
+  rows: PlanFactTableRow[];
+  totals: PlanFactTableRow;
+};
+
+/** Таблица факт-план по категориям за целый период (неделя / месяц / год). */
+export async function fetchPlanFactTable(params: {
+  periodType: PlanSnapshotPeriodType;
+  periodKey: string;
+  snapshotId?: number | null;
+}): Promise<PlanFactTableOut> {
+  const qs = new URLSearchParams({
+    period_type: params.periodType,
+    period_key: params.periodKey,
+  });
+  if (params.snapshotId != null) qs.set("snapshot_id", String(params.snapshotId));
+  const res = await authFetch(`${API_BASE}/plan-snapshots/plan-fact-table?${qs}`);
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json() as Promise<PlanFactTableOut>;
+}
+
 /** Совет ИИ-помощника на дашборде. Суммы — в рублях. */
 export async function fetchAiDashboardBrief(payload: {
   net_worth_rub?: number | null;

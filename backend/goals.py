@@ -9,6 +9,7 @@ from auth import get_current_user
 from category_service import resolve_category_or_400
 from db import get_db
 from models import Category, FxRate, Goal, Item, Transaction, User
+from plan_snapshots import capture_on_change_snapshot
 from schemas import GoalCreate, GoalDeletedAtUpdate, GoalOut, GoalProgressOut, GoalProgressPeriodOut
 from timezones import effective_timezone, transaction_instant
 
@@ -299,6 +300,7 @@ def create_goal(
     db.add(goal)
     db.commit()
     db.refresh(goal)
+    capture_on_change_snapshot(db, user)
     return goal
 
 
@@ -332,6 +334,7 @@ def update_goal(
 
     db.commit()
     db.refresh(goal)
+    capture_on_change_snapshot(db, user)
     return goal
 
 
@@ -353,6 +356,7 @@ def delete_goal(
 
     goal.deleted_at = datetime.now(timezone.utc)
     db.commit()
+    capture_on_change_snapshot(db, user)
     return {"ok": True}
 
 
@@ -375,4 +379,5 @@ def update_goal_deleted_at(
     goal.deleted_at = deleted_dt
     db.commit()
     db.refresh(goal)
+    capture_on_change_snapshot(db, user)
     return goal

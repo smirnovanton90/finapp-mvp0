@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import Image from "next/image";
-import { ACCENT, MODAL_BG } from "@/lib/colors";
+import { ACCENT, ACCENT_FILL_LIGHT } from "@/lib/colors";
 import { filterIconPath } from "@/lib/image-paths";
 
 /** Горизонтальная полоса: кнопка «все фильтры» + быстрые чипы. */
@@ -25,7 +25,7 @@ export function SimpleMobileFilterBar({
             aria-label="Все фильтры"
             aria-pressed={filtersActive}
             className="inline-flex size-9 shrink-0 items-center justify-center rounded-[9px] text-white/85 active:scale-95"
-            style={{ backgroundColor: filtersActive ? ACCENT : MODAL_BG }}
+            style={{ backgroundColor: filtersActive ? ACCENT : ACCENT_FILL_LIGHT }}
           >
             <Image
               src={filterIconPath()}

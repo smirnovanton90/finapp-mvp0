@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { Fragment, useEffect } from "react";
 import { useSession } from "next-auth/react";
 import { useAccountingStart } from "@/components/accounting-start-context";
 import { FirstLoadOnboarding } from "@/components/first-load-onboarding";
@@ -31,14 +31,18 @@ export function AccountingStartGate({ children }: { children: React.ReactNode })
     !hasDateOrCompleted &&
     !pendingDateConfirmation;
 
+  const routeChildren = (
+    <Fragment key="accounting-gate-children">{children}</Fragment>
+  );
+
   if (!showGate) {
-    return <>{children}</>;
+    return routeChildren;
   }
 
   return (
     <>
-      {children}
-      <FirstLoadOnboarding />
+      {routeChildren}
+      <FirstLoadOnboarding key="first-load-onboarding" />
     </>
   );
 }

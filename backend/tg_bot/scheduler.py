@@ -1,13 +1,14 @@
-"""APScheduler job for sending planned transaction notifications."""
+"""APScheduler jobs: Telegram notifications and period plan-snapshot baselines."""
 
 import logging
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from sqlalchemy import select
 
 from db import SessionLocal
-from models import User
+from models import Goal, Plan, User
 from timezones import effective_timezone
 from tg_bot.bot import get_bot
 from tg_bot.services.notify import (
@@ -31,6 +32,17 @@ def _get_users_to_notify(db) -> list[User]:
             User.telegram_notify_hour.isnot(None),
             User.telegram_notify_minute.isnot(None),
         )
+        .all()
+    )
+
+
+def _get_users_for_plan_baselines(db) -> list[User]:
+    """Пользователи, у которых есть живые планы или бюджеты."""
+    plan_user_ids = select(Plan.user_id).where(Plan.deleted_at.is_(None))
+    goal_user_ids = select(Goal.user_id).where(Goal.deleted_at.is_(None))
+    return (
+        db.query(User)
+        .filter(User.id.in_(plan_user_ids.union(goal_user_ids)))
         .all()
     )
 
@@ -63,6 +75,22 @@ async def _send_notifications_job() -> None:
         db.close()
 
 
+async def _ensure_plan_baselines_job() -> None:
+    """Раз в сутки: baseline week/month/year для пользователей с планами/бюджетами."""
+    from plan_snapshots import ensure_baselines_for_user
+
+    db = SessionLocal()
+    try:
+        users = _get_users_for_plan_baselines(db)
+        for user in users:
+            try:
+                ensure_baselines_for_user(db, user)
+            except Exception:
+                logger.exception("Failed plan baselines for user %s", user.id)
+    finally:
+        db.close()
+
+
 def start_scheduler() -> None:
     """Start the notification scheduler."""
     global _scheduler
@@ -75,6 +103,13 @@ def start_scheduler() -> None:
         "interval",
         minutes=1,
         id="telegram_notify",
+    )
+    _scheduler.add_job(
+        _ensure_plan_baselines_job,
+        "cron",
+        hour=0,
+        minute=10,
+        id="plan_snapshot_baselines",
     )
     _scheduler.start()
     logger.info("Telegram notification scheduler started")

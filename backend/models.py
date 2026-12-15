@@ -63,6 +63,9 @@ class User(Base):
 
     transactions: Mapped[list["Transaction"]] = relationship(back_populates="user")
     plans: Mapped[list["Plan"]] = relationship(back_populates="user")
+    plan_snapshots: Mapped[list["PlanSnapshot"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
     limits: Mapped[list["Goal"]] = relationship(back_populates="user")
     categories: Mapped[list["Category"]] = relationship(back_populates="owner")
     category_states: Mapped[list["UserCategoryState"]] = relationship(
@@ -1236,5 +1239,54 @@ class Goal(Base):
             "(custom_start_date is null or custom_end_date is null) "
             "or (custom_start_date <= custom_end_date)",
             name="ck_limits_custom_date_order",
+        ),
+    )
+
+
+class PlanSnapshot(Base):
+    """Immutable срез планов, PLANNED-транзакций и бюджетов на момент as_of."""
+
+    __tablename__ = "plan_snapshots"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    user: Mapped["User"] = relationship(back_populates="plan_snapshots")
+
+    as_of: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    reason: Mapped[str] = mapped_column(String(20), nullable=False)
+    period_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    period_key: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    label: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "reason in ('period_start', 'on_change', 'manual')",
+            name="ck_plan_snapshots_reason",
+        ),
+        CheckConstraint(
+            "(period_type is null) or (period_type in ('WEEKLY', 'MONTHLY', 'YEARLY'))",
+            name="ck_plan_snapshots_period_type",
+        ),
+        CheckConstraint(
+            "(reason = 'period_start' and period_type is not null and period_key is not null) "
+            "or (reason <> 'period_start' and period_type is null and period_key is null)",
+            name="ck_plan_snapshots_period_fields",
+        ),
+        Index("ix_plan_snapshots_user_as_of", "user_id", "as_of"),
+        Index("ix_plan_snapshots_user_created", "user_id", "created_at"),
+        Index(
+            "ux_plan_snapshots_period_baseline",
+            "user_id",
+            "period_type",
+            "period_key",
+            unique=True,
+            postgresql_where=text("reason = 'period_start'"),
         ),
     )

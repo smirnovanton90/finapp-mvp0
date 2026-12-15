@@ -31,6 +31,7 @@ import {
   fetchAiYandexConnection,
   putAiYandexConnection,
   deleteAiYandexConnection,
+  createPlanSnapshot,
   type AiConnectionOut,
   type UserIntegrationOut,
 } from "@/lib/api";
@@ -138,6 +139,7 @@ export default function CabinetPage() {
   const [restoreModalOpen, setRestoreModalOpen] = useState(false);
 
   const [exporting, setExporting] = useState(false);
+  const [freezingPlan, setFreezingPlan] = useState(false);
 
   const [telegramStatus, setTelegramStatus] = useState<{
     linked: boolean;
@@ -410,6 +412,20 @@ export default function CabinetPage() {
       setError(e instanceof Error ? e.message : "Ошибка экспорта.");
     } finally {
       setExporting(false);
+    }
+  };
+
+  const handleFreezePlanVersion = async () => {
+    setFreezingPlan(true);
+    setError(null);
+    try {
+      await createPlanSnapshot();
+      setSuccess("Версия плана зафиксирована.");
+      setTimeout(() => setSuccess(null), 3000);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось зафиксировать версию.");
+    } finally {
+      setFreezingPlan(false);
     }
   };
 
@@ -1361,6 +1377,15 @@ export default function CabinetPage() {
                 onClick={() => setRestoreModalOpen(true)}
               >
                 Восстановление из резервной копии
+              </Button>
+              <Button
+                variant="outline"
+                className="w-full rounded-[9px] text-sm font-normal md:w-auto"
+                disabled={freezingPlan}
+                onClick={() => void handleFreezePlanVersion()}
+              >
+                <Camera className="mr-2 h-4 w-4" />
+                {freezingPlan ? "Фиксация…" : "Зафиксировать версию плана"}
               </Button>
               <Button
                 type="button"

@@ -1,7 +1,8 @@
-/** Независимые слои сумм на дашборде: факт / бюджеты / плановые платежи. */
+/** Независимые слои сумм на дашборде: факт / плановые платежи (для чистых активов). */
 
 export type DashboardLayers = {
   fact: boolean;
+  /** @deprecated Бюджеты больше не смешиваются в cashflow; поле оставлено для совместимости. */
   budgets: boolean;
   planned: boolean;
 };
@@ -14,28 +15,24 @@ export const DEFAULT_DASHBOARD_LAYERS: DashboardLayers = {
 
 export const DASHBOARD_LAYER_OPTIONS = [
   { key: "fact" as const, label: "Факт", ariaLabel: "Факт" },
-  { key: "budgets" as const, label: "Бюджеты", ariaLabel: "Бюджеты" },
   { key: "planned" as const, label: "Плановые", ariaLabel: "Плановые платежи" },
-];
+] as const;
 
-/** Сумма для cashflow: включённые слои складываются. */
+/** Сумма для cashflow: факт + плановые (бюджеты не входят). */
 export function cashflowAmountForLayers(
   fact: number,
   planned: number,
-  budgetGap: number,
+  _budgetGap: number,
   layers: DashboardLayers
 ): number {
   let total = 0;
   if (layers.fact) total += fact;
   if (layers.planned) total += planned;
-  if (layers.budgets) total += budgetGap;
   return total;
 }
 
 /**
- * Остаток бюджета для слоя «Бюджеты».
- * Если факт и плановые выкл. — показываем полную сумму бюджета.
- * Иначе вычитаем включённые слои, чтобы не двоить.
+ * Остаток бюджета для слоя «Бюджеты» (legacy; виджет cashflow больше не использует).
  */
 export function computeBudgetGap(params: {
   budgetAmount: number;
@@ -55,10 +52,10 @@ export function computeBudgetGap(params: {
 /** Переключить слой; нельзя выключить последний активный (тогда включаем факт). */
 export function toggleDashboardLayer(
   prev: DashboardLayers,
-  key: keyof DashboardLayers
+  key: "fact" | "planned"
 ): DashboardLayers {
   const next = { ...prev, [key]: !prev[key] };
-  if (!next.fact && !next.budgets && !next.planned) {
+  if (!next.fact && !next.planned) {
     return { ...next, fact: true };
   }
   return next;
@@ -66,8 +63,9 @@ export function toggleDashboardLayer(
 
 /**
  * NW / активы / обязательства:
- * при включённом факте — база + дельты слоёв;
- * без факта — только сумма дельт (как старый режим «П»).
+ * при включённом факте — база + дельты плановых;
+ * без факта — только дельта плановых.
+ * Бюджеты в NW больше не добавляются.
  */
 export function displayWealthForLayers(params: {
   factValue: number;
@@ -75,11 +73,10 @@ export function displayWealthForLayers(params: {
   budgetDelta: number;
   layers: DashboardLayers;
 }): number {
-  const { factValue, plannedDelta, budgetDelta, layers } = params;
+  const { factValue, plannedDelta, layers } = params;
   const plannedPart = layers.planned ? plannedDelta : 0;
-  const budgetPart = layers.budgets ? budgetDelta : 0;
-  if (layers.fact) return factValue + plannedPart + budgetPart;
-  return plannedPart + budgetPart;
+  if (layers.fact) return factValue + plannedPart;
+  return plannedPart;
 }
 
 export type BudgetLayerInput = {
@@ -95,7 +92,7 @@ export type BudgetLayerInput = {
   overlapsDashboardPeriod: boolean;
 };
 
-/** Gap по top-level категориям + суммарные дельты для NW. */
+/** Gap по top-level категориям (legacy helper; cashflow больше не смешивает бюджеты). */
 export function buildBudgetGapsByLabel(params: {
   budgets: BudgetLayerInput[];
   plannedByLabel: Map<string, number>;
@@ -119,7 +116,6 @@ export function buildBudgetGapsByLabel(params: {
     if (prev) {
       prev.amount += b.amount;
       prev.fact += b.factRubCents;
-      // Если смешались направления на одном L1 — приоритет EXPENSE (как BOTH в целях).
       if (b.direction === "EXPENSE") prev.direction = "EXPENSE";
     } else {
       groups.set(b.topLevelLabel, {

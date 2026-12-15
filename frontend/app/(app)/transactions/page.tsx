@@ -2887,16 +2887,19 @@ function TransactionsView({
             ? "ACTUAL"
             : "PLANNED";
   const todayPlannedDateKey = new Date().toISOString().slice(0, 10);
+  /** date_from/date_to из URL (бюджеты и др. deep-link’и вне cashflow-preset). */
+  const urlDateFromParam = cashflowDateFromParam?.trim() || "";
+  const urlDateToParam = cashflowDateToParam?.trim() || "";
   const initialDateFrom = isIdsPreset
     ? ""
     : isTodayPlannedPreset
       ? todayPlannedDateKey
-      : cashflowApiDates?.dateFrom ?? "";
+      : cashflowApiDates?.dateFrom ?? urlDateFromParam;
   const initialDateTo = isIdsPreset
     ? ""
     : isTodayPlannedPreset
       ? todayPlannedDateKey
-      : cashflowApiDates?.dateTo ?? "";
+      : cashflowApiDates?.dateTo ?? urlDateToParam;
   const initialSelectedDirections = ((): Set<TransactionOut["direction"]> => {
     if (cashflowPresetActive && cashflowDirection) {
       return new Set([cashflowDirection]);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { flushSync } from "react-dom";
@@ -10,6 +10,7 @@ import { SearchIcon } from "@/components/search-icon";
 import { useCurrentUserPortrait } from "@/hooks/use-current-user-portrait";
 import { ACCENT, MODAL_BG } from "@/lib/colors";
 import { addIconPath } from "@/lib/image-paths";
+import { cn } from "@/lib/utils";
 
 export function MobileProfileHeader({
   searchOpen = false,
@@ -22,6 +23,8 @@ export function MobileProfileHeader({
   addAriaLabel = "Добавить",
   trailing,
   below,
+  className,
+  style,
 }: {
   searchOpen?: boolean;
   onToggleSearch?: () => void;
@@ -37,6 +40,8 @@ export function MobileProfileHeader({
   trailing?: ReactNode;
   /** Контент под строкой профиля (внутри sticky-шапки). */
   below?: ReactNode;
+  className?: string;
+  style?: CSSProperties;
 }) {
   const { photoUrl: userPhotoUrl, displayName, initial: avatarLetter } =
     useCurrentUserPortrait();
@@ -64,7 +69,11 @@ export function MobileProfileHeader({
   const searchActive = searchOpen || searchValue.trim().length > 0;
 
   return (
-    <header data-screen-header className="sticky top-0 z-30 -mx-4 bg-black px-4 pb-2 pt-4">
+    <header
+      data-screen-header
+      className={cn("sticky top-0 z-30 -mx-4 bg-black px-4 pb-2 pt-4", className)}
+      style={style}
+    >
       <div className="flex items-center gap-3">
         <Link
           href="/cabinet"

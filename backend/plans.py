@@ -25,6 +25,7 @@ from schemas import (
     PlanWithTransactionsOut,
     TransactionOut,
 )
+from plan_snapshots import capture_on_change_snapshot
 from timezones import DEFAULT_TIMEZONE, as_wall_clock, today_in_timezone
 from transactions import _create_transaction_impl, ensure_plan_direction_compatible
 
@@ -189,6 +190,7 @@ def create_plan(
     db.add(plan)
     db.commit()
     db.refresh(plan)
+    capture_on_change_snapshot(db, user)
     return _to_plan_out(plan, [])
 
 
@@ -212,10 +214,13 @@ def create_plan_with_transactions(
     created: list[Transaction] = []
     for tx_data in data.transactions:
         payload = tx_data.model_copy(update={"plan_id": plan.id})
-        tx = _create_transaction_impl(db, user, payload)
+        tx = _create_transaction_impl(
+            db, user, payload, capture_plan_snapshot=False
+        )
         created.append(tx)
 
     db.commit()
+    capture_on_change_snapshot(db, user)
     plan = get_plan_or_404(db, user, plan.id)
     for tx in created:
         db.refresh(tx)
@@ -241,6 +246,7 @@ def update_plan(
         plan.direction = data.direction
     db.commit()
     db.refresh(plan)
+    capture_on_change_snapshot(db, user)
     return _to_plan_out(get_plan_or_404(db, user, plan.id))
 
 
@@ -267,6 +273,7 @@ def delete_plan(
             .update({"deleted_at": now}, synchronize_session=False)
         )
     db.commit()
+    capture_on_change_snapshot(db, user)
     return None
 
 
@@ -317,6 +324,7 @@ def attach_transactions_to_plan(
         attached_ids.append(tx.id)
 
     db.commit()
+    capture_on_change_snapshot(db, user)
     plan = get_plan_or_404(db, user, plan.id)
     return PlanAttachTransactionsOut(
         plan=_to_plan_out(plan),

@@ -36,6 +36,10 @@ export const ACTIVE_TEXT_LIGHT = "rgba(0, 0, 0, 0.7)";
 export const RED = "#FB4C4F";
 export const RED_FILL = "rgba(251, 76, 79, 0.14)";
 
+/** Перерасход бюджета (доля сверх лимита на прогресс-баре). */
+export const BURGUNDY = "#8B1538";
+export const BURGUNDY_FILL = "rgba(139, 21, 56, 0.22)";
+
 // Green color
 export const GREEN = "#34D399";
 export const GREEN_FILL = "rgba(52, 211, 153, 0.14)";

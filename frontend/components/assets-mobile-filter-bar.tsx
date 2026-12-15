@@ -8,7 +8,7 @@ import { MobileFilterSearchOverlay } from "@/components/mobile-filter-search-ove
 import { DIRECTION_CHIP_ACTIVE_COLORS } from "@/components/mobile-filter-chips";
 import { QuickFilterChip } from "@/components/quick-filter-chip";
 import { CounterpartyIconImage } from "@/components/counterparty-icon-image";
-import { ACCENT, ACTIVE_TEXT_DARK, MODAL_BG } from "@/lib/colors";
+import { ACCENT, ACCENT_FILL_LIGHT, ACTIVE_TEXT_DARK } from "@/lib/colors";
 import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
 import { ITEM_TYPE_LABELS } from "@/lib/item-types";
 import { assetIconPath, filterIconPath } from "@/lib/image-paths";
@@ -137,7 +137,7 @@ export function AssetsMobileFilterBar({
               aria-label="Все фильтры"
               aria-pressed={filtersActive}
               className="inline-flex size-9 shrink-0 items-center justify-center rounded-[9px] text-white/85 active:scale-95"
-              style={{ backgroundColor: filtersActive ? ACCENT : MODAL_BG }}
+              style={{ backgroundColor: filtersActive ? ACCENT : ACCENT_FILL_LIGHT }}
             >
               <Image
                 src={filterIconPath()}

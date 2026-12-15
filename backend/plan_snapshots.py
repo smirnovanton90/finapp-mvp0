@@ -1,0 +1,1582 @@
+"""Immutable снапшоты планов / PLANNED / бюджетов и факт-план сравнение."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+from datetime import date, datetime, time, timedelta, timezone
+from typing import Any, Iterable, Literal
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session
+
+from auth import get_current_user
+from db import get_db
+from models import Category, FxRate, Goal, Item, Plan, PlanSnapshot, Transaction, User, UserCategoryState
+from schemas import (
+    PlanFactBudgetItem,
+    PlanFactBudgetsSection,
+    PlanFactDirectionTotals,
+    PlanFactLiveCompareOut,
+    PlanFactPaymentsSection,
+    PlanFactTableOut,
+    PlanFactTableRow,
+    PlanFactTimelineBucket,
+    PlanSnapshotCompareBudgetsSection,
+    PlanSnapshotCompareCurrencyAmount,
+    PlanSnapshotCompareOut,
+    PlanSnapshotComparePlansSection,
+    PlanSnapshotCreate,
+    PlanSnapshotListItemOut,
+    PlanSnapshotOut,
+    PlanSnapshotPeriodType,
+    PlanSnapshotSection,
+    PlanSnapshotSummaryOut,
+)
+from timezones import effective_timezone, transaction_instant
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/plan-snapshots", tags=["plan-snapshots"])
+
+SnapshotReason = Literal["period_start", "on_change", "manual"]
+SECTION_NAMES: tuple[PlanSnapshotSection, ...] = (
+    "plans",
+    "planned_transactions",
+    "budgets",
+)
+
+
+def period_key_for(period_type: str, day: date) -> str:
+    if period_type == "WEEKLY":
+        iso = day.isocalendar()
+        return f"{iso.year}-W{iso.week:02d}"
+    if period_type == "MONTHLY":
+        return f"{day.year}-{day.month:02d}"
+    if period_type == "YEARLY":
+        return str(day.year)
+    raise ValueError(f"Unsupported period_type: {period_type}")
+
+
+def period_bounds(period_type: str, period_key: str) -> tuple[date, date]:
+    try:
+        if period_type == "WEEKLY":
+            year_str, week_str = period_key.split("-W", 1)
+            year = int(year_str)
+            week = int(week_str)
+            start = date.fromisocalendar(year, week, 1)
+            return start, start + timedelta(days=6)
+        if period_type == "MONTHLY":
+            year_str, month_str = period_key.split("-", 1)
+            year = int(year_str)
+            month = int(month_str)
+            start = date(year, month, 1)
+            if month == 12:
+                end = date(year, 12, 31)
+            else:
+                end = date(year, month + 1, 1) - timedelta(days=1)
+            return start, end
+        if period_type == "YEARLY":
+            year = int(period_key)
+            return date(year, 1, 1), date(year, 12, 31)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid period_key for {period_type}: {period_key}",
+        ) from exc
+    raise HTTPException(status_code=400, detail=f"Unsupported period_type: {period_type}")
+
+
+def _json_default(value: Any) -> Any:
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    raise TypeError(f"Object of type {type(value)!r} is not JSON serializable")
+
+
+def hash_payload(payload: dict[str, Any]) -> str:
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=_json_default)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _tx_date_iso(tx: Transaction) -> str:
+    instant = transaction_instant(tx.transaction_date, getattr(tx, "timezone", None))
+    return instant.date().isoformat()
+
+
+def build_plan_snapshot_payload(db: Session, user_id: int) -> dict[str, Any]:
+    plans = list(
+        db.execute(
+            select(Plan)
+            .where(Plan.user_id == user_id, Plan.deleted_at.is_(None))
+            .order_by(Plan.id.asc())
+        ).scalars()
+    )
+    planned_rows = (
+        db.query(Transaction, Item.currency_code)
+        .join(Item, Item.id == Transaction.primary_item_id)
+        .filter(
+            Transaction.user_id == user_id,
+            Transaction.deleted_at.is_(None),
+            Transaction.transaction_type == "PLANNED",
+        )
+        .order_by(Transaction.transaction_date.asc(), Transaction.id.asc())
+        .all()
+    )
+    budgets = list(
+        db.execute(
+            select(Goal)
+            .where(Goal.user_id == user_id, Goal.deleted_at.is_(None))
+            .order_by(Goal.id.asc())
+        ).scalars()
+    )
+
+    plans_section = [
+        {
+            "id": p.id,
+            "name": p.name,
+            "direction": p.direction,
+            "comment": p.comment,
+        }
+        for p in plans
+    ]
+    planned_section: list[dict[str, Any]] = []
+    planned_amount_by_currency: dict[str, int] = {}
+    planned_parent_count = 0
+    for tx, currency_code in planned_rows:
+        currency = (currency_code or "RUB").upper()
+        amount = int(tx.amount_primary_minor or 0)
+        row = {
+            "id": tx.id,
+            "plan_id": tx.plan_id,
+            "date": _tx_date_iso(tx),
+            "amount_minor": amount,
+            "currency": currency,
+            "category_id": tx.category_id,
+            "direction": tx.direction,
+            "status": tx.status,
+            "comment": tx.comment,
+            "parent_id": tx.parent_transaction_id,
+            "is_split_parent": bool(tx.is_split_parent),
+        }
+        planned_section.append(row)
+        if tx.parent_transaction_id is None:
+            planned_parent_count += 1
+            planned_amount_by_currency[currency] = (
+                planned_amount_by_currency.get(currency, 0) + amount
+            )
+
+    budgets_section = [
+        {
+            "id": g.id,
+            "name": g.name,
+            "period": g.period,
+            "category_id": g.category_id,
+            "amount_rub": int(g.amount_rub or 0),
+            "custom_start_date": g.custom_start_date.isoformat() if g.custom_start_date else None,
+            "custom_end_date": g.custom_end_date.isoformat() if g.custom_end_date else None,
+        }
+        for g in budgets
+    ]
+    budgets_target_rub = sum(int(g.amount_rub or 0) for g in budgets)
+
+    return {
+        "sections": {
+            "plans": plans_section,
+            "planned_transactions": planned_section,
+            "budgets": budgets_section,
+        },
+        "summary": {
+            "plans_count": len(plans_section),
+            "planned_count": planned_parent_count,
+            "planned_amount_by_currency": planned_amount_by_currency,
+            "budgets_count": len(budgets_section),
+            "budgets_target_rub": budgets_target_rub,
+        },
+    }
+
+
+def _summary_from_payload(payload: dict[str, Any]) -> PlanSnapshotSummaryOut:
+    raw = payload.get("summary") or {}
+    return PlanSnapshotSummaryOut(
+        plans_count=int(raw.get("plans_count") or 0),
+        planned_count=int(raw.get("planned_count") or 0),
+        planned_amount_by_currency={
+            str(k): int(v) for k, v in (raw.get("planned_amount_by_currency") or {}).items()
+        },
+        budgets_count=int(raw.get("budgets_count") or 0),
+        budgets_target_rub=int(raw.get("budgets_target_rub") or 0),
+    )
+
+
+def _to_list_item(snap: PlanSnapshot) -> PlanSnapshotListItemOut:
+    return PlanSnapshotListItemOut(
+        id=snap.id,
+        as_of=snap.as_of,
+        reason=snap.reason,  # type: ignore[arg-type]
+        period_type=snap.period_type,  # type: ignore[arg-type]
+        period_key=snap.period_key,
+        label=snap.label,
+        created_at=snap.created_at,
+        summary=_summary_from_payload(snap.payload or {}),
+        content_hash=snap.content_hash,
+    )
+
+
+def _filter_payload_sections(
+    payload: dict[str, Any],
+    sections: Iterable[str] | None,
+) -> dict[str, Any]:
+    if not sections:
+        return payload
+    wanted = {s for s in sections if s in SECTION_NAMES}
+    full_sections = (payload.get("sections") or {}) if isinstance(payload, dict) else {}
+    return {
+        "sections": {name: full_sections.get(name, []) for name in wanted},
+        "summary": payload.get("summary") or {},
+    }
+
+
+def _last_snapshot(db: Session, user_id: int) -> PlanSnapshot | None:
+    return (
+        db.query(PlanSnapshot)
+        .filter(PlanSnapshot.user_id == user_id)
+        .order_by(PlanSnapshot.as_of.desc(), PlanSnapshot.id.desc())
+        .first()
+    )
+
+
+def _insert_snapshot(
+    db: Session,
+    user: User,
+    *,
+    reason: SnapshotReason,
+    payload: dict[str, Any],
+    content_hash: str,
+    as_of: datetime | None = None,
+    period_type: str | None = None,
+    period_key: str | None = None,
+    label: str | None = None,
+    commit: bool = True,
+) -> PlanSnapshot:
+    snap = PlanSnapshot(
+        user_id=user.id,
+        as_of=as_of or datetime.now(timezone.utc),
+        reason=reason,
+        period_type=period_type,
+        period_key=period_key,
+        content_hash=content_hash,
+        payload=payload,
+        label=label,
+    )
+    db.add(snap)
+    if commit:
+        db.commit()
+        db.refresh(snap)
+    else:
+        db.flush()
+        db.refresh(snap)
+    return snap
+
+
+def capture_on_change_snapshot(db: Session, user: User, *, commit: bool = True) -> PlanSnapshot | None:
+    """Снять on_change-срез, если содержимое изменилось относительно последнего снапшота."""
+    payload = build_plan_snapshot_payload(db, user.id)
+    content_hash = hash_payload(payload)
+    last = _last_snapshot(db, user.id)
+    if last is not None and last.content_hash == content_hash:
+        return None
+    return _insert_snapshot(
+        db,
+        user,
+        reason="on_change",
+        payload=payload,
+        content_hash=content_hash,
+        commit=commit,
+    )
+
+
+def capture_manual_snapshot(
+    db: Session,
+    user: User,
+    *,
+    label: str | None = None,
+    commit: bool = True,
+) -> PlanSnapshot:
+    payload = build_plan_snapshot_payload(db, user.id)
+    content_hash = hash_payload(payload)
+    last = _last_snapshot(db, user.id)
+    clean_label = (label.strip() if label else None) or None
+    if last is not None and last.content_hash == content_hash:
+        # Дедуп: тот же контент уже зафиксирован — не плодим копии.
+        if clean_label and clean_label != last.label:
+            last.label = clean_label
+            if commit:
+                db.commit()
+                db.refresh(last)
+            else:
+                db.flush()
+        return last
+    return _insert_snapshot(
+        db,
+        user,
+        reason="manual",
+        payload=payload,
+        content_hash=content_hash,
+        label=clean_label,
+        commit=commit,
+    )
+
+
+def ensure_period_baseline(
+    db: Session,
+    user: User,
+    period_type: PlanSnapshotPeriodType,
+    *,
+    period_key: str | None = None,
+    commit: bool = True,
+) -> PlanSnapshot:
+    zone = ZoneInfo(effective_timezone(user))
+    today = datetime.now(zone).date()
+    key = period_key or period_key_for(period_type, today)
+    existing = (
+        db.query(PlanSnapshot)
+        .filter(
+            PlanSnapshot.user_id == user.id,
+            PlanSnapshot.reason == "period_start",
+            PlanSnapshot.period_type == period_type,
+            PlanSnapshot.period_key == key,
+        )
+        .first()
+    )
+    if existing:
+        return existing
+
+    start, _end = period_bounds(period_type, key)
+    as_of = datetime.combine(start, time.min, tzinfo=zone).astimezone(timezone.utc)
+    # Если период ещё идёт — as_of = сейчас (честный момент фиксации).
+    if start <= today <= _end:
+        as_of = datetime.now(timezone.utc)
+
+    payload = build_plan_snapshot_payload(db, user.id)
+    content_hash = hash_payload(payload)
+    try:
+        return _insert_snapshot(
+            db,
+            user,
+            reason="period_start",
+            payload=payload,
+            content_hash=content_hash,
+            as_of=as_of,
+            period_type=period_type,
+            period_key=key,
+            commit=commit,
+        )
+    except Exception:
+        # Гонка уникального индекса — перечитаем.
+        db.rollback()
+        existing = (
+            db.query(PlanSnapshot)
+            .filter(
+                PlanSnapshot.user_id == user.id,
+                PlanSnapshot.reason == "period_start",
+                PlanSnapshot.period_type == period_type,
+                PlanSnapshot.period_key == key,
+            )
+            .first()
+        )
+        if existing:
+            return existing
+        raise
+
+
+def transaction_affects_plan_snapshot(tx: Transaction | None) -> bool:
+    if tx is None:
+        return False
+    if tx.transaction_type == "PLANNED":
+        return True
+    if tx.plan_id is not None:
+        return True
+    if tx.realizes_planned_id is not None:
+        return True
+    return False
+
+
+def ensure_baselines_for_user(db: Session, user: User) -> None:
+    for period_type in ("WEEKLY", "MONTHLY", "YEARLY"):
+        try:
+            ensure_period_baseline(db, user, period_type)  # type: ignore[arg-type]
+        except Exception:
+            logger.exception(
+                "Failed to ensure %s baseline for user %s", period_type, user.id
+            )
+
+
+# ---------------------------------------------------------------------------
+# Compare helpers
+# ---------------------------------------------------------------------------
+
+
+def _parse_sections_param(raw: str | None) -> list[PlanSnapshotSection] | None:
+    if not raw or not raw.strip():
+        return None
+    parts = [p.strip() for p in raw.split(",") if p.strip()]
+    invalid = [p for p in parts if p not in SECTION_NAMES]
+    if invalid:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown sections: {', '.join(invalid)}",
+        )
+    # preserve order, unique
+    seen: set[str] = set()
+    out: list[PlanSnapshotSection] = []
+    for p in parts:
+        if p not in seen:
+            seen.add(p)
+            out.append(p)  # type: ignore[arg-type]
+    return out
+
+
+def _actuals_in_period(
+    db: Session,
+    user: User,
+    start: date,
+    end: date,
+) -> list[tuple[Transaction, str]]:
+    zone = ZoneInfo(effective_timezone(user))
+    start_dt = datetime.combine(start, time.min, tzinfo=zone)
+    end_dt = datetime.combine(end + timedelta(days=1), time.min, tzinfo=zone)
+    # Грубый фильтр по wall-clock + точная проверка через transaction_instant.
+    rows = (
+        db.query(Transaction, Item.currency_code)
+        .join(Item, Item.id == Transaction.primary_item_id)
+        .filter(
+            Transaction.user_id == user.id,
+            Transaction.deleted_at.is_(None),
+            Transaction.transaction_type == "ACTUAL",
+            Transaction.is_split_parent.is_(False),
+            Transaction.transaction_date >= start_dt.replace(tzinfo=None) - timedelta(days=2),
+            Transaction.transaction_date < end_dt.replace(tzinfo=None) + timedelta(days=2),
+        )
+        .all()
+    )
+    result: list[tuple[Transaction, str]] = []
+    for tx, currency_code in rows:
+        instant = transaction_instant(tx.transaction_date, getattr(tx, "timezone", None))
+        day = instant.astimezone(zone).date()
+        if start <= day <= end:
+            result.append((tx, (currency_code or "RUB").upper()))
+    return result
+
+
+def _budget_actual_rub(
+    db: Session,
+    user: User,
+    category_id: int,
+    start: date,
+    end: date,
+) -> int:
+    """Факт по категории бюджета за период в копейках RUB."""
+    from goals import _category_descendants, _rate_on_or_before
+    from models import Category
+
+    descendants = _category_descendants(db)
+    cat_ids = descendants.get(category_id, {category_id})
+    zone = ZoneInfo(effective_timezone(user))
+    rows = (
+        db.query(
+            Transaction.amount_primary_minor,
+            Transaction.transaction_date,
+            Transaction.timezone,
+            Transaction.direction,
+            Item.currency_code,
+            Category.scope,
+        )
+        .join(Item, Item.id == Transaction.primary_item_id)
+        .join(Category, Category.id == Transaction.category_id)
+        .filter(
+            Transaction.user_id == user.id,
+            Transaction.deleted_at.is_(None),
+            Transaction.transaction_type == "ACTUAL",
+            Transaction.is_split_parent.is_(False),
+            Transaction.category_id.in_(cat_ids),
+        )
+        .all()
+    )
+    series = _fx_series(db)
+
+    total = 0
+    for amount, tx_date, tz_name, direction, currency_code, scope in rows:
+        instant = transaction_instant(tx_date, tz_name)
+        day = instant.astimezone(zone).date()
+        if not (start <= day <= end):
+            continue
+        if scope == "INCOME" and direction != "INCOME":
+            continue
+        if scope == "EXPENSE" and direction != "EXPENSE":
+            continue
+        if scope == "BOTH" and direction not in ("INCOME", "EXPENSE"):
+            continue
+        currency = (currency_code or "RUB").upper()
+        amt = int(amount or 0)
+        if currency == "RUB":
+            rub = amt
+        else:
+            rate = _rate_on_or_before(series.get(currency, []), day)
+            if rate is None:
+                continue
+            rub = int(round(amt * rate))
+        total += rub
+    return total
+
+
+def _compare_plans_section(
+    payload: dict[str, Any],
+    actuals: list[tuple[Transaction, str]],
+) -> PlanSnapshotComparePlansSection:
+    sections = payload.get("sections") or {}
+    planned_rows = list(sections.get("planned_transactions") or [])
+    plans = list(sections.get("plans") or [])
+    planned_parents = [r for r in planned_rows if r.get("parent_id") is None]
+    planned_ids = {int(r["id"]) for r in planned_parents if r.get("id") is not None}
+
+    planned_by_currency: dict[str, int] = {}
+    for row in planned_parents:
+        cur = str(row.get("currency") or "RUB").upper()
+        planned_by_currency[cur] = planned_by_currency.get(cur, 0) + int(
+            row.get("amount_minor") or 0
+        )
+
+    realizing = [
+        (tx, cur)
+        for tx, cur in actuals
+        if tx.realizes_planned_id is not None and int(tx.realizes_planned_id) in planned_ids
+    ]
+    # Если realize-связей нет — учитываем ACTUAL с тем же plan_id, что у плановых из среза.
+    plan_ids = {
+        int(r["plan_id"])
+        for r in planned_parents
+        if r.get("plan_id") is not None
+    }
+    if not realizing and plan_ids:
+        realizing = [
+            (tx, cur) for tx, cur in actuals if tx.plan_id is not None and int(tx.plan_id) in plan_ids
+        ]
+
+    actual_by_currency: dict[str, int] = {}
+    realizing_out: list[dict[str, Any]] = []
+    realized_planned_ids: set[int] = set()
+    for tx, cur in realizing:
+        actual_by_currency[cur] = actual_by_currency.get(cur, 0) + int(tx.amount_primary_minor or 0)
+        if tx.realizes_planned_id is not None:
+            realized_planned_ids.add(int(tx.realizes_planned_id))
+        realizing_out.append(
+            {
+                "id": tx.id,
+                "plan_id": tx.plan_id,
+                "realizes_planned_id": tx.realizes_planned_id,
+                "date": _tx_date_iso(tx),
+                "amount_minor": int(tx.amount_primary_minor or 0),
+                "currency": cur,
+                "direction": tx.direction,
+                "category_id": tx.category_id,
+                "comment": tx.comment,
+            }
+        )
+
+    currencies = sorted(set(planned_by_currency) | set(actual_by_currency))
+    amounts = [
+        PlanSnapshotCompareCurrencyAmount(
+            currency=c,
+            planned_minor=planned_by_currency.get(c, 0),
+            actual_minor=actual_by_currency.get(c, 0),
+            delta_minor=actual_by_currency.get(c, 0) - planned_by_currency.get(c, 0),
+        )
+        for c in currencies
+    ]
+
+    return PlanSnapshotComparePlansSection(
+        plans_count=len(plans),
+        planned_count=len(planned_parents),
+        planned_amount_by_currency=planned_by_currency,
+        actual_amount_by_currency=actual_by_currency,
+        realized_planned_count=len(realized_planned_ids),
+        unrealized_planned_count=max(0, len(planned_parents) - len(realized_planned_ids)),
+        amounts=amounts,
+        planned_transactions=planned_parents,
+        realizing_actuals=realizing_out,
+    )
+
+
+def _compare_budgets_section(
+    db: Session,
+    user: User,
+    payload: dict[str, Any],
+    start: date,
+    end: date,
+    period_type: str | None = None,
+) -> PlanSnapshotCompareBudgetsSection:
+    budgets = list((payload.get("sections") or {}).get("budgets") or [])
+    if period_type:
+        budgets = [b for b in budgets if str(b.get("period") or "") == period_type]
+    items: list[dict[str, Any]] = []
+    target_total = 0
+    actual_total = 0
+    for b in budgets:
+        target = int(b.get("amount_rub") or 0)
+        cat_id = int(b["category_id"])
+        actual = _budget_actual_rub(db, user, cat_id, start, end)
+        target_total += target
+        actual_total += actual
+        items.append(
+            {
+                "id": b.get("id"),
+                "name": b.get("name"),
+                "period": b.get("period"),
+                "category_id": cat_id,
+                "target_rub": target,
+                "actual_rub": actual,
+                "delta_rub": actual - target,
+            }
+        )
+    return PlanSnapshotCompareBudgetsSection(
+        budgets_count=len(budgets),
+        budgets_target_rub=target_total,
+        budgets_actual_rub=actual_total,
+        delta_rub=actual_total - target_total,
+        items=items,
+    )
+
+
+def _fx_series(db: Session) -> dict[str, list[tuple[date, float]]]:
+    fx_rows = (
+        db.query(FxRate.char_code, FxRate.rate_date, FxRate.rate)
+        .filter(FxRate.rate > 0)
+        .order_by(FxRate.char_code.asc(), FxRate.rate_date.asc())
+        .all()
+    )
+    series: dict[str, list[tuple[date, float]]] = {}
+    for code, rate_date, rate in fx_rows:
+        series.setdefault(code, []).append((rate_date, float(rate)))
+    return series
+
+
+def _amount_to_rub(
+    amount_minor: int,
+    currency: str,
+    day: date,
+    series: dict[str, list[tuple[date, float]]],
+) -> int | None:
+    from goals import _rate_on_or_before
+
+    code = (currency or "RUB").upper()
+    if code == "RUB":
+        return int(amount_minor or 0)
+    rate = _rate_on_or_before(series.get(code, []), day)
+    if rate is None:
+        return None
+    return int(round(int(amount_minor or 0) * rate))
+
+
+def _timeline_buckets(
+    granularity: str,
+    start: date,
+    end: date,
+) -> list[tuple[str, str, date, date]]:
+    """Список (key, label, bucket_start, bucket_end) по нарезке внутри диапазона."""
+    buckets: list[tuple[str, str, date, date]] = []
+    if start > end:
+        return buckets
+
+    if granularity == "WEEKLY":
+        cursor = start
+        while cursor <= end:
+            iso = cursor.isocalendar()
+            week_start = date.fromisocalendar(iso.year, iso.week, 1)
+            week_end = week_start + timedelta(days=6)
+            bucket_start = max(week_start, start)
+            bucket_end = min(week_end, end)
+            key = f"{iso.year}-W{iso.week:02d}"
+            label = f"Нед. {iso.week}"
+            if not any(b[0] == key for b in buckets):
+                buckets.append((key, label, bucket_start, bucket_end))
+            cursor = week_end + timedelta(days=1)
+        return buckets
+
+    if granularity == "MONTHLY":
+        month_labels = (
+            "янв",
+            "фев",
+            "мар",
+            "апр",
+            "май",
+            "июн",
+            "июл",
+            "авг",
+            "сен",
+            "окт",
+            "ноя",
+            "дек",
+        )
+        year, month = start.year, start.month
+        while True:
+            bucket_start = date(year, month, 1)
+            if month == 12:
+                bucket_end = date(year, 12, 31)
+            else:
+                bucket_end = date(year, month + 1, 1) - timedelta(days=1)
+            if bucket_start > end:
+                break
+            if bucket_end >= start:
+                key = f"{year}-{month:02d}"
+                label = month_labels[month - 1]
+                if year != start.year or year != end.year:
+                    label = f"{label} {year}"
+                buckets.append(
+                    (key, label, max(bucket_start, start), min(bucket_end, end))
+                )
+            if month == 12:
+                year, month = year + 1, 1
+            else:
+                month += 1
+        return buckets
+
+    # YEARLY — бакеты по календарным годам
+    for year in range(start.year, end.year + 1):
+        bucket_start = date(year, 1, 1)
+        bucket_end = date(year, 12, 31)
+        buckets.append(
+            (str(year), str(year), max(bucket_start, start), min(bucket_end, end))
+        )
+    return buckets
+
+
+def _live_payments_section(
+    db: Session,
+    user: User,
+    granularity: str,
+    start: date,
+    end: date,
+    *,
+    snapshot_payload: dict[str, Any] | None = None,
+) -> PlanFactPaymentsSection:
+    zone = ZoneInfo(effective_timezone(user))
+    series = _fx_series(db)
+    start_dt = datetime.combine(start, time.min, tzinfo=zone)
+    end_dt = datetime.combine(end + timedelta(days=1), time.min, tzinfo=zone)
+
+    income_planned = 0
+    income_actual = 0
+    expense_planned = 0
+    expense_actual = 0
+    bucket_defs = _timeline_buckets(granularity, start, end)
+    expense_planned_by_key = {key: 0 for key, *_ in bucket_defs}
+    expense_actual_by_key = {key: 0 for key, *_ in bucket_defs}
+
+    def bucket_key_for(day: date) -> str | None:
+        for key, _label, b_start, b_end in bucket_defs:
+            if b_start <= day <= b_end:
+                return key
+        return None
+
+    # Факт всегда из живых ACTUAL.
+    actual_rows = (
+        db.query(
+            Transaction.direction,
+            Transaction.amount_primary_minor,
+            Transaction.transaction_date,
+            Transaction.timezone,
+            Item.currency_code,
+        )
+        .join(Item, Item.id == Transaction.primary_item_id)
+        .filter(
+            Transaction.user_id == user.id,
+            Transaction.deleted_at.is_(None),
+            Transaction.is_split_parent.is_(False),
+            Transaction.direction.in_(("INCOME", "EXPENSE")),
+            Transaction.transaction_type == "ACTUAL",
+            Transaction.transaction_date >= start_dt.replace(tzinfo=None) - timedelta(days=2),
+            Transaction.transaction_date < end_dt.replace(tzinfo=None) + timedelta(days=2),
+        )
+        .all()
+    )
+    for direction, amount, tx_date, tz_name, currency_code in actual_rows:
+        instant = transaction_instant(tx_date, tz_name)
+        day = instant.astimezone(zone).date()
+        if not (start <= day <= end):
+            continue
+        rub = _amount_to_rub(int(amount or 0), currency_code or "RUB", day, series)
+        if rub is None or rub == 0:
+            continue
+        if direction == "INCOME":
+            income_actual += rub
+        else:
+            expense_actual += rub
+            key = bucket_key_for(day)
+            if key is not None:
+                expense_actual_by_key[key] = expense_actual_by_key.get(key, 0) + rub
+
+    if snapshot_payload is not None:
+        planned_rows = list(
+            (snapshot_payload.get("sections") or {}).get("planned_transactions") or []
+        )
+        for row in planned_rows:
+            if row.get("parent_id") is not None:
+                continue
+            date_raw = str(row.get("date") or "")
+            try:
+                day = date.fromisoformat(date_raw[:10])
+            except ValueError:
+                continue
+            if not (start <= day <= end):
+                continue
+            rub = _amount_to_rub(
+                int(row.get("amount_minor") or 0),
+                str(row.get("currency") or "RUB"),
+                day,
+                series,
+            )
+            if rub is None or rub == 0:
+                continue
+            direction = str(row.get("direction") or "")
+            if direction == "INCOME":
+                income_planned += rub
+            elif direction == "EXPENSE":
+                expense_planned += rub
+                key = bucket_key_for(day)
+                if key is not None:
+                    expense_planned_by_key[key] = expense_planned_by_key.get(key, 0) + rub
+    else:
+        planned_rows = (
+            db.query(
+                Transaction.direction,
+                Transaction.amount_primary_minor,
+                Transaction.transaction_date,
+                Transaction.timezone,
+                Item.currency_code,
+            )
+            .join(Item, Item.id == Transaction.primary_item_id)
+            .filter(
+                Transaction.user_id == user.id,
+                Transaction.deleted_at.is_(None),
+                Transaction.is_split_parent.is_(False),
+                Transaction.direction.in_(("INCOME", "EXPENSE")),
+                Transaction.transaction_type == "PLANNED",
+                Transaction.status != "REALIZED",
+                Transaction.transaction_date
+                >= start_dt.replace(tzinfo=None) - timedelta(days=2),
+                Transaction.transaction_date < end_dt.replace(tzinfo=None) + timedelta(days=2),
+            )
+            .all()
+        )
+        for direction, amount, tx_date, tz_name, currency_code in planned_rows:
+            instant = transaction_instant(tx_date, tz_name)
+            day = instant.astimezone(zone).date()
+            if not (start <= day <= end):
+                continue
+            rub = _amount_to_rub(int(amount or 0), currency_code or "RUB", day, series)
+            if rub is None or rub == 0:
+                continue
+            if direction == "INCOME":
+                income_planned += rub
+            else:
+                expense_planned += rub
+                key = bucket_key_for(day)
+                if key is not None:
+                    expense_planned_by_key[key] = expense_planned_by_key.get(key, 0) + rub
+
+    timeline = [
+        PlanFactTimelineBucket(
+            key=key,
+            label=label,
+            planned_rub=expense_planned_by_key.get(key, 0),
+            actual_rub=expense_actual_by_key.get(key, 0),
+        )
+        for key, label, _s, _e in bucket_defs
+    ]
+    return PlanFactPaymentsSection(
+        income=PlanFactDirectionTotals(
+            planned_rub=income_planned,
+            actual_rub=income_actual,
+            delta_rub=income_actual - income_planned,
+        ),
+        expense=PlanFactDirectionTotals(
+            planned_rub=expense_planned,
+            actual_rub=expense_actual,
+            delta_rub=expense_actual - expense_planned,
+        ),
+        timeline=timeline,
+    )
+
+
+def _live_budgets_section(
+    db: Session,
+    user: User,
+    granularity: str,
+    start: date,
+    end: date,
+    *,
+    snapshot_payload: dict[str, Any] | None = None,
+) -> PlanFactBudgetsSection:
+    """Бюджеты только той же нарезки (WEEKLY/MONTHLY/YEARLY), факт — за выбранный диапазон."""
+    items: list[PlanFactBudgetItem] = []
+    target_total = 0
+    actual_total = 0
+
+    if snapshot_payload is not None:
+        budgets = [
+            b
+            for b in list((snapshot_payload.get("sections") or {}).get("budgets") or [])
+            if str(b.get("period") or "") == granularity
+        ]
+        for b in budgets:
+            target = int(b.get("amount_rub") or 0)
+            cat_id = int(b["category_id"])
+            actual = _budget_actual_rub(db, user, cat_id, start, end)
+            target_total += target
+            actual_total += actual
+            items.append(
+                PlanFactBudgetItem(
+                    id=int(b.get("id") or 0),
+                    name=str(b.get("name") or f"Бюджет #{b.get('id')}"),
+                    period=str(b.get("period") or granularity),
+                    category_id=cat_id,
+                    target_rub=target,
+                    actual_rub=actual,
+                    delta_rub=actual - target,
+                )
+            )
+    else:
+        budgets = list(
+            db.execute(
+                select(Goal)
+                .where(
+                    Goal.user_id == user.id,
+                    Goal.deleted_at.is_(None),
+                    Goal.period == granularity,
+                )
+                .order_by(Goal.id.asc())
+            ).scalars()
+        )
+        for g in budgets:
+            target = int(g.amount_rub or 0)
+            actual = _budget_actual_rub(db, user, g.category_id, start, end)
+            target_total += target
+            actual_total += actual
+            items.append(
+                PlanFactBudgetItem(
+                    id=g.id,
+                    name=g.name,
+                    period=g.period,
+                    category_id=g.category_id,
+                    target_rub=target,
+                    actual_rub=actual,
+                    delta_rub=actual - target,
+                )
+            )
+
+    return PlanFactBudgetsSection(
+        budgets_count=len(items),
+        budgets_target_rub=target_total,
+        budgets_actual_rub=actual_total,
+        delta_rub=actual_total - target_total,
+        items=items,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Plan-fact table (categories × planned / budget / remainders / fact)
+# ---------------------------------------------------------------------------
+
+_PERIOD_RANK = {"WEEKLY": 0, "MONTHLY": 1, "YEARLY": 2}
+
+
+def _containing_month_bounds(day: date) -> tuple[date, date]:
+    start = date(day.year, day.month, 1)
+    if day.month == 12:
+        end = date(day.year, 12, 31)
+    else:
+        end = date(day.year, day.month + 1, 1) - timedelta(days=1)
+    return start, end
+
+
+def _containing_year_bounds(day: date) -> tuple[date, date]:
+    return date(day.year, 1, 1), date(day.year, 12, 31)
+
+
+def _count_iso_weeks_overlapping(start: date, end: date) -> int:
+    if start > end:
+        return 0
+    cursor = start
+    seen: set[str] = set()
+    while cursor <= end:
+        iso = cursor.isocalendar()
+        seen.add(f"{iso.year}-W{iso.week:02d}")
+        week_end = date.fromisocalendar(iso.year, iso.week, 7)
+        cursor = week_end + timedelta(days=1)
+    return len(seen)
+
+
+def _count_months_overlapping(start: date, end: date) -> int:
+    if start > end:
+        return 0
+    return (end.year - start.year) * 12 + (end.month - start.month) + 1
+
+
+def _budget_multiplier(
+    budget_period: str,
+    view_period: str,
+    start: date,
+    end: date,
+) -> int:
+    """Сколько раз бюджет меньшей нарезки входит в выбранный период."""
+    if budget_period == view_period:
+        return 1
+    if _PERIOD_RANK.get(budget_period, 99) > _PERIOD_RANK.get(view_period, -1):
+        return 0
+    if budget_period == "WEEKLY":
+        return max(1, _count_iso_weeks_overlapping(start, end))
+    if budget_period == "MONTHLY" and view_period == "YEARLY":
+        return max(1, _count_months_overlapping(start, end))
+    return 1
+
+
+def _resolve_l1_id(
+    category_id: int,
+    parent_of: dict[int, int | None],
+) -> int:
+    current = category_id
+    seen: set[int] = set()
+    while True:
+        if current in seen:
+            return current
+        seen.add(current)
+        parent = parent_of.get(current)
+        if parent is None:
+            return current
+        current = parent
+
+
+def _rub_by_l1_in_window(
+    db: Session,
+    user: User,
+    start: date,
+    end: date,
+    *,
+    transaction_type: str,
+    parent_of: dict[int, int | None],
+    series: dict[str, list[tuple[date, float]]],
+) -> dict[int, dict[str, int]]:
+    """category_l1_id -> {INCOME|EXPENSE -> rub_cents}."""
+    zone = ZoneInfo(effective_timezone(user))
+    start_dt = datetime.combine(start, time.min, tzinfo=zone)
+    end_dt = datetime.combine(end + timedelta(days=1), time.min, tzinfo=zone)
+    q = (
+        db.query(
+            Transaction.direction,
+            Transaction.amount_primary_minor,
+            Transaction.transaction_date,
+            Transaction.timezone,
+            Transaction.category_id,
+            Item.currency_code,
+        )
+        .join(Item, Item.id == Transaction.primary_item_id)
+        .filter(
+            Transaction.user_id == user.id,
+            Transaction.deleted_at.is_(None),
+            Transaction.is_split_parent.is_(False),
+            Transaction.direction.in_(("INCOME", "EXPENSE")),
+            Transaction.transaction_type == transaction_type,
+            Transaction.category_id.isnot(None),
+            Transaction.transaction_date >= start_dt.replace(tzinfo=None) - timedelta(days=2),
+            Transaction.transaction_date < end_dt.replace(tzinfo=None) + timedelta(days=2),
+        )
+    )
+    out: dict[int, dict[str, int]] = {}
+    for direction, amount, tx_date, tz_name, category_id, currency_code in q.all():
+        if category_id is None:
+            continue
+        instant = transaction_instant(tx_date, tz_name)
+        day = instant.astimezone(zone).date()
+        if not (start <= day <= end):
+            continue
+        rub = _amount_to_rub(int(amount or 0), currency_code or "RUB", day, series)
+        if rub is None or rub == 0:
+            continue
+        l1 = _resolve_l1_id(int(category_id), parent_of)
+        bucket = out.setdefault(l1, {"INCOME": 0, "EXPENSE": 0})
+        if direction in ("INCOME", "EXPENSE"):
+            bucket[direction] = bucket.get(direction, 0) + rub
+    return out
+
+
+def _planned_by_l1_from_snapshot(
+    payload: dict[str, Any],
+    start: date,
+    end: date,
+    *,
+    parent_of: dict[int, int | None],
+    series: dict[str, list[tuple[date, float]]],
+) -> dict[int, dict[str, int]]:
+    """Плановые из среза → L1 → {INCOME|EXPENSE -> rub}."""
+    out: dict[int, dict[str, int]] = {}
+    rows = list((payload.get("sections") or {}).get("planned_transactions") or [])
+    for row in rows:
+        if row.get("parent_id") is not None:
+            continue
+        cat_raw = row.get("category_id")
+        if cat_raw is None:
+            continue
+        date_raw = str(row.get("date") or "")
+        try:
+            day = date.fromisoformat(date_raw[:10])
+        except ValueError:
+            continue
+        if not (start <= day <= end):
+            continue
+        rub = _amount_to_rub(
+            int(row.get("amount_minor") or 0),
+            str(row.get("currency") or "RUB"),
+            day,
+            series,
+        )
+        if rub is None or rub == 0:
+            continue
+        direction = str(row.get("direction") or "")
+        if direction not in ("INCOME", "EXPENSE"):
+            continue
+        l1 = _resolve_l1_id(int(cat_raw), parent_of)
+        bucket = out.setdefault(l1, {"INCOME": 0, "EXPENSE": 0})
+        bucket[direction] = bucket.get(direction, 0) + rub
+    return out
+
+
+def _budget_maps_from_entries(
+    entries: list[tuple[str, int, int]],
+    *,
+    period_type: PlanSnapshotPeriodType,
+    start: date,
+    end: date,
+    parent_of: dict[int, int | None],
+    need_month: bool,
+    need_year: bool,
+) -> tuple[dict[int, int], dict[int, int], dict[int, int]]:
+    """entries: (period, category_id, amount_rub)."""
+    period_budget_by_l1: dict[int, int] = {}
+    month_budget_by_l1: dict[int, int] = {}
+    year_budget_by_l1: dict[int, int] = {}
+    view_rank = _PERIOD_RANK[period_type]
+
+    for g_period, category_id, amount in entries:
+        if g_period not in _PERIOD_RANK:
+            continue
+        l1 = _resolve_l1_id(int(category_id), parent_of)
+        if _PERIOD_RANK[g_period] <= view_rank:
+            mult = _budget_multiplier(g_period, period_type, start, end)
+            period_budget_by_l1[l1] = period_budget_by_l1.get(l1, 0) + amount * mult
+        if need_month and g_period == "MONTHLY":
+            month_budget_by_l1[l1] = month_budget_by_l1.get(l1, 0) + amount
+        if need_year and g_period == "YEARLY":
+            year_budget_by_l1[l1] = year_budget_by_l1.get(l1, 0) + amount
+    return period_budget_by_l1, month_budget_by_l1, year_budget_by_l1
+
+
+def _build_plan_fact_table(
+    db: Session,
+    user: User,
+    period_type: PlanSnapshotPeriodType,
+    period_key: str,
+    *,
+    snapshot_id: int | None = None,
+) -> PlanFactTableOut:
+    start, end = period_bounds(period_type, period_key)
+    zone = ZoneInfo(effective_timezone(user))
+    today = datetime.now(zone).date()
+    if start > today:
+        raise HTTPException(
+            status_code=400,
+            detail="Период должен быть историческим (начало не позже сегодня)",
+        )
+    fact_end = min(end, today)
+
+    snap: PlanSnapshot | None = None
+    snapshot_payload: dict[str, Any] | None = None
+    if snapshot_id is not None:
+        snap = (
+            db.query(PlanSnapshot)
+            .filter(PlanSnapshot.id == snapshot_id, PlanSnapshot.user_id == user.id)
+            .first()
+        )
+        if not snap:
+            raise HTTPException(status_code=404, detail="Snapshot not found")
+        snapshot_payload = snap.payload or {}
+
+    categories = list(
+        db.execute(
+            select(Category).where(
+                or_(Category.owner_user_id.is_(None), Category.owner_user_id == user.id),
+                Category.archived_at.is_(None),
+            )
+        ).scalars()
+    )
+    states = {
+        s.category_id: s
+        for s in db.execute(
+            select(UserCategoryState).where(UserCategoryState.user_id == user.id)
+        ).scalars()
+    }
+    parent_of: dict[int, int | None] = {c.id: c.parent_id for c in categories}
+    cat_by_id = {c.id: c for c in categories}
+
+    def _is_enabled(cat_id: int) -> bool:
+        state = states.get(cat_id)
+        return True if state is None else bool(state.enabled)
+
+    # L1 = корни дерева (нет родителя в доступном наборе), только включённые
+    l1_cats = [
+        c
+        for c in categories
+        if (c.parent_id is None or c.parent_id not in cat_by_id) and _is_enabled(c.id)
+    ]
+    l1_cats.sort(key=lambda c: (0 if c.scope == "INCOME" else 1, c.name.lower()))
+
+    series = _fx_series(db)
+    if snapshot_payload is not None:
+        planned_by_l1 = _planned_by_l1_from_snapshot(
+            snapshot_payload,
+            start,
+            end,
+            parent_of=parent_of,
+            series=series,
+        )
+    else:
+        planned_by_l1 = _rub_by_l1_in_window(
+            db,
+            user,
+            start,
+            end,
+            transaction_type="PLANNED",
+            parent_of=parent_of,
+            series=series,
+        )
+    fact_by_l1 = _rub_by_l1_in_window(
+        db, user, start, fact_end, transaction_type="ACTUAL", parent_of=parent_of, series=series
+    )
+
+    month_start, month_end = _containing_month_bounds(start)
+    year_start, year_end = _containing_year_bounds(start)
+    month_fact_end = min(month_end, today)
+    year_fact_end = min(year_end, today)
+    need_month = period_type == "WEEKLY"
+    need_year = period_type in ("WEEKLY", "MONTHLY")
+    month_fact_by_l1 = (
+        _rub_by_l1_in_window(
+            db,
+            user,
+            month_start,
+            month_fact_end,
+            transaction_type="ACTUAL",
+            parent_of=parent_of,
+            series=series,
+        )
+        if need_month
+        else {}
+    )
+    year_fact_by_l1 = (
+        _rub_by_l1_in_window(
+            db,
+            user,
+            year_start,
+            year_fact_end,
+            transaction_type="ACTUAL",
+            parent_of=parent_of,
+            series=series,
+        )
+        if need_year
+        else {}
+    )
+
+    # Бюджеты → L1: period_budget / month_parent / year_parent
+    if snapshot_payload is not None:
+        budget_entries = [
+            (str(b.get("period") or ""), int(b["category_id"]), int(b.get("amount_rub") or 0))
+            for b in list((snapshot_payload.get("sections") or {}).get("budgets") or [])
+            if b.get("category_id") is not None
+        ]
+    else:
+        goals = list(
+            db.execute(
+                select(Goal).where(
+                    Goal.user_id == user.id,
+                    Goal.deleted_at.is_(None),
+                    Goal.period.in_(("WEEKLY", "MONTHLY", "YEARLY")),
+                )
+            ).scalars()
+        )
+        budget_entries = [
+            (str(g.period), int(g.category_id), int(g.amount_rub or 0)) for g in goals
+        ]
+
+    period_budget_by_l1, month_budget_by_l1, year_budget_by_l1 = _budget_maps_from_entries(
+        budget_entries,
+        period_type=period_type,
+        start=start,
+        end=end,
+        parent_of=parent_of,
+        need_month=need_month,
+        need_year=need_year,
+    )
+
+    show_month_remainder = need_month and bool(month_budget_by_l1)
+    show_year_remainder = need_year and bool(year_budget_by_l1)
+
+    rows: list[PlanFactTableRow] = []
+    tot_planned = tot_budget = tot_fact = 0
+    tot_month_rem = 0
+    tot_year_rem = 0
+    has_month_rem = False
+    has_year_rem = False
+
+    for cat in l1_cats:
+        scope = cat.scope
+        if scope == "INCOME":
+            direction: Literal["INCOME", "EXPENSE"] = "INCOME"
+        elif scope == "EXPENSE":
+            direction = "EXPENSE"
+        else:
+            # BOTH: направление по преобладанию факта/плана, иначе EXPENSE
+            p = planned_by_l1.get(cat.id, {})
+            f = fact_by_l1.get(cat.id, {})
+            income_sum = p.get("INCOME", 0) + f.get("INCOME", 0)
+            expense_sum = p.get("EXPENSE", 0) + f.get("EXPENSE", 0)
+            direction = "INCOME" if income_sum >= expense_sum and income_sum > 0 else "EXPENSE"
+
+        planned = int(planned_by_l1.get(cat.id, {}).get(direction, 0))
+        fact = int(fact_by_l1.get(cat.id, {}).get(direction, 0))
+        budget = int(period_budget_by_l1.get(cat.id, 0))
+
+        month_rem: int | None = None
+        if show_month_remainder and cat.id in month_budget_by_l1:
+            m_fact = int(month_fact_by_l1.get(cat.id, {}).get(direction, 0))
+            month_rem = int(month_budget_by_l1[cat.id]) - m_fact
+            tot_month_rem += month_rem
+            has_month_rem = True
+
+        year_rem: int | None = None
+        if show_year_remainder and cat.id in year_budget_by_l1:
+            y_fact = int(year_fact_by_l1.get(cat.id, {}).get(direction, 0))
+            year_rem = int(year_budget_by_l1[cat.id]) - y_fact
+            tot_year_rem += year_rem
+            has_year_rem = True
+
+        # Показываем категорию, если есть хоть что-то, или это «живая» категория пользователя
+        if planned == 0 and fact == 0 and budget == 0 and month_rem is None and year_rem is None:
+            # всё равно показываем все L1 — пользователь просил все категории
+            pass
+
+        rows.append(
+            PlanFactTableRow(
+                category_id=cat.id,
+                category_name=cat.name,
+                direction=direction,
+                planned_rub=planned,
+                budget_rub=budget,
+                month_budget_remaining_rub=month_rem,
+                year_budget_remaining_rub=year_rem,
+                fact_rub=fact,
+            )
+        )
+        tot_planned += planned
+        tot_budget += budget
+        tot_fact += fact
+
+    return PlanFactTableOut(
+        period_type=period_type,
+        period_key=period_key,
+        start_date=start,
+        end_date=fact_end,
+        snapshot_id=snap.id if snap else None,
+        snapshot_as_of=snap.as_of if snap else None,
+        snapshot_label=snap.label if snap else None,
+        show_month_remainder=show_month_remainder,
+        show_year_remainder=show_year_remainder,
+        rows=rows,
+        totals=PlanFactTableRow(
+            category_id=0,
+            category_name="Итого",
+            direction="EXPENSE",
+            planned_rub=tot_planned,
+            budget_rub=tot_budget,
+            month_budget_remaining_rub=tot_month_rem if has_month_rem else None,
+            year_budget_remaining_rub=tot_year_rem if has_year_rem else None,
+            fact_rub=tot_fact,
+        ),
+    )
+
+
+@router.get("/plan-fact-table", response_model=PlanFactTableOut)
+def plan_fact_table(
+    period_type: PlanSnapshotPeriodType = Query(
+        ...,
+        description="Целый период: WEEKLY / MONTHLY / YEARLY",
+    ),
+    period_key: str = Query(
+        ...,
+        description="Ключ периода: 2026-W12 / 2026-03 / 2026",
+    ),
+    snapshot_id: int | None = Query(
+        default=None,
+        description="Срез плана: если задан — план/бюджеты из снапшота, факт живой",
+    ),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Таблица факт-план по категориям за целый исторический период."""
+    return _build_plan_fact_table(
+        db, user, period_type, period_key, snapshot_id=snapshot_id
+    )
+
+
+@router.get("/live-compare", response_model=PlanFactLiveCompareOut)
+def live_plan_fact_compare(
+    granularity: PlanSnapshotPeriodType = Query(
+        ...,
+        description="Нарезка таймлайна и фильтр бюджетов: WEEKLY / MONTHLY / YEARLY",
+    ),
+    date_from: date = Query(..., description="Начало периода наблюдения"),
+    date_to: date = Query(..., description="Конец периода наблюдения"),
+    snapshot_id: int | None = Query(default=None),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Сравнение плана с фактом: нарезка отдельно, период (диапазон дат) отдельно."""
+    start, end = date_from, date_to
+    if start > end:
+        start, end = end, start
+
+    snap: PlanSnapshot | None = None
+    payload: dict[str, Any] | None = None
+    if snapshot_id is not None:
+        snap = (
+            db.query(PlanSnapshot)
+            .filter(PlanSnapshot.id == snapshot_id, PlanSnapshot.user_id == user.id)
+            .first()
+        )
+        if not snap:
+            raise HTTPException(status_code=404, detail="Snapshot not found")
+        payload = snap.payload or {}
+
+    return PlanFactLiveCompareOut(
+        granularity=granularity,
+        start_date=start,
+        end_date=end,
+        snapshot_id=snap.id if snap else None,
+        snapshot_as_of=snap.as_of if snap else None,
+        snapshot_label=snap.label if snap else None,
+        payments=_live_payments_section(
+            db, user, granularity, start, end, snapshot_payload=payload
+        ),
+        budgets=_live_budgets_section(
+            db, user, granularity, start, end, snapshot_payload=payload
+        ),
+    )
+
+
+@router.get("", response_model=list[PlanSnapshotListItemOut])
+def list_plan_snapshots(
+    reason: str | None = Query(default=None),
+    period_type: PlanSnapshotPeriodType | None = Query(default=None),
+    period_key: str | None = Query(default=None),
+    ensure_baselines: bool = Query(default=True),
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    if ensure_baselines:
+        ensure_baselines_for_user(db, user)
+
+    stmt = select(PlanSnapshot).where(PlanSnapshot.user_id == user.id)
+    if reason:
+        stmt = stmt.where(PlanSnapshot.reason == reason)
+    if period_type:
+        stmt = stmt.where(PlanSnapshot.period_type == period_type)
+    if period_key:
+        stmt = stmt.where(PlanSnapshot.period_key == period_key)
+    stmt = stmt.order_by(PlanSnapshot.as_of.desc(), PlanSnapshot.id.desc()).limit(limit)
+    rows = list(db.execute(stmt).scalars())
+    return [_to_list_item(r) for r in rows]
+
+
+@router.get("/{snapshot_id}", response_model=PlanSnapshotOut)
+def get_plan_snapshot(
+    snapshot_id: int,
+    sections: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    snap = (
+        db.query(PlanSnapshot)
+        .filter(PlanSnapshot.id == snapshot_id, PlanSnapshot.user_id == user.id)
+        .first()
+    )
+    if not snap:
+        raise HTTPException(status_code=404, detail="Snapshot not found")
+    wanted = _parse_sections_param(sections)
+    item = _to_list_item(snap)
+    return PlanSnapshotOut(
+        **item.model_dump(),
+        payload=_filter_payload_sections(snap.payload or {}, wanted),
+    )
+
+
+@router.post("", response_model=PlanSnapshotOut, status_code=201)
+def create_manual_plan_snapshot(
+    data: PlanSnapshotCreate = PlanSnapshotCreate(),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    snap = capture_manual_snapshot(db, user, label=data.label, commit=True)
+    item = _to_list_item(snap)
+    return PlanSnapshotOut(**item.model_dump(), payload=snap.payload or {})
+
+
+@router.get("/{snapshot_id}/compare", response_model=PlanSnapshotCompareOut)
+def compare_plan_snapshot(
+    snapshot_id: int,
+    period_type: PlanSnapshotPeriodType = Query(...),
+    period_key: str = Query(...),
+    sections: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    snap = (
+        db.query(PlanSnapshot)
+        .filter(PlanSnapshot.id == snapshot_id, PlanSnapshot.user_id == user.id)
+        .first()
+    )
+    if not snap:
+        raise HTTPException(status_code=404, detail="Snapshot not found")
+
+    start, end = period_bounds(period_type, period_key)
+    wanted = _parse_sections_param(sections) or list(SECTION_NAMES)
+    payload = snap.payload or {}
+    actuals = _actuals_in_period(db, user, start, end)
+
+    out_sections: dict[str, Any] = {}
+    if "plans" in wanted or "planned_transactions" in wanted:
+        out_sections["plans"] = _compare_plans_section(payload, actuals).model_dump()
+    if "budgets" in wanted:
+        out_sections["budgets"] = _compare_budgets_section(
+            db, user, payload, start, end, period_type=period_type
+        ).model_dump()
+
+    return PlanSnapshotCompareOut(
+        snapshot=_to_list_item(snap),
+        period_type=period_type,
+        period_key=period_key,
+        start_date=start,
+        end_date=end,
+        sections=out_sections,
+    )

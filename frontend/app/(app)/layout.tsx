@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { AccountingStartGate } from "@/components/accounting-start-gate";
 import { signOut, useSession } from "next-auth/react";
 import { useRouter, usePathname } from "next/navigation";
-import { useEffect, useRef, type CSSProperties } from "react";
+import { Fragment, useEffect, useRef, type CSSProperties } from "react";
 import { useTheme } from "@/components/theme-provider";
 import { APP_BG_GRADIENT, AUTH_BG_GRADIENT_LIGHT } from "@/lib/gradients";
 import { PwaInstallPrompt } from "@/components/pwa-install-prompt";
@@ -152,13 +152,18 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
   const mobileCanvasBg = "#000000";
 
   const loadingContent = (
-    <div className="relative flex min-h-screen items-center justify-center overflow-hidden">
+    <div
+      key="app-loading-shell"
+      className="relative flex min-h-screen items-center justify-center overflow-hidden"
+    >
       {/* Мобилка: сплошной чёрный, как основной canvas — без десктопного градиента. */}
       <div
+        key="loading-bg-mobile"
         className="pointer-events-none fixed inset-0 z-0 bg-black md:hidden"
         aria-hidden
       />
       <div
+        key="loading-bg-dark"
         className="pointer-events-none fixed inset-0 z-0 hidden transition-opacity duration-700 ease-in-out md:block"
         style={{
           background: APP_BG_GRADIENT,
@@ -167,6 +172,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
         aria-hidden
       />
       <div
+        key="loading-bg-light"
         className="pointer-events-none fixed inset-0 z-0 hidden transition-opacity duration-700 ease-in-out md:block"
         style={{
           background: AUTH_BG_GRADIENT_LIGHT,
@@ -174,7 +180,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
         }}
         aria-hidden
       />
-      <AppLoadingScreen compact className="relative z-10" />
+      <AppLoadingScreen key="loading-screen" compact className="relative z-10" />
     </div>
   );
 
@@ -218,6 +224,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
       >
         {/* Фон: на мобильной — сплошной, на десктопе — градиент */}
         <div
+          key="app-bg-dark"
           className="pointer-events-none fixed inset-0 z-0 transition-opacity duration-700 ease-in-out"
           style={{
             background: !isDesktop ? mobileCanvasBg : APP_BG_GRADIENT,
@@ -225,6 +232,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
           }}
         />
         <div
+          key="app-bg-light"
           className="pointer-events-none fixed inset-0 z-0 transition-opacity duration-700 ease-in-out"
           style={{
             background: !isDesktop ? mobileCanvasBg : AUTH_BG_GRADIENT_LIGHT,
@@ -232,22 +240,29 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
           }}
         />
 
-        <AppHeader />
-        <MobileFiltersDrawer />
-        {!mobileWizardOpen && <MobileSectionsTray />}
-        {!mobileWizardOpen && <MobileFloatingBar />}
-        <PwaInstallPrompt />
+        <AppHeader key="app-header" />
+        <MobileFiltersDrawer key="mobile-filters-drawer" />
+        {!mobileWizardOpen ? (
+          <MobileSectionsTray key="mobile-sections-tray" />
+        ) : null}
+        {!mobileWizardOpen ? (
+          <MobileFloatingBar key="mobile-floating-bar" />
+        ) : null}
+        <PwaInstallPrompt key="pwa-install-prompt" />
         <MobilePullToRefreshProvider
+          key="mobile-pull-to-refresh"
           enabled={!isDesktop && !mobileWizardOpen && !mobileFiltersOpen && !isAssistantPage}
         >
         <div
+          key="app-main-row"
           className={cn(
             "relative z-10 flex min-h-0 flex-1",
             !isDesktop && "overflow-hidden"
           )}
         >
-          <Sidebar />
+          <Sidebar key="app-sidebar" />
           <MobilePullToRefreshScroll
+            key="app-scroll"
             className={cn(
               // Только margin — иначе при гидрации/скроллбаре анимируется ширина («сужение» экрана).
               "min-h-0 flex-1 transition-[margin-left] duration-300 @container",
@@ -307,12 +322,13 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
             isBudgetDetailPage ||
             isPlanDetailPage ? (
               <div className={cn("w-full min-w-0", !isDesktop && isAssistantPage && "flex min-h-0 flex-1 flex-col")}>
-                {children}
+                {/* Next.js App Router slot может приходить с key=null — keyed Fragment убирает warning. */}
+                <Fragment key="app-route-children">{children}</Fragment>
               </div>
             ) : (
               <div className="w-full">
                 <div className={CONTENT_WIDTH_CLASS}>
-                  {children}
+                  <Fragment key="app-route-children">{children}</Fragment>
                 </div>
               </div>
             )}

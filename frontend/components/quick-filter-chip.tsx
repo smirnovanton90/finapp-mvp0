@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
-import { ACCENT, MODAL_BG } from "@/lib/colors";
+import { ACCENT, ACCENT_FILL_LIGHT } from "@/lib/colors";
 import { cn } from "@/lib/utils";
 
 export type QuickFilterChipProps = {
@@ -19,7 +19,7 @@ export type QuickFilterChipProps = {
 
 /**
  * Базовый чип быстрых фильтров (линейка на экране транзакций и шторка фильтров).
- * h-9, radius 9px, text-sm; неактивный — MODAL_BG, активный — ACCENT (или свой цвет).
+ * h-9, radius 9px, text-sm; неактивный — как поле ввода (ACCENT_FILL_LIGHT), активный — ACCENT.
  */
 export function QuickFilterChip({
   label,
@@ -41,7 +41,7 @@ export function QuickFilterChip({
         "inline-flex h-9 max-w-full shrink-0 items-center gap-1.5 rounded-[9px] px-3 text-sm font-medium leading-7 text-white/85 active:scale-95",
         className
       )}
-      style={{ backgroundColor: active ? activeColor : MODAL_BG }}
+      style={{ backgroundColor: active ? activeColor : ACCENT_FILL_LIGHT }}
     >
       {icon ? (
         <span className="inline-flex size-4 shrink-0 items-center justify-center overflow-hidden [&_img]:size-4 [&_svg]:size-4">

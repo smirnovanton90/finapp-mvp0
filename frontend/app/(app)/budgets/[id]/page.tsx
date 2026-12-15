@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
+import { ChevronRight } from "lucide-react";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { DetailActionsBar } from "@/components/detail-actions-bar";
@@ -32,6 +33,8 @@ import {
   ACCENT,
   ACCENT_FILL_LIGHT_SOLID,
   ACTIVE_TEXT_DARK,
+  BURGUNDY,
+  GREEN_TRANSACTION,
   PLACEHOLDER_COLOR_DARK,
   RED,
   TX_HEADER_EXPENSE_BG,
@@ -48,7 +51,7 @@ import {
   TX_DETAIL_HEADER_GRADIENT_EXPENSE,
   TX_DETAIL_HEADER_GRADIENT_INCOME,
 } from "@/lib/gradients";
-import { deleteIconPath, editIconPath } from "@/lib/image-paths";
+import { deleteIconPath, editIconPath, transactionsNavIconPath } from "@/lib/image-paths";
 import { formatAmount } from "@/lib/item-utils";
 import { cn } from "@/lib/utils";
 
@@ -140,9 +143,13 @@ export default function BudgetDetailPage() {
     goal != null && categoryLookup.idToScope?.get(goal.category_id) === "INCOME";
   const currentAmount = progress?.rub_cents ?? 0;
   const currentProgress =
-    goal && goal.amount > 0 ? Math.min(currentAmount / goal.amount, 1) : 0;
+    goal && goal.amount > 0
+      ? currentAmount / goal.amount
+      : goal && currentAmount > 0
+        ? Number.POSITIVE_INFINITY
+        : 0;
   const currentBarColor = getGoalProgressColor(
-    goal && goal.amount > 0 ? currentAmount / goal.amount : 0,
+    Number.isFinite(currentProgress) ? currentProgress : 1,
     isIncomeGoal
   );
   const currentRange = goal ? getCurrentGoalPeriodRange(goal) : null;
@@ -247,6 +254,17 @@ export default function BudgetDetailPage() {
 
   const canEditFields = !isDesktop && !isDeleted;
 
+  const transactionsHref = (() => {
+    const params = new URLSearchParams();
+    params.set("category_id", String(goal.category_id));
+    params.set("openFilters", "1");
+    if (currentRange) {
+      params.set("date_from", currentRange.startKey);
+      params.set("date_to", currentRange.endKey);
+    }
+    return `/transactions?${params.toString()}`;
+  })();
+
   const categoryCard = (
     <section
       className={cn(surfaceClass, "flex flex-col gap-2 px-4 py-3")}
@@ -328,6 +346,7 @@ export default function BudgetDetailPage() {
       progress={currentProgress}
       color={currentBarColor}
       mutedColor={MUTED}
+      overageColor={isIncomeGoal ? GREEN_TRANSACTION : BURGUNDY}
       className={cn(isDesktop ? "mt-5 max-w-[420px]" : "mt-4 max-w-[340px]")}
     />
   );
@@ -343,9 +362,16 @@ export default function BudgetDetailPage() {
         </h2>
         <div className="space-y-3">
           {history.map((period) => {
-            const ratio = goal.amount > 0 ? period.rub_cents / goal.amount : 0;
-            const barColor = getGoalProgressColor(ratio, isIncomeGoal);
-            const progressValue = Math.min(Math.max(ratio, 0), 1);
+            const ratio =
+              goal.amount > 0
+                ? period.rub_cents / goal.amount
+                : period.rub_cents > 0
+                  ? Number.POSITIVE_INFINITY
+                  : 0;
+            const barColor = getGoalProgressColor(
+              Number.isFinite(ratio) ? ratio : 1,
+              isIncomeGoal
+            );
             return (
               <div key={`${period.start_date}-${period.end_date}`} className="space-y-1">
                 <div className="flex items-center justify-between gap-3 text-sm font-normal">
@@ -357,21 +383,52 @@ export default function BudgetDetailPage() {
                     {formatAmount(period.rub_cents)} / {formatAmount(goal.amount)}
                   </span>
                 </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                  <div
-                    className="h-full rounded-full"
-                    style={{
-                      width: `${progressValue * 100}%`,
-                      backgroundColor: barColor,
-                    }}
-                  />
-                </div>
+                <GoalProgressBar
+                  progress={ratio}
+                  color={barColor}
+                  showPercent={false}
+                  overageColor={isIncomeGoal ? GREEN_TRANSACTION : BURGUNDY}
+                  trackClassName="h-1.5"
+                />
               </div>
             );
           })}
         </div>
       </section>
     ) : null;
+
+  const transactionsNav = (
+    <Link
+      href={transactionsHref}
+      className={cn(
+        surfaceClass,
+        "asset-tx-nav-shimmer",
+        "flex w-full items-center gap-3 px-4 py-4 active:opacity-90"
+      )}
+    >
+      <Image
+        src={transactionsNavIconPath()}
+        alt=""
+        width={28}
+        height={28}
+        unoptimized
+        className="size-7 shrink-0 object-contain"
+        aria-hidden
+      />
+      <h3
+        className="min-w-0 flex-1 truncate text-lg font-medium"
+        style={{ color: ACTIVE_TEXT_DARK }}
+      >
+        Транзакции
+      </h3>
+      <ChevronRight
+        className="size-5 shrink-0"
+        strokeWidth={2}
+        style={{ color: PLACEHOLDER_COLOR_DARK }}
+        aria-hidden
+      />
+    </Link>
+  );
 
   const metaFooter = (
     <div className="flex flex-col gap-1.5 px-1 text-center text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
@@ -462,6 +519,7 @@ export default function BudgetDetailPage() {
 
           <div className="relative z-10 -mt-4 flex w-full flex-col gap-6 px-4">
             {actionsBar}
+            {transactionsNav}
             {categoryCard}
             {paramsCard}
             {historyCard}
@@ -531,6 +589,7 @@ export default function BudgetDetailPage() {
         </div>
 
         {actionsBar}
+        {transactionsNav}
         {categoryCard}
         {paramsCard}
         {historyCard}

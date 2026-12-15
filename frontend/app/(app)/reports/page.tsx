@@ -7,7 +7,15 @@ import { ACTIVE_TEXT_DARK, MODAL_BG, PLACEHOLDER_COLOR_DARK } from "@/lib/colors
 import { MobileProfileHeader } from "@/components/mobile-profile-header";
 import { useSidebar } from "@/components/ui/sidebar-context";
 
-const REPORTS = [
+type ReportListItem = {
+  href: string;
+  title: string;
+  description: string;
+  imageSrc?: string;
+  desktopOnly: boolean;
+};
+
+const REPORTS: ReportListItem[] = [
   {
     href: "/reports/assets-dynamics",
     title: "Динамика стоимости активов",
@@ -38,7 +46,7 @@ const REPORTS = [
     imageSrc: "/reports/counterparty-settlements.png",
     desktopOnly: false,
   },
-] as const;
+];
 
 function ReportChartPreview({ id }: { id: string }) {
   const width = 280;

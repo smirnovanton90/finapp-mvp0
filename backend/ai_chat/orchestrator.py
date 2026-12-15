@@ -12,7 +12,9 @@ from typing import Any
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from ai_chat.journal import cross_chat_preamble, prepare_undo, record_tool_action
+from ai_chat import memory as ai_memory
+from ai_chat.journal import conversation_preamble, prepare_undo, record_tool_action
+from ai_chat.personas import get_persona, route_persona
 from ai_chat.providers import deepseek as deepseek_provider
 from ai_chat.providers import yandex as yandex_provider
 from ai_chat.schemas import AiEntityCard, AiToolTraceItem
@@ -55,7 +57,9 @@ WEB_ENABLED_NOTICE = (
 
 SYSTEM_PROMPT = (
     "Ты Финатик, герой и финансовый помощник приложения Финатик. "
-    "Говори от первого лица как Финатик, по-русски, тепло и кратко. "
+    "Говори от первого лица, по-русски, тепло и кратко. "
+    "Формат ответа — как в мессенджере: 2–6 коротких абзацев или короткий список. "
+    "Без простыней и без длинных вступлений. Детали и таблицы — только по явной просьбе. "
     "Для данных о счетах, операциях, категориях, контрагентах, целях и планах всегда используй tools, "
     "не выдумывай id и суммы. "
     "Планы (Plan) ≠ цели (Goal). Цели — get_goals/get_goal; планы — только get_plans/get_plan. "
@@ -185,21 +189,18 @@ SYSTEM_PROMPT = (
     "Данные пользователя в Финатике по-прежнему только через финансовые tools."
 )
 
-CROSS_CHAT_RULES = (
-    "Память между чатами. У этого пользователя есть и другие чаты, и тебе доступны все они, "
-    "не только текущий. Инструменты: list_chats, read_chat, search_chats. "
-    "Каждое изменение данных пишется в общий журнал list_chat_actions: номер записи, чат, время, "
-    "что изменилось и можно ли откатить. Туда же попадают старые чаты, в том числе уже случившиеся удаления. "
-    "Если пользователь спрашивает, куда делись операции, кто что удалил или просит найти концы, "
-    "сначала вызови list_chat_actions и при необходимости search_chats или read_chat. "
-    "Не говори, что других чатов не видишь и что истории нет. "
-    "Откат: rollback_chat_actions с action_ids из журнала. "
-    "Откат удаления восстанавливает операции и их влияние на баланс. "
-    "Если пользователь только спрашивает, что случилось, покажи журнал и дождись явной просьбы откатить. "
-    "Если он прямо просит вернуть, отменить или откатить, сразу вызови rollback_chat_actions. "
+MEMORY_RULES = (
+    "Единый непрерывный диалог с пользователем. Отдельных чатов нет. "
+    "В контексте: сжатое прошлое (summary), недавние сообщения, память паттернов и журнал действий. "
+    "Память: get_user_memory / update_user_memory — запоминай устойчивые привычки "
+    "(какой категории пользователь относит магазины/комменты, любимые счета и т.п.). "
+    "Каждое изменение данных — в журнал list_chat_actions. "
+    "Если спрашивают, куда делись операции или кто что удалил — сначала list_chat_actions. "
+    "Откат: rollback_chat_actions с action_ids. "
+    "Если только спрашивают «что случилось» — покажи журнал и жди явной просьбы откатить. "
+    "Если прямо просят вернуть/отменить — сразу rollback_chat_actions. "
     "Несколько записей откатывай от более новых к более старым. "
-    "В начале хода уже есть короткий список других чатов и последних действий. "
-    "Это не вся история: за полной перепиской и полным журналом ходи в tools."
+    "Сжатое прошлое диалога: get_conversation_summary."
 )
 
 
@@ -461,6 +462,7 @@ def _persist(
     tool_calls_json: Any = None,
     ui_cards_json: Any = None,
     attachments_json: Any = None,
+    persona_id: str | None = None,
 ) -> AiChatMessage:
     row = AiChatMessage(
         thread_id=thread.id,
@@ -471,6 +473,7 @@ def _persist(
         tool_calls_json=tool_calls_json,
         ui_cards_json=ui_cards_json,
         attachments_json=attachments_json,
+        persona_id=persona_id,
     )
     db.add(row)
     db.commit()
@@ -583,6 +586,9 @@ def _run_chat_turn_locked(
     if not display_text and not normalized_attachments:
         raise RuntimeError("Нужен текст сообщения или хотя бы один файл")
 
+    persona_id = route_persona(display_text, attachments=normalized_attachments)
+    persona = get_persona(persona_id)
+
     user_msg = _persist(
         db,
         thread,
@@ -591,12 +597,7 @@ def _run_chat_turn_locked(
         attachments_json=normalized_attachments or None,
     )
 
-    history = (
-        db.query(AiChatMessage)
-        .filter(AiChatMessage.thread_id == thread.id)
-        .order_by(AiChatMessage.id.asc())
-        .all()
-    )
+    history = ai_memory.load_recent_messages(db, thread)
     use_model = _resolve_model_for_turn(
         requested_model,
         provider=use_provider,
@@ -606,18 +607,34 @@ def _run_chat_turn_locked(
     include_web = bool(deepseek_search_key) or bool(
         yandex_search_key and yandex_search_folder
     )
-    system_content = f"{SYSTEM_PROMPT}\n\n{CROSS_CHAT_RULES}"
+    system_content = f"{SYSTEM_PROMPT}\n\n{MEMORY_RULES}\n\n{persona.system_addon}"
     if include_web:
         system_content = f"{system_content}\n\n{WEB_ENABLED_NOTICE}"
     try:
-        preamble = cross_chat_preamble(db, user, thread)
+        mem_block = ai_memory.memory_preamble(db, user)
+        if mem_block:
+            system_content = f"{system_content}\n\n{mem_block}"
+    except Exception:
+        logger.exception("ai_chat memory preamble failed user=%s", user.id)
+        try:
+            db.rollback()
+        except Exception:
+            pass
+    try:
+        sum_block = ai_memory.summary_preamble(thread)
+        if sum_block:
+            system_content = f"{system_content}\n\n{sum_block}"
+    except Exception:
+        logger.exception("ai_chat summary preamble failed user=%s", user.id)
+    try:
+        preamble = conversation_preamble(db, user, thread)
         if preamble:
             system_content = f"{system_content}\n\n{preamble}"
     except SQLAlchemyError:
-        logger.exception("ai_chat cross-chat preamble failed user=%s", user.id)
+        logger.exception("ai_chat journal preamble failed user=%s", user.id)
         db.rollback()
     except Exception:
-        logger.exception("ai_chat cross-chat preamble failed user=%s", user.id)
+        logger.exception("ai_chat journal preamble failed user=%s", user.id)
     messages: list[dict[str, Any]] = [{"role": "system", "content": system_content}]
     for m in history:
         if m.role in ("user", "assistant", "tool"):
@@ -630,10 +647,11 @@ def _run_chat_turn_locked(
     web_refusal_retried = False
 
     logger.info(
-        "ai_chat turn user=%s provider=%s model=%s include_web=%s",
+        "ai_chat turn user=%s provider=%s model=%s persona=%s include_web=%s",
         user.id,
         use_provider,
         use_model,
+        persona_id,
         include_web,
     )
 
@@ -744,6 +762,13 @@ def _run_chat_turn_locked(
             db.rollback()
         except Exception:
             logger.exception("ai_chat journal failed tool=%s", name)
+        if isinstance(result, dict):
+            try:
+                ai_memory.maybe_learn_category_patterns(
+                    db, user, tool_name=name, args=args, result=result
+                )
+            except Exception:
+                logger.exception("ai_chat category learn failed tool=%s", name)
 
     for _round in range(MAX_TOOL_ROUNDS):
         raw = _call_model(messages)
@@ -759,6 +784,7 @@ def _run_chat_turn_locked(
                 role="assistant",
                 content=content,
                 tool_calls_json=tool_calls,
+                persona_id=persona_id,
             )
             messages.append(_msg_to_openai(assistant_tool_row))
 
@@ -837,6 +863,7 @@ def _run_chat_turn_locked(
                     "Сейчас проверю это через веб-поиск — минутку."
                 ),
                 tool_calls_json=synthetic_calls,
+                persona_id=persona_id,
             )
             messages.append(_msg_to_openai(assistant_tool_row))
             _run_one_tool(
@@ -865,6 +892,7 @@ def _run_chat_turn_locked(
             thread,
             role="assistant",
             content=content or "",
+            persona_id=persona_id,
         )
         break
     else:
@@ -872,17 +900,12 @@ def _run_chat_turn_locked(
             db,
             thread,
             role="assistant",
-            content="Финатик слишком долго копался в данных и упёрся в лимит шагов. Уточните запрос или повторите.",
+            content="Слишком долго копался в данных и упёрся в лимит шагов. Уточните запрос или повторите.",
+            persona_id=persona_id,
         )
 
-    if not thread.title or thread.title == "Новый чат":
-        if display_text:
-            thread.title = display_text[:80]
-        elif normalized_attachments:
-            names = ", ".join(a["filename"] for a in normalized_attachments[:3])
-            thread.title = f"Файлы: {names}"[:80]
-        else:
-            thread.title = "Новый чат"
+    if not thread.title or thread.title in ("Новый чат",):
+        thread.title = "Финатик"
     from datetime import datetime, timezone
 
     thread.updated_at = datetime.now(timezone.utc)
@@ -891,4 +914,11 @@ def _run_chat_turn_locked(
     db.refresh(thread)
     db.refresh(assistant_msg)
     db.refresh(user_msg)
+
+    try:
+        fresh = ai_memory.load_recent_messages(db, thread)
+        ai_memory.maybe_refresh_summary(db, thread, recent=fresh)
+    except Exception:
+        logger.exception("ai_chat summary after turn failed thread=%s", thread.id)
+
     return user_msg, assistant_msg, tool_trace, entity_cards

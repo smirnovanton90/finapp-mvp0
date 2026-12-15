@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  FormEvent,
   Suspense,
   useCallback,
   useEffect,
@@ -16,16 +15,11 @@ import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
-import {
-  ChevronDown,
-  FileText,
-  Image as ImageIcon,
-} from "lucide-react";
+import { ChevronDown } from "lucide-react";
 
 import { AppLoadingScreen } from "@/components/app-loading-screen";
 import { AiChatComposerInput } from "@/components/ai-chat-composer-input";
-import { AiChatHistoryStack } from "@/components/ai-chat-history-stack";
-import { AiChatRevealMarkdown } from "@/components/ai-chat-reveal-markdown";
+import { AiChatMessageFeed } from "@/components/ai-chat-message-feed";
 import { AiChatThinking } from "@/components/ai-chat-thinking";
 import { MobileProfileHeader } from "@/components/mobile-profile-header";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
@@ -35,16 +29,16 @@ import { useMobileKeyboardOpen } from "@/hooks/use-mobile-keyboard-open";
 import { useStableSafeAreaBottom } from "@/hooks/use-stable-safe-area-bottom";
 import {
   AiConnectionOut,
+  AiConversationOut,
   AiMessageOut,
-  AiThreadOut,
-  createAiThread,
-  deleteAiThread,
+  AiPersonaOut,
+  fetchAiConversation,
+  fetchAiConversationMessages,
   fetchAiDeepseekConnection,
+  fetchAiPersonas,
   fetchAiYandexConnection,
-  fetchAiMessages,
-  fetchAiThreads,
   patchAiThread,
-  sendAiMessage,
+  sendAiConversationMessage,
 } from "@/lib/api";
 import {
   AI_CHAT_ACCEPT,
@@ -62,6 +56,7 @@ import {
   providerForModel,
   visionModelForProvider,
 } from "@/lib/ai-chat-providers";
+import { PERSONA_FALLBACK } from "@/lib/ai-chat-personas";
 import { consumeSharedAiChatFiles } from "@/lib/ai-chat-share-target";
 import {
   consumeAssistantHandoff,
@@ -71,7 +66,6 @@ import { ASSISTANT_HOME_EVENT } from "@/lib/assistant-home";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import {
   ACTIVE_TEXT_DARK,
-  ACCENT,
   ACCENT_FILL_LIGHT_SOLID,
   PLACEHOLDER_COLOR_DARK,
 } from "@/lib/colors";
@@ -411,78 +405,6 @@ const AUTH_PRIMARY_BUTTON_STYLE = {
     "linear-gradient(315deg, #9487F3 0%, #6C5DD7 57%, #6C5DD7 79%, #483BA6 100%)",
 } as CSSProperties;
 
-function isAiChatImageAttachment(att: {
-  kind?: string | null;
-  mime?: string | null;
-  data_base64?: string | null;
-}): boolean {
-  return (
-    (att.kind === "image" || (att.mime || "").startsWith("image/")) &&
-    Boolean(att.data_base64)
-  );
-}
-
-function UserChatMessage({ message }: { message: AiMessageOut }) {
-  const atts = message.attachments ?? [];
-  const imageAtts = atts.filter(isAiChatImageAttachment);
-  const chipAtts = atts.filter((att) => !isAiChatImageAttachment(att));
-  const showBubble = Boolean(message.content) || chipAtts.length > 0;
-
-  return (
-    <div className="flex w-full flex-col items-end gap-[8px]">
-      {imageAtts.length > 0 ? (
-        <div className="flex max-w-[min(92%,20rem)] flex-wrap justify-end gap-[6px]">
-          {imageAtts.map((att, idx) => {
-            const mime =
-              att.mime && att.mime.startsWith("image/") ? att.mime : "image/jpeg";
-            return (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                key={`${message.id}-img-${att.filename}-${idx}`}
-                src={`data:${mime};base64,${att.data_base64}`}
-                alt={att.filename}
-                className="max-h-52 max-w-full rounded-[12px] object-cover shadow-sm"
-                style={{ backgroundColor: "rgba(0,0,0,0.2)" }}
-              />
-            );
-          })}
-        </div>
-      ) : null}
-      {showBubble ? (
-        <div
-          className="max-w-[min(92%,42rem)] space-y-[8px] rounded-[9px] px-[15px] py-[10px] text-base font-normal leading-relaxed text-left"
-          style={{
-            backgroundColor: ACCENT,
-            color: "#FFFFFF",
-          }}
-        >
-          {chipAtts.length > 0 ? (
-            <div className="flex flex-wrap gap-[6px]">
-              {chipAtts.map((att, idx) => (
-                <span
-                  key={`${message.id}-file-${att.filename}-${idx}`}
-                  className="inline-flex max-w-full items-center gap-[6px] rounded-[8px] px-[8px] py-[4px] text-sm leading-relaxed"
-                  style={{ backgroundColor: "rgba(255, 255, 255, 0.18)" }}
-                >
-                  {att.kind === "image" || (att.mime || "").startsWith("image/") ? (
-                    <ImageIcon className="size-3.5 shrink-0" strokeWidth={1.5} />
-                  ) : (
-                    <FileText className="size-3.5 shrink-0" strokeWidth={1.5} />
-                  )}
-                  <span className="truncate">{att.filename}</span>
-                </span>
-              ))}
-            </div>
-          ) : null}
-          {message.content ? (
-            <div className="whitespace-pre-wrap break-words">{message.content}</div>
-          ) : null}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
 function AssistantPageInner() {
   const { status } = useSession();
   const { isDesktop } = useSidebar();
@@ -496,26 +418,25 @@ function AssistantPageInner() {
   const [yandexConnection, setYandexConnection] = useState<AiConnectionOut | null>(
     null
   );
-  const [threads, setThreads] = useState<AiThreadOut[]>([]);
-  const [activeThreadId, setActiveThreadId] = useState<number | null>(null);
+  const [conversation, setConversation] = useState<AiConversationOut | null>(null);
+  const [personas, setPersonas] = useState<AiPersonaOut[]>([PERSONA_FALLBACK]);
   const [messages, setMessages] = useState<AiMessageOut[]>([]);
+  const [hasMoreOlder, setHasMoreOlder] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [model, setModel] = useState("deepseek-chat");
   const [draft, setDraft] = useState("");
   const [pendingFiles, setPendingFiles] = useState<PendingAiChatFile[]>([]);
   const [loading, setLoading] = useState(true);
-  /** id треда, в котором сейчас ждём ответ (null = нигде). */
-  const [sendingThreadId, setSendingThreadId] = useState<number | null>(null);
+  const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** На мобилке: какой стэк раскрыт — второй скрывается. */
-  const [emptyStackFocus, setEmptyStackFocus] = useState<
-    "prompts" | "history" | null
-  >(null);
-  /** Инкремент при возврате на главный экран — обе стопки монтируются свёрнутыми. */
   const [emptyStacksKey, setEmptyStacksKey] = useState(0);
   /** Кнопка «вниз», как в ChatGPT — когда лента не у низа. */
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
   /** id ответов ассистента с анимацией появления (не при открытии истории). */
   const [animateReplyIds, setAnimateReplyIds] = useState<Set<number>>(
+    () => new Set()
+  );
+  const [animateUserIds, setAnimateUserIds] = useState<Set<number>>(
     () => new Set()
   );
 
@@ -530,23 +451,16 @@ function AssistantPageInner() {
   const programmaticScrollTimerRef = useRef<number | null>(null);
   const sharedHandledRef = useRef(false);
   const promptHandledRef = useRef(false);
+  const loadingOlderRef = useRef(false);
   const autoSendPayloadRef = useRef<{
     text: string;
     files: PendingAiChatFile[];
   } | null>(null);
   const autoSendAttemptedRef = useRef(false);
-  const activeThreadIdRef = useRef<number | null>(null);
-  activeThreadIdRef.current = activeThreadId;
 
-  const anySending = sendingThreadId !== null;
-  /**
-   * «Финатик думает» только в чате-источнике запроса.
-   * -1 — новый чат до ensureThread (activeThreadId ещё null).
-   */
-  const showThinking =
-    sendingThreadId !== null &&
-    (sendingThreadId === activeThreadId ||
-      (sendingThreadId === -1 && activeThreadId === null));
+  const anySending = sending;
+  const showThinking = sending;
+  const isEmptyChat = messages.length === 0 && !showThinking;
 
   const markProgrammaticScroll = useCallback((settleMs: number) => {
     programmaticScrollRef.current = true;
@@ -658,23 +572,56 @@ function AssistantPageInner() {
     return { conn, yandex };
   }, []);
 
-  const loadThreads = useCallback(async () => {
-    const list = await fetchAiThreads();
-    const safe = Array.isArray(list) ? list : [];
-    setThreads(safe);
-    return safe;
+  const loadConversationPage = useCallback(async () => {
+    const [conv, page, personaList] = await Promise.all([
+      fetchAiConversation(),
+      fetchAiConversationMessages({ limit: 40 }),
+      fetchAiPersonas().catch(() => [PERSONA_FALLBACK]),
+    ]);
+    setConversation(conv);
+    setPersonas(Array.isArray(personaList) && personaList.length ? personaList : [PERSONA_FALLBACK]);
+    const rows = Array.isArray(page.items) ? page.items : [];
+    setMessages(rows);
+    setHasMoreOlder(Boolean(page.has_more));
+    if (conv.model) setModel(conv.model);
+    return conv;
   }, []);
 
-  const loadMessages = useCallback(async (threadId: number) => {
-    const list = await fetchAiMessages(threadId);
-    const rows = Array.isArray(list) ? list : [];
-    const visible = rows.filter(
-      (m) =>
-        m.role === "user" ||
-        (m.role === "assistant" && !m.tool_calls_json)
-    );
-    setMessages(visible);
-  }, []);
+  const loadOlderMessages = useCallback(async () => {
+    if (!hasMoreOlder || loadingOlderRef.current || messages.length === 0) return;
+    const el = messagesScrollRef.current;
+    const beforeId = messages[0]?.id;
+    if (beforeId == null) return;
+    loadingOlderRef.current = true;
+    setLoadingOlder(true);
+    const prevHeight = el?.scrollHeight ?? 0;
+    const prevTop = el?.scrollTop ?? 0;
+    try {
+      const page = await fetchAiConversationMessages({
+        beforeId,
+        limit: 40,
+      });
+      const older = Array.isArray(page.items) ? page.items : [];
+      setHasMoreOlder(Boolean(page.has_more));
+      if (older.length) {
+        setMessages((prev) => {
+          const seen = new Set(prev.map((m) => m.id));
+          const merged = older.filter((m) => !seen.has(m.id));
+          return [...merged, ...prev];
+        });
+        requestAnimationFrame(() => {
+          if (!el) return;
+          const delta = el.scrollHeight - prevHeight;
+          el.scrollTop = prevTop + delta;
+        });
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось подгрузить историю");
+    } finally {
+      loadingOlderRef.current = false;
+      setLoadingOlder(false);
+    }
+  }, [hasMoreOlder, messages]);
 
   useEffect(() => {
     if (status === "loading") return;
@@ -687,16 +634,19 @@ function AssistantPageInner() {
       setLoading(true);
       setError(null);
       try {
-        const [connections] = await Promise.all([loadConnection(), loadThreads()]);
+        const connections = await loadConnection();
         if (cancelled) return;
-        // По умолчанию — новый пустой диалог; список чатов на мобилке не открываем.
-        setActiveThreadId(null);
-        setMessages([]);
-        setModel(
-          connections?.conn?.default_model ||
-            connections?.yandex?.default_model ||
-            "deepseek-chat"
-        );
+        const conv = await loadConversationPage();
+        if (cancelled) return;
+        if (!conv?.model) {
+          setModel(
+            connections?.conn?.default_model ||
+              connections?.yandex?.default_model ||
+              "deepseek-chat"
+          );
+        }
+        stickToBottomRef.current = true;
+        scrollInstantRef.current = true;
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : "Ошибка загрузки");
       } finally {
@@ -706,7 +656,7 @@ function AssistantPageInner() {
     return () => {
       cancelled = true;
     };
-  }, [status, loadConnection, loadThreads]);
+  }, [status, loadConnection, loadConversationPage]);
 
   useLayoutEffect(() => {
     if (revealAssistantOnNextLayoutRef.current) {
@@ -847,73 +797,23 @@ function AssistantPageInner() {
     };
   }, [searchParams, addPendingFiles, router]);
 
-  const ensureThread = async (): Promise<number> => {
-    if (activeThreadId) return activeThreadId;
-    const provider = providerForModel(model);
-    const t = await createAiThread({ model, provider });
-    setThreads((prev) => [t, ...prev]);
-    setActiveThreadId(t.id);
-    return t.id;
-  };
-
-  const onSelectThread = async (id: number) => {
-    // Сразу уходим с empty-state: иначе на время loadMessages снова вспыхивают пресеты.
-    setEmptyStackFocus(null);
-    setAnimateReplyIds(new Set());
-    setActiveThreadId(id);
-    setMessages([]);
-    setError(null);
-    setShowJumpToBottom(false);
-    stickToBottomRef.current = true;
-    const t = threads.find((x) => x.id === id);
-    if (t?.model) setModel(t.model);
-    try {
-      await loadMessages(id);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось загрузить сообщения");
-    }
-  };
-
-  /** Новый диалог без записи в API — тред создаётся при первой отправке (ensureThread). */
-  const onNewThread = useCallback(() => {
-    setEmptyStackFocus(null);
+  /** Повторный тап «Ассистент» — к низу ленты и фокус композера. */
+  const onAssistantHome = useCallback(() => {
     setEmptyStacksKey((k) => k + 1);
-    setAnimateReplyIds(new Set());
-    setShowJumpToBottom(false);
-    stickToBottomRef.current = true;
-    setActiveThreadId(null);
-    setMessages([]);
     setError(null);
-    setDraft("");
-    setPendingFiles((prev) => {
-      revokePendingAiChatFiles(prev);
-      return [];
-    });
-  }, []);
+    stickToBottomRef.current = true;
+    scrollChatToBottom("smooth");
+    const el = document.querySelector<HTMLTextAreaElement>(
+      '[data-ai-chat-composer="1"] textarea'
+    );
+    el?.focus();
+  }, [scrollChatToBottom]);
 
   useEffect(() => {
-    const onHome = () => onNewThread();
+    const onHome = () => onAssistantHome();
     window.addEventListener(ASSISTANT_HOME_EVENT, onHome);
     return () => window.removeEventListener(ASSISTANT_HOME_EVENT, onHome);
-  }, [onNewThread]);
-
-  const onDeleteThread = async (id: number) => {
-    try {
-      await deleteAiThread(id);
-      const next = threads.filter((t) => t.id !== id);
-      setThreads(next);
-      if (activeThreadId === id) {
-        if (next[0]) {
-          await onSelectThread(next[0].id);
-        } else {
-          setActiveThreadId(null);
-          setMessages([]);
-        }
-      }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось удалить чат");
-    }
-  };
+  }, [onAssistantHome]);
 
   const sendText = async (rawText: string, filesOverride?: PendingAiChatFile[]) => {
     const text = rawText.trim();
@@ -932,15 +832,13 @@ function AssistantPageInner() {
       );
       return;
     }
-    // Пока нет id треда (новый чат) — помечаем «ожидание»; после ensureThread уточним id.
-    setSendingThreadId(activeThreadId ?? -1);
+    setSending(true);
     setError(null);
     stickToBottomRef.current = true;
     scrollInstantRef.current = true;
 
     let attachments: Awaited<ReturnType<typeof prepareAiChatAttachments>> = [];
     try {
-      // Сначала готовим вложения (изображения/PDF → base64, текст → text).
       if (filesToSend.length > 0) {
         attachments = await prepareAiChatAttachments(filesToSend.map((p) => p.file));
         attachments = attachments.filter(
@@ -955,7 +853,7 @@ function AssistantPageInner() {
         }
       }
     } catch (err) {
-      setSendingThreadId(null);
+      setSending(false);
       setError(err instanceof Error ? err.message : "Не удалось прочитать файл");
       return;
     }
@@ -992,20 +890,21 @@ function AssistantPageInner() {
       attachments: optimisticAttachments,
       created_at: new Date().toISOString(),
     };
+    setAnimateUserIds((prev) => {
+      const next = new Set(prev);
+      next.add(optimistic.id);
+      return next;
+    });
     setMessages((prev) => [...prev, optimistic]);
     requestAnimationFrame(() => scrollChatToBottom("auto"));
-    let requestThreadId: number | null = activeThreadId;
     try {
-      const threadId = await ensureThread();
-      requestThreadId = threadId;
-      setSendingThreadId(threadId);
-      if (modelForSend) {
-        await patchAiThread(threadId, {
+      if (conversation?.id && modelForSend) {
+        await patchAiThread(conversation.id, {
           model: modelForSend,
           provider: providerForSend,
         }).catch(() => undefined);
       }
-      const res = await sendAiMessage(threadId, {
+      const res = await sendAiConversationMessage({
         content: contentForApi,
         model: modelForSend,
         provider: providerForSend,
@@ -1020,40 +919,44 @@ function AssistantPageInner() {
             }))
           : undefined,
       });
-      // Не перетираем ленту другого чата, если пользователь уже переключился.
-      if (activeThreadIdRef.current === requestThreadId) {
-        // Не уезжаем в самый низ: покажем начало ответа ассистента.
-        stickToBottomRef.current = false;
-        revealAssistantOnNextLayoutRef.current = true;
-        setAnimateReplyIds((prev) => {
-          const next = new Set(prev);
-          next.add(res.assistant_message.id);
-          return next;
-        });
-        setMessages((prev) => {
-          const withoutOptimistic = prev.filter((m) => m.id !== optimistic.id);
-          return [
-            ...withoutOptimistic,
-            res.user_message,
-            res.assistant_message,
-          ].filter((m) => m.role === "user" || (m.role === "assistant" && !m.tool_calls_json));
-        });
-        setDraft("");
-      }
-      revokePendingAiChatFiles(filesToSend);
-      setThreads((prev) => {
-        const rest = prev.filter((t) => t.id !== res.thread.id);
-        return [res.thread, ...rest];
+      stickToBottomRef.current = false;
+      revealAssistantOnNextLayoutRef.current = true;
+      setAnimateReplyIds((prev) => {
+        const next = new Set(prev);
+        next.add(res.assistant_message.id);
+        return next;
       });
-    } catch (err) {
-      if (activeThreadIdRef.current === requestThreadId) {
-        setMessages((prev) => prev.filter((m) => m.id !== optimistic.id));
-        setDraft(text);
-        setPendingFiles(filesToSend);
-        setError(err instanceof Error ? err.message : "Ошибка отправки");
+      setAnimateUserIds((prev) => {
+        const next = new Set(prev);
+        next.delete(optimistic.id);
+        next.add(res.user_message.id);
+        return next;
+      });
+      setMessages((prev) => {
+        const withoutOptimistic = prev.filter((m) => m.id !== optimistic.id);
+        return [...withoutOptimistic, res.user_message, res.assistant_message];
+      });
+      if (res.conversation) setConversation(res.conversation);
+      else if (res.thread) {
+        setConversation({
+          id: res.thread.id,
+          title: res.thread.title,
+          provider: res.thread.provider,
+          model: res.thread.model,
+          has_summary: res.thread.has_summary,
+          created_at: res.thread.created_at,
+          updated_at: res.thread.updated_at,
+        });
       }
+      setDraft("");
+      revokePendingAiChatFiles(filesToSend);
+    } catch (err) {
+      setMessages((prev) => prev.filter((m) => m.id !== optimistic.id));
+      setDraft(text);
+      setPendingFiles(filesToSend);
+      setError(err instanceof Error ? err.message : "Ошибка отправки");
     } finally {
-      setSendingThreadId((prev) => (prev === requestThreadId || prev === -1 ? null : prev));
+      setSending(false);
     }
   };
 
@@ -1066,11 +969,6 @@ function AssistantPageInner() {
     autoSendPayloadRef.current = null;
     void sendText(payload.text, payload.files);
   }, [loading, anySending, selectedProviderReady]);
-
-  const onSend = async (e?: FormEvent) => {
-    e?.preventDefault();
-    await sendText(draft);
-  };
 
   const onPickFiles = (fileList: FileList | File[] | null) => {
     if (!fileList || !fileList.length) return;
@@ -1094,35 +992,6 @@ function AssistantPageInner() {
     });
   }, []);
 
-  // Стабильное дерево сообщений: при вводе в композер (draft) не пересоздаём markdown/иконки.
-  const messageNodes = useMemo(
-    () =>
-      messages.map((m) =>
-        m.role === "user" ? (
-          <UserChatMessage key={m.id} message={m} />
-        ) : (
-          <div
-            key={m.id}
-            data-ai-role="assistant"
-            className={cn(
-              "w-full min-w-0 space-y-[10px] px-0.5 text-base font-normal leading-relaxed",
-              animateReplyIds.has(m.id) && "ai-chat-reply-enter"
-            )}
-            style={{ color: ACTIVE_TEXT_DARK }}
-          >
-            {m.content ? (
-              <AiChatRevealMarkdown
-                content={m.content}
-                animate={animateReplyIds.has(m.id)}
-                onDone={() => clearReplyAnimation(m.id)}
-              />
-            ) : null}
-          </div>
-        )
-      ),
-    [messages, animateReplyIds, clearReplyAnimation]
-  );
-
   const chatPane = (
     <section className="flex min-h-0 w-full flex-1 flex-col rounded-[9px] md:h-full">
       {!isDesktop ? <MobileProfileHeader showSearch={false} /> : null}
@@ -1134,6 +1003,10 @@ function AssistantPageInner() {
           onScroll={() => {
             if (programmaticScrollRef.current) return;
             updateJumpToBottomVisibility();
+            const el = messagesScrollRef.current;
+            if (el && el.scrollTop < 80) {
+              void loadOlderMessages();
+            }
           }}
           className="scrollbar-app absolute inset-0 min-h-0 overflow-y-auto overscroll-y-none"
           data-app-scroll-container
@@ -1151,12 +1024,12 @@ function AssistantPageInner() {
           <div
             ref={messagesContentRef}
             className={cn(
-              messages.length === 0 && !showThinking
+              isEmptyChat
                 ? "flex min-h-full w-full flex-col items-center justify-center py-6"
-                : "space-y-[20px]"
+                : "w-full py-4"
             )}
           >
-            {messages.length === 0 && !showThinking && activeThreadId === null ? (
+            {isEmptyChat ? (
               <div className="flex w-full max-w-[640px] flex-col items-center gap-[16px] px-1 md:max-w-none">
                 <div className="flex flex-col items-center gap-[10px] text-center">
                   <Image
@@ -1180,64 +1053,68 @@ function AssistantPageInner() {
                   </div>
                 </div>
                 <div className="flex w-full flex-col gap-[20px] md:gap-10">
-                  {emptyStackFocus !== "history" ? (
-                    <SuggestionPromptCards
-                      key={`prompts-${emptyStacksKey}`}
-                      stacked={!isDesktop}
-                      disabled={!selectedProviderReady || anySending}
-                      onSelect={(prompt) => void sendText(prompt)}
-                      onExpandChange={(expanded) => {
-                        // На мобилке стэк; на десктопе сетка — focus всё равно прячет историю при взаимодействии.
-                        setEmptyStackFocus(expanded ? "prompts" : null);
-                      }}
-                    />
-                  ) : null}
-                  {threads.length > 0 && emptyStackFocus !== "prompts" ? (
-                    <AiChatHistoryStack
-                      key={`history-${emptyStacksKey}`}
-                      threads={threads}
-                      stacked
-                      disabled={!hasAnyAiKey || anySending}
-                      onSelectThread={(id) => void onSelectThread(id)}
-                      onExpandChange={(expanded) => {
-                        setEmptyStackFocus(expanded ? "history" : null);
-                      }}
-                    />
-                  ) : null}
+                  <SuggestionPromptCards
+                    key={`prompts-${emptyStacksKey}`}
+                    stacked={!isDesktop}
+                    disabled={!selectedProviderReady || anySending}
+                    onSelect={(prompt) => void sendText(prompt)}
+                  />
                 </div>
-                {/* Место под композер + fade, чтобы стопки уходили в градиент. */}
                 <div
                   aria-hidden
                   className="shrink-0 w-full"
                   style={{ height: CHAT_BOTTOM_SPACER_PX }}
                 />
               </div>
-            ) : null}
-
-            {messageNodes}
-
-            {showThinking ? <AiChatThinking /> : null}
-            {error ? (
-              <div className="text-base font-normal" style={{ color: "#FB4C4F" }}>
+            ) : (
+              <AiChatMessageFeed
+                messages={messages}
+                personas={personas}
+                animateReplyIds={animateReplyIds}
+                animateUserIds={animateUserIds}
+                onClearReplyAnimation={clearReplyAnimation}
+                scrollParentRef={messagesScrollRef}
+                header={
+                  loadingOlder || hasMoreOlder ? (
+                    <div
+                      className="py-2 text-center text-sm"
+                      style={{ color: PLACEHOLDER_COLOR_DARK }}
+                    >
+                      {loadingOlder ? "Загрузка…" : hasMoreOlder ? "Прокрутите вверх для истории" : null}
+                    </div>
+                  ) : null
+                }
+                footer={
+                  <>
+                    {showThinking ? <AiChatThinking /> : null}
+                    {error ? (
+                      <div className="text-base font-normal" style={{ color: "#FB4C4F" }}>
+                        {error}
+                      </div>
+                    ) : null}
+                    <div
+                      aria-hidden
+                      className="shrink-0"
+                      style={{ height: CHAT_BOTTOM_SPACER_PX }}
+                    />
+                    <div ref={bottomRef} />
+                  </>
+                }
+              />
+            )}
+            {isEmptyChat && error ? (
+              <div className="mt-3 text-base font-normal" style={{ color: "#FB4C4F" }}>
                 {error}
               </div>
             ) : null}
-            {messages.length > 0 || showThinking || error ? (
-              <div
-                aria-hidden
-                className="shrink-0"
-                style={{ height: CHAT_BOTTOM_SPACER_PX }}
-              />
-            ) : null}
-            <div ref={bottomRef} />
           </div>
           </div>
         </div>
 
       </div>
 
-      <form
-        onSubmit={onSend}
+      {/* Не <form>: на iOS PWA форма даёт accessory bar (↑↓ и ✓) над клавиатурой. */}
+      <div
         className={cn(
           "z-[40] w-full shrink-0",
           !isDesktop && keyboardOpen ? "fixed inset-x-0 bottom-0" : "relative z-[1]"
@@ -1317,7 +1194,7 @@ function AssistantPageInner() {
             onVoiceError={setError}
           />
         </div>
-      </form>
+      </div>
     </section>
   );
 

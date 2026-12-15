@@ -486,6 +486,8 @@ export function AiChatComposerInput({
     stopListening({ commit: false });
   };
 
+  const sentByPointerRef = React.useRef(false);
+
   const handleSend = () => {
     if (locked || !canSend) return;
     if (listening) {
@@ -497,6 +499,7 @@ export function AiChatComposerInput({
 
   return (
     <div
+      data-ai-chat-composer="1"
       className={cn("relative w-full cursor-text", className)}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
@@ -524,10 +527,21 @@ export function AiChatComposerInput({
             accept={accept}
             multiple
             tabIndex={-1}
+            // iOS: не даём file input забирать фокус и открывать клавиатуру.
+            onFocus={(e) => e.target.blur()}
             onChange={(e) => {
               const files = e.target.files;
               if (files?.length) onFilesSelected?.(files);
               e.target.value = "";
+              e.target.blur();
+              // После системного picker iOS иногда оставляет фокус на textarea —
+              // тогда бар считает клавиатуру открытой и прячется.
+              if (
+                document.activeElement instanceof HTMLElement &&
+                document.activeElement !== e.target
+              ) {
+                document.activeElement.blur();
+              }
             }}
           />
 
@@ -625,12 +639,15 @@ export function AiChatComposerInput({
               e.preventDefault();
               onFilesSelected?.(files);
             }}
+            enterKeyHint="enter"
             onKeyDown={(e) => {
               if (listening) {
                 e.preventDefault();
                 return;
               }
-              if (e.key === "Enter" && !e.shiftKey) {
+              // Enter = новая строка. Отправка только кнопкой «Отправить».
+              // Cmd/Ctrl+Enter — быстрая отправка с десктопной клавиатуры.
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                 e.preventDefault();
                 handleSend();
               }
@@ -665,8 +682,20 @@ export function AiChatComposerInput({
                   "disabled:pointer-events-none disabled:opacity-50",
                   "hover:bg-[rgba(108,93,215,0.18)]"
                 )}
-                onClick={(e) => {
+                onPointerDown={(e) => {
+                  // iOS PWA: без preventDefault жест сначала фокусит textarea →
+                  // вспышка клавиатуры, потом picker, бар залипает скрытым.
+                  e.preventDefault();
                   e.stopPropagation();
+                }}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const active = document.activeElement;
+                  if (active instanceof HTMLElement && active !== fileInputRef.current) {
+                    active.blur();
+                  }
+                  // Синхронно в жесте пользователя — иначе iOS может не открыть picker.
                   fileInputRef.current?.click();
                 }}
               >
@@ -832,13 +861,23 @@ export function AiChatComposerInput({
                   color: "#fff",
                 }}
                 onPointerDown={(e) => {
-                  // Не даём textarea потерять фокус до click: иначе клавиатура
-                  // сворачивается, fixed-композер прыгает и click по «Отправить» теряется.
+                  // iOS PWA: отправляем на pointerdown. Если ждать click, blur
+                  // сворачивает клавиатуру, композер прыгает и жест «теряется».
                   if (e.button !== 0) return;
                   e.preventDefault();
+                  e.stopPropagation();
+                  sentByPointerRef.current = true;
+                  handleSend();
+                  window.setTimeout(() => {
+                    sentByPointerRef.current = false;
+                  }, 400);
                 }}
                 onClick={(e) => {
+                  e.preventDefault();
                   e.stopPropagation();
+                  // После pointerdown click тоже приходит — не шлём дважды.
+                  // Чистый click (клавиатура / a11y) — отправляем здесь.
+                  if (sentByPointerRef.current) return;
                   handleSend();
                 }}
               >

@@ -471,15 +471,9 @@ def ensure_backfill(db: Session, user: User, *, max_batches: int = 8) -> bool:
     return False
 
 
-def cross_chat_preamble(db: Session, user: User, thread: AiChatThread) -> str:
+def conversation_preamble(db: Session, user: User, thread: AiChatThread) -> str:
+    """Short action-journal pointer for the unified conversation (no multi-chat list)."""
     caught_up = ensure_backfill(db, user, max_batches=4)
-    others = (
-        db.query(AiChatThread)
-        .filter(AiChatThread.user_id == user.id, AiChatThread.id != thread.id)
-        .order_by(AiChatThread.updated_at.desc())
-        .limit(15)
-        .all()
-    )
     actions = (
         db.query(AiChatAction)
         .filter(AiChatAction.user_id == user.id, AiChatAction.rolled_back_at.is_(None))
@@ -488,37 +482,37 @@ def cross_chat_preamble(db: Session, user: User, thread: AiChatThread) -> str:
         .all()
     )
     lines = [
-        f"Текущий чат: #{thread.id} «{thread.title or 'Новый чат'}».",
-        "Другие чаты этого пользователя (новые сверху):",
+        "Единый диалог с пользователем. Отдельных чатов больше нет.",
+        "Последние изменения данных (новые сверху):",
     ]
-    if others:
-        for chat in others:
-            lines.append(
-                f"- #{chat.id} «{chat.title}», обновлён {_fmt_dt(chat.updated_at)}"
-            )
-    else:
-        lines.append("- других чатов пока нет")
-    lines.append("Последние изменения данных во всех чатах (новые сверху):")
     if actions:
         for action in actions:
-            where = "этот чат" if action.thread_id == thread.id else f"чат «{action.thread_title}»"
-            tail = " Можно откатить." if action.reversible else " Автооткат недоступен, запись только для поиска."
+            tail = (
+                " Можно откатить."
+                if action.reversible
+                else " Автооткат недоступен, запись только для поиска."
+            )
             lines.append(
-                f"- журнал #{action.id} {_fmt_dt(action.created_at)} {where}: {action.summary}.{tail}"
+                f"- журнал #{action.id} {_fmt_dt(action.created_at)}: {action.summary}.{tail}"
             )
     else:
         lines.append("- журнал пока пуст")
     lines.append(
-        "Это короткий указатель, не вся память. "
-        "Полная переписка любого чата: list_chats, read_chat, search_chats. "
-        "Полный журнал с id операций: list_chat_actions. Откат: rollback_chat_actions."
+        "Полный журнал с id операций: list_chat_actions. Откат: rollback_chat_actions. "
+        "Память паттернов: get_user_memory / update_user_memory. "
+        "Сжатое прошлое диалога: get_conversation_summary."
     )
     if not caught_up:
         lines.append(
             "Старая история ещё дочитывается. Вызови list_chat_actions, чтобы добрать журнал."
         )
+    _ = thread
     text = "\n".join(lines)
     return text[:8000]
+
+
+# Backward-compatible alias for any leftover imports.
+cross_chat_preamble = conversation_preamble
 
 
 def list_chats(db: Session, user: User, *, limit: int = 40) -> dict[str, Any]:

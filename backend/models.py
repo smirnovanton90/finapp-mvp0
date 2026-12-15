@@ -93,6 +93,9 @@ class User(Base):
     ai_chat_actions: Mapped[list["AiChatAction"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
+    ai_user_memories: Mapped[list["AiUserMemory"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
 
 
 class AiProviderConnection(Base):
@@ -139,6 +142,11 @@ class AiChatThread(Base):
     title: Mapped[str] = mapped_column(String(200), nullable=False, server_default="Новый чат")
     provider: Mapped[str] = mapped_column(String(40), nullable=False, server_default="deepseek")
     model: Mapped[str] = mapped_column(String(120), nullable=False, server_default="deepseek-chat")
+    is_primary: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="false", default=False
+    )
+    summary_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    summary_until_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -153,7 +161,16 @@ class AiChatThread(Base):
     messages: Mapped[list["AiChatMessage"]] = relationship(
         back_populates="thread",
         cascade="all, delete-orphan",
-        order_by="AiChatMessage.id",
+        order_by="AiChatMessage.created_at, AiChatMessage.id",
+    )
+
+    __table_args__ = (
+        Index(
+            "ux_ai_chat_threads_user_primary",
+            "user_id",
+            unique=True,
+            postgresql_where=text("is_primary = true"),
+        ),
     )
 
 
@@ -171,11 +188,47 @@ class AiChatMessage(Base):
     tool_calls_json: Mapped[list | dict | None] = mapped_column(JSONB, nullable=True)
     ui_cards_json: Mapped[list | dict | None] = mapped_column(JSONB, nullable=True)
     attachments_json: Mapped[list | dict | None] = mapped_column(JSONB, nullable=True)
+    persona_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
     thread: Mapped["AiChatThread"] = relationship(back_populates="messages")
+
+    __table_args__ = (
+        Index(
+            "ix_ai_chat_messages_thread_created",
+            "thread_id",
+            "created_at",
+            "id",
+        ),
+    )
+
+
+class AiUserMemory(Base):
+    """Долговременная память паттернов пользователя для единого AI-чата."""
+
+    __tablename__ = "ai_user_memories"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    key: Mapped[str] = mapped_column(String(80), nullable=False)
+    value: Mapped[dict | list | None] = mapped_column(JSONB, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    user: Mapped["User"] = relationship(back_populates="ai_user_memories")
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "key", name="ux_ai_user_memories_user_key"),
+        Index("ix_ai_user_memories_user_id", "user_id"),
+    )
 
 
 class AiChatAction(Base):

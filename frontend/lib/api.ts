@@ -2788,8 +2788,27 @@ export type AiThreadOut = {
   title: string;
   provider: string;
   model: string;
+  is_primary?: boolean;
+  has_summary?: boolean;
   created_at: string;
   updated_at: string;
+};
+
+export type AiConversationOut = {
+  id: number;
+  title: string;
+  provider: string;
+  model: string;
+  has_summary?: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AiPersonaOut = {
+  id: string;
+  display_name: string;
+  short_bio: string;
+  avatar_key: string;
 };
 
 export type AiAttachmentOut = {
@@ -2819,7 +2838,13 @@ export type AiMessageOut = {
   tool_calls_json?: unknown;
   ui_cards?: AiEntityCard[];
   attachments?: AiAttachmentOut[];
+  persona_id?: string | null;
   created_at: string;
+};
+
+export type AiMessagesPageOut = {
+  items: AiMessageOut[];
+  has_more: boolean;
 };
 
 export type AiToolTraceItem = {
@@ -2839,6 +2864,7 @@ export type AiMessageSendResponse = {
   tool_trace: AiToolTraceItem[];
   entity_cards?: AiEntityCard[];
   thread: AiThreadOut;
+  conversation?: AiConversationOut | null;
 };
 
 export async function fetchAiDeepseekConnection(): Promise<AiConnectionOut> {
@@ -2898,12 +2924,56 @@ export async function deleteAiYandexConnection(): Promise<AiConnectionOut> {
   return res.json();
 }
 
+export async function fetchAiPersonas(): Promise<AiPersonaOut[]> {
+  const res = await authFetch(`${API_BASE}/users/me/ai/personas`);
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
+
+export async function fetchAiConversation(): Promise<AiConversationOut> {
+  const res = await authFetch(`${API_BASE}/users/me/ai/conversation`);
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
+
+export async function fetchAiConversationMessages(params?: {
+  beforeId?: number;
+  limit?: number;
+}): Promise<AiMessagesPageOut> {
+  const qs = new URLSearchParams();
+  if (params?.beforeId != null) qs.set("before_id", String(params.beforeId));
+  if (params?.limit != null) qs.set("limit", String(params.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const res = await authFetch(
+    `${API_BASE}/users/me/ai/conversation/messages${suffix}`
+  );
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
+
+export async function sendAiConversationMessage(payload: {
+  content: string;
+  model?: string;
+  provider?: string;
+  attachments?: AiAttachmentIn[];
+}): Promise<AiMessageSendResponse> {
+  const res = await authFetch(`${API_BASE}/users/me/ai/conversation/messages`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
+
+/** @deprecated unified chat — use fetchAiConversation */
 export async function fetchAiThreads(): Promise<AiThreadOut[]> {
   const res = await authFetch(`${API_BASE}/users/me/ai/threads`);
   if (!res.ok) throw new Error(await readError(res));
   return res.json();
 }
 
+/** @deprecated unified chat — use fetchAiConversation */
 export async function createAiThread(payload?: {
   title?: string;
   model?: string;
@@ -2938,6 +3008,7 @@ export async function patchAiThread(
   return res.json();
 }
 
+/** @deprecated unified chat — use fetchAiConversationMessages */
 export async function fetchAiMessages(threadId: number): Promise<AiMessageOut[]> {
   const res = await authFetch(
     `${API_BASE}/users/me/ai/threads/${threadId}/messages`
@@ -2946,6 +3017,7 @@ export async function fetchAiMessages(threadId: number): Promise<AiMessageOut[]>
   return res.json();
 }
 
+/** @deprecated unified chat — use sendAiConversationMessage */
 export async function sendAiMessage(
   threadId: number,
   payload: {

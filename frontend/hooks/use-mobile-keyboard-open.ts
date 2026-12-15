@@ -3,9 +3,10 @@
 import { useEffect, useState } from "react";
 
 /**
- * Клавиатура открыта: фокус в текстовом поле.
- * Не опираемся на «залипший» visualViewport после закрытия — иначе меню
- * скрыто/композер думает, что клавиатура ещё открыта.
+ * Клавиатура открыта: фокус в текстовом поле И viewport реально сжат.
+ * Только focus даёт ложные срабатывания на iOS после file picker
+ * (textarea остаётся focused, клавиатуры нет → бар скрыт, композер у низа).
+ * Только visualViewport залипает после закрытия клавиатуры — поэтому оба сигнала.
  */
 const FOCUS_OUT_DELAY_MS = 200;
 
@@ -29,6 +30,22 @@ function isEditableTarget(el: EventTarget | null): boolean {
   ].includes(type);
 }
 
+/** Viewport заметно короче окна — типичный признак экранной клавиатуры. */
+function viewportLooksLikeKeyboard(): boolean {
+  if (typeof window === "undefined") return false;
+  const vv = window.visualViewport;
+  if (!vv) return true; // нет API — полагаемся на focus
+  const heightRatio = vv.height / Math.max(window.innerHeight, 1);
+  // Клавиатура обычно съедает >20% высоты; offsetTop растёт при сдвиге layout.
+  return heightRatio < 0.82 || vv.offsetTop > 40;
+}
+
+function computeKeyboardOpen(): boolean {
+  const focused = isEditableTarget(document.activeElement);
+  if (!focused) return false;
+  return viewportLooksLikeKeyboard();
+}
+
 export function useMobileKeyboardOpen(): boolean {
   const [open, setOpen] = useState(false);
 
@@ -38,9 +55,9 @@ export function useMobileKeyboardOpen(): boolean {
     let focusOutTimer: ReturnType<typeof setTimeout> | null = null;
 
     const apply = () => {
-      const focused = isEditableTarget(document.activeElement);
-      setOpen(focused);
-      if (!focused) {
+      const next = computeKeyboardOpen();
+      setOpen(next);
+      if (!next) {
         // iOS: сброс scroll убирает залипший offset visualViewport / fixed bottom.
         window.scrollTo(0, 0);
         document.documentElement.scrollTop = 0;
@@ -54,7 +71,11 @@ export function useMobileKeyboardOpen(): boolean {
         focusOutTimer = null;
       }
       if (isEditableTarget(document.activeElement)) {
+        // Сразу показать «открыто», VV догонит на resize; иначе бар мигает.
         setOpen(true);
+        window.requestAnimationFrame(apply);
+        window.setTimeout(apply, 100);
+        window.setTimeout(apply, 280);
         return;
       }
       apply();
@@ -70,14 +91,35 @@ export function useMobileKeyboardOpen(): boolean {
       }, FOCUS_OUT_DELAY_MS);
     };
 
+    const onViewportChange = () => {
+      apply();
+    };
+
+    // Возврат из системного меню файлов / камеры iOS.
+    const onResume = () => {
+      window.setTimeout(apply, 50);
+      window.setTimeout(apply, 300);
+      window.setTimeout(apply, 700);
+    };
+
     apply();
     window.addEventListener("focusin", onFocusIn);
     window.addEventListener("focusout", onFocusOut);
+    window.visualViewport?.addEventListener("resize", onViewportChange);
+    window.visualViewport?.addEventListener("scroll", onViewportChange);
+    window.addEventListener("visibilitychange", onResume);
+    window.addEventListener("pageshow", onResume);
+    window.addEventListener("focus", onResume);
 
     return () => {
       if (focusOutTimer) clearTimeout(focusOutTimer);
       window.removeEventListener("focusin", onFocusIn);
       window.removeEventListener("focusout", onFocusOut);
+      window.visualViewport?.removeEventListener("resize", onViewportChange);
+      window.visualViewport?.removeEventListener("scroll", onViewportChange);
+      window.removeEventListener("visibilitychange", onResume);
+      window.removeEventListener("pageshow", onResume);
+      window.removeEventListener("focus", onResume);
     };
   }, []);
 

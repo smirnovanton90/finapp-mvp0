@@ -167,40 +167,48 @@ def openai_tool_definitions(*, include_web: bool = False) -> list[dict[str, Any]
     tools = [
         *web_tools,
         _tool(
-            "list_chats",
-            "List this user's AI chats (thread_id, title, dates), including chats other than "
-            "the current one. Use to see where past work happened.",
-            {"limit": {"type": "integer"}},
+            "get_conversation_summary",
+            "Get the rolling summary of older parts of this unified conversation "
+            "(what was discussed before the recent message window).",
+            {},
         ),
         _tool(
-            "read_chat",
-            "Read one chat by thread_id. Any chat of this user, not only the current one. "
-            "User and assistant text, tool names, and that chat's data-change journal. "
-            "Paginate older messages with before_message_id.",
+            "get_user_memory",
+            "Read durable user memory: category patterns, preferences, habits. "
+            "Optional key filter, e.g. category_patterns.",
             {
-                "thread_id": {"type": "integer"},
-                "limit": {"type": "integer"},
-                "before_message_id": {"type": "integer"},
+                "key": {
+                    "type": "string",
+                    "description": "Optional memory key (e.g. category_patterns)",
+                },
             },
-            ["thread_id"],
         ),
         _tool(
-            "search_chats",
-            "Search text across all of this user's chats and the action journal. "
-            "Use when the user asks what was said or done in another chat.",
+            "update_user_memory",
+            "Write or merge durable user memory. Use for category assignment patterns "
+            "(merchant/comment → category), preferred accounts, recurring habits. "
+            "merge=true (default) deep-merges object values.",
             {
-                "query": {"type": "string"},
-                "thread_id": {"type": "integer", "description": "Optional: only this chat"},
-                "limit": {"type": "integer"},
+                "key": {
+                    "type": "string",
+                    "description": "Memory key, e.g. category_patterns or preferences",
+                },
+                "value": {
+                    "type": "object",
+                    "description": "JSON object to store or merge",
+                },
+                "merge": {
+                    "type": "boolean",
+                    "description": "Merge into existing object (default true)",
+                },
             },
-            ["query"],
+            ["key", "value"],
         ),
         _tool(
             "list_chat_actions",
-            "Journal of data changes made from AI chats: which chat, when, which tool, "
-            "entity ids, and whether rollback is possible. Includes older chats, so past "
-            "deletes show up here. Call this first when something disappeared or the user "
-            "asks who changed data. Newest first. Then rollback_chat_actions.",
+            "Journal of data changes made from the AI chat: when, which tool, "
+            "entity ids, and whether rollback is possible. Call this first when something "
+            "disappeared or the user asks who changed data. Newest first. Then rollback_chat_actions.",
             {
                 "thread_id": {"type": "integer"},
                 "tool_name": {"type": "string"},
@@ -1129,27 +1137,31 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
             list(a.get("transaction_ids") or []),
         )
 
-    def list_chats(db: Session, user: User, a: dict[str, Any]) -> Any:
-        return journal.list_chats(db, user, limit=int(a.get("limit") or 40))
+    def get_conversation_summary(db: Session, user: User, a: dict[str, Any]) -> Any:
+        from ai_chat import memory as ai_memory
 
-    def read_chat(db: Session, user: User, a: dict[str, Any]) -> Any:
-        before = a.get("before_message_id")
-        return journal.read_chat(
-            db,
-            user,
-            int(a["thread_id"]),
-            limit=int(a.get("limit") or 40),
-            before_message_id=int(before) if before is not None else None,
+        _ = a
+        thread = ai_memory.get_or_create_primary_thread(db, user)
+        return ai_memory.get_conversation_summary(db, user, thread)
+
+    def get_user_memory(db: Session, user: User, a: dict[str, Any]) -> Any:
+        from ai_chat import memory as ai_memory
+
+        key = a.get("key")
+        return ai_memory.get_user_memory(
+            db, user, key=str(key).strip() if key else None
         )
 
-    def search_chats(db: Session, user: User, a: dict[str, Any]) -> Any:
-        thread_id = a.get("thread_id")
-        return journal.search_chats(
+    def update_user_memory(db: Session, user: User, a: dict[str, Any]) -> Any:
+        from ai_chat import memory as ai_memory
+
+        merge = a.get("merge")
+        return ai_memory.update_user_memory(
             db,
             user,
-            str(a.get("query") or ""),
-            thread_id=int(thread_id) if thread_id is not None else None,
-            limit=int(a.get("limit") or 20),
+            str(a.get("key") or ""),
+            a.get("value"),
+            merge=True if merge is None else bool(merge),
         )
 
     def list_chat_actions(db: Session, user: User, a: dict[str, Any]) -> Any:
@@ -1566,9 +1578,9 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
         "set_category_photo": set_category_photo,
         "set_item_photo": set_item_photo,
         "set_plan_photo": set_plan_photo,
-        "list_chats": list_chats,
-        "read_chat": read_chat,
-        "search_chats": search_chats,
+        "get_conversation_summary": get_conversation_summary,
+        "get_user_memory": get_user_memory,
+        "update_user_memory": update_user_memory,
         "list_chat_actions": list_chat_actions,
         "rollback_chat_actions": rollback_chat_actions,
     }

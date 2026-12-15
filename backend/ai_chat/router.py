@@ -4,23 +4,29 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import and_, or_, text
 from sqlalchemy.orm import Session
 
 from fastapi.responses import HTMLResponse
 
+from ai_chat import memory as ai_memory
 from ai_chat.orchestrator import infer_provider, run_chat_turn
+from ai_chat.personas import list_personas_public
 from ai_chat.providers import deepseek as deepseek_provider
 from ai_chat.providers import yandex as yandex_provider
 from ai_chat.schemas import (
     AiAttachmentOut,
     AiConnectionOut,
     AiConnectionPut,
+    AiConversationOut,
     AiDashboardBriefIn,
     AiDashboardBriefOut,
     AiMessageCreate,
     AiMessageOut,
     AiMessageSendResponse,
+    AiMessagesPageOut,
+    AiPersonaOut,
     AiThreadCreate,
     AiThreadOut,
     AiThreadPatch,
@@ -43,6 +49,20 @@ def _thread_out(t: AiChatThread) -> AiThreadOut:
         title=t.title,
         provider=t.provider,
         model=t.model,
+        is_primary=bool(t.is_primary),
+        has_summary=bool((t.summary_text or "").strip()),
+        created_at=t.created_at,
+        updated_at=t.updated_at,
+    )
+
+
+def _conversation_out(t: AiChatThread) -> AiConversationOut:
+    return AiConversationOut(
+        id=t.id,
+        title=t.title,
+        provider=t.provider,
+        model=t.model,
+        has_summary=bool((t.summary_text or "").strip()),
         created_at=t.created_at,
         updated_at=t.updated_at,
     )
@@ -134,7 +154,29 @@ def _message_out(m: AiChatMessage) -> AiMessageOut:
         tool_calls_json=m.tool_calls_json,
         ui_cards=cards,
         attachments=_attachments_out(m.attachments_json),
+        persona_id=m.persona_id,
         created_at=m.created_at,
+    )
+
+
+def _public_messages_query(db: Session, thread_id: int):
+    """User + final assistant messages (hide tool / tool-call rows).
+
+    Postgres may store JSON null in JSONB (`'null'::jsonb`) which is NOT SQL NULL,
+    so `IS NULL` alone hides the whole history. Treat non-array tool_calls as absent.
+    """
+    return (
+        db.query(AiChatMessage)
+        .filter(
+            AiChatMessage.thread_id == thread_id,
+            AiChatMessage.role.in_(("user", "assistant")),
+            or_(
+                AiChatMessage.tool_calls_json.is_(None),
+                text(
+                    "jsonb_typeof(ai_chat_messages.tool_calls_json) IS DISTINCT FROM 'array'"
+                ),
+            ),
+        )
     )
 
 
@@ -275,19 +317,123 @@ def delete_yandex_connection(
     return AiConnectionOut(provider=PROVIDER_YANDEX, has_key=False)
 
 
+@router.get("/personas", response_model=list[AiPersonaOut])
+def list_personas(
+    user: User = Depends(get_current_user),
+):
+    _ = user
+    return [AiPersonaOut(**p) for p in list_personas_public()]
+
+
+@router.get("/conversation", response_model=AiConversationOut)
+def get_conversation(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    thread = ai_memory.get_or_create_primary_thread(db, user)
+    return _conversation_out(thread)
+
+
+@router.get("/conversation/messages", response_model=AiMessagesPageOut)
+def list_conversation_messages(
+    before_id: int | None = Query(default=None),
+    limit: int = Query(default=40, ge=1, le=80),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    thread = ai_memory.get_or_create_primary_thread(db, user)
+    q = _public_messages_query(db, thread.id)
+    if before_id is not None:
+        anchor = (
+            db.query(AiChatMessage)
+            .filter(
+                AiChatMessage.id == before_id,
+                AiChatMessage.thread_id == thread.id,
+            )
+            .first()
+        )
+        if anchor:
+            q = q.filter(
+                or_(
+                    AiChatMessage.created_at < anchor.created_at,
+                    and_(
+                        AiChatMessage.created_at == anchor.created_at,
+                        AiChatMessage.id < anchor.id,
+                    ),
+                )
+            )
+    rows = (
+        q.order_by(AiChatMessage.created_at.desc(), AiChatMessage.id.desc())
+        .limit(limit + 1)
+        .all()
+    )
+    has_more = len(rows) > limit
+    page = list(reversed(rows[:limit]))
+    items: list[AiMessageOut] = []
+    for m in page:
+        item = _message_out(m)
+        if m.role == "tool" and m.content and len(m.content) > 500:
+            item.content = m.content[:500] + "…"
+        items.append(item)
+    return AiMessagesPageOut(items=items, has_more=has_more)
+
+
+@router.post("/conversation/messages", response_model=AiMessageSendResponse)
+def send_conversation_message(
+    payload: AiMessageCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    thread = ai_memory.get_or_create_primary_thread(db, user)
+    attachments_payload = [
+        {
+            "filename": a.filename,
+            "mime": a.mime,
+            "kind": a.kind,
+            "text": a.text or "",
+            "data_base64": a.data_base64,
+            "char_count": (
+                a.char_count
+                if a.char_count is not None
+                else (0 if a.kind == "image" else len(a.text or ""))
+            ),
+        }
+        for a in payload.attachments
+    ]
+    try:
+        user_msg, assistant_msg, tool_trace, entity_cards = run_chat_turn(
+            db,
+            user,
+            thread,
+            payload.content.strip(),
+            model=payload.model,
+            provider=payload.provider,
+            attachments=attachments_payload or None,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"Ошибка модели: {exc}") from exc
+
+    db.refresh(thread)
+    return AiMessageSendResponse(
+        user_message=_message_out(user_msg),
+        assistant_message=_message_out(assistant_msg),
+        tool_trace=tool_trace,
+        entity_cards=entity_cards,
+        thread=_thread_out(thread),
+        conversation=_conversation_out(thread),
+    )
+
+
 @router.get("/threads", response_model=list[AiThreadOut])
 def list_threads(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    rows = (
-        db.query(AiChatThread)
-        .filter(AiChatThread.user_id == user.id)
-        .order_by(AiChatThread.updated_at.desc(), AiChatThread.id.desc())
-        .limit(100)
-        .all()
-    )
-    return [_thread_out(r) for r in rows]
+    """Legacy: returns primary conversation only (unified chat)."""
+    thread = ai_memory.get_or_create_primary_thread(db, user)
+    return [_thread_out(thread)]
 
 
 @router.post("/threads", response_model=AiThreadOut)
@@ -296,17 +442,23 @@ def create_thread(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    """Legacy: returns existing primary conversation (no new threads)."""
     model = (payload.model or "deepseek-chat").strip() or "deepseek-chat"
     provider = infer_provider(model, payload.provider)
-    row = AiChatThread(
-        user_id=user.id,
-        title=(payload.title or "Новый чат").strip()[:200] or "Новый чат",
-        provider=provider,
-        model=model,
+    row = ai_memory.get_or_create_primary_thread(
+        db, user, provider=provider, model=model
     )
-    db.add(row)
-    db.commit()
-    db.refresh(row)
+    dirty = False
+    if payload.model and payload.model.strip() and payload.model.strip() != row.model:
+        row.model = payload.model.strip()
+        dirty = True
+    if provider != row.provider:
+        row.provider = provider
+        dirty = True
+    if dirty:
+        db.add(row)
+        db.commit()
+        db.refresh(row)
     return _thread_out(row)
 
 
@@ -348,7 +500,10 @@ def delete_thread(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    """Unified chat cannot be deleted; no-op success for legacy clients."""
     row = _get_thread(db, user, thread_id)
+    if row.is_primary:
+        return {"ok": True, "kept": True}
     db.delete(row)
     db.commit()
     return {"ok": True}
@@ -364,7 +519,7 @@ def list_messages(
     rows = (
         db.query(AiChatMessage)
         .filter(AiChatMessage.thread_id == thread_id)
-        .order_by(AiChatMessage.id.asc())
+        .order_by(AiChatMessage.created_at.asc(), AiChatMessage.id.asc())
         .all()
     )
     out: list[AiMessageOut] = []
@@ -421,6 +576,7 @@ def send_message(
         tool_trace=tool_trace,
         entity_cards=entity_cards,
         thread=_thread_out(thread),
+        conversation=_conversation_out(thread) if thread.is_primary else None,
     )
 
 

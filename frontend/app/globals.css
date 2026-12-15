@@ -626,6 +626,19 @@
 .ai-chat-reply-enter {
   animation: ai-chat-reply-in 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
+@keyframes ai-chat-user-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.ai-chat-user-enter {
+  animation: ai-chat-user-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
 @keyframes ai-chat-typing-blink {
   0%,
   45% {
@@ -681,6 +694,7 @@
   .ai-chat-typing-caret,
   .ai-chat-thinking-dots > span,
   .ai-chat-reply-enter,
+  .ai-chat-user-enter,
   .ai-advisor-magic::before,
   .ai-advisor-magic-line {
     animation: none !important;

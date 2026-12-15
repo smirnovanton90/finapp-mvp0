@@ -41,8 +41,29 @@ class AiThreadOut(BaseModel):
     title: str
     provider: str
     model: str
+    is_primary: bool = False
+    has_summary: bool = False
     created_at: datetime
     updated_at: datetime
+
+
+class AiConversationOut(BaseModel):
+    """Primary unified conversation (one per user)."""
+
+    id: int
+    title: str
+    provider: str
+    model: str
+    has_summary: bool = False
+    created_at: datetime
+    updated_at: datetime
+
+
+class AiPersonaOut(BaseModel):
+    id: str
+    display_name: str
+    short_bio: str
+    avatar_key: str
 
 
 class AiThreadPatch(BaseModel):
@@ -137,7 +158,13 @@ class AiMessageOut(BaseModel):
     tool_calls_json: Any | None = None
     ui_cards: list[dict[str, Any]] = Field(default_factory=list)
     attachments: list[AiAttachmentOut] = Field(default_factory=list)
+    persona_id: str | None = None
     created_at: datetime
+
+
+class AiMessagesPageOut(BaseModel):
+    items: list[AiMessageOut]
+    has_more: bool = False
 
 
 class AiMessageCreate(BaseModel):
@@ -179,6 +206,7 @@ class AiMessageSendResponse(BaseModel):
     tool_trace: list[AiToolTraceItem] = Field(default_factory=list)
     entity_cards: list[AiEntityCard] = Field(default_factory=list)
     thread: AiThreadOut
+    conversation: AiConversationOut | None = None
 
 
 class AiDashboardBriefIn(BaseModel):

@@ -113,7 +113,6 @@ import {
   fetchCounterpartyTransactionCounts,
   fetchBanks,
   fetchCounterparties,
-  fetchCounterpartyIndustries,
   fetchCurrencies,
   fetchFxRates,
   fetchMarketInstruments,
@@ -135,7 +134,6 @@ import {
   ItemOut,
   BankOut,
   CounterpartyOut,
-  CounterpartyIndustryOut,
   CurrencyOut,
   FxRateOut,
   MarketBoardOut,
@@ -751,7 +749,6 @@ export default function Page() {
   const [counterpartyId, setCounterpartyId] = useState<number | null>(null);
   const [counterpartyLoading, setCounterpartyLoading] = useState(false);
   const [counterpartyError, setCounterpartyError] = useState<string | null>(null);
-  const [industries, setIndustries] = useState<CounterpartyIndustryOut[]>([]);
   const [instrumentQuery, setInstrumentQuery] = useState("");
   const [instrumentOptions, setInstrumentOptions] = useState<MarketInstrumentOut[]>([]);
   const [instrumentLoading, setInstrumentLoading] = useState(false);
@@ -1132,11 +1129,7 @@ export default function Page() {
     if (!cpId) return "";
     const cp = counterpartiesById.get(cpId);
     if (!cp) return "";
-    if (cp.entity_type === "PERSON") {
-      const parts = [cp.last_name, cp.first_name, cp.middle_name].filter(Boolean);
-      return parts.length > 0 ? parts.join(" ") : "";
-    }
-    return cp.name || cp.full_name || "";
+    return buildCounterpartyDisplayName(cp);
   };
   const getCounterpartyForItemId = (id: number) => {
     const cpId = itemsById.get(id)?.counterparty_id;
@@ -2046,12 +2039,8 @@ export default function Page() {
     setCounterpartyLoading(true);
     setCounterpartyError(null);
     try {
-      const [counterpartiesData, industriesData] = await Promise.all([
-        fetchCounterparties(),
-        fetchCounterpartyIndustries(),
-      ]);
+      const counterpartiesData = await fetchCounterparties();
       setCounterparties(counterpartiesData);
-      setIndustries(industriesData);
     } catch (e: any) {
       setCounterpartyError(e?.message ?? "Не удалось загрузить список контрагентов.");
     } finally {
@@ -2853,13 +2842,7 @@ export default function Page() {
                   const counterpartyLogoUrl = counterpartyLogoRaw
                     ? resolveApiImageUrlToBase(counterpartyLogoRaw, API_BASE)
                     : null;
-                  const counterpartyName = counterparty
-                    ? counterparty.entity_type === "PERSON"
-                      ? [counterparty.last_name, counterparty.first_name, counterparty.middle_name]
-                          .filter(Boolean)
-                          .join(" ")
-                      : counterparty.name || counterparty.full_name || ""
-                    : "";
+                  const counterpartyName = counterparty ? buildCounterpartyDisplayName(counterparty) : "";
                   const TypeIcon = TYPE_ICON_BY_CODE[it.type_code];
                   const isArchived = Boolean(it.archived_at);
                   const isClosed = Boolean(it.closed_at);
@@ -3365,7 +3348,6 @@ export default function Page() {
         fxRates={fxRates}
         items={items}
         counterparties={counterparties}
-        industries={industries}
         itemTxCounts={itemTxCounts}
         counterpartyTxCounts={counterpartyTxCounts}
         onClose={() => setIsCreateOpen(false)}

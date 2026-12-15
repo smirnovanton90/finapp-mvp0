@@ -101,7 +101,7 @@ function collectCandidates(catalog: AiChatEntityCatalog): LinkCandidate[] {
     const href = `/counterparties?id=${id}`;
     add(buildCounterpartyDisplayName(counterparty), href);
     if (counterparty.name) add(counterparty.name, href);
-    if (counterparty.full_name) add(counterparty.full_name, href);
+    for (const syn of counterparty.synonyms ?? []) add(syn, href);
     if (counterparty.entity_type === "PERSON") {
       const person = [counterparty.last_name, counterparty.first_name]
         .filter(Boolean)

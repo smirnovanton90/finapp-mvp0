@@ -4,15 +4,16 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { Camera, Folder, Upload } from "lucide-react";
 import { FormModal } from "@/components/form-modal";
 import { Label } from "@/components/ui/label";
-import { TextField, SelectField } from "@/components/ui/form-field";
+import { TextField } from "@/components/ui/form-field";
 import { SegmentedSelector } from "@/components/ui/segmented-selector";
 import { CategorySelector } from "@/components/category-selector";
-import { CATEGORY_ICON_OPTIONS } from "@/lib/category-icons";
+import { Category3dIconSelect } from "@/components/category-3d-icon-select";
 import type { CategoryScope } from "@/lib/categories";
 import { buildCategoryLookup, makeCategoryPathKey } from "@/lib/categories";
 import type { CategoryNode } from "@/lib/api";
 import { createCategory, uploadCategoryPhoto } from "@/lib/api";
 import { ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
+import { categoryIconPath } from "@/lib/image-paths";
 
 const ALLOWED_ICON_TYPES = ["image/png", "image/jpeg", "image/webp"];
 const MAX_ICON_BYTES = 2 * 1024 * 1024;
@@ -73,6 +74,7 @@ export function CreateCategoryModal({
     addIconPreviewUrlRef.current = url;
     setNewIconImage(file);
     setNewIconImagePreview(url);
+    setNewIcon("");
   }, []);
 
   const handleOpenChange = useCallback(
@@ -158,17 +160,24 @@ export function CreateCategoryModal({
               className="relative w-[200px] h-[200px] rounded-lg overflow-hidden cursor-pointer transition-all group"
               onClick={() => addIconInputRef.current?.click()}
             >
-              {newIconImagePreview ? (
-                <img
-                  src={newIconImagePreview}
-                  alt=""
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center bg-[rgba(93,95,215,0.22)]">
-                  <Camera className="w-12 h-12" style={{ color: PLACEHOLDER_COLOR_DARK }} />
-                </div>
-              )}
+                {newIconImagePreview ? (
+                  <img
+                    src={newIconImagePreview}
+                    alt=""
+                    className="w-full h-full object-cover"
+                  />
+                ) : newIcon && categoryIconPath(newIcon, "png") ? (
+                  <img
+                    src={categoryIconPath(newIcon, "png")!}
+                    alt=""
+                    className="h-full w-full object-contain p-6"
+                    draggable={false}
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center bg-[rgba(93,95,215,0.22)]">
+                    <Camera className="w-12 h-12" style={{ color: PLACEHOLDER_COLOR_DARK }} />
+                  </div>
+                )}
               <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
                 <Upload className="w-8 h-8 text-white" />
               </div>
@@ -199,22 +208,14 @@ export function CreateCategoryModal({
                 onChange={(value) => setNewScope(value as CategoryScope)}
               />
             </div>
-            <SelectField
-              label="2D иконка"
-              value={newIcon || "none"}
-              onValueChange={(value) => setNewIcon(value === "none" ? "" : value)}
-              options={[
-                { value: "none", label: "Без иконки" },
-                ...CATEGORY_ICON_OPTIONS.map((option) => ({
-                  value: option.value,
-                  label: (
-                    <span className="flex items-center gap-2">
-                      <option.Icon className="h-4 w-4" style={{ color: PLACEHOLDER_COLOR_DARK }} />
-                      <span>{option.label}</span>
-                    </span>
-                  ),
-                }))]}
-              placeholder="Без иконки"
+            <Category3dIconSelect
+              value={newIcon}
+              onChange={(value) => {
+                setNewIcon(value);
+                if (value) {
+                  handleIconImageChange(null);
+                }
+              }}
             />
             {categoryNodes.length > 0 && (
               <div className="grid gap-2" role="group" aria-label="Родительская категория">

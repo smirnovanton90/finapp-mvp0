@@ -1,10 +1,12 @@
 from datetime import datetime, time, timezone
 from io import BytesIO
 import re
+from urllib.parse import urljoin, urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
 from fastapi.responses import Response
 from PIL import Image
+import httpx
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError, OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
@@ -12,18 +14,15 @@ from sqlalchemy.orm import Session
 from auth import get_current_user
 from config import settings
 from db import get_db
-from models import Counterparty, CounterpartyIndustry, User, UserCounterpartyState
-from opf_reference import LEGAL_FORMS
+from models import Counterparty, User, UserCounterpartyState
 from schemas import (
     CounterpartyCreate,
     CounterpartyDeletedAtUpdate,
-    CounterpartyIndustryOut,
     CounterpartyOut,
     CounterpartyPageOut,
     CounterpartySynonymsAdd,
     CounterpartySynonymsUpdate,
     CounterpartyUpdate,
-    LegalFormOut,
 )
 
 router = APIRouter(prefix="/counterparties", tags=["counterparties"])
@@ -36,8 +35,7 @@ FORMAT_TO_MIME = {
     "JPEG": "image/jpeg",
     "WEBP": "image/webp",
 }
-
-LEGAL_FORM_CODES = {item["code"] for item in LEGAL_FORMS}
+IMAGE_URL_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg")
 
 
 def build_logo_url(counterparty_id: int) -> str:
@@ -69,22 +67,10 @@ def _safe_synonyms(value: object) -> list:
     return []
 
 
-def _merge_synonyms(base: list[str], user_synonyms: list[str]) -> list[str]:
-    """Base (shared) synonyms first, then personal — without case-insensitive duplicates."""
-    seen: set[str] = set()
-    out: list[str] = []
-    for syn in list(base) + list(user_synonyms):
-        key = _normalize_synonym_key(syn)
-        if not key or key in seen:
-            continue
-        seen.add(key)
-        out.append(syn.strip())
-    return out
-
-
 def load_user_counterparty_synonyms_map(
     db: Session, user_id: int
 ) -> dict[int, list[str]]:
+    """Map counterparty_id → override list. Missing key means no per-user state."""
     rows = list(
         db.execute(
             select(UserCounterpartyState).where(UserCounterpartyState.user_id == user_id)
@@ -113,30 +99,28 @@ def counterparty_to_out(
     *,
     user_synonyms: list[str] | None = None,
 ) -> CounterpartyOut:
-    """Собрать CounterpartyOut из ORM-объекта, гарантируя корректное поле synonyms."""
+    """Собрать CounterpartyOut из ORM-объекта, гарантируя корректное поле synonyms.
+
+    Для системных контрагентов: если передан user_synonyms (есть user state) —
+    это полный override списка синонимов для пользователя; иначе — базовые.
+    """
     apply_logo_url(cp)
     apply_photo_url(cp)
     base_synonyms = _safe_synonyms(getattr(cp, "synonyms", None))
-    personal = _safe_synonyms(user_synonyms)
-    # For user-owned counterparties personal synonyms live on the row itself.
+    src = (getattr(cp, "source", None) or "MANUAL").upper()
+    if src not in ("MANUAL", "AI", "IMPORTED"):
+        src = "MANUAL"
+    is_bank = bool(getattr(cp, "is_bank", False))
     if cp.owner_user_id is not None:
-        src = (getattr(cp, "source", None) or "MANUAL").upper()
-        if src not in ("MANUAL", "AI", "IMPORTED"):
-            src = "MANUAL"
         return CounterpartyOut(
             id=cp.id,
             entity_type=cp.entity_type,
-            industry_id=cp.industry_id,
             name=cp.name or "",
-            full_name=cp.full_name,
-            legal_form=cp.legal_form,
-            inn=cp.inn,
             first_name=cp.first_name,
             last_name=cp.last_name,
-            middle_name=cp.middle_name,
+            is_bank=is_bank,
             synonyms=base_synonyms,
             user_synonyms=[],
-            license_status=cp.license_status,
             logo_url=cp.logo_url,
             photo_url=cp.photo_url,
             owner_user_id=cp.owner_user_id,
@@ -144,23 +128,34 @@ def counterparty_to_out(
             deleted_at=cp.deleted_at,
             source=src,  # type: ignore[arg-type]
         )
-    src = (getattr(cp, "source", None) or "MANUAL").upper()
-    if src not in ("MANUAL", "AI", "IMPORTED"):
-        src = "MANUAL"
+    # None = нет user state → базовые; list (в т.ч. []) = полный override пользователя
+    if user_synonyms is not None:
+        override = _safe_synonyms(user_synonyms)
+        return CounterpartyOut(
+            id=cp.id,
+            entity_type=cp.entity_type,
+            name=cp.name or "",
+            first_name=cp.first_name,
+            last_name=cp.last_name,
+            is_bank=is_bank,
+            synonyms=override,
+            user_synonyms=override,
+            logo_url=cp.logo_url,
+            photo_url=cp.photo_url,
+            owner_user_id=cp.owner_user_id,
+            created_at=cp.created_at,
+            deleted_at=cp.deleted_at,
+            source=src,  # type: ignore[arg-type]
+        )
     return CounterpartyOut(
         id=cp.id,
         entity_type=cp.entity_type,
-        industry_id=cp.industry_id,
         name=cp.name or "",
-        full_name=cp.full_name,
-        legal_form=cp.legal_form,
-        inn=cp.inn,
         first_name=cp.first_name,
         last_name=cp.last_name,
-        middle_name=cp.middle_name,
-        synonyms=_merge_synonyms(base_synonyms, personal),
-        user_synonyms=personal,
-        license_status=cp.license_status,
+        is_bank=is_bank,
+        synonyms=base_synonyms,
+        user_synonyms=[],
         logo_url=cp.logo_url,
         photo_url=cp.photo_url,
         owner_user_id=cp.owner_user_id,
@@ -186,56 +181,14 @@ def normalize_text(value: str | None) -> str | None:
     return cleaned or None
 
 
-def normalize_digits(value: str | None) -> str | None:
-    if value is None:
-        return None
-    cleaned = re.sub(r"\s+", "", value)
-    if not cleaned:
-        return None
-    if not cleaned.isdigit():
-        raise HTTPException(status_code=400, detail="Поле должно содержать только цифры.")
-    return cleaned
-
-
-def validate_inn(inn: str, entity_type: str) -> None:
-    if not inn:
-        return
-    if not inn.isdigit():
-        raise HTTPException(status_code=400, detail="ИНН должен содержать только цифры.")
-    length = len(inn)
-    if entity_type == "PERSON":
-        if length != 12:
-            raise HTTPException(status_code=400, detail="ИНН физлица должен состоять из 12 цифр.")
-    else:
-        if length not in (10, 12):
-            raise HTTPException(status_code=400, detail="ИНН должен состоять из 10 или 12 цифр.")
-
-    digits = [int(d) for d in inn]
-    if length == 10:
-        coeffs = [2, 4, 10, 3, 5, 9, 4, 6, 8]
-        checksum = sum(c * d for c, d in zip(coeffs, digits[:9])) % 11 % 10
-        if checksum != digits[9]:
-            raise HTTPException(status_code=400, detail="ИНН не прошел проверку контрольного числа.")
-    else:
-        coeffs_11 = [7, 2, 4, 10, 3, 5, 9, 4, 6, 8]
-        coeffs_12 = [3, 7, 2, 4, 10, 3, 5, 9, 4, 6, 8]
-        checksum_11 = sum(c * d for c, d in zip(coeffs_11, digits[:10])) % 11 % 10
-        checksum_12 = sum(c * d for c, d in zip(coeffs_12, digits[:11])) % 11 % 10
-        if checksum_11 != digits[10] or checksum_12 != digits[11]:
-            raise HTTPException(status_code=400, detail="ИНН не прошел проверку контрольного числа.")
-
-
-def build_person_name(last_name: str, first_name: str, middle_name: str | None) -> str:
-    parts = [last_name, first_name]
-    if middle_name:
-        parts.append(middle_name)
-    return " ".join(parts)
+def build_person_name(last_name: str, first_name: str) -> str:
+    return " ".join([last_name, first_name])
 
 
 def _counterparty_display_name(cp: Counterparty) -> str:
     if cp.entity_type == "LEGAL":
         return (cp.name or "").strip()
-    parts = [cp.last_name, cp.first_name, cp.middle_name]
+    parts = [cp.last_name, cp.first_name]
     return " ".join((p or "").strip() for p in parts).strip()
 
 
@@ -252,6 +205,7 @@ def ensure_synonyms_unique(
     """Проверяет, что ни один нормализованный синоним не занят другим контрагентом."""
     if not synonyms:
         return
+    override_map = load_user_counterparty_synonyms_map(db, user.id)
     stmt = select(Counterparty).where(
         or_(Counterparty.owner_user_id.is_(None), Counterparty.owner_user_id == user.id),
         Counterparty.deleted_at.is_(None),
@@ -263,20 +217,17 @@ def ensure_synonyms_unique(
         name_key = _normalize_synonym_key(_counterparty_display_name(cp))
         if name_key:
             occupied.add(name_key)
+        # Для системных с user override эффективный список — в state, не base
+        if cp.owner_user_id is None and cp.id in override_map:
+            continue
         for syn in cp.synonyms or []:
             key = _normalize_synonym_key(syn)
             if key:
                 occupied.add(key)
-    # Personal synonyms on default counterparties (scoped to this user).
-    state_stmt = select(UserCounterpartyState).where(
-        UserCounterpartyState.user_id == user.id
-    )
-    if exclude_id is not None:
-        state_stmt = state_stmt.where(
-            UserCounterpartyState.counterparty_id != exclude_id
-        )
-    for state in db.execute(state_stmt).scalars().all():
-        for syn in _safe_synonyms(state.synonyms):
+    for cp_id, override in override_map.items():
+        if exclude_id is not None and cp_id == exclude_id:
+            continue
+        for syn in override or []:
             key = _normalize_synonym_key(syn)
             if key:
                 occupied.add(key)
@@ -292,108 +243,52 @@ def ensure_synonyms_unique(
 def ensure_unique_counterparty(
     db: Session,
     user: User,
-    entity_type: str,
     name: str,
-    inn: str | None,
-    first_name: str | None,
-    last_name: str | None,
-    middle_name: str | None,
-    legal_form: str | None,
-    full_name: str | None,
     exclude_id: int | None = None,
 ) -> None:
+    """Уникальность только по отображаемому названию (в области дефолтов + своих)."""
     base = select(Counterparty).where(
         or_(Counterparty.owner_user_id.is_(None), Counterparty.owner_user_id == user.id),
         or_(Counterparty.deleted_at.is_(None), Counterparty.owner_user_id.is_(None)),
+        func.lower(Counterparty.name) == name.casefold(),
     )
     if exclude_id:
         base = base.where(Counterparty.id != exclude_id)
-
-    if entity_type == "LEGAL":
-        if inn:
-            stmt = base.where(Counterparty.entity_type == "LEGAL", Counterparty.inn == inn)
-            if db.execute(stmt).scalar_one_or_none():
-                raise HTTPException(status_code=400, detail="Контрагент с таким ИНН уже существует.")
-        if not inn:
-            name_key = name.casefold()
-            stmt = base.where(
-                Counterparty.entity_type == "LEGAL",
-                func.lower(Counterparty.name) == name_key,
-            )
-            if legal_form:
-                stmt = stmt.where(func.lower(Counterparty.legal_form) == legal_form.casefold())
-            if full_name:
-                stmt = stmt.where(func.lower(Counterparty.full_name) == full_name.casefold())
-            if db.execute(stmt).scalar_one_or_none():
-                raise HTTPException(
-                    status_code=400,
-                    detail="Контрагент с такими реквизитами уже существует.",
-                )
-    else:
-        if inn:
-            stmt = base.where(Counterparty.entity_type == "PERSON", Counterparty.inn == inn)
-            if db.execute(stmt).scalar_one_or_none():
-                raise HTTPException(status_code=400, detail="Контрагент с таким ИНН уже существует.")
-        else:
-            first_key = (first_name or "").casefold()
-            last_key = (last_name or "").casefold()
-            middle_key = (middle_name or "").casefold()
-            stmt = base.where(
-                Counterparty.entity_type == "PERSON",
-                func.lower(Counterparty.first_name) == first_key,
-                func.lower(Counterparty.last_name) == last_key,
-                func.coalesce(func.lower(Counterparty.middle_name), "") == middle_key,
-            )
-            if db.execute(stmt).scalar_one_or_none():
-                raise HTTPException(
-                    status_code=400,
-                    detail="Контрагент с такими реквизитами уже существует.",
-                )
+    if db.execute(base).scalar_one_or_none():
+        raise HTTPException(
+            status_code=400,
+            detail="Контрагент с таким названием уже существует.",
+        )
 
 
 def normalize_payload(data: CounterpartyCreate | CounterpartyUpdate) -> dict:
     entity_type = data.entity_type
-    industry_id = data.industry_id
     name = normalize_text(data.name)
-    full_name = normalize_text(data.full_name)
-    legal_form = normalize_text(data.legal_form)
-    inn = normalize_digits(data.inn)
     first_name = normalize_text(data.first_name)
     last_name = normalize_text(data.last_name)
-    middle_name = normalize_text(data.middle_name)
     synonyms = data.synonyms if data.synonyms is not None else []
+    is_bank = bool(data.is_bank)
 
     if entity_type == "LEGAL":
         if not name:
             raise HTTPException(status_code=400, detail="Укажите название контрагента.")
-        if legal_form and legal_form not in LEGAL_FORM_CODES:
-            raise HTTPException(status_code=400, detail="Недопустимая ОПФ.")
-        validate_inn(inn or "", entity_type)
         return {
-            "industry_id": industry_id,
             "entity_type": entity_type,
             "name": name,
-            "full_name": full_name,
-            "legal_form": legal_form,
-            "inn": inn,
             "first_name": None,
             "last_name": None,
-            "middle_name": None,
+            "is_bank": is_bank,
             "synonyms": synonyms,
         }
 
     if not first_name or not last_name:
         raise HTTPException(status_code=400, detail="Укажите имя и фамилию.")
     return {
-        "industry_id": None,
         "entity_type": entity_type,
-        "name": build_person_name(last_name, first_name, middle_name),
-        "full_name": None,
-        "legal_form": None,
-        "inn": None,
+        "name": build_person_name(last_name, first_name),
         "first_name": first_name,
         "last_name": last_name,
-        "middle_name": middle_name,
+        "is_bank": False,
         "synonyms": synonyms,
     }
 
@@ -421,7 +316,7 @@ def list_counterparties(
         if "synonyms" in str(e).lower() or "column" in str(e).lower():
             raise HTTPException(
                 status_code=500,
-                detail="Колонка counterparties.synonyms отсутствует. Выполните миграцию: cd backend && .venv\\Scripts\\python -m alembic upgrade head",
+                detail="Схема counterparties устарела. Выполните миграцию: cd backend && .venv\\Scripts\\python -m alembic upgrade head",
             ) from e
         raise
     return _counterparties_to_out(db, user, rows)
@@ -437,7 +332,7 @@ def list_counterparties_page(
     entity_type: list[str] | None = Query(default=None),
     status_active: bool = Query(default=True),
     status_deleted: bool = Query(default=False),
-    industry_ids: list[int] | None = Query(default=None),
+    is_bank: bool | None = Query(default=None),
     name_query: str | None = None,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
@@ -464,17 +359,15 @@ def list_counterparties_page(
     if entity_type:
         types = [t.upper() for t in entity_type]
         stmt = stmt.where(Counterparty.entity_type.in_(types))
-    if industry_ids:
-        stmt = stmt.where(Counterparty.industry_id.in_(industry_ids))
+    if is_bank is not None:
+        stmt = stmt.where(Counterparty.is_bank.is_(is_bank))
     if name_query and (q := normalize_text(name_query)):
         q_pattern = f"%{q}%"
         stmt = stmt.where(
             or_(
                 Counterparty.name.ilike(q_pattern),
-                func.coalesce(Counterparty.full_name, "").ilike(q_pattern),
                 func.coalesce(Counterparty.first_name, "").ilike(q_pattern),
                 func.coalesce(Counterparty.last_name, "").ilike(q_pattern),
-                func.coalesce(Counterparty.middle_name, "").ilike(q_pattern),
             )
         )
     if cursor:
@@ -490,7 +383,7 @@ def list_counterparties_page(
         if "synonyms" in str(e).lower() or "column" in str(e).lower():
             raise HTTPException(
                 status_code=500,
-                detail="Колонка counterparties.synonyms отсутствует. Выполните миграцию: cd backend && .venv\\Scripts\\python -m alembic upgrade head",
+                detail="Схема counterparties устарела. Выполните миграцию: cd backend && .venv\\Scripts\\python -m alembic upgrade head",
             ) from e
         raise
     has_more = len(rows) > limit
@@ -511,18 +404,16 @@ def list_counterparties_page(
     )
 
 
-@router.get("/legal-forms", response_model=list[LegalFormOut])
-def list_legal_forms(user: User = Depends(get_current_user)) -> list[LegalFormOut]:
-    return [LegalFormOut(**item) for item in LEGAL_FORMS]
-
-
-@router.get("/industries", response_model=list[CounterpartyIndustryOut])
-def list_industries(
+@router.get("/{counterparty_id}", response_model=CounterpartyOut)
+def get_counterparty(
+    counterparty_id: int,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
-) -> list[CounterpartyIndustryOut]:
-    stmt = select(CounterpartyIndustry).order_by(CounterpartyIndustry.id.asc())
-    return list(db.execute(stmt).scalars())
+):
+    counterparty = db.get(Counterparty, counterparty_id)
+    if not counterparty or counterparty.owner_user_id not in (None, user.id):
+        raise HTTPException(status_code=404, detail="Контрагент не найден.")
+    return _out_for_user(db, user, counterparty)
 
 
 @router.post("", response_model=CounterpartyOut)
@@ -532,27 +423,15 @@ def create_counterparty(
     user: User = Depends(get_current_user),
 ):
     normalized = normalize_payload(data)
-    if normalized["industry_id"] is not None:
-        industry = db.get(CounterpartyIndustry, normalized["industry_id"])
-        if not industry:
-            raise HTTPException(status_code=400, detail="Отрасль контрагента не найдена.")
     ensure_unique_counterparty(
         db=db,
         user=user,
-        entity_type=normalized["entity_type"],
         name=normalized["name"],
-        inn=normalized["inn"],
-        first_name=normalized["first_name"],
-        last_name=normalized["last_name"],
-        middle_name=normalized["middle_name"],
-        legal_form=normalized["legal_form"],
-        full_name=normalized["full_name"],
     )
     ensure_synonyms_unique(db=db, user=user, synonyms=normalized["synonyms"], exclude_id=None)
 
     counterparty = Counterparty(
         owner_user_id=user.id,
-        license_status=None,
         logo_url=None,
         photo_url=None,
         **normalized,
@@ -560,15 +439,11 @@ def create_counterparty(
     db.add(counterparty)
     try:
         db.commit()
-    except IntegrityError as e:
+    except IntegrityError:
         db.rollback()
-        err_msg = str(e.orig) if getattr(e, "orig", None) else str(e)
-        constraint = ""
-        if getattr(e, "orig", None) and getattr(e.orig, "diag", None):
-            constraint = (e.orig.diag.constraint_name or "") if hasattr(e.orig.diag, "constraint_name") else ""
-        if "inn" in constraint.lower() or "inn" in err_msg.lower():
-            raise HTTPException(status_code=400, detail="Контрагент с таким ИНН уже существует.")
-        raise HTTPException(status_code=400, detail="Контрагент с такими реквизитами уже существует.")
+        raise HTTPException(
+            status_code=400, detail="Контрагент с таким названием уже существует."
+        )
     db.refresh(counterparty)
     return counterparty_to_out(counterparty, user_synonyms=[])
 
@@ -587,21 +462,10 @@ def update_counterparty(
         raise HTTPException(status_code=400, detail="Нельзя редактировать удаленного контрагента.")
 
     normalized = normalize_payload(data)
-    if normalized["industry_id"] is not None:
-        industry = db.get(CounterpartyIndustry, normalized["industry_id"])
-        if not industry:
-            raise HTTPException(status_code=400, detail="Отрасль контрагента не найдена.")
     ensure_unique_counterparty(
         db=db,
         user=user,
-        entity_type=normalized["entity_type"],
         name=normalized["name"],
-        inn=normalized["inn"],
-        first_name=normalized["first_name"],
-        last_name=normalized["last_name"],
-        middle_name=normalized["middle_name"],
-        legal_form=normalized["legal_form"],
-        full_name=normalized["full_name"],
         exclude_id=counterparty.id,
     )
     ensure_synonyms_unique(
@@ -610,26 +474,18 @@ def update_counterparty(
 
     counterparty.entity_type = normalized["entity_type"]
     counterparty.name = normalized["name"]
-    counterparty.full_name = normalized["full_name"]
-    counterparty.legal_form = normalized["legal_form"]
-    counterparty.inn = normalized["inn"]
     counterparty.first_name = normalized["first_name"]
     counterparty.last_name = normalized["last_name"]
-    counterparty.middle_name = normalized["middle_name"]
-    counterparty.industry_id = normalized["industry_id"]
+    counterparty.is_bank = normalized["is_bank"]
     counterparty.synonyms = normalized["synonyms"]
 
     try:
         db.commit()
-    except IntegrityError as e:
+    except IntegrityError:
         db.rollback()
-        err_msg = str(e.orig) if getattr(e, "orig", None) else str(e)
-        constraint = ""
-        if getattr(e, "orig", None) and getattr(e.orig, "diag", None):
-            constraint = (e.orig.diag.constraint_name or "") if hasattr(e.orig.diag, "constraint_name") else ""
-        if "inn" in constraint.lower() or "inn" in err_msg.lower():
-            raise HTTPException(status_code=400, detail="Контрагент с таким ИНН уже существует.")
-        raise HTTPException(status_code=400, detail="Контрагент с такими реквизитами уже существует.")
+        raise HTTPException(
+            status_code=400, detail="Контрагент с таким названием уже существует."
+        )
     db.refresh(counterparty)
     return counterparty_to_out(counterparty, user_synonyms=[])
 
@@ -649,9 +505,11 @@ def _out_for_user(db: Session, user: User, counterparty: Counterparty) -> Counte
     if counterparty.owner_user_id is not None:
         return counterparty_to_out(counterparty, user_synonyms=[])
     state = db.get(UserCounterpartyState, (user.id, counterparty.id))
+    if state is None:
+        return counterparty_to_out(counterparty, user_synonyms=None)
     return counterparty_to_out(
         counterparty,
-        user_synonyms=_safe_synonyms(state.synonyms if state else None),
+        user_synonyms=_safe_synonyms(state.synonyms),
     )
 
 
@@ -662,14 +520,14 @@ def update_counterparty_synonyms(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """Replace synonyms. For default CPs writes to user_counterparty_state only."""
+    """Replace synonyms. For default CPs stores full per-user override in user_counterparty_state."""
     counterparty = _fetch_visible_counterparty(db, user, counterparty_id)
     ensure_synonyms_unique(
         db=db, user=user, synonyms=payload.synonyms, exclude_id=counterparty.id
     )
     if counterparty.owner_user_id is None:
         state = get_or_create_user_counterparty_state(db, user.id, counterparty.id)
-        state.synonyms = payload.synonyms
+        state.synonyms = _safe_synonyms(payload.synonyms)
     else:
         if counterparty.owner_user_id != user.id:
             raise HTTPException(status_code=404, detail="Контрагент не найден.")
@@ -686,15 +544,16 @@ def add_counterparty_synonyms(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """Append synonyms. For default CPs appends to the current user's personal list."""
+    """Append synonyms. For default CPs appends to the user's effective (override) list."""
     counterparty = _fetch_visible_counterparty(db, user, counterparty_id)
     if counterparty.owner_user_id is None:
-        state = get_or_create_user_counterparty_state(db, user.id, counterparty.id)
-        current = _safe_synonyms(state.synonyms)
+        existing = db.get(UserCounterpartyState, (user.id, counterparty.id))
+        current = (
+            _safe_synonyms(existing.synonyms)
+            if existing is not None
+            else _safe_synonyms(counterparty.synonyms)
+        )
         key_seen = {_normalize_synonym_key(s) for s in current}
-        # Also skip duplicates of shared/base synonyms.
-        for syn in _safe_synonyms(counterparty.synonyms):
-            key_seen.add(_normalize_synonym_key(syn))
         to_add: list[str] = []
         for s in payload.add:
             key = _normalize_synonym_key(s)
@@ -710,8 +569,11 @@ def add_counterparty_synonyms(
         if len(new_list) > 50:
             raise HTTPException(
                 status_code=400,
-                detail="Не более 50 пользовательских синонимов у контрагента.",
+                detail="Не более 50 синонимов у контрагента.",
             )
+        state = existing or get_or_create_user_counterparty_state(
+            db, user.id, counterparty.id
+        )
         state.synonyms = new_list
         db.commit()
         db.refresh(counterparty)
@@ -795,6 +657,34 @@ def get_counterparty_logo(
     )
 
 
+def _validate_and_store_image(data: bytes) -> tuple[bytes, str]:
+    if not data:
+        raise HTTPException(status_code=400, detail="Файл не загружен.")
+    if len(data) > MAX_LOGO_BYTES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Размер изображения не должен превышать {MAX_LOGO_BYTES // (1024 * 1024)} МБ.",
+        )
+    try:
+        image = Image.open(BytesIO(data))
+        image.verify()
+        image = Image.open(BytesIO(data))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Неверный формат изображения.") from exc
+    if image.format not in ALLOWED_LOGO_FORMATS:
+        raise HTTPException(status_code=400, detail="Недопустимый формат изображения.")
+    width, height = image.size
+    if width > MAX_LOGO_DIM or height > MAX_LOGO_DIM:
+        # Downscale large logos found via search rather than rejecting.
+        image.thumbnail((MAX_LOGO_DIM, MAX_LOGO_DIM))
+        buf = BytesIO()
+        fmt = image.format if image.format in ALLOWED_LOGO_FORMATS else "PNG"
+        image.save(buf, format=fmt)
+        data = buf.getvalue()
+        return data, FORMAT_TO_MIME[fmt]
+    return data, FORMAT_TO_MIME[image.format]
+
+
 @router.post("/{counterparty_id}/logo", response_model=CounterpartyOut)
 async def upload_counterparty_logo(
     counterparty_id: int,
@@ -808,36 +698,12 @@ async def upload_counterparty_logo(
     if counterparty.deleted_at is not None:
         raise HTTPException(status_code=400, detail="Нельзя редактировать удаленного контрагента.")
     if counterparty.entity_type != "LEGAL":
-        raise HTTPException(status_code=400, detail="Логотип доступен только для ЮЛ/ИП.")
+        raise HTTPException(status_code=400, detail="Логотип доступен только для организаций.")
 
     data = await file.read()
-    if not data:
-        raise HTTPException(status_code=400, detail="Файл не загружен.")
-    if len(data) > MAX_LOGO_BYTES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Размер логотипа не должен превышать {MAX_LOGO_BYTES // (1024 * 1024)} МБ.",
-        )
-
-    try:
-        image = Image.open(BytesIO(data))
-        image.verify()
-        image = Image.open(BytesIO(data))
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail="Неверный формат изображения.") from exc
-
-    if image.format not in ALLOWED_LOGO_FORMATS:
-        raise HTTPException(status_code=400, detail="Недопустимый формат изображения.")
-
-    width, height = image.size
-    if width > MAX_LOGO_DIM or height > MAX_LOGO_DIM:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Разрешение логотипа не должно превышать {MAX_LOGO_DIM}px.",
-        )
-
-    counterparty.logo_mime = FORMAT_TO_MIME[image.format]
-    counterparty.logo_data = data
+    stored, mime = _validate_and_store_image(data)
+    counterparty.logo_mime = mime
+    counterparty.logo_data = stored
     db.commit()
     db.refresh(counterparty)
     return counterparty_to_out(counterparty, user_synonyms=[])
@@ -872,36 +738,191 @@ async def upload_counterparty_photo(
     if counterparty.deleted_at is not None:
         raise HTTPException(status_code=400, detail="Нельзя редактировать удаленного контрагента.")
     if counterparty.entity_type != "PERSON":
-        raise HTTPException(status_code=400, detail="Фотография доступна только для физических лиц.")
+        raise HTTPException(status_code=400, detail="Фотография доступна только для частных лиц.")
 
     data = await file.read()
-    if not data:
-        raise HTTPException(status_code=400, detail="Файл не загружен.")
-    if len(data) > MAX_LOGO_BYTES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Размер фотографии не должен превышать {MAX_LOGO_BYTES // (1024 * 1024)} МБ.",
-        )
-
-    try:
-        image = Image.open(BytesIO(data))
-        image.verify()
-        image = Image.open(BytesIO(data))
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail="Неверный формат изображения.") from exc
-
-    if image.format not in ALLOWED_LOGO_FORMATS:
-        raise HTTPException(status_code=400, detail="Недопустимый формат изображения.")
-
-    width, height = image.size
-    if width > MAX_LOGO_DIM or height > MAX_LOGO_DIM:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Разрешение фотографии не должно превышать {MAX_LOGO_DIM}px.",
-        )
-
-    counterparty.photo_mime = FORMAT_TO_MIME[image.format]
-    counterparty.photo_data = data
+    stored, mime = _validate_and_store_image(data)
+    counterparty.photo_mime = mime
+    counterparty.photo_data = stored
     db.commit()
     db.refresh(counterparty)
     return counterparty_to_out(counterparty, user_synonyms=[])
+
+
+def _looks_like_image_url(url: str) -> bool:
+    path = urlparse(url).path.lower()
+    return any(path.endswith(suf) for suf in IMAGE_URL_SUFFIXES)
+
+
+def _extract_og_image(html: str, base_url: str) -> str | None:
+    patterns = [
+        r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']',
+        r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image["\']',
+        r'<link[^>]+rel=["\']apple-touch-icon[^"\']*["\'][^>]+href=["\']([^"\']+)["\']',
+        r'<link[^>]+href=["\']([^"\']+)["\'][^>]+rel=["\']apple-touch-icon[^"\']*["\']',
+        r'<link[^>]+rel=["\']icon["\'][^>]+href=["\']([^"\']+)["\']',
+    ]
+    for pattern in patterns:
+        match = re.search(pattern, html, flags=re.IGNORECASE)
+        if match:
+            return urljoin(base_url, match.group(1).strip())
+    return None
+
+
+def _download_image(url: str) -> bytes | None:
+    try:
+        with httpx.Client(timeout=20.0, follow_redirects=True) as client:
+            resp = client.get(
+                url,
+                headers={"User-Agent": "FinappLogoFinder/1.0"},
+            )
+            if resp.status_code >= 400:
+                return None
+            content_type = (resp.headers.get("content-type") or "").lower()
+            if "image" not in content_type and not _looks_like_image_url(url):
+                return None
+            data = resp.content
+            if not data or len(data) > MAX_LOGO_BYTES * 2:
+                return None
+            return data
+    except Exception:
+        return None
+
+
+def _resolve_logo_from_search_results(results: list[dict]) -> bytes | None:
+    candidates: list[str] = []
+    page_urls: list[str] = []
+    for item in results:
+        url = str(item.get("url") or "").strip()
+        if not url:
+            continue
+        if _looks_like_image_url(url):
+            candidates.append(url)
+        else:
+            page_urls.append(url)
+
+    for url in candidates[:5]:
+        data = _download_image(url)
+        if data:
+            return data
+
+    for page_url in page_urls[:5]:
+        try:
+            with httpx.Client(timeout=20.0, follow_redirects=True) as client:
+                resp = client.get(
+                    page_url,
+                    headers={"User-Agent": "FinappLogoFinder/1.0"},
+                )
+                if resp.status_code >= 400:
+                    continue
+                html = resp.text[:200_000]
+                image_url = _extract_og_image(html, str(resp.url))
+                if not image_url:
+                    continue
+                data = _download_image(image_url)
+                if data:
+                    return data
+                # Domain fallback via Google favicon service (stable, no key).
+                host = urlparse(str(resp.url)).hostname
+                if host:
+                    fav = _download_image(
+                        f"https://www.google.com/s2/favicons?domain={host}&sz=128"
+                    )
+                    if fav and len(fav) > 200:
+                        return fav
+        except Exception:
+            continue
+    return None
+
+
+@router.post("/{counterparty_id}/find-logo", response_model=CounterpartyOut)
+def find_counterparty_logo(
+    counterparty_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Find a logo via existing BYOK web_search and store it on the counterparty."""
+    from ai_chat.tool_bridge import _dispatch_web_tool, _pick_web_search_backend
+    from integration_token_crypto import decrypt_token
+    from models import AiProviderConnection
+
+    counterparty = db.get(Counterparty, counterparty_id)
+    if not counterparty or counterparty.owner_user_id != user.id:
+        raise HTTPException(status_code=404, detail="Контрагент не найден.")
+    if counterparty.deleted_at is not None:
+        raise HTTPException(status_code=400, detail="Нельзя редактировать удаленного контрагента.")
+    if counterparty.entity_type != "LEGAL":
+        raise HTTPException(status_code=400, detail="Поиск логотипа доступен только для организаций.")
+
+    deepseek_key = None
+    deepseek_base = None
+    yandex_key = None
+    yandex_folder = None
+
+    rows = list(
+        db.execute(
+            select(AiProviderConnection).where(AiProviderConnection.user_id == user.id)
+        ).scalars()
+    )
+    for row in rows:
+        provider = (row.provider or "").strip().lower()
+        settings_json = row.settings_json if isinstance(row.settings_json, dict) else {}
+        if not row.api_key_ciphertext:
+            continue
+        try:
+            key = decrypt_token(row.api_key_ciphertext)
+        except Exception:
+            continue
+        if provider == "deepseek":
+            deepseek_key = key
+            deepseek_base = row.base_url or settings_json.get("base_url")
+        elif provider in ("yandex", "yandex_ai", "yandex-ai"):
+            yandex_key = key
+            yandex_folder = settings_json.get("folder_id")
+
+    backend = _pick_web_search_backend(
+        None,
+        deepseek_api_key=deepseek_key,
+        yandex_api_key=yandex_key,
+        yandex_folder_id=yandex_folder,
+    )
+    if backend is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Поиск недоступен: подключите DeepSeek или Яндекс Search в настройках ассистента.",
+        )
+
+    query = f"{counterparty.name} логотип"
+    search = _dispatch_web_tool(
+        "web_search",
+        {"query": query, "count": 8},
+        preferred_search_provider=None,
+        deepseek_api_key=deepseek_key,
+        deepseek_base_url=deepseek_base,
+        yandex_api_key=yandex_key,
+        yandex_folder_id=yandex_folder,
+    )
+    if not search.get("ok"):
+        raise HTTPException(
+            status_code=400,
+            detail=str(search.get("error") or "Не удалось выполнить поиск."),
+        )
+    results = search.get("results") if isinstance(search.get("results"), list) else []
+    raw = _resolve_logo_from_search_results(results)
+    if not raw:
+        raise HTTPException(
+            status_code=404,
+            detail="Подходящее изображение не найдено. Попробуйте другое название или загрузите файл вручную.",
+        )
+    try:
+        stored, mime = _validate_and_store_image(raw)
+    except HTTPException:
+        raise HTTPException(
+            status_code=404,
+            detail="Найденный файл не является подходящим изображением.",
+        )
+    counterparty.logo_data = stored
+    counterparty.logo_mime = mime
+    db.commit()
+    db.refresh(counterparty)
+    return _out_for_user(db, user, counterparty)

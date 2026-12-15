@@ -33,9 +33,10 @@ export function useCounterpartyImage(
   }, [candidates.length]);
 
   const counterpartyId = counterparty?.id ?? null;
+  const candidatesKey = candidates.join("\n");
   useEffect(() => {
     setCandidateIndex(0);
-  }, [counterpartyId]);
+  }, [counterpartyId, candidatesKey]);
 
   return {
     currentSrc,

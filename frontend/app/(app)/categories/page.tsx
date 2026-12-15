@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   Dialog,
   DialogContent,
@@ -11,31 +12,42 @@ import {
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { FormModal } from "@/components/form-modal";
-import { TextField, SelectField } from "@/components/ui/form-field";
+import { TextField } from "@/components/ui/form-field";
 import { Label } from "@/components/ui/label";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { SegmentedSelector } from "@/components/ui/segmented-selector";
 import { FilterResetButton } from "@/components/filter-reset-button";
 import { CategoriesMobileFiltersForm } from "@/components/categories-mobile-filters-form";
 import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
 import { MobileProfileHeader } from "@/components/mobile-profile-header";
+import { DIRECTION_CHIP_ACTIVE_COLORS } from "@/components/mobile-filter-chips";
 import { QuickFilterChip } from "@/components/quick-filter-chip";
 import { usePageFiltersReset } from "@/hooks/use-page-filters-reset";
 import { clearPageFilters, loadPageFilters, savePageFilters } from "@/lib/page-filters-persistence";
-import { IconButton } from "@/components/ui/icon-button";
-import { CategoryNode, CategoryScope, buildCategoryLookup, getCategoryPhotoUrl } from "@/lib/categories";
-import { CATEGORY_ICON_OPTIONS } from "@/lib/category-icons";
+import {
+  CategoryCard,
+  CategoryCardList,
+  CategoryDesktopCardSkeleton,
+  CategoryMobileCardSkeleton,
+  countCategoryDescendants,
+} from "@/components/category-card";
+import { Category3dIconSelect } from "@/components/category-3d-icon-select";
+import { MobileAddCategoryWizard } from "@/components/mobile-add-category-wizard";
+import { CategoryIconImage } from "@/components/category-icon-image";
+import {
+  CategoryNode,
+  CategoryScope,
+  CATEGORY_MAX_DEPTH,
+  buildCategoryLookup,
+  findCategoryNode,
+  getCategoryPhotoUrl,
+} from "@/lib/categories";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import { cn } from "@/lib/utils";
 import {
   API_BASE,
   createCategory,
   deleteCategory,
+  deleteCategoryPhoto,
   fetchCategories,
   updateCategoryIcon,
   updateCategoryScope,
@@ -43,25 +55,21 @@ import {
   uploadCategoryPhoto,
   updateCategoryVisibility,
 } from "@/lib/api";
+import { resolveCategory3dImageName } from "@/lib/category-icons";
+import { categoryIconPath } from "@/lib/image-paths";
 import { useOnboarding } from "@/components/onboarding-context";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
-import { CategoryIconImage } from "@/components/category-icon-image";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import {
   ACCENT,
-  ACCENT2,
   ACTIVE_TEXT_DARK,
   PLACEHOLDER_COLOR_DARK,
-  SIDEBAR_TEXT_ACTIVE,
   MODAL_BG,
-  BACKGROUND_DT,
-  GREEN,
-  GREEN_TRANSACTION,
   RED,
 } from "@/lib/colors";
 import { EmptyState } from "@/components/empty-state";
 import { ChipsInput } from "@/components/ui/chips-input";
-import { SynonymChipsRow } from "@/components/synonym-chip";
+import { Camera, Folder, Plus, Trash2, Upload } from "lucide-react";
 
 const ALLOWED_ICON_TYPES = ["image/png", "image/jpeg", "image/webp"];
 const MAX_ICON_BYTES = 2 * 1024 * 1024;
@@ -76,7 +84,6 @@ type PersistedCategoriesFilters = {
   statusActive: boolean;
   statusDeleted: boolean;
 };
-import { Camera, ChevronDown, ChevronRight, Folder, Pencil, Plus, MoreVertical, Trash2, Upload, User } from "lucide-react";
 
 type DeleteTarget = {
   id: number;
@@ -96,27 +103,6 @@ type EditTarget = {
   photo_updated_at?: string | null;
 };
 
-const MAX_DEPTH = 3;
-/** Отступ вложенности: левый край карточки сдвигается на depth * INDENT_PX, ширина уменьшается, чтобы правый край совпадал у всех уровней. */
-const INDENT_PX = 32;
-
-const SCOPE_OPTIONS: Array<{
-  value: CategoryScope;
-  label: string;
-  dotClass: string;
-}> = [
-  { value: "INCOME", label: "Доходы", dotClass: "bg-emerald-500" },
-  { value: "EXPENSE", label: "Расходы", dotClass: "bg-rose-500" },
-  { value: "BOTH", label: "Доходы и расходы", dotClass: "bg-violet-500" },
-];
-
-function countDescendants(node: CategoryNode): number {
-  return (node.children ?? []).reduce(
-    (total, child) => total + 1 + countDescendants(child),
-    0
-  );
-}
-
 function filterTreeByFilters(
   nodes: CategoryNode[],
   filters: {
@@ -128,7 +114,6 @@ function filterTreeByFilters(
   }
 ): CategoryNode[] {
   const nameNorm = filters.nameFilter.trim().toLocaleLowerCase("ru");
-  /** Совпадение по имени: пустой фильтр — подходит всё; иначе ищем в названии категории или в названиях родителей. */
   const matchName = (node: CategoryNode, parentNames: string[]) => {
     if (!nameNorm) return true;
     const pathNames = [...parentNames, node.name];
@@ -175,230 +160,11 @@ function filterTreeByFilters(
   return walk(nodes, []);
 }
 
-const ICON_SIZE_PX = 64;
-const ICON_2D_SIZE_CLASS = "w-8 h-8"; // размер 2D иконки (в слоте 3D при отсутствии 3D и в отдельном поле 2D)
-
-function CategoryCard({
-  node,
-  depth,
-  parentName,
-  categoryLookup,
-  apiBase,
-  onAddChild,
-  onEdit,
-  onDelete,
-  hasChildren,
-  isExpanded,
-  onToggleExpand,
-  isFilterActive,
-}: {
-  node: CategoryNode;
-  depth: number;
-  parentName: string | null;
-  categoryLookup: ReturnType<typeof buildCategoryLookup>;
-  apiBase: string;
-  onAddChild: (node: CategoryNode, depth: number) => void;
-  onEdit: (node: CategoryNode) => void;
-  onDelete: (node: CategoryNode) => void;
-  hasChildren: boolean;
-  isExpanded: boolean;
-  onToggleExpand: (id: number) => void;
-  isFilterActive: boolean;
-}) {
-  const stripeColor =
-    node.scope === "INCOME"
-      ? GREEN_TRANSACTION
-      : node.scope === "EXPENSE"
-        ? RED
-        : ACCENT;
-  const isDeleted = node.enabled === false || Boolean(node.archived_at);
-  const cardBg = isDeleted ? BACKGROUND_DT : MODAL_BG;
-  const textColor = isDeleted ? PLACEHOLDER_COLOR_DARK : ACTIVE_TEXT_DARK;
-
-  const indent = depth * INDENT_PX;
-  return (
-    <div
-      className="relative h-auto min-h-0 rounded-lg overflow-hidden mb-3"
-      style={{
-        marginLeft: indent,
-        width: indent > 0 ? `calc(100% - ${indent}px)` : "100%",
-        backgroundColor: cardBg,
-      }}
-    >
-      <div
-        className="absolute left-0 top-0 bottom-0 w-[7px] rounded-l-md"
-        style={{ backgroundColor: stripeColor }}
-      />
-      <div className="pt-3 pr-3 pb-3 pl-4 flex items-center gap-4 min-h-0">
-        {hasChildren && !isFilterActive ? (
-          <IconButton
-            aria-label={isExpanded ? "Свернуть" : "Развернуть"}
-            onClick={() => onToggleExpand(node.id)}
-            className="shrink-0"
-          >
-            {isExpanded ? (
-              <ChevronDown className="h-5 w-5" />
-            ) : (
-              <ChevronRight className="h-5 w-5" />
-            )}
-          </IconButton>
-        ) : (
-          <span className="w-8 shrink-0" aria-hidden="true" />
-        )}
-        <div
-          className="flex-shrink-0 flex items-center justify-center"
-          style={{ width: ICON_SIZE_PX, height: ICON_SIZE_PX, filter: "drop-shadow(0 8px 16px rgba(0,0,0,0.2))" }}
-        >
-          <CategoryIconImage
-            categoryId={node.id}
-            categoryLookup={categoryLookup}
-            apiBase={apiBase}
-            size={ICON_SIZE_PX}
-            className="w-[64px] h-[64px] object-contain"
-            fallbackIconColor={ACCENT}
-          />
-        </div>
-        <div className="flex-1 min-w-0 flex items-start gap-3">
-          <div className="min-w-0">
-            <div
-              className={cn("font-medium text-lg break-words", isDeleted && "opacity-70")}
-              style={{ color: textColor }}
-            >
-              {node.name}
-            </div>
-            {parentName && (
-              <div className="text-sm mt-0.5">
-                <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Родитель </span>
-                <span style={{ color: ACTIVE_TEXT_DARK }}>{parentName}</span>
-              </div>
-            )}
-          </div>
-          {(node.synonyms ?? []).length > 0 && (
-            <SynonymChipsRow
-              synonyms={node.synonyms ?? []}
-              className="shrink-0 justify-end"
-            />
-          )}
-        </div>
-        <div className="flex items-center gap-1 shrink-0">
-          {node.owner_user_id != null && (
-            <IconButton
-              appearance="inactive"
-              aria-label="Добавлено пользователем"
-              disabled
-            >
-              <User className="h-4 w-4" />
-            </IconButton>
-          )}
-          {depth < MAX_DEPTH - 1 && !isDeleted && (
-            <IconButton
-              aria-label="Добавить подкатегорию"
-              onClick={() => onAddChild(node, depth)}
-            >
-              <Plus />
-            </IconButton>
-          )}
-          {!isDeleted && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <IconButton aria-label="Открыть меню действий">
-                  <MoreVertical />
-                </IconButton>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-52">
-                <DropdownMenuItem onClick={() => onEdit(node)}>
-                  <Pencil className="mr-2 h-4 w-4" />
-                  Редактировать
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  variant="destructive"
-                  onClick={() => onDelete(node)}
-                >
-                  <Trash2 className="mr-2 h-4 w-4" />
-                  Удалить
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function CategoryCardList({
-  nodes,
-  depth,
-  parentName,
-  categoryLookup,
-  apiBase,
-  onAddChild,
-  onEdit,
-  onDelete,
-  expandedIds,
-  onToggleExpand,
-  isFilterActive,
-}: {
-  nodes: CategoryNode[];
-  depth: number;
-  parentName: string | null;
-  categoryLookup: ReturnType<typeof buildCategoryLookup>;
-  apiBase: string;
-  onAddChild: (node: CategoryNode, depth: number) => void;
-  onEdit: (node: CategoryNode) => void;
-  onDelete: (node: CategoryNode) => void;
-  expandedIds: Set<number>;
-  onToggleExpand: (id: number) => void;
-  isFilterActive: boolean;
-}) {
-  if (nodes.length === 0) return null;
-  return (
-    <>
-      {nodes.map((node) => {
-        const hasChildren = Boolean(node.children && node.children.length > 0);
-        const showChildren =
-          isFilterActive || (hasChildren && expandedIds.has(node.id));
-        return (
-          <div key={node.id}>
-            <CategoryCard
-              node={node}
-              depth={depth}
-              parentName={parentName}
-              categoryLookup={categoryLookup}
-              apiBase={apiBase}
-              onAddChild={onAddChild}
-              onEdit={onEdit}
-              onDelete={onDelete}
-              hasChildren={hasChildren}
-              isExpanded={expandedIds.has(node.id)}
-              onToggleExpand={onToggleExpand}
-              isFilterActive={isFilterActive}
-            />
-            {hasChildren && showChildren && (
-              <CategoryCardList
-                nodes={node.children!}
-                depth={depth + 1}
-                parentName={node.name}
-                categoryLookup={categoryLookup}
-                apiBase={apiBase}
-                onAddChild={onAddChild}
-                onEdit={onEdit}
-                onDelete={onDelete}
-                expandedIds={expandedIds}
-                onToggleExpand={onToggleExpand}
-                isFilterActive={isFilterActive}
-              />
-            )}
-          </div>
-        );
-      })}
-    </>
-  );
-}
-
 export default function CategoriesPage() {
   const { activeStep, isWizardOpen } = useOnboarding();
   const { filtersSlotId, isDesktop, setMobileFiltersOpen } = useSidebar();
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [categories, setCategories] = useState<CategoryNode[]>([]);
   const [loading, setLoading] = useState(true);
@@ -422,7 +188,6 @@ export default function CategoriesPage() {
   const addIconInputRef = useRef<HTMLInputElement>(null);
   const addIconPreviewUrlRef = useRef<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
-  /** При удалении: true = удалить с дочерними, false = только выбранную */
   const [deleteCascade, setDeleteCascade] = useState(true);
   const [editTarget, setEditTarget] = useState<EditTarget | null>(null);
   const [editScope, setEditScope] = useState<CategoryScope>("BOTH");
@@ -431,10 +196,12 @@ export default function CategoriesPage() {
   const [editIconImage, setEditIconImage] = useState<File | null>(null);
   const [editIconImagePreview, setEditIconImagePreview] = useState<string | null>(null);
   const [editIconImageError, setEditIconImageError] = useState<string | null>(null);
+  const [editClearPhoto, setEditClearPhoto] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const editIconInputRef = useRef<HTMLInputElement>(null);
   const editIconPreviewUrlRef = useRef<string | null>(null);
   const onboardingAppliedRef = useRef<string | null>(null);
+  const queryHandledRef = useRef<string | null>(null);
 
   const [nameFilter, setNameFilter] = useState("");
   const [scopeFilter, setScopeFilter] = useState<Set<string>>(() => new Set());
@@ -461,7 +228,10 @@ export default function CategoriesPage() {
         });
         setCategories(data);
       } catch (e: unknown) {
-        const message = e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : "Не удалось загрузить категории.";
+        const message =
+          e && typeof e === "object" && "message" in e
+            ? String((e as { message: unknown }).message)
+            : "Не удалось загрузить категории.";
         setError(message);
       } finally {
         if (!silent) setLoading(false);
@@ -503,7 +273,6 @@ export default function CategoriesPage() {
     showDeletedStatus,
   ]);
 
-  /** При активных фильтрах показываем все найденные уровни развёрнутыми; без фильтров — только первый уровень, остальное по клику. */
   const isFilterActive =
     nameFilter.trim() !== "" ||
     scopeFilter.size > 0 ||
@@ -619,6 +388,7 @@ export default function CategoriesPage() {
     addIconPreviewUrlRef.current = url;
     setNewIconImage(file);
     setNewIconImagePreview(url);
+    setNewIcon("");
   }, []);
 
   const handleEditIconImageChange = useCallback((file: File | null) => {
@@ -646,6 +416,8 @@ export default function CategoriesPage() {
     editIconPreviewUrlRef.current = url;
     setEditIconImage(file);
     setEditIconImagePreview(url);
+    setEditClearPhoto(false);
+    setEditIcon("");
   }, []);
 
   const openEditDialog = useCallback((node: CategoryNode) => {
@@ -661,10 +433,11 @@ export default function CategoriesPage() {
     });
     setEditScope(node.scope);
     setEditSynonyms(node.synonyms ?? []);
-    setEditIcon(node.icon_name ?? "");
+    setEditIcon(resolveCategory3dImageName(node.icon_name, null) ?? "");
     setEditIconImage(null);
     setEditIconImagePreview(null);
     setEditIconImageError(null);
+    setEditClearPhoto(false);
     setEditError(null);
   }, []);
 
@@ -674,8 +447,52 @@ export default function CategoriesPage() {
     onboardingAppliedRef.current = "categories";
     openAddDialog(null, null, 0, "EXPENSE");
     setNewName("Кофе");
-    setNewIcon("Coffee");
+    setNewIcon("Готовая еда");
   }, [activeStep?.key, isWizardOpen, openAddDialog]);
+
+  useEffect(() => {
+    if (loading || categories.length === 0) return;
+    const editId = searchParams.get("edit");
+    const addParent = searchParams.get("addParent");
+    const depthParam = searchParams.get("depth");
+    const key = `${editId ?? ""}:${addParent ?? ""}:${depthParam ?? ""}`;
+    if (!editId && !addParent) {
+      queryHandledRef.current = null;
+      return;
+    }
+    if (queryHandledRef.current === key) return;
+    queryHandledRef.current = key;
+
+    if (editId) {
+      const id = Number(editId);
+      const node = Number.isFinite(id) ? findCategoryNode(categories, id) : null;
+      if (node) openEditDialog(node);
+      router.replace("/categories", { scroll: false });
+      return;
+    }
+
+    if (addParent) {
+      const id = Number(addParent);
+      const node = Number.isFinite(id) ? findCategoryNode(categories, id) : null;
+      if (node) {
+        const path = categoryLookup.idToPath.get(node.id) ?? [];
+        const depth =
+          depthParam != null && Number.isFinite(Number(depthParam))
+            ? Number(depthParam)
+            : Math.max(0, path.length - 1);
+        openAddDialog(node.id, node.name, depth, node.scope);
+      }
+      router.replace("/categories", { scroll: false });
+    }
+  }, [
+    loading,
+    categories,
+    searchParams,
+    openEditDialog,
+    openAddDialog,
+    categoryLookup,
+    router,
+  ]);
 
   const handleAddSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -684,7 +501,7 @@ export default function CategoriesPage() {
       setFormError("Введите название категории.");
       return;
     }
-    if (addParentDepth >= MAX_DEPTH) {
+    if (addParentDepth >= CATEGORY_MAX_DEPTH) {
       setFormError("Нельзя добавить подкатегорию глубже 3 уровней.");
       return;
     }
@@ -709,7 +526,10 @@ export default function CategoriesPage() {
       setIsAddOpen(false);
       await loadCategories(true);
     } catch (e: unknown) {
-      const message = e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : "Не удалось добавить категорию.";
+      const message =
+        e && typeof e === "object" && "message" in e
+          ? String((e as { message: unknown }).message)
+          : "Не удалось добавить категорию.";
       setFormError(message);
     } finally {
       setSyncing(false);
@@ -731,7 +551,10 @@ export default function CategoriesPage() {
       setDeleteTarget(null);
       await loadCategories(true);
     } catch (e: unknown) {
-      const message = e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : "Не удалось удалить категорию.";
+      const message =
+        e && typeof e === "object" && "message" in e
+          ? String((e as { message: unknown }).message)
+          : "Не удалось удалить категорию.";
       setError(message);
       setDeleteTarget(null);
     } finally {
@@ -749,7 +572,7 @@ export default function CategoriesPage() {
       const updates: Promise<unknown>[] = [];
       const isGlobal = editTarget.ownerUserId == null;
       const normalizedIcon = editIcon.trim().length > 0 ? editIcon : null;
-      const currentIcon = editTarget.iconName ?? null;
+      const currentIcon = resolveCategory3dImageName(editTarget.iconName, null);
 
       if (!isGlobal && editScope !== editTarget.scope) {
         updates.push(updateCategoryScope(editTarget.id, editScope));
@@ -773,20 +596,36 @@ export default function CategoriesPage() {
         try {
           await uploadCategoryPhoto(editTarget.id, editIconImage);
         } catch (photoErr: unknown) {
-          const photoMessage = photoErr && typeof photoErr === "object" && "message" in photoErr
-            ? String((photoErr as { message: unknown }).message)
-            : "Не удалось загрузить изображение.";
+          const photoMessage =
+            photoErr && typeof photoErr === "object" && "message" in photoErr
+              ? String((photoErr as { message: unknown }).message)
+              : "Не удалось загрузить изображение.";
+          setEditError(photoMessage);
+          setSyncing(false);
+          return;
+        }
+      } else if (editClearPhoto && editTarget.ownerUserId != null) {
+        try {
+          await deleteCategoryPhoto(editTarget.id);
+        } catch (photoErr: unknown) {
+          const photoMessage =
+            photoErr && typeof photoErr === "object" && "message" in photoErr
+              ? String((photoErr as { message: unknown }).message)
+              : "Не удалось удалить изображение.";
           setEditError(photoMessage);
           setSyncing(false);
           return;
         }
       }
-      if (updates.length > 0 || editIconImage) {
+      if (updates.length > 0 || editIconImage || editClearPhoto) {
         await loadCategories(true);
       }
       setEditTarget(null);
     } catch (e: unknown) {
-      const message = e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : "Не удалось обновить категорию.";
+      const message =
+        e && typeof e === "object" && "message" in e
+          ? String((e as { message: unknown }).message)
+          : "Не удалось обновить категорию.";
       setEditError(message);
     } finally {
       setSyncing(false);
@@ -802,10 +641,37 @@ export default function CategoriesPage() {
     });
   }, []);
 
+  const onlyMineActive =
+    sourceFilter.size === 1 && sourceFilter.has("added");
+
+  const toggleOnlyMine = useCallback(() => {
+    setSourceFilter(onlyMineActive ? new Set() : new Set(["added"]));
+  }, [onlyMineActive]);
+
+  const parentScopeForWizard =
+    addParentId != null
+      ? findCategoryNode(categories, addParentId)?.scope ?? null
+      : null;
+
   return (
     <main className="min-h-0 pb-2 md:min-h-screen md:pb-8">
+      <MobileAddCategoryWizard
+        open={isAddOpen && !isDesktop}
+        onClose={() => setIsAddOpen(false)}
+        parentId={addParentId}
+        parentName={addParentName}
+        parentDepth={addParentDepth}
+        parentScope={parentScopeForWizard}
+        initialName={newName}
+        initialIcon={newIcon}
+        onSuccess={async (created) => {
+          await loadCategories(true);
+          router.push(`/categories/${created.id}`);
+        }}
+      />
+
       <FormModal
-        open={isAddOpen}
+        open={isAddOpen && isDesktop}
         onOpenChange={(open) => {
           setIsAddOpen(open);
           if (!open) {
@@ -853,6 +719,13 @@ export default function CategoriesPage() {
                     alt=""
                     className="w-full h-full object-cover"
                   />
+                ) : newIcon && categoryIconPath(newIcon, "png") ? (
+                  <img
+                    src={categoryIconPath(newIcon, "png")!}
+                    alt=""
+                    className="h-full w-full object-contain p-6"
+                    draggable={false}
+                  />
                 ) : (
                   <div className="w-full h-full flex items-center justify-center bg-[rgba(93,95,215,0.22)]">
                     <Camera className="w-12 h-12" style={{ color: PLACEHOLDER_COLOR_DARK }} />
@@ -888,22 +761,12 @@ export default function CategoriesPage() {
                   onChange={(value) => setNewScope(value as CategoryScope)}
                 />
               </div>
-              <SelectField
-                label="2D иконка"
-                value={newIcon || "none"}
-                onValueChange={(value) => setNewIcon(value === "none" ? "" : value)}
-                options={[
-                  { value: "none", label: "Без иконки" },
-                  ...CATEGORY_ICON_OPTIONS.map((option) => ({
-                    value: option.value,
-                    label: (
-                      <span className="flex items-center gap-2">
-                        <option.Icon className="h-4 w-4" style={{ color: PLACEHOLDER_COLOR_DARK }} />
-                        <span>{option.label}</span>
-                      </span>
-                    ),
-                  }))]}
-                placeholder="Без иконки"
+              <Category3dIconSelect
+                value={newIcon}
+                onChange={(value) => {
+                  setNewIcon(value);
+                  if (value) handleAddIconImageChange(null);
+                }}
               />
             </div>
           </div>
@@ -932,7 +795,7 @@ export default function CategoriesPage() {
       </FormModal>
 
       <FormModal
-        open={Boolean(editTarget)}
+        open={Boolean(editTarget) && isDesktop}
         onOpenChange={(open) => {
           if (!open) {
             setEditTarget(null);
@@ -973,11 +836,23 @@ export default function CategoriesPage() {
                 className="relative w-[200px] h-[200px] rounded-lg overflow-hidden cursor-pointer transition-all group"
                 onClick={() => editIconInputRef.current?.click()}
               >
-                {(editIconImagePreview ?? (editTarget && getCategoryPhotoUrl(editTarget, API_BASE))) ? (
+                {editIconImagePreview ||
+                (!editClearPhoto && editTarget && getCategoryPhotoUrl(editTarget, API_BASE)) ? (
                   <img
-                    src={editIconImagePreview ?? (editTarget ? getCategoryPhotoUrl(editTarget, API_BASE) : null) ?? undefined}
+                    src={
+                      editIconImagePreview ??
+                      (editTarget ? getCategoryPhotoUrl(editTarget, API_BASE) : null) ??
+                      undefined
+                    }
                     alt=""
                     className="w-full h-full object-cover"
+                  />
+                ) : editIcon && categoryIconPath(editIcon, "png") ? (
+                  <img
+                    src={categoryIconPath(editIcon, "png")!}
+                    alt=""
+                    className="h-full w-full object-contain p-6"
+                    draggable={false}
                   />
                 ) : editTarget ? (
                   <div className="w-full h-full flex items-center justify-center bg-[rgba(93,95,215,0.22)]">
@@ -1026,22 +901,15 @@ export default function CategoriesPage() {
                   />
                 </div>
               )}
-              <SelectField
-                label="2D иконка"
-                value={editIcon || "none"}
-                onValueChange={(value) => setEditIcon(value === "none" ? "" : value)}
-                options={[
-                  { value: "none", label: "Без иконки" },
-                  ...CATEGORY_ICON_OPTIONS.map((option) => ({
-                    value: option.value,
-                    label: (
-                      <span className="flex items-center gap-2">
-                        <option.Icon className="h-4 w-4" style={{ color: PLACEHOLDER_COLOR_DARK }} />
-                        <span>{option.label}</span>
-                      </span>
-                    ),
-                  }))]}
-                placeholder="Без иконки"
+              <Category3dIconSelect
+                value={editIcon}
+                onChange={(value) => {
+                  setEditIcon(value);
+                  if (value) {
+                    handleEditIconImageChange(null);
+                    setEditClearPhoto(Boolean(editTarget?.photo_url));
+                  }
+                }}
               />
             </div>
           </div>
@@ -1075,69 +943,70 @@ export default function CategoriesPage() {
           className="sm:max-w-[600px] gap-4"
           style={{ backgroundColor: MODAL_BG }}
         >
-        <div className="grid gap-4">
-          <DialogHeader>
-            <DialogTitle
-              className="flex items-center gap-3 text-[32px] font-medium"
-              style={{ color: ACTIVE_TEXT_DARK }}
-            >
-              <Trash2 className="w-8 h-8 shrink-0" style={{ color: RED }} />
-              {`Удалить категорию ${deleteTarget ? `"${deleteTarget.name}"` : ""}?`}
-            </DialogTitle>
-          </DialogHeader>
-          <div className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-            {deleteTarget?.childCount != null && deleteTarget.childCount > 0
-              ? null
-              : deleteTarget?.ownerUserId == null
-                ? "Категория будет скрыта только для вас."
-                : "Действие нельзя отменить."}
-          </div>
-          {deleteTarget?.childCount != null && deleteTarget.childCount > 0 && (
-            <div className="flex items-center justify-between gap-3">
-              <label
-                htmlFor="delete-cascade"
-                className="text-sm cursor-pointer"
+          <div className="grid gap-4">
+            <DialogHeader>
+              <DialogTitle
+                className="flex items-center gap-3 text-[32px] font-medium"
                 style={{ color: ACTIVE_TEXT_DARK }}
               >
-                Удалить также все дочерние категории
-              </label>
-              <Switch
-                id="delete-cascade"
-                checked={deleteCascade}
-                onCheckedChange={setDeleteCascade}
-              />
+                <Trash2 className="w-8 h-8 shrink-0" style={{ color: RED }} />
+                {`Удалить категорию ${deleteTarget ? `"${deleteTarget.name}"` : ""}?`}
+              </DialogTitle>
+            </DialogHeader>
+            <div className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+              {deleteTarget?.childCount != null && deleteTarget.childCount > 0
+                ? null
+                : deleteTarget?.ownerUserId == null
+                  ? "Категория будет скрыта"
+                  : "Действие нельзя отменить."}
             </div>
-          )}
-          <div className="flex justify-end gap-2 pt-2">
-            <Button
-              type="button"
-              variant="glass"
-              className="rounded-lg border-0"
-              style={
-                {
-                  "--glass-bg": "rgba(108, 93, 215, 0.22)",
-                  "--glass-bg-hover": "rgba(108, 93, 215, 0.4)",
-                } as React.CSSProperties
-              }
-              onClick={() => setDeleteTarget(null)}
-              disabled={syncing}
-            >
-              Отмена
-            </Button>
-            <Button
-              type="button"
-              className="rounded-lg border-0 bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50"
-              onClick={handleDelete}
-              disabled={syncing}
-            >
-              {syncing ? "..." : "Удалить"}
-            </Button>
+            {deleteTarget?.childCount != null && deleteTarget.childCount > 0 && (
+              <div className="flex items-center justify-between gap-3">
+                <label
+                  htmlFor="delete-cascade"
+                  className="text-sm cursor-pointer"
+                  style={{ color: ACTIVE_TEXT_DARK }}
+                >
+                  Удалить также все дочерние категории
+                </label>
+                <Switch
+                  id="delete-cascade"
+                  checked={deleteCascade}
+                  onCheckedChange={setDeleteCascade}
+                />
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="glass"
+                className="rounded-lg border-0"
+                style={
+                  {
+                    "--glass-bg": "rgba(108, 93, 215, 0.22)",
+                    "--glass-bg-hover": "rgba(108, 93, 215, 0.4)",
+                  } as React.CSSProperties
+                }
+                onClick={() => setDeleteTarget(null)}
+                disabled={syncing}
+              >
+                Отмена
+              </Button>
+              <Button
+                type="button"
+                className="rounded-lg border-0 bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50"
+                onClick={handleDelete}
+                disabled={syncing}
+              >
+                {syncing ? "..." : "Удалить"}
+              </Button>
+            </div>
           </div>
-        </div>
-      </DialogContent>
+        </DialogContent>
       </Dialog>
 
-      {mounted && typeof document !== "undefined" &&
+      {mounted &&
+        typeof document !== "undefined" &&
         document.getElementById(filtersSlotId) &&
         createPortal(
           <div className="flex min-h-0 flex-col gap-3">
@@ -1161,7 +1030,7 @@ export default function CategoriesPage() {
         )}
 
       <div className="flex-1 min-w-0" style={{ paddingTop: isDesktop ? "30px" : 0 }}>
-        <div className={cn(CONTENT_WIDTH_CLASS, "px-4")}>
+        <div className={CONTENT_WIDTH_CLASS}>
           {!isDesktop ? (
             <MobileProfileHeader
               searchOpen={mobileSearchOpen}
@@ -1185,14 +1054,19 @@ export default function CategoriesPage() {
             <QuickFilterChip
               label="Доход"
               active={scopeFilter.has("INCOME")}
-              activeColor={GREEN}
+              activeColor={DIRECTION_CHIP_ACTIVE_COLORS.INCOME}
               onClick={() => toggleScopeFilter("INCOME")}
             />
             <QuickFilterChip
               label="Расход"
               active={scopeFilter.has("EXPENSE")}
-              activeColor={RED}
+              activeColor={DIRECTION_CHIP_ACTIVE_COLORS.EXPENSE}
               onClick={() => toggleScopeFilter("EXPENSE")}
+            />
+            <QuickFilterChip
+              label="Мои"
+              active={onlyMineActive}
+              onClick={toggleOnlyMine}
             />
           </SimpleMobileFilterBar>
           {isDesktop ? (
@@ -1212,15 +1086,26 @@ export default function CategoriesPage() {
               {error}
             </div>
           )}
-          {visibleCategories.length === 0 && !loading ? (
-            <EmptyState />
-          ) : (
+          {loading ? (
             <div
-              style={{
-                opacity: loading ? 0 : 1,
-                transition: "opacity 0.3s ease-in-out",
-              }}
+              className={cn(
+                "flex flex-col",
+                isDesktop ? "gap-0" : "mt-8 gap-3"
+              )}
             >
+              {(isDesktop ? [1, 2, 3, 4, 5, 6] : [1, 2, 3]).map((idx) =>
+                isDesktop ? (
+                  <CategoryDesktopCardSkeleton key={idx} />
+                ) : (
+                  <CategoryMobileCardSkeleton key={idx} />
+                )
+              )}
+            </div>
+          ) : visibleCategories.length === 0 ? (
+            <div className={cn(!isDesktop && "mt-8")}>
+              <EmptyState />
+            </div>
+          ) : isDesktop ? (
             <CategoryCardList
               nodes={visibleCategories}
               depth={0}
@@ -1234,15 +1119,34 @@ export default function CategoriesPage() {
                 setDeleteTarget({
                   id: node.id,
                   name: node.name,
-                  childCount: countDescendants(node),
+                  childCount: countCategoryDescendants(node),
                   ownerUserId: node.owner_user_id,
                 })
               }
               onEdit={openEditDialog}
+              onOpen={(node) => router.push(`/categories/${node.id}`)}
               expandedIds={expandedIds}
               onToggleExpand={toggleExpand}
               isFilterActive={isFilterActive}
             />
+          ) : (
+            <div className="mt-8 flex flex-col gap-3">
+              {visibleCategories.map((node) => (
+                <CategoryCard
+                  key={node.id}
+                  node={node}
+                  depth={0}
+                  parentName={null}
+                  categoryLookup={categoryLookup}
+                  apiBase={API_BASE}
+                  variant="mobile"
+                  onOpen={(item) => router.push(`/categories/${item.id}`)}
+                  isExpanded={expandedIds.has(node.id)}
+                  onToggleExpand={toggleExpand}
+                  expandedIds={expandedIds}
+                  isFilterActive={isFilterActive}
+                />
+              ))}
             </div>
           )}
         </div>

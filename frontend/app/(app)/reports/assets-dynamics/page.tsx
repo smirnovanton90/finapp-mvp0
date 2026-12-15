@@ -1,5 +1,6 @@
 "use client";
 
+import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
 import {
   dateKeyInTimezone,
   formatTransactionDateLabel,
@@ -802,11 +803,7 @@ export default function AssetsDynamicsPage() {
     if (!cpId) return "";
     const cp = counterpartiesById.get(cpId);
     if (!cp) return "";
-    if (cp.entity_type === "PERSON") {
-      const parts = [cp.last_name, cp.first_name, cp.middle_name].filter(Boolean);
-      return parts.length > 0 ? parts.join(" ") : "";
-    }
-    return cp.name || cp.full_name || "";
+    return buildCounterpartyDisplayName(cp);
   };
   useEffect(() => {
     const itemIds = new Set(sortedItems.map((item) => item.id));

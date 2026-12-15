@@ -18,53 +18,41 @@ import {
   PLACEHOLDER_COLOR_DARK,
   ACTIVE_TEXT_DARK,
 } from "@/lib/colors";
+import {
+  buildCounterpartyDisplayName,
+  getCounterpartyTypeLabel,
+} from "@/lib/counterparty-utils";
 import { useCounterpartyImage } from "@/hooks/use-counterparty-image";
 import { CardIcon } from "@/components/card-icon";
 import { SynonymChipsRow } from "@/components/synonym-chip";
-
-function buildPersonName(counterparty: CounterpartyOut) {
-  if (counterparty.entity_type !== "PERSON") return counterparty.name;
-  const parts = [
-    counterparty.last_name,
-    counterparty.first_name,
-    counterparty.middle_name,
-  ].filter(Boolean);
-  return parts.join(" ") || counterparty.name;
-}
-
-const ENTITY_LABELS: Record<string, string> = {
-  LEGAL: "ЮЛ/ИП",
-  PERSON: "ФЛ",
-};
+import { CounterpartyBankBadge } from "@/components/counterparty-bank-badge";
+import { UserAddedPortrait } from "@/components/user-added-portrait";
+import { cn } from "@/lib/utils";
 
 export interface CounterpartyCardProps {
   counterparty: CounterpartyOut;
-  industryLabel?: string;
-  legalFormLabel?: string;
   onEdit?: (counterparty: CounterpartyOut) => void;
   /** Edit personal synonyms on a default (system) counterparty. */
   onEditSynonyms?: (counterparty: CounterpartyOut) => void;
   onDelete?: (counterparty: CounterpartyOut) => void;
+  /** Тап по карточке (мобильная: переход на /counterparties/[id]). */
+  onNavigate?: (counterparty: CounterpartyOut) => void;
   onReady?: () => void;
 }
 
 export function CounterpartyCard({
   counterparty,
-  industryLabel = "",
-  legalFormLabel = "",
   onEdit,
   onEditSynonyms,
   onDelete,
+  onNavigate,
   onReady,
 }: CounterpartyCardProps) {
   const isDeleted = Boolean(counterparty.deleted_at);
   const isUser = Boolean(counterparty.owner_user_id);
   const showDefaultSynonymsMenu = !isUser && !isDeleted && Boolean(onEditSynonyms);
-  const title =
-    counterparty.entity_type === "PERSON"
-      ? buildPersonName(counterparty)
-      : counterparty.name;
-  const entityLabel = ENTITY_LABELS[counterparty.entity_type] ?? counterparty.entity_type;
+  const title = buildCounterpartyDisplayName(counterparty);
+  const entityLabel = getCounterpartyTypeLabel(counterparty);
 
   const {
     currentSrc: imageCurrentSrc,
@@ -87,13 +75,30 @@ export function CounterpartyCard({
 
   const cardBg = isDeleted ? BACKGROUND_DT : MODAL_BG;
   const textColor = isDeleted ? PLACEHOLDER_COLOR_DARK : ACTIVE_TEXT_DARK;
+  const synonyms = counterparty.synonyms ?? [];
 
   return (
     <div
-      className="relative rounded-lg overflow-hidden"
+      className={cn(
+        "relative rounded-lg overflow-hidden",
+        onNavigate && "cursor-pointer"
+      )}
       style={{
         backgroundColor: cardBg,
       }}
+      role={onNavigate ? "link" : undefined}
+      tabIndex={onNavigate ? 0 : undefined}
+      onClick={onNavigate ? () => onNavigate(counterparty) : undefined}
+      onKeyDown={
+        onNavigate
+          ? (event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                onNavigate(counterparty);
+              }
+            }
+          : undefined
+      }
     >
       <div className="p-[12px]">
         <div className="flex items-start justify-between mb-3 gap-3">
@@ -132,41 +137,10 @@ export function CounterpartyCard({
             >
               {title}
             </h3>
-            {counterparty.entity_type === "LEGAL" &&
-              counterparty.full_name &&
-              counterparty.full_name.trim() && (
-              <div className="w-full text-center mb-1">
-                <span
-                  className="text-sm font-normal text-center break-words max-w-full"
-                  style={{ color: PLACEHOLDER_COLOR_DARK }}
-                >
-                  {[legalFormLabel, `«${counterparty.full_name.trim()}»`]
-                    .filter(Boolean)
-                    .join(" ")}
-                </span>
-              </div>
-            )}
-            {counterparty.entity_type === "LEGAL" && counterparty.inn && (
-              <div className="w-full text-center mb-1">
-                <span
-                  className="text-sm font-normal text-center break-words max-w-full"
-                  style={{ color: PLACEHOLDER_COLOR_DARK }}
-                >
-                  ИНН: {counterparty.inn}
-                </span>
-              </div>
-            )}
-            {industryLabel && (
-              <span
-                className="text-sm font-normal text-center"
-                style={{ color: PLACEHOLDER_COLOR_DARK }}
-              >
-                {industryLabel}
-              </span>
-            )}
-            {(counterparty.synonyms ?? []).length > 0 && (
+            {counterparty.is_bank && <CounterpartyBankBadge className="mt-0.5" />}
+            {synonyms.length > 0 && (
               <SynonymChipsRow
-                synonyms={counterparty.synonyms ?? []}
+                synonyms={synonyms}
                 className="mt-1.5 w-full justify-center"
               />
             )}
@@ -174,7 +148,10 @@ export function CounterpartyCard({
 
           {/* Меню: полное для своих; для системных — только персональные синонимы */}
           {(isUser || showDefaultSynonymsMenu) && (
-            <div className="shrink-0 flex flex-col items-center gap-1">
+            <div
+              className="shrink-0 flex flex-col items-center gap-1"
+              onClick={(event) => event.stopPropagation()}
+            >
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <IconButton aria-label="Открыть меню действий">
@@ -208,34 +185,10 @@ export function CounterpartyCard({
                   )}
                 </DropdownMenuContent>
               </DropdownMenu>
-              {isUser && (
-                <IconButton
-                  appearance="inactive"
-                  aria-label="Добавлено пользователем"
-                  disabled
-                >
-                  <User className="h-4 w-4" />
-                </IconButton>
-              )}
+              {isUser ? <UserAddedPortrait size={28} /> : null}
             </div>
           )}
         </div>
-
-        {/* Доп. информация: для ФЛ — полное наименование и ИНН при наличии; для ЮЛ/ИП ИНН уже в блоке над отраслью */}
-        {((counterparty.entity_type !== "LEGAL" && counterparty.full_name) ||
-          (counterparty.entity_type !== "LEGAL" && counterparty.inn)) && (
-          <div
-            className="space-y-1 text-xs mt-2 text-center"
-            style={{ color: PLACEHOLDER_COLOR_DARK }}
-          >
-            {counterparty.entity_type === "PERSON" && counterparty.full_name && (
-              <div className="truncate">{counterparty.full_name}</div>
-            )}
-            {counterparty.entity_type === "PERSON" && counterparty.inn && (
-              <div className="truncate">ИНН: {counterparty.inn}</div>
-            )}
-          </div>
-        )}
       </div>
     </div>
   );

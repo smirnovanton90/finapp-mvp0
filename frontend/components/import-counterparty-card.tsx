@@ -29,8 +29,6 @@ export type ImportCounterpartyCardState = {
   lastName: string;
   /** Имя (для ФЛ) */
   firstName: string;
-  /** Отчество (для ФЛ) */
-  middleName: string;
   /** Синонимы (при создании нового контрагента) */
   synonyms: string[];
   linkedCounterpartyId: number | null;
@@ -42,7 +40,6 @@ const defaultState: ImportCounterpartyCardState = {
   name: "",
   lastName: "",
   firstName: "",
-  middleName: "",
   synonyms: [],
   linkedCounterpartyId: null,
 };
@@ -70,7 +67,7 @@ export function ImportCounterpartyCard({
   const displayName =
     state.entityType === "LEGAL"
       ? state.name || counterparty.name
-      : [state.lastName, state.firstName, state.middleName]
+      : [state.lastName, state.firstName]
           .filter(Boolean)
           .join(" ") || counterparty.name;
 
@@ -145,8 +142,8 @@ export function ImportCounterpartyCard({
                 <div className="w-[300px] shrink-0">
                   <SegmentedSelector
                     options={[
-                      { value: "LEGAL", label: "ЮЛ/ИП", colorScheme: "purple" },
-                      { value: "PERSON", label: "ФЛ", colorScheme: "purple" },
+                      { value: "LEGAL", label: "Организация", colorScheme: "purple" },
+                      { value: "PERSON", label: "Частное лицо", colorScheme: "purple" },
                     ]}
                     value={state.entityType}
                     onChange={(v) =>
@@ -180,7 +177,7 @@ export function ImportCounterpartyCard({
                   )}
                 </div>
               </div>
-              {/* Строка 2: для ФЛ — Имя | Отчество, для ЮЛ/ИП — пусто */}
+              {/* Строка 2: для ФЛ — Имя, для ЮЛ/ИП — пусто */}
               {state.entityType === "PERSON" ? (
                 <>
                   <div className="min-w-0 flex flex-row items-center gap-2">
@@ -200,23 +197,7 @@ export function ImportCounterpartyCard({
                       />
                     </div>
                   </div>
-                  <div className="min-w-0 flex flex-row items-center gap-2">
-                    <div className="flex-1 min-w-0">
-                      <span
-                        className="font-normal break-words"
-                        style={{ color: ACTIVE_TEXT_DARK, fontSize: 14, fontWeight: 400 }}
-                      >
-                        Отчество
-                      </span>
-                    </div>
-                    <div className="w-[300px] shrink-0">
-                      <TextField
-                        value={state.middleName}
-                        onChange={(e) => update({ middleName: e.target.value })}
-                        placeholder="Отчество"
-                      />
-                    </div>
-                  </div>
+                  <div className="min-w-0 flex flex-row items-center gap-2" />
                 </>
               ) : (
                 <>

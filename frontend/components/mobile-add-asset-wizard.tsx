@@ -50,7 +50,6 @@ import {
   createItemMarketValue,
   uploadItemPhoto,
   type CardKind,
-  type CounterpartyIndustryOut,
   type CounterpartyOut,
   type CurrencyOut,
   type FxRateOut,
@@ -162,7 +161,6 @@ export function MobileAddAssetWizard({
   fxRates = [],
   items,
   counterparties = [],
-  industries = [],
   itemTxCounts,
   counterpartyTxCounts,
 }: {
@@ -173,7 +171,6 @@ export function MobileAddAssetWizard({
   fxRates?: FxRateOut[];
   items: ItemOut[];
   counterparties?: CounterpartyOut[];
-  industries?: CounterpartyIndustryOut[];
   itemTxCounts?: Map<number, number>;
   counterpartyTxCounts?: Map<number, number>;
 }) {
@@ -333,13 +330,8 @@ export function MobileAddAssetWizard({
     openingFxRate
   );
 
-  const bankIndustryId = useMemo(
-    () => industries.find((i) => i.name.trim().toLowerCase() === "банки")?.id ?? null,
-    [industries]
-  );
-
   const filteredCounterparties = useMemo(() => {
-    if (!COUNTERPARTY_TYPE_CODES.includes(typeCode) || bankIndustryId == null) {
+    if (!COUNTERPARTY_TYPE_CODES.includes(typeCode)) {
       return counterparties;
     }
     const applyBank =
@@ -352,8 +344,8 @@ export function MobileAddAssetWizard({
         typeCode !== "microloan" &&
         typeCode !== "installment");
     if (!applyBank) return counterparties;
-    return counterparties.filter((c) => c.industry_id === bankIndustryId);
-  }, [counterparties, typeCode, kind, sectionId, bankIndustryId]);
+    return counterparties.filter((c) => c.is_bank === true);
+  }, [counterparties, typeCode, kind, sectionId]);
 
   const counterpartiesById = useMemo(
     () => new Map(counterparties.map((cp) => [cp.id, cp])),

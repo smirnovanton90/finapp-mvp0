@@ -17,8 +17,7 @@ type CategoryIconImageProps = {
 };
 
 /**
- * Единый компонент иконки категории: загруженное фото → 3D PNG → 2D Lucide fallback.
- * Переиспользует механизм каскада как у контрагентов и активов.
+ * Единый компонент иконки категории: загруженное фото → 3D PNG → generic fallback.
  */
 export function CategoryIconImage({
   categoryId,

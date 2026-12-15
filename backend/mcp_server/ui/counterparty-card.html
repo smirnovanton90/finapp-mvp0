@@ -188,13 +188,13 @@
       }
 
       function personTitle(data) {
-        const parts = [data.last_name, data.first_name, data.middle_name].filter(Boolean);
+        const parts = [data.last_name, data.first_name].filter(Boolean);
         return parts.join(" ") || data.name || "Контрагент";
       }
 
       function entityLabel(type) {
-        if (type === "LEGAL") return "ЮЛ/ИП";
-        if (type === "PERSON") return "ФЛ";
+        if (type === "LEGAL") return "Организация";
+        if (type === "PERSON") return "Частное лицо";
         return type || "—";
       }
 
@@ -236,12 +236,8 @@
           : `<div class="icon">${isPerson ? userIconSvg() : buildingIconSvg()}</div>`;
 
         let centerMeta = "";
-        if (isLegal && data.full_name && String(data.full_name).trim()) {
-          const form = data.legal_form ? `${esc(data.legal_form)} ` : "";
-          centerMeta += `<div class="meta">${form}«${esc(String(data.full_name).trim())}»</div>`;
-        }
-        if (isLegal && data.inn) {
-          centerMeta += `<div class="meta">ИНН: ${esc(data.inn)}</div>`;
+        if (isLegal && data.is_bank) {
+          centerMeta += `<div class="meta">Банк</div>`;
         }
 
         const chipsHtml = synonyms.length
@@ -251,12 +247,6 @@
           : "";
 
         let extra = "";
-        if (isPerson && (data.full_name || data.inn)) {
-          const parts = [];
-          if (data.full_name) parts.push(`<div>${esc(data.full_name)}</div>`);
-          if (data.inn) parts.push(`<div>ИНН: ${esc(data.inn)}</div>`);
-          extra = `<div class="extra">${parts.join("")}</div>`;
-        }
 
         root.innerHTML = `
           <div class="card-inner">

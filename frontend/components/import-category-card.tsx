@@ -10,9 +10,10 @@ import {
 } from "@/lib/colors";
 import { Pencil, PencilOff, Link, Unlink, ArrowLeftRight } from "lucide-react";
 import { SegmentedSelector } from "@/components/ui/segmented-selector";
-import { TextField, SelectField } from "@/components/ui/form-field";
+import { TextField } from "@/components/ui/form-field";
 import { IconButton } from "@/components/ui/icon-button";
 import { CategorySelector } from "@/components/category-selector";
+import { Category3dIconSelect } from "@/components/category-3d-icon-select";
 import { ItemSelector } from "@/components/item-selector";
 import { getItemTypeLabel } from "@/lib/item-types";
 import type { ItemOut, CounterpartyOut } from "@/lib/api";
@@ -21,7 +22,6 @@ import {
   buildTransferFlowMap,
   type TransferRowSpec,
 } from "@/lib/import-transfer-category";
-import { CATEGORY_ICON_OPTIONS } from "@/lib/category-icons";
 import {
   buildCategoryLookup,
   makeCategoryPathKey,
@@ -484,26 +484,10 @@ export function ImportCategoryCard({
                   </span>
                 </div>
                 <div className="w-[300px] shrink-0">
-                  <SelectField
-                    value={state.iconName || "none"}
-                    onValueChange={(v) =>
-                      update({ iconName: v === "none" ? "" : v })
-                    }
-                    options={[
-                      { value: "none", label: "Без иконки" },
-                      ...CATEGORY_ICON_OPTIONS.map((option) => ({
-                        value: option.value,
-                        label: (
-                          <span className="flex items-center gap-2">
-                            <option.Icon
-                              className="h-4 w-4"
-                              style={{ color: PLACEHOLDER_COLOR_DARK }}
-                            />
-                            <span>{option.label}</span>
-                          </span>
-                        ),
-                      }))]}
-                    placeholder="Без иконки"
+                  <Category3dIconSelect
+                    value={state.iconName}
+                    onChange={(value) => update({ iconName: value })}
+                    label=""
                   />
                 </div>
               </div>

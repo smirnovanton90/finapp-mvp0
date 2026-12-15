@@ -175,10 +175,8 @@ def _apply_search_query(stmt, *, user_id: int, search_query: str | None):
             ),
             or_(
                 Counterparty.name.ilike(pattern),
-                Counterparty.full_name.ilike(pattern),
                 Counterparty.first_name.ilike(pattern),
                 Counterparty.last_name.ilike(pattern),
-                Counterparty.middle_name.ilike(pattern),
             ),
         )
         .exists()

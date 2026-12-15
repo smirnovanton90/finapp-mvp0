@@ -235,8 +235,8 @@ async def recognize_receipt(
                 Counterparty.owner_user_id.is_(None),
                 Counterparty.owner_user_id == user.id,
             ),
-            Counterparty.inn == inn,
             Counterparty.deleted_at.is_(None),
+            Counterparty.synonyms.contains([inn]),
         )
         row = db.execute(stmt).scalar_one_or_none()
         if row:

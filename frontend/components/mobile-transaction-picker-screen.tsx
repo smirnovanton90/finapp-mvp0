@@ -1,5 +1,6 @@
 "use client";
 
+import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
 import {
   useCallback,
   useEffect,
@@ -30,12 +31,10 @@ import {
   API_BASE,
   fetchCategories,
   fetchCounterparties,
-  fetchCounterpartyIndustries,
   fetchItems,
   fetchPlans,
   fetchTransactionFilterFacets,
   fetchTransactionsPage,
-  type CounterpartyIndustryOut,
   type CounterpartyOut,
   type FetchTransactionsPageParams,
   type ItemOut,
@@ -353,7 +352,6 @@ export function MobileTransactionPickerScreen({
   const [counterparties, setCounterparties] = useState<CounterpartyOut[]>([]);
   const [categories, setCategories] = useState<CategoryNode[]>([]);
   const [plans, setPlans] = useState<PlanOut[]>([]);
-  const [industries, setIndustries] = useState<CounterpartyIndustryOut[]>([]);
   const [txs, setTxs] = useState<TransactionOut[]>([]);
   const [txCursor, setTxCursor] = useState<string | null>(null);
   const [hasMoreTxs, setHasMoreTxs] = useState(false);
@@ -469,19 +467,17 @@ export function MobileTransactionPickerScreen({
     setRefsLoading(true);
     void (async () => {
       try {
-        const [loadedItems, cps, cats, loadedPlans, inds] = await Promise.all([
+        const [loadedItems, cps, cats, loadedPlans] = await Promise.all([
           fetchItems({ includeArchived: true, includeClosed: true }),
           fetchCounterparties({ include_deleted: true }),
           fetchCategories(),
           fetchPlans().catch(() => [] as PlanOut[]),
-          fetchCounterpartyIndustries().catch(() => [] as CounterpartyIndustryOut[]),
         ]);
         if (cancelled) return;
         setItems(loadedItems);
         setCounterparties(cps);
         setCategories(cats);
         setPlans(loadedPlans);
-        setIndustries(inds);
       } catch (cause) {
         if (!cancelled) {
           setError(
@@ -627,11 +623,7 @@ export function MobileTransactionPickerScreen({
       if (!cpId) return "";
       const cp = counterpartiesById.get(cpId);
       if (!cp) return "";
-      if (cp.entity_type === "PERSON") {
-        const parts = [cp.last_name, cp.first_name, cp.middle_name].filter(Boolean);
-        return parts.length > 0 ? parts.join(" ") : "";
-      }
-      return cp.name || cp.full_name || "";
+      return buildCounterpartyDisplayName(cp);
     },
     [itemsById, counterpartiesById]
   );
@@ -1341,7 +1333,6 @@ export function MobileTransactionPickerScreen({
             counterpartyMissing={counterpartyMissing}
             setCounterpartyMissing={setCounterpartyMissing}
             resetCounterpartyFilters={resetCounterpartyFilters}
-            industries={industries}
             counterpartyTxCounts={counterpartyTxCounts}
             facetLoading={facetLoading}
             commentFilter={commentFilter}

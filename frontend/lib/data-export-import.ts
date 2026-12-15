@@ -434,14 +434,10 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
     csvRow([
       "id",
       "entity_type",
-      "industry_id",
       "name",
-      "full_name",
-      "legal_form",
-      "inn",
       "first_name",
       "last_name",
-      "middle_name",
+      "is_bank",
       "synonyms",
       "deleted_at",
     ])
@@ -451,14 +447,10 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
       csvRow([
         r.id,
         r.entity_type,
-        r.industry_id ?? "",
         r.name,
-        r.full_name ?? "",
-        r.legal_form ?? "",
-        r.inn ?? "",
         r.first_name ?? "",
         r.last_name ?? "",
-        r.middle_name ?? "",
+        r.is_bank ? "true" : "false",
         (r.synonyms ?? []).join(";"),
         cpDateOnly(r.deleted_at ?? undefined),
       ])
@@ -948,57 +940,63 @@ function normText(s: string | null | undefined): string {
   return s.trim().replace(/\s+/g, " ") || "";
 }
 
-/** Ищет среди существующих контрагентов того, у кого те же реквизиты (как в ensure_unique_counterparty на бэкенде). */
+/** Ключ для сравнения названий/синонимов (как на бэкенде: trim, схлопнуть пробелы, регистр). */
+function counterpartyMatchKey(value: string | null | undefined): string {
+  return normText(value).toLowerCase();
+}
+
+/** Ключи контрагента для сопоставления: отображаемое имя + все синонимы (включая ИНН-как-синоним). */
+function counterpartyMatchKeys(
+  entityType: string,
+  fields: {
+    name?: string | null;
+    first_name?: string | null;
+    last_name?: string | null;
+    synonyms?: string[] | null;
+  }
+): { primary: string[]; synonyms: string[] } {
+  const primary: string[] = [];
+  if (entityType === "PERSON") {
+    const fullName = [fields.last_name, fields.first_name].filter(Boolean).join(" ");
+    if (fullName) primary.push(counterpartyMatchKey(fullName));
+  }
+  if (fields.name) primary.push(counterpartyMatchKey(fields.name));
+  const synonyms = (fields.synonyms ?? [])
+    .map((s) => counterpartyMatchKey(s))
+    .filter(Boolean);
+  return { primary: primary.filter(Boolean), synonyms };
+}
+
+/**
+ * Ищет среди существующих контрагентов того, кто совпадает по названию (ФИО) или синониму
+ * (в том числе по ИНН, сохранённому как синоним). Тип контрагента должен совпадать.
+ */
 function findExistingCounterparty(
   existing: CounterpartyOut[],
   payload: CounterpartyCreate
 ): CounterpartyOut | null {
-  const entityType = payload.entity_type;
-  const inn = payload.inn ? payload.inn.replace(/\s+/g, "") : null;
+  const wanted = counterpartyMatchKeys(payload.entity_type, payload);
+  const wantedAll = new Set([...wanted.primary, ...wanted.synonyms]);
+  if (wantedAll.size === 0) return null;
 
-  if (entityType === "LEGAL") {
-    if (inn) {
-      const match = existing.find(
-        (c) => c.entity_type === "LEGAL" && c.inn != null && c.inn.replace(/\s+/g, "") === inn
-      );
-      return match ?? null;
-    }
-    const nameKey = normText(payload.name).toLowerCase();
-    const legalForm = normText(payload.legal_form).toLowerCase();
-    const fullName = normText(payload.full_name).toLowerCase();
-    return (
-      existing.find((c) => {
-        if (c.entity_type !== "LEGAL") return false;
-        if (normText(c.name).toLowerCase() !== nameKey) return false;
-        if (legalForm && normText(c.legal_form).toLowerCase() !== legalForm) return false;
-        if (fullName && normText(c.full_name).toLowerCase() !== fullName) return false;
-        return true;
-      }) ?? null
-    );
-  }
+  const sameType = existing.filter((c) => c.entity_type === payload.entity_type);
+  const byName = sameType.find((c) => {
+    const keys = counterpartyMatchKeys(c.entity_type, c);
+    return keys.primary.some((k) => wantedAll.has(k));
+  });
+  if (byName) return byName;
 
-  if (entityType === "PERSON") {
-    if (inn) {
-      const match = existing.find(
-        (c) => c.entity_type === "PERSON" && c.inn != null && c.inn.replace(/\s+/g, "") === inn
-      );
-      return match ?? null;
-    }
-    const first = normText(payload.first_name).toLowerCase();
-    const last = normText(payload.last_name).toLowerCase();
-    const middle = normText(payload.middle_name).toLowerCase();
-    return (
-      existing.find((c) => {
-        if (c.entity_type !== "PERSON") return false;
-        if (normText(c.first_name).toLowerCase() !== first) return false;
-        if (normText(c.last_name).toLowerCase() !== last) return false;
-        if (normText(c.middle_name ?? "").toLowerCase() !== middle) return false;
-        return true;
-      }) ?? null
-    );
-  }
+  return (
+    sameType.find((c) => {
+      const keys = counterpartyMatchKeys(c.entity_type, c);
+      return keys.synonyms.some((k) => wantedAll.has(k));
+    }) ?? null
+  );
+}
 
-  return null;
+/** Булево значение из CSV: true/1/да/yes. */
+function parseCsvBool(raw: string): boolean {
+  return ["true", "1", "да", "yes", "y"].includes(normText(raw).toLowerCase());
 }
 
 /** Нормализация ИНН из CSV (только цифры; научная запись → целое) и проверка контрольной суммы. При неверном ИНН возвращает null. */
@@ -1110,22 +1108,27 @@ export async function runImport(
       if (oldId == null) continue;
       report("Контрагенты", i + 1, totalCp);
       const rawSynonyms = str(row.synonyms) ? str(row.synonyms).split(";").map((s) => s.trim()).filter(Boolean) : [];
-      const synonyms = rawSynonyms.filter((s) => {
-        if (usedSynonyms.has(s)) return false;
-        usedSynonyms.add(s);
+      const entityType = (str(row.entity_type) || "PERSON") as "LEGAL" | "PERSON";
+      // Легаси-колонки старых выгрузок: ИНН и полное наименование переносим в синонимы.
+      const legacySynonyms: string[] = [];
+      const legacyInn = normalizeInnForImport(str(row.inn), entityType);
+      if (legacyInn) legacySynonyms.push(legacyInn);
+      const legacyFullName = normText(str(row.full_name));
+      if (legacyFullName && counterpartyMatchKey(legacyFullName) !== counterpartyMatchKey(str(row.name))) {
+        legacySynonyms.push(legacyFullName);
+      }
+      const synonyms = [...rawSynonyms, ...legacySynonyms].filter((s) => {
+        const key = counterpartyMatchKey(s);
+        if (!key || usedSynonyms.has(key)) return false;
+        usedSynonyms.add(key);
         return true;
       });
-      const entityType = (str(row.entity_type) || "PERSON") as "LEGAL" | "PERSON";
       const payload: CounterpartyCreate = {
         entity_type: entityType,
-        industry_id: num(row.industry_id) ?? null,
         name: str(row.name) || null,
-        full_name: str(row.full_name) || null,
-        legal_form: str(row.legal_form) || null,
-        inn: normalizeInnForImport(str(row.inn), entityType) ?? null,
         first_name: str(row.first_name) || null,
         last_name: str(row.last_name) || null,
-        middle_name: str(row.middle_name) || null,
+        is_bank: entityType === "LEGAL" && parseCsvBool(str(row.is_bank)),
         synonyms,
       };
       const existing = findExistingCounterparty(existingCounterparties, payload);

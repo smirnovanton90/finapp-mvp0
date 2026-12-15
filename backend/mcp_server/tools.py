@@ -1385,11 +1385,11 @@ def register_tools(mcp: FastMCP) -> None:
         name="create_counterparty",
         description=(
             "Create a user-owned counterparty. "
-            "entity_type: LEGAL (company: name required; optional inn, legal_form, full_name, industry_id) "
+            "entity_type: LEGAL (organization: name required; optional is_bank, synonyms) "
             "or PERSON (person: first_name+last_name and/or name). "
-            "Optional synonyms[]. Optional logo_base64 (LEGAL) or photo_base64 (PERSON): "
+            "Optional synonyms[] (may include former INN / alternate names). "
+            "Optional logo_base64 (LEGAL) or photo_base64 (PERSON): "
             "PNG/JPEG/WebP base64 or data URL, max 2MB and 1024px. "
-            "Resolve industry via existing data; do not invent IDs. "
             "Use returned id in create_transactions / create_debt_transaction."
         ),
     )

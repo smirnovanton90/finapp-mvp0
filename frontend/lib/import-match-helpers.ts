@@ -184,8 +184,7 @@ export function findMatchingCounterpartyId(
     } else {
       const lastName = (cp.last_name ?? "").trim();
       const firstName = (cp.first_name ?? "").trim();
-      const middleName = (cp.middle_name ?? "").trim();
-      const fullName = [lastName, firstName, middleName].filter(Boolean).join(" ");
+      const fullName = [lastName, firstName].filter(Boolean).join(" ");
       if (fullName && namesMatch(importedName, fullName)) return cp.id;
       if (lastName && namesMatch(importedName, lastName)) return cp.id;
       if (firstName && namesMatch(importedName, firstName)) return cp.id;
@@ -222,11 +221,7 @@ export function findExactMatchingCounterpartyId(
     if (cp.entity_type === "LEGAL") {
       displayName = (cp.name ?? "").trim();
     } else {
-      const parts = [
-        cp.last_name,
-        cp.first_name,
-        cp.middle_name,
-      ].filter(Boolean) as string[];
+      const parts = [cp.last_name, cp.first_name].filter(Boolean) as string[];
       displayName = parts.map((p) => (p ?? "").trim()).join(" ");
     }
     if (displayName && normalizeExactKey(displayName) === key) return cp.id;

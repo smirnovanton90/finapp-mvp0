@@ -318,7 +318,6 @@ export async function executeImportDzen(
                 entity_type: "PERSON" as const,
                 last_name: state.lastName?.trim() || null,
                 first_name: state.firstName?.trim() || null,
-                middle_name: state.middleName?.trim() || null,
               };
         const payload = {
           ...basePayload,

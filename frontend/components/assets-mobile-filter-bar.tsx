@@ -5,9 +5,10 @@ import Image from "next/image";
 import { flushSync } from "react-dom";
 import { PeriodRangeSheet } from "@/components/period-range-sheet";
 import { MobileFilterSearchOverlay } from "@/components/mobile-filter-search-overlay";
+import { DIRECTION_CHIP_ACTIVE_COLORS } from "@/components/mobile-filter-chips";
 import { QuickFilterChip } from "@/components/quick-filter-chip";
 import { CounterpartyIconImage } from "@/components/counterparty-icon-image";
-import { ACCENT, ACTIVE_TEXT_DARK, GREEN, MODAL_BG, RED } from "@/lib/colors";
+import { ACCENT, ACTIVE_TEXT_DARK, MODAL_BG } from "@/lib/colors";
 import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
 import { ITEM_TYPE_LABELS } from "@/lib/item-types";
 import { assetIconPath, filterIconPath } from "@/lib/image-paths";
@@ -151,13 +152,13 @@ export function AssetsMobileFilterBar({
             <QuickFilterChip
               label="Актив"
               active={filterType.has("ASSET")}
-              activeColor={GREEN}
+              activeColor={DIRECTION_CHIP_ACTIVE_COLORS.INCOME}
               onClick={() => onToggleType("ASSET")}
             />
             <QuickFilterChip
               label="Пассив"
               active={filterType.has("LIABILITY")}
-              activeColor={RED}
+              activeColor={DIRECTION_CHIP_ACTIVE_COLORS.EXPENSE}
               onClick={() => onToggleType("LIABILITY")}
             />
             <QuickFilterChip

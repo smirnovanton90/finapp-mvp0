@@ -286,14 +286,24 @@ export function MobileFieldChoiceButton({
   title,
   description,
   icon,
+  accent,
 }: {
   selected?: boolean;
   onClick: () => void;
   title: string;
   description?: string;
   icon?: React.ReactNode;
+  /** Цвет активной заливки (как у чипов направления на экране транзакций). */
   accent?: string;
 }) {
+  const selectedStyle = accent
+    ? ({
+        background: accent,
+        "--auth-primary-bg": accent,
+        "--auth-primary-bg-hover": accent,
+      } as React.CSSProperties)
+    : MOBILE_SHEET_PRIMARY_BUTTON_STYLE;
+
   return (
     <Button
       type="button"
@@ -305,7 +315,7 @@ export function MobileFieldChoiceButton({
         "h-auto w-full justify-start gap-3 px-4 py-3 text-left whitespace-normal",
         selected && "text-white"
       )}
-      style={selected ? MOBILE_SHEET_PRIMARY_BUTTON_STYLE : MOBILE_SHEET_GLASS_BUTTON_STYLE}
+      style={selected ? selectedStyle : MOBILE_SHEET_GLASS_BUTTON_STYLE}
     >
       {icon ? <span className="flex size-9 shrink-0 items-center justify-center">{icon}</span> : null}
       <span className="min-w-0 flex-1">

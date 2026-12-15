@@ -1137,10 +1137,21 @@ def _tbank_counterparty_id(db: Session) -> int:
         .filter(
             Counterparty.deleted_at.is_(None),
             Counterparty.owner_user_id.is_(None),
-            Counterparty.inn == TBANK_COUNTERPARTY_INN,
+            Counterparty.synonyms.contains([TBANK_COUNTERPARTY_INN]),
         )
         .first()
     )
+    if not row:
+        # Fallback: match by name for older DBs mid-migration.
+        row = (
+            db.query(Counterparty.id)
+            .filter(
+                Counterparty.deleted_at.is_(None),
+                Counterparty.owner_user_id.is_(None),
+                Counterparty.name == "Т-Банк",
+            )
+            .first()
+        )
     if not row:
         raise HTTPException(status_code=500, detail="T-Bank counterparty is not seeded")
     return int(row[0])

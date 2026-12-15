@@ -2,7 +2,10 @@
 
 import { useMemo, useState } from "react";
 import Image from "next/image";
-import { MobileFilterChips } from "@/components/mobile-filter-chips";
+import {
+  DIRECTION_CHIP_ACTIVE_COLORS,
+  MobileFilterChips,
+} from "@/components/mobile-filter-chips";
 import { QuickFilterChip } from "@/components/quick-filter-chip";
 import { PopularFilterChips } from "@/components/popular-filter-chips";
 import { PeriodRangeSheet } from "@/components/period-range-sheet";
@@ -191,8 +194,16 @@ export function AssetsMobileFiltersForm(props: AssetsMobileFiltersFormProps) {
         <MobileFilterChips
           multiple
           options={[
-            { value: "ASSET", label: "Актив", activeColor: GREEN },
-            { value: "LIABILITY", label: "Обязательство", activeColor: RED },
+            {
+              value: "ASSET",
+              label: "Актив",
+              activeColor: DIRECTION_CHIP_ACTIVE_COLORS.INCOME,
+            },
+            {
+              value: "LIABILITY",
+              label: "Обязательство",
+              activeColor: DIRECTION_CHIP_ACTIVE_COLORS.EXPENSE,
+            },
           ]}
           value={props.filterType}
           onChange={(next) =>

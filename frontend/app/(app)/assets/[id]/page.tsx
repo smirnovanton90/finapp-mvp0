@@ -1898,11 +1898,7 @@ export default function AssetDetailPage() {
       if (!it?.counterparty_id) return "";
       const cp = counterpartiesById.get(it.counterparty_id);
       if (!cp) return "";
-      if (cp.entity_type === "PERSON") {
-        const parts = [cp.last_name, cp.first_name, cp.middle_name].filter(Boolean);
-        return parts.join(" ") || "";
-      }
-      return cp.name || cp.full_name || "";
+      return buildCounterpartyDisplayName(cp);
     },
     [allItems, counterpartiesById]
   );

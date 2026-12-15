@@ -247,9 +247,7 @@ export type ItemCreate = {
 
 export type BankOut = {
   id: number;
-  inn: string;
   name: string;
-  license_status: string;
   logo_url: string | null;
 };
 
@@ -265,19 +263,14 @@ export type OnboardingStatus =
 export type CounterpartyOut = {
   id: number;
   entity_type: CounterpartyType;
-  industry_id: number | null;
   name: string;
-  full_name: string | null;
-  legal_form: string | null;
-  inn: string | null;
   first_name: string | null;
   last_name: string | null;
-  middle_name: string | null;
+  is_bank: boolean;
   /** Effective synonyms for matching (base + personal for defaults). */
   synonyms: string[];
   /** Personal synonyms only (editable for default counterparties). */
   user_synonyms?: string[];
-  license_status: string | null;
   logo_url: string | null;
   photo_url: string | null;
   owner_user_id: number | null;
@@ -305,28 +298,14 @@ export type OnboardingStateUpdate = {
 
 export type CounterpartyCreate = {
   entity_type: CounterpartyType;
-  industry_id?: number | null;
   name?: string | null;
-  full_name?: string | null;
-  legal_form?: string | null;
-  inn?: string | null;
   first_name?: string | null;
   last_name?: string | null;
-  middle_name?: string | null;
+  is_bank?: boolean;
   synonyms?: string[];
 };
 
 export type CounterpartyUpdate = CounterpartyCreate;
-
-export type LegalFormOut = {
-  code: string;
-  label: string;
-};
-
-export type CounterpartyIndustryOut = {
-  id: number;
-  name: string;
-};
 
 export type CurrencyOut = {
   iso_char_code: string;
@@ -1168,7 +1147,7 @@ export type FetchCounterpartiesPageParams = {
   entity_type?: ("LEGAL" | "PERSON")[];
   status_active?: boolean;
   status_deleted?: boolean;
-  industry_ids?: number[];
+  is_bank?: boolean | null;
   name_query?: string | null;
 };
 
@@ -1188,8 +1167,7 @@ export async function fetchCounterpartiesPage(
     options.source.forEach((s) => params.append("source", s));
   if (options?.entity_type?.length)
     options.entity_type.forEach((t) => params.append("entity_type", t));
-  if (options?.industry_ids?.length)
-    options.industry_ids.forEach((id) => params.append("industry_ids", String(id)));
+  if (options?.is_bank != null) params.set("is_bank", options.is_bank ? "true" : "false");
   if (options?.name_query?.trim())
     params.set("name_query", options.name_query.trim());
   const qs = params.toString();
@@ -1198,17 +1176,18 @@ export async function fetchCounterpartiesPage(
   return res.json();
 }
 
-export async function fetchLegalForms(): Promise<LegalFormOut[]> {
-  const res = await authFetch(`${API_BASE}/counterparties/legal-forms`);
+export async function fetchCounterparty(id: number): Promise<CounterpartyOut> {
+  const res = await authFetch(`${API_BASE}/counterparties/${id}`);
   if (!res.ok) throw new Error(await readError(res));
   return res.json();
 }
 
-export async function fetchCounterpartyIndustries(): Promise<
-  CounterpartyIndustryOut[]
-> {
-  const res = await authFetch(`${API_BASE}/counterparties/industries`);
+export async function findCounterpartyLogo(id: number): Promise<CounterpartyOut> {
+  const res = await authFetch(`${API_BASE}/counterparties/${id}/find-logo`, {
+    method: "POST",
+  });
   if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("counterparties");
   return res.json();
 }
 
@@ -1603,6 +1582,17 @@ export async function uploadCategoryPhoto(
   const res = await authFetch(`${API_BASE}/categories/${categoryId}/photo`, {
     method: "POST",
     body: formData,
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  invalidateCategoriesCache();
+  return res.json();
+}
+
+export async function deleteCategoryPhoto(
+  categoryId: number
+): Promise<CategoryNode> {
+  const res = await authFetch(`${API_BASE}/categories/${categoryId}/photo`, {
+    method: "DELETE",
   });
   if (!res.ok) throw new Error(await readError(res));
   invalidateCategoriesCache();

@@ -483,6 +483,24 @@ export function categoryImageNameFromPath(
   return null;
 }
 
+/** Имя файла 3D-иконки: явный icon_name из набора PNG, иначе по пути категории. */
+export function resolveCategory3dImageName(
+  iconName: string | null | undefined,
+  path: readonly string[] | null | undefined
+): string | null {
+  const trimmed = iconName?.trim();
+  if (trimmed && CATEGORY_IMAGE_NAMES.has(trimmed)) return trimmed;
+  return categoryImageNameFromPath(path);
+}
+
+/** Опции выбора 3D-иконки из дефолтных PNG категорий. */
+export const CATEGORY_3D_ICON_OPTIONS: ReadonlyArray<{
+  value: string;
+  label: string;
+}> = [...CATEGORY_IMAGE_NAMES]
+  .sort((a, b) => a.localeCompare(b, "ru"))
+  .map((name) => ({ value: name, label: name }));
+
 const CATEGORY_ICON_NAME_BY_COMPONENT = new Map<CategoryIcon, string>(
   Object.entries(CATEGORY_ICON_BY_NAME).map(([name, Icon]) => [Icon, name])
 );

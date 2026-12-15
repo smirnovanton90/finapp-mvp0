@@ -1,5 +1,4 @@
 import { resolveApiImageUrl } from "@/lib/api-image-url";
-import { CATEGORY_ICON_NAME_BY_L1 } from "@/lib/category-icons";
 
 export type CategoryScope = "INCOME" | "EXPENSE" | "BOTH";
 
@@ -379,15 +378,7 @@ export function buildCategoryLookup(nodes: CategoryNode[]) {
       idToScope.set(item.id, item.scope);
       idToPhotoUrl.set(item.id, item.photo_url ?? null);
       idToPhotoUpdatedAt.set(item.id, item.photo_updated_at ?? null);
-      // Для L1-категорий по умолчанию приоритет у маппинга из конфига (актуальная иконка без зависимости от БД)
-      const iconName =
-        nextTrail.length === 1 &&
-        item.owner_user_id == null &&
-        item.name &&
-        CATEGORY_ICON_NAME_BY_L1[item.name]
-          ? CATEGORY_ICON_NAME_BY_L1[item.name]
-          : item.icon_name ?? null;
-      idToIcon.set(item.id, iconName);
+      idToIcon.set(item.id, item.icon_name ?? null);
       pathToId.set(makeCategoryPathKey(...nextTrail), item.id);
       if (item.children?.length) {
         walk(item.children, nextTrail);
@@ -431,4 +422,57 @@ export function buildCategoryDescendants(nodes: CategoryNode[]) {
   nodes.forEach((node) => walk(node));
 
   return map;
+}
+
+export const CATEGORY_SCOPE_LABELS: Record<CategoryScope, string> = {
+  INCOME: "Доход",
+  EXPENSE: "Расход",
+  BOTH: "Доходы и расходы",
+};
+
+export const CATEGORY_MAX_DEPTH = 3;
+
+/** Найти узел категории в дереве по id. */
+export function findCategoryNode(
+  nodes: CategoryNode[],
+  id: number
+): CategoryNode | null {
+  for (const node of nodes) {
+    if (node.id === id) return node;
+    if (node.children?.length) {
+      const found = findCategoryNode(node.children, id);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+/** Число потомков (без самой категории). */
+export function countCategoryDescendants(node: CategoryNode): number {
+  return (node.children ?? []).reduce(
+    (total, child) => total + 1 + countCategoryDescendants(child),
+    0
+  );
+}
+
+export type FlatCategoryEntry = {
+  node: CategoryNode;
+  parentName: string | null;
+  depth: number;
+};
+
+/** Плоский обход дерева (для мобильного списка при активных фильтрах). */
+export function flattenCategoryTree(
+  nodes: CategoryNode[],
+  parentName: string | null = null,
+  depth = 0
+): FlatCategoryEntry[] {
+  const result: FlatCategoryEntry[] = [];
+  for (const node of nodes) {
+    result.push({ node, parentName, depth });
+    if (node.children?.length) {
+      result.push(...flattenCategoryTree(node.children, node.name, depth + 1));
+    }
+  }
+  return result;
 }

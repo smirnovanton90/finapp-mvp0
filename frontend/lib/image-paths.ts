@@ -211,7 +211,7 @@ export function transactionKindIconPath(kind: TransactionKindIcon): string {
 }
 
 /**
- * Статичная иконка контрагента по ИНН (для дефолтных LEGAL).
+ * Статичная иконка контрагента по бывшему ИНН (legacy filenames).
  * counterparty-<INN>.png. Возвращает null, если нет ИНН.
  */
 export function counterpartyStaticIconPath(
@@ -220,6 +220,14 @@ export function counterpartyStaticIconPath(
   const hasInn = Boolean(inn?.trim());
   if (hasInn) return `${IMAGES_BASE}/counterparties/counterparty-${inn}.png`;
   return null;
+}
+
+/** Статичная иконка по id: counterparty-<id>.png */
+export function counterpartyStaticIconPathById(
+  id: number | null | undefined
+): string | null {
+  if (id == null || !Number.isFinite(id)) return null;
+  return `${IMAGES_BASE}/counterparties/counterparty-${id}.png`;
 }
 
 /** Ключи банков в модалке импорта → ИНН (те же файлы, что и иконки контрагентов). */

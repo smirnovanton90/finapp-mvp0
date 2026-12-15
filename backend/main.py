@@ -29,7 +29,6 @@ from models import (
     Currency,
     FxRate,
     Counterparty,
-    CounterpartyIndustry,
     Category,
     UserCategoryState,
     Transaction,
@@ -155,7 +154,6 @@ app = FastAPI(
 
 _FX_CACHE: dict[str, tuple[datetime, list[FxRateOut]]] = {}
 _FX_CACHE_TTL = timedelta(hours=1)
-_BANK_LICENSE_STATUSES = ("Действующая", "Отозванная")
 _BANK_COUNTERPARTY_TYPE_CODES = {
     "bank_account",
     "bank_card",
@@ -204,8 +202,6 @@ _OPTIONAL_COUNTERPARTY_TYPE_CODES = {
     "land_tax_debt",
     "transport_tax_debt",
 }
-
-_BANK_INDUSTRY_NAME = "Банки"
 
 app.include_router(transactions_router)
 app.include_router(plans_router)
@@ -694,14 +690,6 @@ def _compute_market_value_rub(
         return None
     rub_value = int(round((value_cents / 100) * rate * 100))
     return rub_value
-
-
-def _get_bank_industry_id(db: Session) -> int | None:
-    return db.execute(
-        select(CounterpartyIndustry.id).where(
-            CounterpartyIndustry.name == _BANK_INDUSTRY_NAME
-        )
-    ).scalar_one_or_none()
 
 
 def _default_primary_value_kind(type_code: str, kind: str) -> str:
@@ -1547,15 +1535,14 @@ def list_banks(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    bank_industry_id = _get_bank_industry_id(db)
-    if not bank_industry_id:
-        return []
     stmt = select(Counterparty).where(
-        Counterparty.industry_id == bank_industry_id,
+        Counterparty.is_bank.is_(True),
         Counterparty.entity_type == "LEGAL",
-        Counterparty.license_status.in_(_BANK_LICENSE_STATUSES),
-        Counterparty.inn.isnot(None),
         Counterparty.deleted_at.is_(None),
+        or_(
+            Counterparty.owner_user_id.is_(None),
+            Counterparty.owner_user_id == user.id,
+        ),
     )
     if q:
         stmt = stmt.where(Counterparty.name.ilike(f"%{q}%"))
@@ -2005,10 +1992,9 @@ def create_item(
         if not counterparty:
             raise HTTPException(status_code=400, detail="Invalid counterparty_id")
         
-        # Для банковских типов проверяем, что контрагент из отрасли "Банки"
+        # Для банковских типов проверяем флаг is_bank
         if payload.type_code in _BANK_COUNTERPARTY_TYPE_CODES:
-            bank_industry_id = _get_bank_industry_id(db)
-            if not bank_industry_id or counterparty.industry_id != bank_industry_id:
+            if not counterparty.is_bank:
                 raise HTTPException(
                     status_code=400,
                     detail="Counterparty must be a bank for bank-related item types.",
@@ -2400,10 +2386,9 @@ def update_item(
         if not counterparty:
             raise HTTPException(status_code=400, detail="Invalid counterparty_id")
         
-        # Для банковских типов проверяем, что контрагент из отрасли "Банки"
+        # Для банковских типов проверяем флаг is_bank
         if payload.type_code in _BANK_COUNTERPARTY_TYPE_CODES:
-            bank_industry_id = _get_bank_industry_id(db)
-            if not bank_industry_id or counterparty.industry_id != bank_industry_id:
+            if not counterparty.is_bank:
                 raise HTTPException(
                     status_code=400,
                     detail="Counterparty must be a bank for bank-related item types.",

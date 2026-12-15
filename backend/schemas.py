@@ -1195,18 +1195,8 @@ class FxRatesBatchRequest(BaseModel):
 
 class BankOut(BaseModel):
     id: int
-    inn: str
     name: str
-    license_status: str
     logo_url: str | None
-
-    class Config:
-        from_attributes = True
-
-
-class CounterpartyIndustryOut(BaseModel):
-    id: int
-    name: str
 
     class Config:
         from_attributes = True
@@ -1218,24 +1208,16 @@ MAX_SYNONYMS_COUNT = 50
 
 class CounterpartyBase(BaseModel):
     entity_type: CounterpartyType
-    industry_id: int | None = Field(default=None, ge=1)
     name: str | None = Field(default=None, max_length=300)
-    full_name: str | None = Field(default=None, max_length=300)
-    legal_form: str | None = Field(default=None, max_length=200)
-    inn: str | None = Field(default=None, max_length=12)
     first_name: str | None = Field(default=None, max_length=100)
     last_name: str | None = Field(default=None, max_length=100)
-    middle_name: str | None = Field(default=None, max_length=100)
+    is_bank: bool = False
     synonyms: list[str] | None = Field(default=None, max_length=MAX_SYNONYMS_COUNT)
 
     @field_validator(
         "name",
-        "full_name",
-        "legal_form",
-        "inn",
         "first_name",
         "last_name",
-        "middle_name",
         mode="before",
     )
     @classmethod
@@ -1286,15 +1268,15 @@ class CounterpartyUpdate(CounterpartyBase):
 
 class CounterpartyOut(CounterpartyBase):
     id: int
-    license_status: str | None
     logo_url: str | None
     photo_url: str | None
     owner_user_id: int | None
     created_at: datetime
     deleted_at: datetime | None
     source: EntitySource = "MANUAL"
-    # Effective synonyms for matching/display: base + user overrides for defaults.
-    # user_synonyms: only personal synonyms (editable for default counterparties).
+    # Effective synonyms for matching/display.
+    # For default CPs with a per-user override, synonyms == user_synonyms (full list).
+    # Without override, synonyms are base catalog values and user_synonyms is empty.
     user_synonyms: list[str] = Field(default_factory=list)
 
     @field_validator("synonyms", "user_synonyms", mode="before")
@@ -1447,11 +1429,6 @@ class CounterpartyPageOut(BaseModel):
     items: list[CounterpartyOut]
     next_cursor: str | None = None
     has_more: bool
-
-
-class LegalFormOut(BaseModel):
-    code: str
-    label: str
 
 
 class ReceiptRecognizeOut(BaseModel):

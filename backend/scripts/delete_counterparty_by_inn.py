@@ -1,5 +1,5 @@
 """
-Удалить из БД контрагента по ИНН (обнулить ссылки, затем удалить запись).
+Удалить из БД контрагента по ИНН в synonyms (обнулить ссылки, затем удалить запись).
 Пример: python scripts/delete_counterparty_by_inn.py 7704970511
 """
 import sys
@@ -18,12 +18,12 @@ def delete_by_inn(inn: str) -> None:
     try:
         row = session.execute(
             select(Counterparty).where(
-                Counterparty.inn == inn,
+                Counterparty.synonyms.contains([inn]),
                 Counterparty.owner_user_id.is_(None),
             )
         ).scalar_one_or_none()
         if not row:
-            print(f"Контрагент с ИНН {inn} не найден.")
+            print(f"Контрагент с ИНН {inn} в synonyms не найден.")
             return
         cp_id = row.id
         name = row.name

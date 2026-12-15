@@ -29,7 +29,6 @@ import {
   type CategoryNode,
 } from "@/lib/categories";
 import type {
-  CounterpartyIndustryOut,
   CounterpartyOut,
   ItemOut,
   PlanOut,
@@ -202,7 +201,6 @@ export type TransactionsMobileFiltersFormProps = {
   counterpartyMissing: boolean;
   setCounterpartyMissing: (value: boolean) => void;
   resetCounterpartyFilters: () => void;
-  industries: CounterpartyIndustryOut[];
   counterpartyTxCounts: Map<number, number> | Record<number, number>;
   commentFilter: string;
   setCommentFilter: (value: string) => void;

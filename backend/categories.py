@@ -450,6 +450,33 @@ def get_category_photo(
     )
 
 
+@router.delete("/{category_id}/photo", response_model=CategoryOut)
+def delete_category_photo(
+    category_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    category = fetch_category(db, user, category_id)
+    if category.owner_user_id != user.id:
+        raise HTTPException(
+            status_code=403,
+            detail="Удалить фото может только владелец категории.",
+        )
+    category.photo_data = None
+    category.photo_mime = None
+    category.photo_updated_at = func.now()
+    db.commit()
+    db.refresh(category)
+    invalidate_category_cache(user.id)
+    state = db.execute(
+        select(UserCategoryState).where(
+            UserCategoryState.user_id == user.id,
+            UserCategoryState.category_id == category_id,
+        )
+    ).scalar_one_or_none()
+    return build_category_out(category, state)
+
+
 @router.post("/{category_id}/photo", response_model=CategoryOut)
 async def upload_category_photo(
     category_id: int,

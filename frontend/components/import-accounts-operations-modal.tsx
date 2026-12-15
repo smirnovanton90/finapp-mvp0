@@ -72,7 +72,6 @@ import {
   fetchItems,
   fetchCategories,
   fetchCounterparties,
-  fetchCounterpartyIndustries,
   createBalanceCheckpoint,
   API_BASE,
   completeTbankImport,
@@ -272,9 +271,6 @@ export function ImportAccountsOperationsModal({
   const [items, setItems] = React.useState<Awaited<ReturnType<typeof fetchItems>>>([]);
   const [counterparties, setCounterparties] = React.useState<
     Awaited<ReturnType<typeof fetchCounterparties>>
-  >([]);
-  const [industries, setIndustries] = React.useState<
-    Awaited<ReturnType<typeof fetchCounterpartyIndustries>>
   >([]);
   const [categories, setCategories] = React.useState<Awaited<ReturnType<typeof fetchCategories>>>([]);
   const [addCounterpartyModalOpen, setAddCounterpartyModalOpen] = React.useState(false);
@@ -668,20 +664,14 @@ export function ImportAccountsOperationsModal({
 
   React.useEffect(() => {
     if (parsedData && step === stepAccounts) {
-      Promise.all([
-        fetchItems(),
-        fetchCounterparties(),
-        fetchCounterpartyIndustries(),
-      ])
-        .then(([itemsData, counterpartiesData, industriesData]) => {
+      Promise.all([fetchItems(), fetchCounterparties()])
+        .then(([itemsData, counterpartiesData]) => {
           setItems(itemsData);
           setCounterparties(counterpartiesData);
-          setIndustries(industriesData);
         })
         .catch(() => {
           setItems([]);
           setCounterparties([]);
-          setIndustries([]);
         });
     }
   }, [parsedData, step, stepAccounts]);
@@ -2294,7 +2284,6 @@ export function ImportAccountsOperationsModal({
                         }}
                         apiBase={API_BASE}
                         counterparties={counterparties}
-                        industries={industries}
                         statementAccountingStartDate={getStatementAccountingStartDate(
                           parsedData,
                           accountCardStates
@@ -3102,17 +3091,17 @@ export function ImportAccountsOperationsModal({
         setAddCounterpartyModalOpen(false);
         setAddCounterpartyForAccountKey(null);
       }}
-      initialIndustryId={(() => {
-        if (!addCounterpartyForAccountKey) return undefined;
+      initialIsBank={(() => {
+        if (!addCounterpartyForAccountKey) return false;
         const cardState = accountCardStates.get(addCounterpartyForAccountKey);
-        if (!cardState) return undefined;
+        if (!cardState) return false;
         const typeOptions = getTypeOptionsForKind(cardState.kind);
         const displayType = normalizeDisplayTypeCode(cardState.typeCode || "", cardState.kind);
         const effectiveType = (cardState.typeCode && typeOptions.some((o) => o.code === cardState.typeCode))
           ? cardState.typeCode
           : (displayType && typeOptions.some((o) => o.code === displayType) ? displayType : typeOptions[0]?.code ?? "");
         const isBankType = ["bank_account", "bank_card_debit", "bank_card_credit", "deposit", "savings_account"].includes(effectiveType);
-        return isBankType ? industries.find((ind) => ind.name === "Банки")?.id ?? undefined : undefined;
+        return isBankType;
       })()}
       overlayClassName="z-[100] import-add-counterparty-modal"
       containerClassName="z-[100] import-add-counterparty-modal"

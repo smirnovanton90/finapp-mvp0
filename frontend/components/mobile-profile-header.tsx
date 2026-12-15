@@ -1,20 +1,13 @@
 "use client";
 
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { flushSync } from "react-dom";
-import { useSession } from "next-auth/react";
 import { User } from "lucide-react";
-import { fetchUserMe, fetchUserPhotoAsBlob } from "@/lib/api";
 import { MobileSearchField } from "@/components/mobile-search-field";
 import { SearchIcon } from "@/components/search-icon";
+import { useCurrentUserPortrait } from "@/hooks/use-current-user-portrait";
 import { ACCENT, MODAL_BG } from "@/lib/colors";
 import { addIconPath } from "@/lib/image-paths";
 
@@ -45,43 +38,9 @@ export function MobileProfileHeader({
   /** Контент под строкой профиля (внутри sticky-шапки). */
   below?: ReactNode;
 }) {
-  const { data: session } = useSession();
-  const [userPhotoUrl, setUserPhotoUrl] = useState<string | null>(null);
-  const [firstName, setFirstName] = useState("");
+  const { photoUrl: userPhotoUrl, displayName, initial: avatarLetter } =
+    useCurrentUserPortrait();
   const searchInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (!session) return;
-    let active = true;
-    let blobUrl: string | null = null;
-
-    const loadProfile = async () => {
-      try {
-        const profile = await fetchUserMe();
-        if (!active) return;
-        const name =
-          profile.first_name?.trim() ||
-          profile.name?.trim().split(/\s+/)[0] ||
-          "";
-        setFirstName(name);
-        if (!profile.photo_url) return;
-        if (profile.photo_url.includes("googleusercontent.com")) {
-          setUserPhotoUrl(profile.photo_url);
-          return;
-        }
-        blobUrl = await fetchUserPhotoAsBlob();
-        if (active) setUserPhotoUrl(blobUrl);
-      } catch {
-        if (active) setUserPhotoUrl(null);
-      }
-    };
-
-    loadProfile();
-    return () => {
-      active = false;
-      if (blobUrl) URL.revokeObjectURL(blobUrl);
-    };
-  }, [session]);
 
   useLayoutEffect(() => {
     if (!showSearch || !searchOpen) return;
@@ -102,10 +61,6 @@ export function MobileProfileHeader({
     return () => window.cancelAnimationFrame(raf);
   }, [searchOpen, showSearch]);
 
-  const sessionName =
-    (session?.user as { name?: string } | undefined)?.name?.trim().split(/\s+/)[0] || "";
-  const displayName = firstName || sessionName;
-  const avatarLetter = displayName.slice(0, 1).toUpperCase();
   const searchActive = searchOpen || searchValue.trim().length > 0;
 
   return (

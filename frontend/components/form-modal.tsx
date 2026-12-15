@@ -57,7 +57,7 @@ const AUTH_PRIMARY_BUTTON_STYLE: React.CSSProperties = {
     "linear-gradient(315deg, #9487F3 0%, #6C5DD7 57%, #6C5DD7 79%, #483BA6 100%)",
 } as React.CSSProperties;
 
-const GLASS_BUTTON_STYLE: React.CSSProperties = {
+export const GLASS_BUTTON_STYLE: React.CSSProperties = {
   "--glass-bg": "rgba(108, 93, 215, 0.22)",
   "--glass-bg-hover": "rgba(108, 93, 215, 0.4)",
 } as React.CSSProperties;

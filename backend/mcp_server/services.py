@@ -656,8 +656,8 @@ def get_counterparties(
         stmt = stmt.where(
             or_(
                 Counterparty.name.ilike(pattern),
-                func.coalesce(Counterparty.full_name, "").ilike(pattern),
-                func.coalesce(Counterparty.inn, "").ilike(pattern),
+                func.coalesce(Counterparty.first_name, "").ilike(pattern),
+                func.coalesce(Counterparty.last_name, "").ilike(pattern),
             )
         )
     stmt = stmt.order_by(Counterparty.name.asc(), Counterparty.id.asc()).limit(limit)
@@ -679,18 +679,18 @@ def get_counterparties(
         out = counterparty_to_out(c, user_synonyms=syn_map.get(c.id))
         is_default = out.owner_user_id is None
         has_static = is_default and default_counterparty_has_branded_static(
-            inn=out.inn, entity_type=out.entity_type
+            synonyms=out.synonyms or [],
+            entity_type=out.entity_type,
+            counterparty_id=out.id,
         )
         result.append(
             {
                 "id": out.id,
                 "name": out.name,
-                "full_name": out.full_name,
-                "inn": out.inn,
                 "entity_type": out.entity_type,
                 "first_name": out.first_name,
                 "last_name": out.last_name,
-                "middle_name": out.middle_name,
+                "is_bank": bool(out.is_bank),
                 "is_default": is_default,
                 "synonyms": out.synonyms or [],
                 "user_synonyms": out.user_synonyms or [],
@@ -857,7 +857,9 @@ def get_transaction(db: Session, user: User, transaction_id: int) -> dict[str, A
         "primary_item_counterparty_entity_type": (
             primary_cp.entity_type if primary_cp is not None else None
         ),
-        "primary_item_counterparty_inn": primary_cp.inn if primary_cp is not None else None,
+        "primary_item_counterparty_is_bank": (
+            bool(primary_cp.is_bank) if primary_cp is not None else None
+        ),
         "counterparty_item_id": tx.counterparty_item_id,
         "counterparty_item_name": (
             counterparty_item.name if counterparty_item is not None else None
@@ -877,11 +879,13 @@ def get_transaction(db: Session, user: User, transaction_id: int) -> dict[str, A
         "counterparty_item_counterparty_entity_type": (
             dest_cp.entity_type if dest_cp is not None else None
         ),
-        "counterparty_item_counterparty_inn": dest_cp.inn if dest_cp is not None else None,
+        "counterparty_item_counterparty_is_bank": (
+            bool(dest_cp.is_bank) if dest_cp is not None else None
+        ),
         "counterparty_id": tx.counterparty_id,
         "counterparty_name": cp.name if cp is not None else None,
         "counterparty_entity_type": cp.entity_type if cp is not None else None,
-        "counterparty_inn": cp.inn if cp is not None else None,
+        "counterparty_is_bank": bool(cp.is_bank) if cp is not None else None,
         "counterparty_has_logo": bool(getattr(cp, "logo_data", None)) if cp else False,
         "counterparty_has_photo": bool(getattr(cp, "photo_data", None)) if cp else False,
         "category_id": cat_id,
@@ -1083,7 +1087,8 @@ def get_entity_image_bytes(
         if counterparty.owner_user_id is None:
             static = default_counterparty_static_image(
                 entity_type=counterparty.entity_type,
-                inn=counterparty.inn,
+                synonyms=list(counterparty.synonyms or []),
+                counterparty_id=counterparty.id,
                 include_generic_fallback=True,
             )
             if static is not None:
@@ -2578,13 +2583,9 @@ def _counterparty_brief(out: Any) -> dict[str, Any]:
         "id": body.get("id"),
         "entity_type": body.get("entity_type"),
         "name": body.get("name"),
-        "full_name": body.get("full_name"),
-        "inn": body.get("inn"),
         "first_name": body.get("first_name"),
         "last_name": body.get("last_name"),
-        "middle_name": body.get("middle_name"),
-        "legal_form": body.get("legal_form"),
-        "industry_id": body.get("industry_id"),
+        "is_bank": bool(body.get("is_bank")),
         "synonyms": body.get("synonyms") or [],
         "user_synonyms": body.get("user_synonyms") or [],
         "logo_url": body.get("logo_url"),

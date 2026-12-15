@@ -11,13 +11,12 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { CounterpartyOut, CounterpartyIndustryOut } from "@/lib/api";
+import { CounterpartyOut } from "@/lib/api";
 import { CounterpartyIconImage } from "@/components/counterparty-icon-image";
 import {
   normalizeCounterpartySearch,
   buildCounterpartyDisplayName,
   getCounterpartyTypeLabel,
-  getCounterpartyIndustryName,
   buildCounterpartySearchText,
   sortCounterpartiesByTransactionCount,
 } from "@/lib/counterparty-utils";
@@ -41,8 +40,8 @@ type CounterpartySelectorProps = {
   showChips?: boolean;
   ariaLabel?: string;
   required?: boolean;
-  filterByIndustryId?: number | null;
-  industries?: CounterpartyIndustryOut[];
+  /** Показывать только банки (is_bank). */
+  onlyBanks?: boolean;
   counterpartyCounts?: Map<number, number> | Record<number, number>;
   apiBase: string;
   /** When set, shows "Добавить" as first option; passes trimmed search text for prefilling the create modal. */
@@ -70,8 +69,7 @@ export function CounterpartySelector({
   showChips = true,
   ariaLabel,
   required = false,
-  filterByIndustryId,
-  industries = [],
+  onlyBanks = false,
   counterpartyCounts,
   apiBase,
   onAddCounterparty,
@@ -92,12 +90,6 @@ export function CounterpartySelector({
     setOpen(false);
   }, [resetSignal]);
 
-  const industriesMap = useMemo(() => {
-    const map = new Map<number, string>();
-    industries.forEach((ind) => map.set(ind.id, ind.name));
-    return map;
-  }, [industries]);
-
   const countById = useMemo(() => {
     if (!counterpartyCounts) return new Map<number, number>();
     if (counterpartyCounts instanceof Map) return counterpartyCounts;
@@ -116,24 +108,22 @@ export function CounterpartySelector({
   const filteredCounterparties = useMemo(() => {
     let filtered = sortedCounterparties;
 
-    // Фильтрация по отрасли
-    if (filterByIndustryId !== undefined && filterByIndustryId !== null) {
-      filtered = filtered.filter(
-        (cp) => cp.industry_id === filterByIndustryId
-      );
+    // Только банки
+    if (onlyBanks) {
+      filtered = filtered.filter((cp) => cp.is_bank);
     }
 
     // Фильтрация по поисковому запросу
     if (query.trim()) {
       const normalizedQuery = normalizeCounterpartySearch(query);
       filtered = filtered.filter((cp) => {
-        const searchText = buildCounterpartySearchText(cp, industriesMap);
+        const searchText = buildCounterpartySearchText(cp);
         return normalizeCounterpartySearch(searchText).includes(normalizedQuery);
       });
     }
 
     return filtered;
-  }, [sortedCounterparties, query, filterByIndustryId, industriesMap]);
+  }, [sortedCounterparties, query, onlyBanks]);
 
   const counterpartiesById = useMemo(
     () => new Map(counterparties.map((cp) => [cp.id, cp])),
@@ -435,11 +425,7 @@ export function CounterpartySelector({
                     const isSelected = selectedSet.has(counterparty.id);
                     const displayName = buildCounterpartyDisplayName(counterparty);
                     const typeLabel = getCounterpartyTypeLabel(counterparty);
-                    const industryName = getCounterpartyIndustryName(
-                      counterparty,
-                      industriesMap
-                    );
-                    const details = [typeLabel, industryName]
+                    const details = [typeLabel, counterparty.is_bank ? "Банк" : ""]
                       .filter(Boolean)
                       .join(" • ");
                     const isDeleted = Boolean(counterparty.deleted_at);

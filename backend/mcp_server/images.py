@@ -290,19 +290,32 @@ def _read_png_if_exists(path: Path) -> tuple[bytes, str, str] | None:
     return data, "PNG", "image/png"
 
 
+def _inn_like_from_synonyms(synonyms: list[str] | None) -> str | None:
+    for syn in synonyms or []:
+        digits = re.sub(r"\D", "", str(syn or ""))
+        if digits.isdigit() and len(digits) in (10, 12):
+            return digits
+    return None
+
+
 def default_counterparty_static_image(
     *,
     entity_type: str | None,
-    inn: str | None,
+    synonyms: list[str] | None = None,
+    counterparty_id: int | None = None,
     include_generic_fallback: bool = True,
 ) -> tuple[bytes, str, str] | None:
-    """Load default-CP icon from frontend public assets (INN file → person/legal.png).
+    """Load default-CP icon from frontend public assets.
 
-    Mirrors frontend getCounterpartyImageUrlCandidates for owner_user_id is null.
+    Prefer id-based file, then former-INN synonym file, then person/legal.png.
     """
     et = (entity_type or "").strip().upper()
-    inn_digits = re.sub(r"\D", "", inn or "")
     candidates: list[Path] = []
+    if et == "LEGAL" and counterparty_id is not None:
+        candidates.append(
+            _FRONTEND_COUNTERPARTY_IMAGES / f"counterparty-{counterparty_id}.png"
+        )
+    inn_digits = _inn_like_from_synonyms(synonyms)
     if et == "LEGAL" and inn_digits:
         candidates.append(
             _FRONTEND_COUNTERPARTY_IMAGES / f"counterparty-{inn_digits}.png"
@@ -317,12 +330,20 @@ def default_counterparty_static_image(
     return None
 
 
-def default_counterparty_has_branded_static(*, inn: str | None, entity_type: str | None) -> bool:
-    """True when a branded INN icon exists (not just generic person/legal)."""
+def default_counterparty_has_branded_static(
+    *,
+    synonyms: list[str] | None = None,
+    entity_type: str | None = None,
+    counterparty_id: int | None = None,
+) -> bool:
+    """True when a branded icon exists (id or former-INN synonym file)."""
     et = (entity_type or "").strip().upper()
     if et != "LEGAL":
         return False
-    inn_digits = re.sub(r"\D", "", inn or "")
+    if counterparty_id is not None:
+        if (_FRONTEND_COUNTERPARTY_IMAGES / f"counterparty-{counterparty_id}.png").is_file():
+            return True
+    inn_digits = _inn_like_from_synonyms(synonyms)
     if not inn_digits:
         return False
     path = _FRONTEND_COUNTERPARTY_IMAGES / f"counterparty-{inn_digits}.png"
@@ -336,7 +357,7 @@ def category_static_image(
 ) -> tuple[bytes, str, str] | None:
     """PNG иконки категории из public/images/categories.
 
-    Сначала имя от листа к корню (`<имя категории>.png`), затем lucide icon_name.
+    Сначала имя от листа к корню (`<имя категории>.png`), затем явный icon_name (3D).
     """
     candidates: list[str] = []
     if category_path:

@@ -537,30 +537,17 @@ class MarketPrice(Base):
     )
 
 
-class CounterpartyIndustry(Base):
-    __tablename__ = "counterparty_industries"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    name: Mapped[str] = mapped_column(String(200), unique=True, nullable=False)
-
-    counterparties: Mapped[list["Counterparty"]] = relationship(
-        back_populates="industry"
-    )
-
-
 class Counterparty(Base):
     __tablename__ = "counterparties"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     entity_type: Mapped[str] = mapped_column(String(10), nullable=False)
     name: Mapped[str] = mapped_column(String(300), nullable=False)
-    full_name: Mapped[str | None] = mapped_column(String(300), nullable=True)
-    legal_form: Mapped[str | None] = mapped_column(String(200), nullable=True)
-    inn: Mapped[str | None] = mapped_column(String(12), nullable=True)
     first_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     last_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    middle_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    license_status: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    is_bank: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
     logo_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     logo_mime: Mapped[str | None] = mapped_column(String(50), nullable=True)
     logo_data: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
@@ -569,9 +556,6 @@ class Counterparty(Base):
     photo_data: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     owner_user_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("users.id"), nullable=True
-    )
-    industry_id: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey("counterparty_industries.id"), nullable=True
     )
     synonyms: Mapped[list] = mapped_column(
         JSONB, default=list, nullable=False, server_default="[]"
@@ -586,9 +570,6 @@ class Counterparty(Base):
 
     owner: Mapped[Optional["User"]] = relationship(back_populates="counterparties")
     items: Mapped[list["Item"]] = relationship(back_populates="counterparty")
-    industry: Mapped[Optional["CounterpartyIndustry"]] = relationship(
-        back_populates="counterparties"
-    )
     user_states: Mapped[list["UserCounterpartyState"]] = relationship(
         back_populates="counterparty"
     )
@@ -597,13 +578,6 @@ class Counterparty(Base):
         CheckConstraint(
             "entity_type in ('LEGAL','PERSON')",
             name="ck_counterparties_entity_type",
-        ),
-        Index(
-            "ux_counterparties_owner_inn",
-            "owner_user_id",
-            "inn",
-            unique=True,
-            postgresql_where=text("inn IS NOT NULL"),
         ),
     )
 

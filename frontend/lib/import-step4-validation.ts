@@ -13,21 +13,15 @@ export type Step4ValidationResult =
 function counterpartyKey(
   entityType: "LEGAL" | "PERSON",
   name: string,
-  inn: string | null,
   firstName: string | null,
-  lastName: string | null,
-  middleName: string | null
+  lastName: string | null
 ): string {
-  if (inn && /^\d+$/.test(inn)) {
-    return `inn:${inn}`;
-  }
   if (entityType === "LEGAL") {
     return `legal:${(name || "").trim().toLowerCase()}`;
   }
   const fn = (firstName || "").trim().toLowerCase();
   const ln = (lastName || "").trim().toLowerCase();
-  const mn = (middleName || "").trim().toLowerCase();
-  return `person:${fn}||${ln}||${mn}`;
+  return `person:${fn}||${ln}`;
 }
 
 export function validateStep4(
@@ -41,10 +35,8 @@ export function validateStep4(
     const key = counterpartyKey(
       cp.entity_type,
       cp.name ?? "",
-      cp.inn ?? null,
       cp.first_name ?? null,
-      cp.last_name ?? null,
-      cp.middle_name ?? null
+      cp.last_name ?? null
     );
     existingKeys.add(key);
   }
@@ -80,8 +72,6 @@ export function validateStep4(
         "LEGAL",
         displayName,
         null,
-        null,
-        null,
         null
       );
       if (existingKeys.has(cpKey)) {
@@ -116,10 +106,8 @@ export function validateStep4(
       const cpKey = counterpartyKey(
         "PERSON",
         "",
-        null,
         firstName,
-        lastName,
-        (state.middleName ?? "").trim() || null
+        lastName
       );
       if (existingKeys.has(cpKey)) {
         return {

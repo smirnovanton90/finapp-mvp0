@@ -5,27 +5,21 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { createPortal } from "react-dom";
 import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Camera, ChevronDown, Plus, Upload, Users } from "lucide-react";
+import { ChevronDown, Plus, Users } from "lucide-react";
 
 import { ConfirmModal } from "@/components/confirm-modal";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { FormModal } from "@/components/form-modal";
-import { TextField, SelectField } from "@/components/ui/form-field";
 import { ChipsInput } from "@/components/ui/chips-input";
 import {
   API_BASE,
-  CounterpartyCreate,
-  CounterpartyIndustryOut,
   CounterpartyOut,
-  CounterpartyType,
-  LegalFormOut,
   createCounterparty,
   deleteCounterparty,
   fetchCounterparties,
   fetchCounterpartiesPage,
-  fetchCounterpartyIndustries,
-  fetchLegalForms,
+  findCounterpartyLogo,
   updateCounterparty,
   updateCounterpartySynonyms,
   uploadCounterpartyLogo,
@@ -33,30 +27,47 @@ import {
 } from "@/lib/api";
 import { resolveApiImageUrlToBase } from "@/lib/api-image-url";
 import { useOnboarding } from "@/components/onboarding-context";
-import { SegmentedSelector } from "@/components/ui/segmented-selector";
 import { CounterpartyCard } from "@/components/counterparty-card";
+import { CounterpartyMobileCard } from "@/components/counterparty-mobile-card";
+import { CounterpartyFormFields } from "@/components/counterparty-form-fields";
 import { CounterpartiesMobileFiltersForm } from "@/components/counterparties-mobile-filters-form";
 import { FilterResetButton } from "@/components/filter-reset-button";
 import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
+import { MobileAddCounterpartyWizard } from "@/components/mobile-add-counterparty-wizard";
 import { MobileProfileHeader } from "@/components/mobile-profile-header";
 import { QuickFilterChip } from "@/components/quick-filter-chip";
 import { usePageFiltersReset } from "@/hooks/use-page-filters-reset";
+import { useCounterpartyImageField } from "@/hooks/use-counterparty-image-field";
 import { loadPageFilters, savePageFilters } from "@/lib/page-filters-persistence";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { cn } from "@/lib/utils";
-import {
-  ACCENT,
-  ACCENT2,
-  ACTIVE_TEXT_DARK,
-  PLACEHOLDER_COLOR_DARK,
-} from "@/lib/colors";
+import { ACCENT, ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
 import { EmptyState } from "@/components/empty-state";
-import { SynonymChipsRow } from "@/components/synonym-chip";
+import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
+import {
+  COUNTERPARTY_MAX_SYNONYMS,
+  COUNTERPARTY_MAX_SYNONYM_LENGTH,
+  buildCounterpartyPayload,
+  counterpartyToFormState,
+  describeCounterpartySaveError,
+  emptyCounterpartyFormState,
+  normalizeCounterpartySynonyms,
+  validateCounterpartyForm,
+  type CounterpartyFormState,
+} from "@/lib/counterparty-form";
 
 const COUNTERPARTIES_FILTERS_KEY = "finatik.counterparties.filters";
-const COUNTERPARTIES_FILTERS_VERSION = 1;
-const DEFAULT_SOURCE_FILTER = ["added"];
+const COUNTERPARTIES_FILTERS_VERSION = 3;
+/** По умолчанию — и добавленные пользователем, и системные. */
+const DEFAULT_SOURCE_FILTER = ["added", "default"] as const;
+
+function isDefaultSourceFilter(source: Set<string>) {
+  return (
+    source.size === DEFAULT_SOURCE_FILTER.length &&
+    DEFAULT_SOURCE_FILTER.every((value) => source.has(value))
+  );
+}
 
 type PersistedCounterpartiesFilters = {
   v: number;
@@ -66,35 +77,11 @@ type PersistedCounterpartiesFilters = {
   deleted: boolean;
   legal: boolean;
   person: boolean;
-  industries: number[];
+  banks: boolean;
 };
 
-const MAX_LOGO_BYTES = 2 * 1024 * 1024;
-const MAX_LOGO_DIM = 1024;
-const ALLOWED_LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"];
-
-function formatSize(bytes: number) {
-  return `${Math.round(bytes / (1024 * 1024))} МБ`;
-}
-
-function buildPersonName(counterparty: CounterpartyOut) {
-  if (counterparty.entity_type !== "PERSON") return counterparty.name;
-  const parts = [
-    counterparty.last_name,
-    counterparty.first_name,
-    counterparty.middle_name,
-  ].filter(Boolean);
-  return parts.join(" ") || counterparty.name;
-}
-
-function normalizeFilterValue(value: string) {
-  return value.trim().replace(/\s+/g, " ").toLocaleLowerCase("ru");
-}
-
-function getCounterpartyFilterText(counterparty: CounterpartyOut) {
-  const base = buildPersonName(counterparty);
-  const extra = counterparty.entity_type === "LEGAL" ? counterparty.full_name : null;
-  return [base, extra].filter(Boolean).join(" ");
+function resolveImageUrl(url: string | null | undefined) {
+  return url ? resolveApiImageUrlToBase(url, API_BASE) : null;
 }
 
 export default function CounterpartiesPage() {
@@ -107,8 +94,6 @@ export default function CounterpartiesPage() {
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [industries, setIndustries] = useState<CounterpartyIndustryOut[]>([]);
-  const [legalForms, setLegalForms] = useState<LegalFormOut[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
@@ -120,71 +105,47 @@ export default function CounterpartiesPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [editing, setEditing] = useState<CounterpartyOut | null>(null);
+  const [findLogoBusy, setFindLogoBusy] = useState(false);
 
   const [synonymsTarget, setSynonymsTarget] = useState<CounterpartyOut | null>(null);
   const [isSynonymsDialogOpen, setIsSynonymsDialogOpen] = useState(false);
-  const [defaultUserSynonyms, setDefaultUserSynonyms] = useState<string[]>([]);
+  const [defaultSynonyms, setDefaultSynonyms] = useState<string[]>([]);
   const [synonymsFormError, setSynonymsFormError] = useState<string | null>(null);
   const [isSynonymsSubmitting, setIsSynonymsSubmitting] = useState(false);
 
   const [deleteTarget, setDeleteTarget] = useState<CounterpartyOut | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  const [entityType, setEntityType] = useState<CounterpartyType>("LEGAL");
-  const [industryId, setIndustryId] = useState("");
-  const [name, setName] = useState("");
-  const [fullName, setFullName] = useState("");
-  const [legalForm, setLegalForm] = useState("");
-  const [inn, setInn] = useState("");
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
-  const [middleName, setMiddleName] = useState("");
-  const [synonyms, setSynonyms] = useState<string[]>([]);
-  const [logoFile, setLogoFile] = useState<File | null>(null);
-  const [logoPreview, setLogoPreview] = useState<string | null>(null);
-  const [logoError, setLogoError] = useState<string | null>(null);
-  const [photoFile, setPhotoFile] = useState<File | null>(null);
-  const [photoPreview, setPhotoPreview] = useState<string | null>(null);
-  const [photoError, setPhotoError] = useState<string | null>(null);
-  const [nameFilter, setNameFilter] = useState("");
-  const [selectedIndustryIds, setSelectedIndustryIds] = useState<Set<number>>(
-    () => new Set()
+  const [formState, setFormState] = useState<CounterpartyFormState>(
+    emptyCounterpartyFormState
   );
-  const [sourceFilter, setSourceFilter] = useState<Set<string>>(() => new Set(DEFAULT_SOURCE_FILTER));
+  const logo = useCounterpartyImageField("logo");
+  const photo = useCounterpartyImageField("photo");
+  const { reset: resetLogo, setBase: setLogoBase } = logo;
+  const { reset: resetPhoto } = photo;
+  const patchFormState = useCallback(
+    (patch: Partial<CounterpartyFormState>) =>
+      setFormState((prev) => ({ ...prev, ...patch })),
+    []
+  );
+
+  const [nameFilter, setNameFilter] = useState("");
+  const [onlyBanks, setOnlyBanks] = useState(false);
+  const [sourceFilter, setSourceFilter] = useState<Set<string>>(
+    () => new Set(DEFAULT_SOURCE_FILTER)
+  );
   const [showLegalEntities, setShowLegalEntities] = useState(true);
   const [showPersonEntities, setShowPersonEntities] = useState(true);
   const [showActiveStatus, setShowActiveStatus] = useState(true);
   const [showDeletedStatus, setShowDeletedStatus] = useState(false);
   const [filtersHydrated, setFiltersHydrated] = useState(false);
   const onboardingAppliedRef = useRef<string | null>(null);
-  const logoInputRef = useRef<HTMLInputElement>(null);
-  const photoInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!isWizardOpen) {
       onboardingAppliedRef.current = null;
     }
   }, [isWizardOpen]);
-
-  const legalFormLabel = useMemo(() => {
-    const map = new Map(
-      legalForms.map((form) => {
-        const label = form.label;
-        const abbreviated =
-          label.includes(" — ")
-            ? label.split(" — ")[0].trim()
-            : label.includes(" - ")
-              ? label.split(" - ")[0].trim()
-              : label;
-        return [form.code, abbreviated];
-      })
-    );
-    return (code: string | null) => map.get(code ?? "") ?? code ?? "";
-  }, [legalForms]);
-  const industryLabel = useMemo(() => {
-    const map = new Map(industries.map((industry) => [industry.id, industry.name]));
-    return (id: number | null) => (id ? map.get(id) ?? "" : "");
-  }, [industries]);
 
   const counterpartyQueryParams = useMemo(() => {
     const entityTypes: ("LEGAL" | "PERSON")[] = [];
@@ -200,8 +161,7 @@ export default function CounterpartiesPage() {
       entity_type: entityTypes.length === 2 || entityTypes.length === 0 ? undefined : entityTypes,
       status_active: showActiveStatus,
       status_deleted: showDeletedStatus,
-      industry_ids:
-        selectedIndustryIds.size > 0 ? Array.from(selectedIndustryIds) : undefined,
+      is_bank: onlyBanks ? true : undefined,
       name_query: nameFilter.trim() || undefined,
     };
   }, [
@@ -210,7 +170,7 @@ export default function CounterpartiesPage() {
     showPersonEntities,
     showActiveStatus,
     showDeletedStatus,
-    selectedIndustryIds,
+    onlyBanks,
     nameFilter,
   ]);
 
@@ -228,30 +188,27 @@ export default function CounterpartiesPage() {
     }
   }, [filteredCounterparties.map((c) => c.id).join(",")]);
 
+  const { isCollapsed, filtersSlotId, isDesktop, setMobileFiltersOpen } = useSidebar();
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+
+  // Мобильные карточки не отслеживают загрузку картинок — ждать нечего.
   const contentVisible =
     !loading &&
-    (filteredCounterparties.length === 0 ||
+    (!isDesktop ||
+      filteredCounterparties.length === 0 ||
       readyCardCount >= filteredCounterparties.length);
 
-  useEffect(() => {
-    return () => {
-      if (logoPreview?.startsWith("blob:")) {
-        URL.revokeObjectURL(logoPreview);
-      }
-      if (photoPreview?.startsWith("blob:")) {
-        URL.revokeObjectURL(photoPreview);
-      }
-    };
-  }, [logoPreview, photoPreview]);
-
-  // Открыть форму создания при переходе с чека с ИНН
+  // Открыть форму создания при переходе с чека с ИНН: ИНН добавляется как синоним
   useEffect(() => {
     const create = searchParams.get("create");
-    const innFromUrl = searchParams.get("inn");
+    const innFromUrl = searchParams.get("inn")?.trim();
     if (create !== "1") return;
-    if (innFromUrl?.trim()) {
-      setEntityType("LEGAL");
-      setInn(innFromUrl.trim());
+    if (innFromUrl) {
+      setFormState({
+        ...emptyCounterpartyFormState(),
+        entityType: "LEGAL",
+        synonyms: [innFromUrl],
+      });
       setEditing(null);
       setIsDialogOpen(true);
     }
@@ -300,21 +257,15 @@ export default function CounterpartiesPage() {
     if (!silent) setLoading(true);
     setError(null);
     try {
-      const [pageData, legalFormData, industryData] = await Promise.all([
-        fetchCounterpartiesPage({
-          ...counterpartyQueryParams,
-          limit: PAGE_SIZE,
-        }),
-        fetchLegalForms(),
-        fetchCounterpartyIndustries(),
-      ]);
+      const pageData = await fetchCounterpartiesPage({
+        ...counterpartyQueryParams,
+        limit: PAGE_SIZE,
+      });
       setCounterparties(pageData.items);
       setNextCursor(pageData.next_cursor);
       setHasMore(pageData.has_more);
-      setLegalForms(legalFormData);
-      setIndustries(industryData);
-    } catch (e: any) {
-      setError(e?.message ?? "Не удалось загрузить контрагентов.");
+    } catch (e: unknown) {
+      setError(describeCounterpartySaveError(e, "Не удалось загрузить контрагентов."));
     } finally {
       if (!silent) setLoading(false);
     }
@@ -332,8 +283,8 @@ export default function CounterpartiesPage() {
       setCounterparties((prev) => [...prev, ...pageData.items]);
       setNextCursor(pageData.next_cursor);
       setHasMore(pageData.has_more);
-    } catch (e: any) {
-      setError(e?.message ?? "Не удалось загрузить контрагентов.");
+    } catch (e: unknown) {
+      setError(describeCounterpartySaveError(e, "Не удалось загрузить контрагентов."));
     } finally {
       setLoadingMore(false);
     }
@@ -346,228 +297,71 @@ export default function CounterpartiesPage() {
 
   usePullToRefresh(() => loadAll(true));
 
-  const MAX_SYNONYMS = 50;
-  const MAX_SYNONYM_LENGTH = 300;
-
-  const resetForm = () => {
-    setEntityType("LEGAL");
-    setIndustryId("");
-    setName("");
-    setFullName("");
-    setLegalForm("");
-    setInn("");
-    setFirstName("");
-    setLastName("");
-    setMiddleName("");
-    setSynonyms([]);
-    setLogoFile(null);
-    setLogoError(null);
-    setLogoPreview(null);
-    setPhotoFile(null);
-    setPhotoError(null);
-    setPhotoPreview(null);
+  const resetForm = useCallback(() => {
+    setFormState(emptyCounterpartyFormState());
+    resetLogo(null);
+    resetPhoto(null);
     setFormError(null);
-  };
+  }, [resetLogo, resetPhoto]);
 
   useEffect(() => {
     if (!isDialogOpen) return;
     if (!editing) {
       // Не сбрасывать форму, если открыли из ссылки «создать с ИНН» (распознавание чека)
+      // или из онбординга (поля уже предзаполнены).
       const fromReceipt = searchParams.get("create") === "1" && searchParams.get("inn")?.trim();
-      if (!fromReceipt) resetForm();
+      const fromOnboarding =
+        isWizardOpen && onboardingAppliedRef.current === "counterparties";
+      if (!fromReceipt && !fromOnboarding) resetForm();
       return;
     }
 
-    setEntityType(editing.entity_type);
-    setIndustryId(editing.industry_id ? String(editing.industry_id) : "");
-    setName(editing.name ?? "");
-    setFullName(editing.full_name ?? "");
-    setLegalForm(editing.legal_form ?? "");
-    setInn(editing.inn ?? "");
-    setFirstName(editing.first_name ?? "");
-    setLastName(editing.last_name ?? "");
-    setMiddleName(editing.middle_name ?? "");
-    setSynonyms(editing.synonyms ?? []);
-    setLogoFile(null);
-    setLogoError(null);
-    setLogoPreview(editing.logo_url ? resolveApiImageUrlToBase(editing.logo_url, API_BASE) : null);
-    setPhotoFile(null);
-    setPhotoError(null);
-    setPhotoPreview(editing.photo_url ? resolveApiImageUrlToBase(editing.photo_url, API_BASE) : null);
+    setFormState(counterpartyToFormState(editing));
+    resetLogo(resolveImageUrl(editing.logo_url));
+    resetPhoto(resolveImageUrl(editing.photo_url));
     setFormError(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editing, isDialogOpen, searchParams]);
 
   useEffect(() => {
     if (!isWizardOpen || activeStep?.key !== "counterparties") return;
     if (onboardingAppliedRef.current === "counterparties") return;
-    if (industries.length === 0) return;
     onboardingAppliedRef.current = "counterparties";
     setEditing(null);
+    setFormState({
+      ...emptyCounterpartyFormState(),
+      entityType: "LEGAL",
+      name: "Магазин у дома",
+    });
     setIsDialogOpen(true);
-    setEntityType("LEGAL");
-    setIndustryId(String(industries[0].id));
-    setName("Магазин у дома");
-    setSynonyms([]);
-  }, [activeStep?.key, industries, isWizardOpen]);
+  }, [activeStep?.key, isWizardOpen]);
 
-  const handleLogoChange = async (file: File | null) => {
-    setLogoError(null);
-
-    if (logoPreview?.startsWith("blob:")) {
-      URL.revokeObjectURL(logoPreview);
+  const handleFindLogo = async () => {
+    if (!editing) return;
+    setFindLogoBusy(true);
+    setFormError(null);
+    try {
+      const updated = await findCounterpartyLogo(editing.id);
+      const url = resolveImageUrl(updated.logo_url);
+      setLogoBase(url ? `${url}${url.includes("?") ? "&" : "?"}v=${Date.now()}` : null);
+      await loadAll(true);
+    } catch (e: unknown) {
+      setFormError(describeCounterpartySaveError(e, "Не удалось найти картинку."));
+    } finally {
+      setFindLogoBusy(false);
     }
-
-    const fallbackLogoUrl = editing?.logo_url ? resolveApiImageUrlToBase(editing.logo_url, API_BASE) : null;
-    if (!file) {
-      setLogoFile(null);
-      setLogoPreview(fallbackLogoUrl);
-      return;
-    }
-
-    if (!ALLOWED_LOGO_TYPES.includes(file.type)) {
-      setLogoError("Разрешены PNG, JPG или WEBP.");
-      setLogoFile(null);
-      setLogoPreview(fallbackLogoUrl);
-      return;
-    }
-
-    if (file.size > MAX_LOGO_BYTES) {
-      setLogoError(`Размер логотипа не больше ${formatSize(MAX_LOGO_BYTES)}.`);
-      setLogoFile(null);
-      setLogoPreview(fallbackLogoUrl);
-      return;
-    }
-
-    const objectUrl = URL.createObjectURL(file);
-    const image = new Image();
-    image.onload = () => {
-      if (image.width > MAX_LOGO_DIM || image.height > MAX_LOGO_DIM) {
-        setLogoError(`Разрешение не больше ${MAX_LOGO_DIM}px.`);
-        URL.revokeObjectURL(objectUrl);
-        setLogoFile(null);
-        setLogoPreview(fallbackLogoUrl);
-        return;
-      }
-      setLogoFile(file);
-      setLogoPreview(objectUrl);
-    };
-    image.onerror = () => {
-      setLogoError("Не удалось прочитать изображение.");
-      URL.revokeObjectURL(objectUrl);
-      setLogoFile(null);
-      setLogoPreview(fallbackLogoUrl);
-    };
-    image.src = objectUrl;
-  };
-
-  const handlePhotoChange = async (file: File | null) => {
-    setPhotoError(null);
-
-    if (photoPreview?.startsWith("blob:")) {
-      URL.revokeObjectURL(photoPreview);
-    }
-
-    const fallbackPhotoUrl = editing?.photo_url ? resolveApiImageUrlToBase(editing.photo_url, API_BASE) : null;
-    if (!file) {
-      setPhotoFile(null);
-      setPhotoPreview(fallbackPhotoUrl);
-      return;
-    }
-
-    if (!ALLOWED_LOGO_TYPES.includes(file.type)) {
-      setPhotoError("Разрешены PNG, JPG или WEBP.");
-      setPhotoFile(null);
-      setPhotoPreview(fallbackPhotoUrl);
-      return;
-    }
-
-    if (file.size > MAX_LOGO_BYTES) {
-      setPhotoError(`Размер фотографии не больше ${formatSize(MAX_LOGO_BYTES)}.`);
-      setPhotoFile(null);
-      setPhotoPreview(fallbackPhotoUrl);
-      return;
-    }
-
-    const objectUrl = URL.createObjectURL(file);
-    const image = new Image();
-    image.onload = () => {
-      if (image.width > MAX_LOGO_DIM || image.height > MAX_LOGO_DIM) {
-        setPhotoError(`Разрешение не больше ${MAX_LOGO_DIM}px.`);
-        URL.revokeObjectURL(objectUrl);
-        setPhotoFile(null);
-        setPhotoPreview(fallbackPhotoUrl);
-        return;
-      }
-      setPhotoFile(file);
-      setPhotoPreview(objectUrl);
-    };
-    image.onerror = () => {
-      URL.revokeObjectURL(objectUrl);
-      setPhotoError("Не удалось прочитать изображение.");
-      setPhotoFile(null);
-      setPhotoPreview(fallbackPhotoUrl);
-    };
-    image.src = objectUrl;
-  };
-
-  const validateForm = () => {
-    if (entityType === "LEGAL") {
-      if (!name.trim()) {
-        setFormError("Укажите название контрагента.");
-        return false;
-      }
-      if (inn && !/^\d+$/.test(inn)) {
-        setFormError("ИНН должен содержать только цифры.");
-        return false;
-      }
-      if (inn && inn.length !== 10 && inn.length !== 12) {
-        setFormError("ИНН должен состоять из 10 или 12 цифр.");
-        return false;
-      }
-      return true;
-    }
-
-    if (!lastName.trim() || !firstName.trim()) {
-      setFormError("Укажите имя и фамилию.");
-      return false;
-    }
-    return true;
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setFormError(null);
 
-    if (!validateForm()) return;
-
-    const synonymsList = synonyms
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0);
-    if (synonymsList.length > MAX_SYNONYMS) {
-      setFormError(`Не более ${MAX_SYNONYMS} синонимов.`);
+    const validationError = validateCounterpartyForm(formState);
+    if (validationError) {
+      setFormError(validationError);
       return;
     }
-    for (const s of synonymsList) {
-      if (s.length > MAX_SYNONYM_LENGTH) {
-        setFormError(`Каждый синоним не более ${MAX_SYNONYM_LENGTH} символов.`);
-        return;
-      }
-    }
-
-    const industryValue =
-      entityType === "LEGAL" && industryId ? Number(industryId) : null;
-    const payload: CounterpartyCreate = {
-      entity_type: entityType,
-      industry_id: industryValue,
-      name: entityType === "LEGAL" ? name.trim() : undefined,
-      full_name: entityType === "LEGAL" ? fullName.trim() || null : null,
-      legal_form: entityType === "LEGAL" ? legalForm || null : null,
-      inn: entityType === "LEGAL" ? inn.trim() || null : null,
-      first_name: entityType === "PERSON" ? firstName.trim() : null,
-      last_name: entityType === "PERSON" ? lastName.trim() : null,
-      middle_name: entityType === "PERSON" ? middleName.trim() || null : null,
-      synonyms: synonymsList.length > 0 ? synonymsList : undefined,
-    };
+    const payload = buildCounterpartyPayload(formState);
 
     setIsSubmitting(true);
     try {
@@ -575,53 +369,41 @@ export default function CounterpartiesPage() {
         ? await updateCounterparty(editing.id, payload)
         : await createCounterparty(payload);
 
-      let logoFailed = false;
-      if (entityType === "LEGAL" && logoFile) {
+      let imageFailed = false;
+      if (formState.entityType === "LEGAL" && logo.file) {
         try {
-          await uploadCounterpartyLogo(saved.id, logoFile);
-        } catch (e: any) {
+          await uploadCounterpartyLogo(saved.id, logo.file);
+        } catch (e: unknown) {
           setFormError(
-            e?.message ??
+            describeCounterpartySaveError(
+              e,
               "Контрагент сохранен, но логотип загрузить не удалось."
+            )
           );
-          logoFailed = true;
+          imageFailed = true;
         }
       }
-
-      let photoFailed = false;
-      if (entityType === "PERSON" && photoFile) {
+      if (formState.entityType === "PERSON" && photo.file) {
         try {
-          await uploadCounterpartyPhoto(saved.id, photoFile);
-        } catch (e: any) {
+          await uploadCounterpartyPhoto(saved.id, photo.file);
+        } catch (e: unknown) {
           setFormError(
-            e?.message ??
+            describeCounterpartySaveError(
+              e,
               "Контрагент сохранен, но фотографию загрузить не удалось."
+            )
           );
-          photoFailed = true;
+          imageFailed = true;
         }
       }
 
       await loadAll();
-      if (!logoFailed && !photoFailed) {
+      if (!imageFailed) {
         setIsDialogOpen(false);
         setEditing(null);
       }
-    } catch (e: any) {
-      const msg = e?.message ?? "";
-      const isNetworkError =
-        msg === "Failed to fetch" ||
-        msg === "NetworkError when attempting to fetch resource" ||
-        msg === "Load failed";
-      const synonymConflict =
-        typeof msg === "string" &&
-        (msg.includes("синоним") || msg.includes("уже используется"));
-      setFormError(
-        isNetworkError
-          ? "Не удалось связаться с сервером. Убедитесь, что бэкенд запущен (например, uvicorn в папке backend)."
-          : synonymConflict
-            ? "Один из синонимов уже используется другим контрагентом."
-            : msg || "Не удалось сохранить контрагента. Проверьте данные и попробуйте снова."
-      );
+    } catch (e: unknown) {
+      setFormError(describeCounterpartySaveError(e));
     } finally {
       setIsSubmitting(false);
     }
@@ -629,36 +411,24 @@ export default function CounterpartiesPage() {
 
   const openDefaultSynonymsEditor = (counterparty: CounterpartyOut) => {
     setSynonymsTarget(counterparty);
-    setDefaultUserSynonyms(counterparty.user_synonyms ?? []);
+    setDefaultSynonyms(counterparty.synonyms ?? []);
     setSynonymsFormError(null);
     setIsSynonymsDialogOpen(true);
   };
-
-  const defaultBaseSynonyms = useMemo(() => {
-    if (!synonymsTarget) return [];
-    const userKeys = new Set(
-      (synonymsTarget.user_synonyms ?? []).map((s) => s.trim().toLocaleLowerCase("ru"))
-    );
-    return (synonymsTarget.synonyms ?? []).filter(
-      (s) => !userKeys.has(s.trim().toLocaleLowerCase("ru"))
-    );
-  }, [synonymsTarget]);
 
   const handleSynonymsSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!synonymsTarget) return;
     setSynonymsFormError(null);
-    const synonymsList = defaultUserSynonyms
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0);
-    if (synonymsList.length > MAX_SYNONYMS) {
-      setSynonymsFormError(`Не более ${MAX_SYNONYMS} синонимов.`);
+    const synonymsList = normalizeCounterpartySynonyms(defaultSynonyms);
+    if (synonymsList.length > COUNTERPARTY_MAX_SYNONYMS) {
+      setSynonymsFormError(`Не более ${COUNTERPARTY_MAX_SYNONYMS} синонимов.`);
       return;
     }
     for (const s of synonymsList) {
-      if (s.length > MAX_SYNONYM_LENGTH) {
+      if (s.length > COUNTERPARTY_MAX_SYNONYM_LENGTH) {
         setSynonymsFormError(
-          `Каждый синоним не более ${MAX_SYNONYM_LENGTH} символов.`
+          `Каждый синоним не более ${COUNTERPARTY_MAX_SYNONYM_LENGTH} символов.`
         );
         return;
       }
@@ -669,16 +439,8 @@ export default function CounterpartiesPage() {
       await loadAll();
       setIsSynonymsDialogOpen(false);
       setSynonymsTarget(null);
-    } catch (e: any) {
-      const msg = e?.message ?? "";
-      const synonymConflict =
-        typeof msg === "string" &&
-        (msg.includes("синоним") || msg.includes("уже используется"));
-      setSynonymsFormError(
-        synonymConflict
-          ? "Один из синонимов уже используется другим контрагентом."
-          : msg || "Не удалось сохранить синонимы."
-      );
+    } catch (e: unknown) {
+      setSynonymsFormError(describeCounterpartySaveError(e, "Не удалось сохранить синонимы."));
     } finally {
       setIsSynonymsSubmitting(false);
     }
@@ -691,9 +453,12 @@ export default function CounterpartiesPage() {
       await deleteCounterparty(deleteTarget.id);
       await loadAll();
       setDeleteTarget(null);
-    } catch (e: any) {
+    } catch (e: unknown) {
       setError(
-        e?.message ?? "Не удалось удалить контрагента. Попробуйте обновить страницу."
+        describeCounterpartySaveError(
+          e,
+          "Не удалось удалить контрагента. Попробуйте обновить страницу."
+        )
       );
       setDeleteTarget(null);
     } finally {
@@ -703,11 +468,16 @@ export default function CounterpartiesPage() {
 
   const openCreateDialog = () => {
     setEditing(null);
+    resetForm();
     setIsDialogOpen(true);
   };
 
-  const { isCollapsed, filtersSlotId, isDesktop, setMobileFiltersOpen } = useSidebar();
-  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const openCounterpartyDetail = useCallback(
+    (counterparty: CounterpartyOut) => {
+      router.push(`/counterparties/${counterparty.id}`);
+    },
+    [router]
+  );
 
   // Восстановление фильтров из sessionStorage (после монтирования — без рассинхрона SSR)
   useEffect(() => {
@@ -717,12 +487,16 @@ export default function CounterpartiesPage() {
     );
     if (saved) {
       setNameFilter(saved.name ?? "");
-      setSourceFilter(new Set(saved.source ?? DEFAULT_SOURCE_FILTER));
+      setSourceFilter(
+        new Set(
+          saved.source?.length ? saved.source : [...DEFAULT_SOURCE_FILTER]
+        )
+      );
       setShowActiveStatus(saved.active ?? true);
       setShowDeletedStatus(saved.deleted ?? false);
       setShowLegalEntities(saved.legal ?? true);
       setShowPersonEntities(saved.person ?? true);
-      setSelectedIndustryIds(new Set(saved.industries ?? []));
+      setOnlyBanks(saved.banks ?? false);
     }
     setFiltersHydrated(true);
   }, []);
@@ -737,7 +511,7 @@ export default function CounterpartiesPage() {
       deleted: showDeletedStatus,
       legal: showLegalEntities,
       person: showPersonEntities,
-      industries: Array.from(selectedIndustryIds),
+      banks: onlyBanks,
     };
     savePageFilters(COUNTERPARTIES_FILTERS_KEY, data);
   }, [
@@ -748,19 +522,18 @@ export default function CounterpartiesPage() {
     showDeletedStatus,
     showLegalEntities,
     showPersonEntities,
-    selectedIndustryIds,
+    onlyBanks,
   ]);
 
   const hasAnyFilter = useMemo(
     () =>
       nameFilter.trim().length > 0 ||
-      sourceFilter.size !== 1 ||
-      !sourceFilter.has("added") ||
+      !isDefaultSourceFilter(sourceFilter) ||
       !showActiveStatus ||
       showDeletedStatus ||
       !showLegalEntities ||
       !showPersonEntities ||
-      selectedIndustryIds.size > 0,
+      onlyBanks,
     [
       nameFilter,
       sourceFilter,
@@ -768,7 +541,7 @@ export default function CounterpartiesPage() {
       showDeletedStatus,
       showLegalEntities,
       showPersonEntities,
-      selectedIndustryIds,
+      onlyBanks,
     ]
   );
 
@@ -779,13 +552,15 @@ export default function CounterpartiesPage() {
     setShowDeletedStatus(false);
     setShowLegalEntities(true);
     setShowPersonEntities(true);
-    setSelectedIndustryIds(new Set());
+    setOnlyBanks(false);
   }, []);
 
   usePageFiltersReset(hasAnyFilter ? resetAllFilters : null);
 
   const onlyLegalActive = showLegalEntities && !showPersonEntities;
   const onlyPersonActive = showPersonEntities && !showLegalEntities;
+  const onlyMineActive =
+    sourceFilter.size === 1 && sourceFilter.has("added");
 
   // Быстрый чип: включает только выбранный тип; повторное нажатие возвращает оба типа
   const toggleOnlyEntityType = useCallback(
@@ -797,12 +572,48 @@ export default function CounterpartiesPage() {
     [onlyLegalActive, onlyPersonActive]
   );
 
+  const toggleOnlyMine = useCallback(() => {
+    setSourceFilter(
+      onlyMineActive ? new Set(DEFAULT_SOURCE_FILTER) : new Set(["added"])
+    );
+  }, [onlyMineActive]);
+
+  const canFindLogo = Boolean(editing && editing.owner_user_id && !editing.deleted_at);
+
   return (
     <main className={cn("min-h-0 pb-2 md:min-h-screen md:pb-8", isCollapsed ? "pl-0" : "pl-0")}>
       {error && <div className="mb-4 text-sm text-red-600">{error}</div>}
 
+      <MobileAddCounterpartyWizard
+        open={isDialogOpen && !isDesktop && !editing}
+        onClose={() => {
+          setIsDialogOpen(false);
+          setFormError(null);
+          if (searchParams.get("create") === "1") {
+            router.replace("/counterparties", { scroll: false });
+          }
+        }}
+        initialEntityType={
+          formState.name.trim() || formState.synonyms.length > 0
+            ? formState.entityType
+            : undefined
+        }
+        initialName={formState.name}
+        initialSynonyms={formState.synonyms}
+        initialIsBank={formState.isBank}
+        onSuccess={async (created) => {
+          setIsDialogOpen(false);
+          if (searchParams.get("create") === "1") {
+            router.replace(`/counterparties/${created.id}`, { scroll: false });
+            return;
+          }
+          await loadAll(true);
+          router.push(`/counterparties/${created.id}`);
+        }}
+      />
+
       <FormModal
-        open={isDialogOpen}
+        open={isDialogOpen && (isDesktop || Boolean(editing))}
         onOpenChange={(open) => {
           setIsDialogOpen(open);
           if (!open) {
@@ -834,180 +645,16 @@ export default function CounterpartiesPage() {
         loading={isSubmitting}
         size="medium"
       >
-        <div className="grid gap-4">
-          {/* Image upload and first fields in one row (like assets modal) */}
-          <div className="grid grid-cols-1 md:grid-cols-[200px_1fr] gap-4 items-center">
-            {/* Logo (LEGAL) or Photo (PERSON) upload */}
-            <div className="relative">
-              {entityType === "LEGAL" ? (
-                <>
-                  <div
-                    className="relative w-[200px] h-[200px] rounded-lg overflow-hidden cursor-pointer transition-all group"
-                    onClick={() => logoInputRef.current?.click()}
-                  >
-                    {logoPreview ? (
-                      <img
-                        src={logoPreview}
-                        alt=""
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center bg-[rgba(93,95,215,0.22)]">
-                        <Camera className="w-12 h-12" style={{ color: PLACEHOLDER_COLOR_DARK }} />
-                      </div>
-                    )}
-                    <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
-                      <Upload className="w-8 h-8 text-white" />
-                    </div>
-                  </div>
-                  <input
-                    ref={logoInputRef}
-                    type="file"
-                    accept={ALLOWED_LOGO_TYPES.join(",")}
-                    className="hidden"
-                    onChange={(e) => handleLogoChange(e.target.files?.[0] ?? null)}
-                  />
-                </>
-              ) : (
-                <>
-                  <div
-                    className="relative w-[200px] h-[200px] rounded-lg overflow-hidden cursor-pointer transition-all group"
-                    onClick={() => photoInputRef.current?.click()}
-                  >
-                    {photoPreview ? (
-                      <img
-                        src={photoPreview}
-                        alt=""
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center bg-[rgba(93,95,215,0.22)]">
-                        <Camera className="w-12 h-12" style={{ color: PLACEHOLDER_COLOR_DARK }} />
-                      </div>
-                    )}
-                    <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
-                      <Upload className="w-8 h-8 text-white" />
-                    </div>
-                  </div>
-                  <input
-                    ref={photoInputRef}
-                    type="file"
-                    accept={ALLOWED_LOGO_TYPES.join(",")}
-                    className="hidden"
-                    onChange={(e) => handlePhotoChange(e.target.files?.[0] ?? null)}
-                  />
-                </>
-              )}
-              {(entityType === "LEGAL" ? logoError : photoError) && (
-                <p className="text-xs mt-1" style={{ color: "#FB4C4F" }}>
-                  {entityType === "LEGAL" ? logoError : photoError}
-                </p>
-              )}
-            </div>
-
-            {/* Type selector (no label) + Отрасль only for LEGAL */}
-            <div className="grid content-start gap-4 min-w-0">
-              <div className="grid gap-2" role="group" aria-label="Тип контрагента">
-                <SegmentedSelector
-                  options={[
-                    { value: "LEGAL", label: "ЮЛ/ИП", colorScheme: "purple" },
-                    { value: "PERSON", label: "ФЛ", colorScheme: "purple" },
-                  ]}
-                  value={entityType}
-                  onChange={(value) => setEntityType(value as CounterpartyType)}
-                />
-              </div>
-              {entityType === "LEGAL" && (
-                <SelectField
-                  label="Отрасль"
-                  value={industryId || "__none"}
-                  onValueChange={(v) => setIndustryId(v === "__none" ? "" : v)}
-                  options={[
-                    { value: "__none", label: industries.length === 0 ? "Нет отраслей" : "Выберите отрасль" },
-                    ...industries.map((industry) => ({
-                      value: String(industry.id),
-                      label: industry.name,
-                    })),
-                  ]}
-                  placeholder="Выберите отрасль"
-                  required
-                />
-              )}
-            </div>
-          </div>
-
-          {/* Name and rest of fields (full width) */}
-          {entityType === "LEGAL" ? (
-            <>
-              <TextField
-                label="Название"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Например, Пятерочка"
-                required
-              />
-              <TextField
-                label="Полное юридическое наименование"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Например, АГРОТОРГ"
-              />
-              <SelectField
-                label="Организационно-правовая форма"
-                value={legalForm || "__none"}
-                onValueChange={(value) => setLegalForm(value === "__none" ? "" : value)}
-                options={[
-                  { value: "__none", label: "Не выбрано" },
-                  ...legalForms.map((form) => ({ value: form.code, label: form.label })),
-                ]}
-                placeholder="Выберите ОПФ"
-              />
-              <TextField
-                label="ИНН"
-                value={inn}
-                onChange={(e) =>
-                  setInn(e.target.value.replace(/\D/g, "").slice(0, 12))
-                }
-                placeholder="10 или 12 цифр"
-                inputMode="numeric"
-              />
-            </>
-          ) : (
-            <>
-              <div className="grid gap-4 md:grid-cols-2">
-                <TextField
-                  label="Фамилия"
-                  value={lastName}
-                  onChange={(e) => setLastName(e.target.value)}
-                  required
-                />
-                <TextField
-                  label="Имя"
-                  value={firstName}
-                  onChange={(e) => setFirstName(e.target.value)}
-                  required
-                />
-              </div>
-              <TextField
-                label="Отчество"
-                value={middleName}
-                onChange={(e) => setMiddleName(e.target.value)}
-              />
-            </>
-          )}
-
-          <div className="space-y-2">
-            <ChipsInput
-              label="Синонимы"
-              labelHint="Добавьте альтернативные названия контрагента. При импорте транзакций из банков контрагент будет подбираться не только по основному названию или ФИО, но и по указанным в этом поле синонимам."
-              value={synonyms}
-              onChange={setSynonyms}
-              placeholder="Введите синоним и нажмите Enter"
-              maxItems={MAX_SYNONYMS}
-              maxLengthPerItem={MAX_SYNONYM_LENGTH}
-            />
-          </div>
-        </div>
+        <CounterpartyFormFields
+          state={formState}
+          onChange={patchFormState}
+          logo={logo}
+          photo={photo}
+          lockEntityType={Boolean(editing)}
+          onFindLogo={canFindLogo ? () => void handleFindLogo() : undefined}
+          findLogoBusy={findLogoBusy}
+          disabled={isSubmitting}
+        />
       </FormModal>
 
       <FormModal
@@ -1036,29 +683,20 @@ export default function CounterpartiesPage() {
         <div className="grid gap-4">
           {synonymsTarget && (
             <div className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-              {buildPersonName(synonymsTarget)}
+              {buildCounterpartyDisplayName(synonymsTarget)}
               <span className="block mt-1">
-                Для контрагентов по умолчанию можно добавить только свои синонимы — реквизиты
-                справочника не меняются.
+                Синонимы действуют только у вас — общий справочник не меняется.
               </span>
             </div>
           )}
-          {defaultBaseSynonyms.length > 0 && (
-            <div className="space-y-2">
-              <div className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                Системные синонимы
-              </div>
-              <SynonymChipsRow synonyms={defaultBaseSynonyms} muted />
-            </div>
-          )}
           <ChipsInput
-            label="Мои синонимы"
+            label="Синонимы"
             labelHint="Эти названия используются только у вас при импорте банковских выписок."
-            value={defaultUserSynonyms}
-            onChange={setDefaultUserSynonyms}
+            value={defaultSynonyms}
+            onChange={setDefaultSynonyms}
             placeholder="Введите синоним и нажмите Enter"
-            maxItems={MAX_SYNONYMS}
-            maxLengthPerItem={MAX_SYNONYM_LENGTH}
+            maxItems={COUNTERPARTY_MAX_SYNONYMS}
+            maxLengthPerItem={COUNTERPARTY_MAX_SYNONYM_LENGTH}
           />
         </div>
       </FormModal>
@@ -1083,9 +721,8 @@ export default function CounterpartiesPage() {
               setShowLegalEntities={setShowLegalEntities}
               showPersonEntities={showPersonEntities}
               setShowPersonEntities={setShowPersonEntities}
-              industries={industries}
-              selectedIndustryIds={selectedIndustryIds}
-              setSelectedIndustryIds={setSelectedIndustryIds}
+              onlyBanks={onlyBanks}
+              setOnlyBanks={setOnlyBanks}
             />
           </div>,
           el
@@ -1118,14 +755,19 @@ export default function CounterpartiesPage() {
             onOpenFilters={() => setMobileFiltersOpen(true)}
           >
             <QuickFilterChip
-              label="ЮЛ/ИП"
+              label="Организации"
               active={onlyLegalActive}
               onClick={() => toggleOnlyEntityType("LEGAL")}
             />
             <QuickFilterChip
-              label="ФЛ"
+              label="Частные лица"
               active={onlyPersonActive}
               onClick={() => toggleOnlyEntityType("PERSON")}
+            />
+            <QuickFilterChip
+              label="Мои"
+              active={onlyMineActive}
+              onClick={toggleOnlyMine}
             />
           </SimpleMobileFilterBar>
           {isDesktop ? (
@@ -1140,18 +782,25 @@ export default function CounterpartiesPage() {
               </Button>
             </div>
           ) : null}
-            {filteredCounterparties.length === 0 && !loading ? (
+          {filteredCounterparties.length === 0 && !loading ? (
+            <div className={cn(!isDesktop && "mt-8")}>
               <EmptyState />
-            ) : (
-              <>
-                <div
-                  className="columns-1 md:columns-2 @[1400px]:columns-3 gap-4"
-                  style={{
-                    opacity: contentVisible ? 1 : 0,
-                    transition: "opacity 0.3s ease-in-out",
-                  }}
-                >
-                  {filteredCounterparties.map((item) => (
+            </div>
+          ) : (
+            <>
+              <div
+                className={cn(
+                  isDesktop
+                    ? "columns-1 md:columns-2 @[1400px]:columns-3 gap-4"
+                    : "mt-8 flex flex-col gap-3"
+                )}
+                style={{
+                  opacity: contentVisible ? 1 : 0,
+                  transition: "opacity 0.3s ease-in-out",
+                }}
+              >
+                {filteredCounterparties.map((item) =>
+                  isDesktop ? (
                     <div
                       key={item.id}
                       style={{
@@ -1161,8 +810,7 @@ export default function CounterpartiesPage() {
                     >
                       <CounterpartyCard
                         counterparty={item}
-                        industryLabel={industryLabel(item.industry_id) || undefined}
-                        legalFormLabel={item.entity_type === "LEGAL" && item.legal_form ? legalFormLabel(item.legal_form) : undefined}
+                        onNavigate={openCounterpartyDetail}
                         onEdit={(c) => {
                           setEditing(c);
                           setIsDialogOpen(true);
@@ -1177,24 +825,31 @@ export default function CounterpartiesPage() {
                         }}
                       />
                     </div>
-                  ))}
-                </div>
-                {hasMore && (
-                  <div className="flex justify-center pt-2">
-                    <IconButton
-                      type="button"
-                      aria-label={loadingMore ? "Загрузка..." : "Загрузить ещё"}
-                      onClick={loadMore}
-                      disabled={loadingMore || loading}
-                    >
-                      <ChevronDown className="h-4 w-4" />
-                    </IconButton>
-                  </div>
+                  ) : (
+                    <CounterpartyMobileCard
+                      key={item.id}
+                      counterparty={item}
+                      onNavigate={openCounterpartyDetail}
+                    />
+                  )
                 )}
-              </>
-            )}
-          </div>
+              </div>
+              {hasMore && (
+                <div className="flex justify-center pt-2">
+                  <IconButton
+                    type="button"
+                    aria-label={loadingMore ? "Загрузка..." : "Загрузить ещё"}
+                    onClick={loadMore}
+                    disabled={loadingMore || loading}
+                  >
+                    <ChevronDown className="h-4 w-4" />
+                  </IconButton>
+                </div>
+              )}
+            </>
+          )}
         </div>
+      </div>
 
       <ConfirmModal
         open={deleteTarget !== null}

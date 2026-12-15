@@ -21,7 +21,6 @@ import { cn } from "@/lib/utils";
 import {
   fetchItems,
   fetchCounterparties,
-  fetchCounterpartyIndustries,
   fetchCurrencies,
   fetchMarketInstruments,
   fetchMarketInstrumentDetails,
@@ -40,7 +39,6 @@ import {
   ItemOut,
   PrimaryValueKind,
   CounterpartyOut,
-  CounterpartyIndustryOut,
   MarketBoardOut,
   FxRateOut,
   MarketInstrumentOut,
@@ -134,7 +132,6 @@ export function AddEditItemFormModal({
   const [counterpartyId, setCounterpartyId] = useState<number | null>(null);
   const [counterpartyLoading, setCounterpartyLoading] = useState(false);
   const [counterpartyError, setCounterpartyError] = useState<string | null>(null);
-  const [industries, setIndustries] = useState<CounterpartyIndustryOut[]>([]);
   const [currencies, setCurrencies] = useState<CurrencyOut[]>([]);
   const [openDate, setOpenDate] = useState(() => getTodayDateKey());
   const [createCounterpartyOpen, setCreateCounterpartyOpen] = useState(false);
@@ -218,10 +215,9 @@ export function AddEditItemFormModal({
     if (!open) return;
     setCounterpartyLoading(true);
     setCounterpartyError(null);
-    Promise.all([fetchCounterparties(), fetchCounterpartyIndustries(), fetchCurrencies()])
-      .then(([cp, ind, curr]) => {
+    Promise.all([fetchCounterparties(), fetchCurrencies()])
+      .then(([cp, curr]) => {
         setCounterparties(cp);
-        setIndustries(ind);
         setCurrencies(curr);
       })
       .catch((e: any) => setCounterpartyError(e?.message ?? null))
@@ -439,9 +435,13 @@ export function AddEditItemFormModal({
     () => MANDATORY_COUNTERPARTY_TYPE_CODES.includes(typeCode),
     [typeCode]
   );
-  const bankIndustryId = useMemo(
-    () => industries.find((ind) => ind.name === "Банки")?.id ?? null,
-    [industries]
+  /** Контрагента нужно выбирать только среди банков (is_bank). */
+  const onlyBanksFilter = useMemo(
+    () =>
+      kind === "LIABILITY"
+        ? sectionId === "credit_liabilities" && typeCode !== "microloan" && typeCode !== "installment"
+        : typeCode !== "e_wallet" && typeCode !== "loan_to_third_party",
+    [kind, sectionId, typeCode]
   );
 
   const isMoexType = useMemo(() => MOEX_TYPE_CODES.includes(typeCode), [typeCode]);
@@ -1798,6 +1798,7 @@ export function AddEditItemFormModal({
           if (!next) setCreateCounterpartyDraftName("");
         }}
         initialName={createCounterpartyDraftName || undefined}
+        initialIsBank={onlyBanksFilter}
         onSuccess={async (created) => {
           setCounterparties((prev) => [...prev, created]);
           setCounterpartyId(created.id);
@@ -1997,14 +1998,9 @@ export function AddEditItemFormModal({
                               ? "Начните вводить название кредитора"
                               : "Начните вводить название банка"
                       }
-                      industries={industries}
                       disabled={counterpartyLoading}
                       apiBase={API_BASE}
-                      filterByIndustryId={
-                        kind === "LIABILITY"
-                          ? (sectionId === "credit_liabilities" && typeCode !== "microloan" && typeCode !== "installment" ? bankIndustryId : null)
-                          : (typeCode === "e_wallet" || typeCode === "loan_to_third_party" ? null : bankIndustryId)
-                      }
+                      onlyBanks={onlyBanksFilter}
                       onAddCounterparty={(draft) => {
                         setCreateCounterpartyDraftName(draft);
                         setCreateCounterpartyOpen(true);

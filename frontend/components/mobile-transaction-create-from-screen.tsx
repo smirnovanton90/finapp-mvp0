@@ -1,5 +1,6 @@
 "use client";
 
+import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
 import { useEffect, useMemo, useState } from "react";
 import { MobileFieldFlowShell } from "@/components/mobile-field-flow-shell";
 import { MobileSearchSelectOverlay } from "@/components/mobile-search-select-overlay";
@@ -55,9 +56,7 @@ function pathFromCategoryId(
 }
 
 function buildCounterpartyName(cp: CounterpartyOut) {
-  if (cp.entity_type !== "PERSON") return cp.name;
-  const parts = [cp.last_name, cp.first_name, cp.middle_name].filter(Boolean);
-  return parts.join(" ") || cp.name;
+  return buildCounterpartyDisplayName(cp);
 }
 
 function FieldBlock({

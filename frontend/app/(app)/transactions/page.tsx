@@ -1,5 +1,6 @@
 "use client";
 
+import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
 import {
   Fragment,
   useCallback,
@@ -196,7 +197,6 @@ import {
   fetchBanks,
   fetchCategories,
   fetchCounterparties,
-  fetchCounterpartyIndustries,
   fetchItems,
   fetchItemTransactionCounts,
   fetchCounterpartyTransactionCounts,
@@ -216,7 +216,6 @@ import {
   BalanceCheckpointWithItemOut,
   checkpointSourceLabel,
   CounterpartyOut,
-  CounterpartyIndustryOut,
   FxRateOut,
   ItemOut,
   TransactionCreate,
@@ -488,13 +487,7 @@ function isCryptoItem(item?: ItemOut | null) {
 }
 
 function buildCounterpartyName(counterparty: CounterpartyOut) {
-  if (counterparty.entity_type !== "PERSON") return counterparty.name;
-  const parts = [
-    counterparty.last_name,
-    counterparty.first_name,
-    counterparty.middle_name,
-  ].filter(Boolean);
-  return parts.join(" ") || counterparty.name;
+  return buildCounterpartyDisplayName(counterparty);
 }
 
 function normalizeCounterpartySearch(value: string) {
@@ -2917,7 +2910,6 @@ function TransactionsView({
   const [categoryTxCountsById, setCategoryTxCountsById] = useState<Map<number, number>>(new Map());
   const [banks, setBanks] = useState<BankOut[]>([]);
   const [counterparties, setCounterparties] = useState<CounterpartyOut[]>([]);
-  const [industries, setIndustries] = useState<CounterpartyIndustryOut[]>([]);
   const [counterpartyLoading, setCounterpartyLoading] = useState(false);
   const [counterpartyError, setCounterpartyError] = useState<string | null>(null);
   const [txs, setTxs] = useState<TransactionOut[]>([]);
@@ -3005,8 +2997,22 @@ function TransactionsView({
   const [planFilterResetKey, setPlanFilterResetKey] = useState(0);
   const [commentFilter, setCommentFilter] = useState("");
   const [itemFilterResetKey, setItemFilterResetKey] = useState(0);
+  const counterpartyIdParam = searchParams.get("counterparty_id");
+  const categoryIdParam = searchParams.get("category_id");
+  const categoryIdFromUrl = useMemo(() => {
+    if (!categoryIdParam) return null;
+    const id = Number(categoryIdParam);
+    return Number.isFinite(id) && id > 0 ? id : null;
+  }, [categoryIdParam]);
+  const categoryDeepLinkAppliedRef = useRef(false);
   const [selectedCounterpartyIds, setSelectedCounterpartyIds] = useState<Set<number>>(
-    () => new Set()
+    () => {
+      if (counterpartyIdParam) {
+        const id = Number(counterpartyIdParam);
+        if (Number.isFinite(id) && id > 0) return new Set([id]);
+      }
+      return new Set();
+    }
   );
   const [selectedRelatedItemIds, setSelectedRelatedItemIds] = useState<Set<number>>(
     () => new Set()
@@ -3264,6 +3270,25 @@ function TransactionsView({
     [categoryNodes]
   );
 
+  useEffect(() => {
+    if (!categoryIdFromUrl || categoryNodes.length === 0) return;
+    if (categoryDeepLinkAppliedRef.current) return;
+    const path = categoryLookup.idToPath.get(categoryIdFromUrl);
+    if (!path?.length) return;
+    const key = makeCategoryPathKey(
+      normalizeCategoryValue(path[0] ?? ""),
+      normalizeCategoryValue(path[1] ?? ""),
+      normalizeCategoryValue(path[2] ?? "")
+    );
+    setSelectedCategoryFilterKeys(new Set([key]));
+    categoryDeepLinkAppliedRef.current = true;
+  }, [
+    categoryIdFromUrl,
+    categoryNodes.length,
+    categoryLookup.idToPath,
+    normalizeCategoryValue,
+  ]);
+
   const facetsLoadingAny = useMemo(
     () => ALL_FILTER_FACETS.some((key) => facetLoading[key]),
     [facetLoading]
@@ -3437,11 +3462,7 @@ function TransactionsView({
     if (!cpId) return "";
     const cp = counterpartiesById.get(cpId);
     if (!cp) return "";
-    if (cp.entity_type === "PERSON") {
-      const parts = [cp.last_name, cp.first_name, cp.middle_name].filter(Boolean);
-      return parts.length > 0 ? parts.join(" ") : "";
-    }
-    return cp.name || cp.full_name || "";
+    return buildCounterpartyDisplayName(cp);
   };
   const itemBankLogoUrl = itemCounterpartyLogoUrl;
   const itemBankName = itemCounterpartyName;
@@ -5250,12 +5271,8 @@ function TransactionsView({
     setCounterpartyLoading(true);
     setCounterpartyError(null);
     try {
-      const [counterpartiesData, industriesData] = await Promise.all([
-        fetchCounterparties({ include_deleted: true }),
-        fetchCounterpartyIndustries(),
-      ]);
+      const counterpartiesData = await fetchCounterparties({ include_deleted: true });
       setCounterparties(counterpartiesData);
-      setIndustries(industriesData);
     } catch (e: any) {
       setCounterpartyError(
         e?.message ?? "Не удалось загрузить контрагентов."
@@ -6091,7 +6108,9 @@ function TransactionsView({
     cashflowPresetActive ||
     isPlanPreset ||
     isIdsPreset ||
-    Boolean(searchParams.get("item_id"));
+    Boolean(searchParams.get("item_id")) ||
+    Boolean(searchParams.get("counterparty_id")) ||
+    Boolean(searchParams.get("category_id"));
 
   const [filtersReady, setFiltersReady] = useState(false);
 
@@ -6541,7 +6560,6 @@ function TransactionsView({
                   counterpartyMissing={counterpartyMissing}
                   setCounterpartyMissing={setCounterpartyMissing}
                   resetCounterpartyFilters={resetCounterpartyFilters}
-                  industries={industries}
                   counterpartyTxCounts={effectiveFilterFacets.counterparties}
                   facetLoading={facetLoading}
                   commentFilter={commentFilter}
@@ -6632,7 +6650,6 @@ function TransactionsView({
                 items={items}
                 categoryNodes={categoryNodes}
                 counterparties={counterparties}
-                industries={industries}
                 itemTxCounts={itemTxCounts}
                 counterpartyTxCounts={counterpartyTxCounts}
                 categoryTxCounts={categoryTxCountsById}
@@ -7711,7 +7728,6 @@ function TransactionsView({
                             onChange={onCounterpartyChangeMain}
                             selectionMode="single"
                             placeholder={!isDesktop ? "Где платите" : "Начните вводить название"}
-                            industries={industries}
                             disabled={counterpartyLoading}
                             counterpartyCounts={counterpartyTxCounts}
                             apiBase={API_BASE}
@@ -7729,7 +7745,6 @@ function TransactionsView({
                             onChange={onDebtPayForCounterpartyChange}
                             selectionMode="single"
                             placeholder={!isDesktop ? "За кого платите" : "Начните вводить название"}
-                            industries={industries}
                             disabled={counterpartyLoading}
                             counterpartyCounts={counterpartyTxCounts}
                             apiBase={API_BASE}
@@ -7752,7 +7767,6 @@ function TransactionsView({
                             onChange={onCounterpartyChangeMain}
                             selectionMode="single"
                             placeholder={!isDesktop ? "Кто платит" : "Начните вводить название"}
-                            industries={industries}
                             disabled={counterpartyLoading}
                             counterpartyCounts={counterpartyTxCounts}
                             apiBase={API_BASE}
@@ -7770,7 +7784,6 @@ function TransactionsView({
                             onChange={onWherePaidCounterpartyChange}
                             selectionMode="single"
                             placeholder={!isDesktop ? "Где платит" : "Начните вводить название"}
-                            industries={industries}
                             disabled={counterpartyLoading}
                             counterpartyCounts={counterpartyTxCounts}
                             apiBase={API_BASE}
@@ -7799,7 +7812,6 @@ function TransactionsView({
                             onChange={onCounterpartyChangeWithDebtReset}
                             selectionMode="single"
                             placeholder={!isDesktop ? (isDebts ? (debtDirection === "I_PAID" ? "Кому платите" : "Кто платит") : "Контрагент") : "Начните вводить название"}
-                            industries={industries}
                             disabled={counterpartyLoading}
                             counterpartyCounts={counterpartyTxCounts}
                             apiBase={API_BASE}

@@ -1,11 +1,8 @@
 import { useState, useMemo, useCallback, useEffect } from "react";
 import {
-  CATEGORY_ICON_BY_NAME,
   CATEGORY_ICON_FALLBACK,
-  CATEGORY_ICON_NAME_BY_L1,
-  categoryImageNameFromPath,
+  resolveCategory3dImageName,
 } from "@/lib/category-icons";
-import { makeCategoryPathKey } from "@/lib/categories";
 import { resolveApiImageUrl } from "@/lib/api-image-url";
 import { categoryIconPath } from "@/lib/image-paths";
 
@@ -24,7 +21,7 @@ type CategoryIcon = React.ComponentType<{
 }>;
 
 /**
- * Хук для получения иконки категории: 3D PNG или 2D fallback при отсутствии/404
+ * Хук для получения 3D-иконки категории (PNG) с generic fallback при отсутствии/404.
  */
 export function useCategoryIcon(
   categoryId: number | null,
@@ -34,19 +31,22 @@ export function useCategoryIcon(
   CategoryIcon: CategoryIcon;
   setCategoryIconFormat: (format: "png" | null) => void;
 } {
-  // Получаем путь категории для определения L1
   const categoryPath = useMemo(() => {
     if (!categoryId) return null;
     return categoryLookup.idToPath.get(categoryId) ?? null;
   }, [categoryId, categoryLookup.idToPath]);
 
-  // Имя файла 3D-иконки: своя картинка категории или ближайшего родителя.
+  const storedIconName = useMemo(() => {
+    if (!categoryId) return null;
+    return categoryLookup.idToIcon.get(categoryId) ?? null;
+  }, [categoryId, categoryLookup.idToIcon]);
+
+  // Явный icon_name (3D из набора) или имя по пути дефолтной категории.
   const categoryImageName = useMemo(
-    () => categoryImageNameFromPath(categoryPath),
-    [categoryPath]
+    () => resolveCategory3dImageName(storedIconName, categoryPath),
+    [storedIconName, categoryPath]
   );
 
-  // 3D иконка — только PNG; при 404 переключаемся на 2D
   const [categoryIconFormat, setCategoryIconFormat] = useState<"png" | null>(
     categoryImageName ? "png" : null
   );
@@ -55,47 +55,19 @@ export function useCategoryIcon(
     setCategoryIconFormat(categoryImageName ? "png" : null);
   }, [categoryId, categoryImageName]);
 
-  // Путь к 3D иконке
   const categoryIcon3dPath = useMemo(() => {
     return categoryIconPath(categoryImageName ?? "", categoryIconFormat);
   }, [categoryImageName, categoryIconFormat]);
 
-  // 2D fallback иконка через resolveCategoryIcon (поиск по иерархии)
-  const CategoryIcon = useMemo(() => {
-    if (!categoryId) return CATEGORY_ICON_FALLBACK;
-    const path = categoryLookup.idToPath.get(categoryId);
-    if (!path || path.length === 0) return CATEGORY_ICON_FALLBACK;
-    
-    // Ищем иконку по иерархии от текущей категории до корня
-    for (let depth = path.length; depth >= 1; depth -= 1) {
-      const key = makeCategoryPathKey(...path.slice(0, depth));
-      const targetId = categoryLookup.pathToId.get(key);
-      if (!targetId) continue;
-      // Для L1 приоритет у маппинга из конфига (актуальная иконка без зависимости от БД)
-      const l1Name = path[0];
-      const iconName =
-        depth === 1 && l1Name && CATEGORY_ICON_NAME_BY_L1[l1Name]
-          ? CATEGORY_ICON_NAME_BY_L1[l1Name]
-          : categoryLookup.idToIcon.get(targetId) ?? null;
-      if (!iconName) continue;
-      const normalizedIconName = iconName.trim();
-      if (!normalizedIconName) continue;
-      const Icon = CATEGORY_ICON_BY_NAME[normalizedIconName];
-      if (Icon) return Icon;
-    }
-    return CATEGORY_ICON_FALLBACK;
-  }, [categoryId, categoryLookup]);
-
   return {
     categoryIcon3dPath,
-    CategoryIcon,
+    CategoryIcon: CATEGORY_ICON_FALLBACK,
     setCategoryIconFormat,
   };
 }
 
 /**
- * Хук для отображения иконки категории с каскадом: загруженное пользователем фото → 3D PNG → 2D Lucide.
- * Аналог useCounterpartyImage для категорий.
+ * Каскад отображения: загруженное фото → 3D PNG → generic fallback.
  */
 export function useCategoryImage(
   categoryId: number | null,

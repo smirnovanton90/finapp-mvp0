@@ -20,7 +20,7 @@ import { getTypeOptionsForKind, normalizeDisplayTypeCode } from "@/lib/item-type
 import { MANDATORY_COUNTERPARTY_TYPE_CODES as MANDATORY_CP_CODES } from "@/lib/asset-item-form-constants";
 import { formatRubInput, normalizeRubOnBlur, parseRubToCents } from "@/lib/format-rub";
 import { type DzenParsedAccount, type DzenParsedTransaction } from "@/lib/dzen-csv-parser";
-import type { ItemOut, CounterpartyOut, CounterpartyIndustryOut, ItemKind } from "@/lib/api";
+import type { ItemOut, CounterpartyOut, ItemKind } from "@/lib/api";
 import { getAccountBalanceStats } from "@/lib/import-step2-validation";
 
 const MANDATORY_COUNTERPARTY_TYPE_CODES = new Set(MANDATORY_CP_CODES);
@@ -94,7 +94,6 @@ export type ImportAccountCardProps = {
   onChange: (state: ImportAccountCardState) => void;
   apiBase: string;
   counterparties?: CounterpartyOut[];
-  industries?: CounterpartyIndustryOut[];
   getCounterpartyForItemId?: (id: number) => CounterpartyOut | null;
   /** Дата начала учёта по выписке — одинаковая для всех карточек при импорте */
   statementAccountingStartDate?: string | null;
@@ -116,7 +115,6 @@ export function ImportAccountCard({
   onChange,
   apiBase,
   counterparties = [],
-  industries = [],
   getCounterpartyForItemId,
   statementAccountingStartDate,
   statementLastTransactionDate,
@@ -301,9 +299,6 @@ export function ImportAccountCard({
               const effectiveType = typeOptions.some((o) => o.code === candidate) ? candidate : (typeOptions[0]?.code ?? "");
               const showCounterpartyField =
                 MANDATORY_COUNTERPARTY_TYPE_CODES.has(effectiveType);
-              const bankIndustryId = industries.find(
-                (ind) => ind.name === "Банки"
-              )?.id;
               const isBankType = BANK_TYPE_CODES.includes(effectiveType);
 
               return (
@@ -354,11 +349,8 @@ export function ImportAccountCard({
                             }
                             selectionMode="single"
                             placeholder="Начните вводить название банка"
-                            industries={industries}
                             apiBase={apiBase}
-                            filterByIndustryId={
-                              isBankType ? bankIndustryId ?? null : null
-                            }
+                            onlyBanks={isBankType}
                             showChips={false}
                             onAddCounterparty={onAddCounterparty}
                           />

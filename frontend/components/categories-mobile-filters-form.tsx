@@ -1,7 +1,10 @@
 "use client";
 
 import Image from "next/image";
-import { MobileFilterChips } from "@/components/mobile-filter-chips";
+import {
+  DIRECTION_CHIP_ACTIVE_COLORS,
+  MobileFilterChips,
+} from "@/components/mobile-filter-chips";
 import { FilterSectionTitle } from "@/components/filter-section-title";
 import { AuthInput } from "@/components/ui/auth-input";
 import { GREEN, RED } from "@/lib/colors";
@@ -50,8 +53,16 @@ export function CategoriesMobileFiltersForm(props: CategoriesMobileFiltersFormPr
         <MobileFilterChips
           multiple
           options={[
-            { value: "INCOME", label: "Доход", activeColor: GREEN },
-            { value: "EXPENSE", label: "Расход", activeColor: RED },
+            {
+              value: "INCOME",
+              label: "Доход",
+              activeColor: DIRECTION_CHIP_ACTIVE_COLORS.INCOME,
+            },
+            {
+              value: "EXPENSE",
+              label: "Расход",
+              activeColor: DIRECTION_CHIP_ACTIVE_COLORS.EXPENSE,
+            },
           ]}
           value={props.scopeFilter}
           onChange={(next) =>
@@ -71,8 +82,8 @@ export function CategoriesMobileFiltersForm(props: CategoriesMobileFiltersFormPr
         <MobileFilterChips
           multiple
           options={[
-            { value: "default", label: "По умолчанию" },
-            { value: "added", label: "Добавленные" },
+            { value: "default", label: "Системные" },
+            { value: "added", label: "Мои" },
           ]}
           value={props.sourceFilter}
           onChange={(next) =>

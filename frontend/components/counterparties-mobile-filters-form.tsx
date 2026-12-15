@@ -3,12 +3,9 @@
 import { useMemo } from "react";
 import Image from "next/image";
 import { MobileFilterChips } from "@/components/mobile-filter-chips";
-import { PopularFilterChips } from "@/components/popular-filter-chips";
 import { FilterSectionTitle } from "@/components/filter-section-title";
 import { AuthInput } from "@/components/ui/auth-input";
 import { GREEN, RED } from "@/lib/colors";
-import type { CounterpartyIndustryOut } from "@/lib/api";
-
 export type CounterpartiesMobileFiltersFormProps = {
   nameFilter: string;
   setNameFilter: (next: string) => void;
@@ -22,9 +19,8 @@ export type CounterpartiesMobileFiltersFormProps = {
   setShowLegalEntities: (next: boolean) => void;
   showPersonEntities: boolean;
   setShowPersonEntities: (next: boolean) => void;
-  industries: CounterpartyIndustryOut[];
-  selectedIndustryIds: Set<number>;
-  setSelectedIndustryIds: (next: Set<number>) => void;
+  onlyBanks: boolean;
+  setOnlyBanks: (next: boolean) => void;
 };
 
 export function CounterpartiesMobileFiltersForm(
@@ -45,14 +41,13 @@ export function CounterpartiesMobileFiltersForm(
   }, [props.showLegalEntities, props.showPersonEntities]);
 
   const sourceIsDefault =
-    props.sourceFilter.size === 1 && props.sourceFilter.has("added");
+    props.sourceFilter.size === 2 &&
+    props.sourceFilter.has("added") &&
+    props.sourceFilter.has("default");
 
-  const industryOptions = useMemo(
-    () =>
-      [...props.industries].sort((a, b) =>
-        a.name.localeCompare(b.name, "ru", { sensitivity: "base" })
-      ),
-    [props.industries]
+  const bankValue = useMemo(
+    () => new Set(props.onlyBanks ? ["BANK"] : []),
+    [props.onlyBanks]
   );
 
   return (
@@ -75,13 +70,13 @@ export function CounterpartiesMobileFiltersForm(
         title="Источник"
         iconSrc="/images/ui/edit.png"
         showReset={!sourceIsDefault}
-        onReset={() => props.setSourceFilter(new Set(["added"]))}
+        onReset={() => props.setSourceFilter(new Set(["added", "default"]))}
       >
         <MobileFilterChips
           multiple
           options={[
-            { value: "added", label: "Добавленные" },
-            { value: "default", label: "По умолчанию" },
+            { value: "added", label: "Мои" },
+            { value: "default", label: "Системные" },
           ]}
           value={props.sourceFilter}
           onChange={(next) =>
@@ -156,8 +151,8 @@ export function CounterpartiesMobileFiltersForm(
         <MobileFilterChips
           multiple
           options={[
-            { value: "LEGAL", label: "ЮЛ/ИП" },
-            { value: "PERSON", label: "ФЛ" },
+            { value: "LEGAL", label: "Организация" },
+            { value: "PERSON", label: "Частное лицо" },
           ]}
           value={entityValue}
           onChange={(next) => {
@@ -169,26 +164,19 @@ export function CounterpartiesMobileFiltersForm(
       </FilterSectionTitle>
 
       <FilterSectionTitle
-        title="Отрасль"
+        title="Банки"
         iconSrc="/images/navigation/categories.png"
-        showReset={props.selectedIndustryIds.size > 0}
-        onReset={() => props.setSelectedIndustryIds(new Set())}
+        showReset={props.onlyBanks}
+        onReset={() => props.setOnlyBanks(false)}
       >
-        <PopularFilterChips
-          options={industryOptions}
-          getOptionKey={(industry) => industry.id}
-          getOptionLabel={(industry) => industry.name}
-          selectedKeys={props.selectedIndustryIds}
-          onToggleKey={(key) => {
-            const next = new Set(props.selectedIndustryIds);
-            const id = Number(key);
-            if (next.has(id)) next.delete(id);
-            else next.add(id);
-            props.setSelectedIndustryIds(next);
+        <MobileFilterChips
+          multiple
+          options={[{ value: "BANK", label: "Банки" }]}
+          value={bankValue}
+          onChange={(next) => {
+            const set = next instanceof Set ? next : new Set(next as string[]);
+            props.setOnlyBanks(set.has("BANK"));
           }}
-          otherLabel="Другие отрасли"
-          searchPlaceholder="Отрасль"
-          emptyMessage="Нет отраслей"
         />
       </FilterSectionTitle>
     </div>

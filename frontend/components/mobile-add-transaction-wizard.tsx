@@ -1,5 +1,6 @@
 "use client";
 
+import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { createPortal } from "react-dom";
@@ -85,7 +86,6 @@ import {
   API_BASE,
   type ItemOut,
   type CounterpartyOut,
-  type CounterpartyIndustryOut,
   type TransactionCreate,
   type TransactionOut,
   type AssetLinkType,
@@ -166,9 +166,7 @@ function isCryptoItem(item?: ItemOut | null) {
 }
 
 function buildCounterpartyName(cp: CounterpartyOut) {
-  if (cp.entity_type !== "PERSON") return cp.name;
-  const parts = [cp.last_name, cp.first_name, cp.middle_name].filter(Boolean);
-  return parts.join(" ") || cp.name;
+  return buildCounterpartyDisplayName(cp);
 }
 
 export type WizardFlowType = "SIMPLE" | "LOAN_REPAYMENT" | "DEBTS";
@@ -183,7 +181,6 @@ export interface MobileAddTransactionWizardProps {
   items: ItemOut[];
   categoryNodes: CategoryNode[];
   counterparties: CounterpartyOut[];
-  industries: CounterpartyIndustryOut[];
   itemTxCounts: Map<number, number>;
   counterpartyTxCounts: Map<number, number>;
   categoryTxCounts?: Map<number, number>;
@@ -198,7 +195,6 @@ export function MobileAddTransactionWizard({
   items,
   categoryNodes,
   counterparties,
-  industries,
   itemTxCounts,
   counterpartyTxCounts,
   categoryTxCounts,

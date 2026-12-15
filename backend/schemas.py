@@ -1425,6 +1425,21 @@ class GoalProgressOut(BaseModel):
     history: list[GoalProgressPeriodOut] = []
 
 
+class GoalHistoryPeriodOut(BaseModel):
+    start_date: date
+    end_date: date
+    # Лимит, который действовал в этом периоде, в копейках.
+    plan_rub: int
+    # Факт по категории за период, в копейках.
+    rub_cents: int
+    is_current: bool = False
+
+
+class GoalHistoryOut(BaseModel):
+    goal_id: int
+    periods: list[GoalHistoryPeriodOut] = []
+
+
 PlanSnapshotReason = Literal["period_start", "on_change", "manual"]
 PlanSnapshotPeriodType = Literal["WEEKLY", "MONTHLY", "YEARLY"]
 PlanSnapshotSection = Literal["plans", "planned_transactions", "budgets"]

@@ -93,3 +93,21 @@ export function getCurrentGoalPeriodRange(
     label: String(today.getFullYear()),
   };
 }
+
+/** Подпись периода в истории бюджета. */
+export function formatBudgetHistoryPeriodLabel(
+  period: GoalPeriod,
+  startKey: string,
+  endKey: string,
+  today = new Date()
+): string {
+  if (period === "YEARLY") return startKey.slice(0, 4);
+  if (period === "MONTHLY") {
+    const date = new Date(`${startKey}T12:00:00`);
+    if (Number.isNaN(date.getTime())) return startKey;
+    const month = MONTH_NAMES_RU[date.getMonth()] ?? startKey;
+    if (date.getFullYear() === today.getFullYear()) return month;
+    return `${month} ${date.getFullYear()}`;
+  }
+  return `${formatGoalDateDayMonth(startKey)} — ${formatGoalDateDayMonth(endKey)}`;
+}

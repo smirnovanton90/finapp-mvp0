@@ -1,7 +1,10 @@
 "use client";
 
 import { useMemo } from "react";
-import { MobileFilterChips } from "@/components/mobile-filter-chips";
+import {
+  DIRECTION_CHIP_ACTIVE_COLORS,
+  MobileFilterChips,
+} from "@/components/mobile-filter-chips";
 import { PopularFilterChips } from "@/components/popular-filter-chips";
 import { FilterSectionTitle } from "@/components/filter-section-title";
 import { CategoryIconImage } from "@/components/category-icon-image";
@@ -13,6 +16,8 @@ import { formatRubInput, normalizeRubOnBlur } from "@/lib/format-rub";
 import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
 import { buildCategoryLookup, type CategoryNode } from "@/lib/categories";
 import type { CounterpartyOut, GoalPeriod } from "@/lib/api";
+
+export type BudgetDirectionFilter = "INCOME" | "EXPENSE";
 
 const PERIOD_LABELS: Record<GoalPeriod, string> = {
   MONTHLY: "Ежемесячно",
@@ -28,6 +33,8 @@ function toggleIdInArray(ids: number[], id: number) {
 export type GoalsMobileFiltersFormProps = {
   filterName: string;
   setFilterName: (next: string) => void;
+  filterDirection: Set<BudgetDirectionFilter>;
+  setFilterDirection: (next: Set<BudgetDirectionFilter>) => void;
   filterAmountFrom: string;
   setFilterAmountFrom: (next: string | ((prev: string) => string)) => void;
   filterAmountTo: string;
@@ -92,6 +99,37 @@ export function GoalsMobileFiltersForm(props: GoalsMobileFiltersFormProps) {
           placeholder="Начните вводить текст"
           value={props.filterName}
           onChange={(e) => props.setFilterName(e.target.value)}
+        />
+      </FilterSectionTitle>
+
+      <FilterSectionTitle
+        title="Вид"
+        iconSrc="/images/dashboard-widgets/cashflow.png"
+        showReset={props.filterDirection.size > 0}
+        onReset={() => props.setFilterDirection(new Set())}
+      >
+        <MobileFilterChips
+          multiple
+          options={[
+            {
+              value: "INCOME",
+              label: "Доход",
+              activeColor: DIRECTION_CHIP_ACTIVE_COLORS.INCOME,
+            },
+            {
+              value: "EXPENSE",
+              label: "Расход",
+              activeColor: DIRECTION_CHIP_ACTIVE_COLORS.EXPENSE,
+            },
+          ]}
+          value={props.filterDirection}
+          onChange={(next) =>
+            props.setFilterDirection(
+              next instanceof Set
+                ? (next as Set<BudgetDirectionFilter>)
+                : new Set(next as BudgetDirectionFilter[])
+            )
+          }
         />
       </FilterSectionTitle>
 

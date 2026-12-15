@@ -2689,8 +2689,25 @@ export type BudgetProgress = {
   rub_cents: number;
   history: BudgetProgressPeriod[];
 };
+
+export type BudgetHistoryPeriod = {
+  start_date: string;
+  end_date: string;
+  /** Лимит, который действовал в периоде, в копейках. */
+  plan_rub: number;
+  /** Факт по категории за период, в копейках. */
+  rub_cents: number;
+  is_current: boolean;
+};
 /** @deprecated используйте BudgetProgress */
 export type GoalProgress = BudgetProgress;
+
+export async function fetchBudgetHistory(id: number): Promise<BudgetHistoryPeriod[]> {
+  const res = await authFetch(`${API_BASE}/budgets/${id}/history`);
+  if (!res.ok) throw new Error(await readError(res));
+  const data = (await res.json()) as { periods?: BudgetHistoryPeriod[] };
+  return data.periods ?? [];
+}
 
 export async function fetchBudgetProgress(options?: {
   include_deleted?: boolean;

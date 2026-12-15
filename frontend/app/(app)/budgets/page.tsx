@@ -47,7 +47,11 @@ import {
 } from "@/lib/api";
 import { useOnboarding } from "@/components/onboarding-context";
 import { FilterResetButton } from "@/components/filter-reset-button";
-import { GoalsMobileFiltersForm } from "@/components/goals-mobile-filters-form";
+import {
+  GoalsMobileFiltersForm,
+  type BudgetDirectionFilter,
+} from "@/components/goals-mobile-filters-form";
+import { DIRECTION_CHIP_ACTIVE_COLORS } from "@/components/mobile-filter-chips";
 import { QuickFilterChip } from "@/components/quick-filter-chip";
 import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
 import { MobileProfileHeader } from "@/components/mobile-profile-header";
@@ -69,6 +73,7 @@ type PersistedGoalsFilters = {
   name: string;
   amountFrom: string;
   amountTo: string;
+  direction?: BudgetDirectionFilter[];
   period: BudgetPeriod[];
   categoryIds: number[];
   counterpartyIds: number[];
@@ -194,6 +199,7 @@ export default function BudgetsPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [filterName, setFilterName] = useState("");
+  const [filterDirection, setFilterDirection] = useState<Set<BudgetDirectionFilter>>(new Set());
   const [filterAmountFrom, setFilterAmountFrom] = useState("");
   const [filterAmountTo, setFilterAmountTo] = useState("");
   const [filterPeriod, setFilterPeriod] = useState<Set<BudgetPeriod>>(new Set());
@@ -268,6 +274,11 @@ export default function BudgetsPage() {
       // BudgetOut не содержит комментария/описания: filterComment пока не влияет на выдачу.
       if (Number.isFinite(amountFromCents) && goal.amount < amountFromCents) return false;
       if (Number.isFinite(amountToCents) && goal.amount > amountToCents) return false;
+      if (filterDirection.size > 0) {
+        const scope = categoryLookup.idToScope?.get(goal.category_id);
+        const direction: BudgetDirectionFilter = scope === "INCOME" ? "INCOME" : "EXPENSE";
+        if (!filterDirection.has(direction)) return false;
+      }
       if (filterPeriod.size > 0 && !filterPeriod.has(goal.period)) return false;
       if (filterCategoryIds.length > 0 && !filterCategoryIds.includes(goal.category_id)) return false;
       const isDeleted = Boolean(goal.deleted_at);
@@ -294,6 +305,7 @@ export default function BudgetsPage() {
   }, [
     goals,
     filterName,
+    filterDirection,
     filterAmountFrom,
     filterAmountTo,
     filterPeriod,
@@ -601,6 +613,7 @@ export default function BudgetsPage() {
     );
     if (saved) {
       setFilterName(saved.name ?? "");
+      setFilterDirection(new Set(saved.direction ?? []));
       setFilterAmountFrom(saved.amountFrom ?? "");
       setFilterAmountTo(saved.amountTo ?? "");
       setFilterPeriod(new Set(saved.period ?? []));
@@ -617,6 +630,7 @@ export default function BudgetsPage() {
     const payload: PersistedGoalsFilters = {
       v: GOALS_FILTERS_VERSION,
       name: filterName,
+      direction: Array.from(filterDirection),
       amountFrom: filterAmountFrom,
       amountTo: filterAmountTo,
       period: Array.from(filterPeriod),
@@ -629,6 +643,7 @@ export default function BudgetsPage() {
   }, [
     filtersHydrated,
     filterName,
+    filterDirection,
     filterAmountFrom,
     filterAmountTo,
     filterPeriod,
@@ -640,6 +655,7 @@ export default function BudgetsPage() {
 
   const hasAnyGoalsFilter =
     Boolean(filterName.trim()) ||
+    filterDirection.size > 0 ||
     Boolean(filterAmountFrom.trim()) ||
     Boolean(filterAmountTo.trim()) ||
     filterPeriod.size > 0 ||
@@ -650,6 +666,7 @@ export default function BudgetsPage() {
 
   const resetAllGoalsFilters = useCallback(() => {
     setFilterName("");
+    setFilterDirection(new Set());
     setFilterAmountFrom("");
     setFilterAmountTo("");
     setFilterPeriod(new Set());
@@ -660,6 +677,13 @@ export default function BudgetsPage() {
   }, []);
 
   usePageFiltersReset(hasAnyGoalsFilter ? resetAllGoalsFilters : null);
+
+  const toggleQuickDirection = (value: BudgetDirectionFilter) => {
+    const next = new Set(filterDirection);
+    if (next.has(value)) next.delete(value);
+    else next.add(value);
+    setFilterDirection(next);
+  };
 
   const toggleQuickPeriod = (value: BudgetPeriod) => {
     const next = new Set(filterPeriod);
@@ -838,6 +862,8 @@ export default function BudgetsPage() {
             <GoalsMobileFiltersForm
               filterName={filterName}
               setFilterName={setFilterName}
+              filterDirection={filterDirection}
+              setFilterDirection={setFilterDirection}
               filterAmountFrom={filterAmountFrom}
               setFilterAmountFrom={setFilterAmountFrom}
               filterAmountTo={filterAmountTo}
@@ -902,6 +928,18 @@ export default function BudgetsPage() {
               filtersActive={hasAnyGoalsFilter}
               onOpenFilters={() => setMobileFiltersOpen(true)}
             >
+              <QuickFilterChip
+                label="Доход"
+                active={filterDirection.has("INCOME")}
+                activeColor={DIRECTION_CHIP_ACTIVE_COLORS.INCOME}
+                onClick={() => toggleQuickDirection("INCOME")}
+              />
+              <QuickFilterChip
+                label="Расход"
+                active={filterDirection.has("EXPENSE")}
+                activeColor={DIRECTION_CHIP_ACTIVE_COLORS.EXPENSE}
+                onClick={() => toggleQuickDirection("EXPENSE")}
+              />
               <QuickFilterChip
                 label={PERIOD_LABELS.MONTHLY}
                 active={filterPeriod.has("MONTHLY")}

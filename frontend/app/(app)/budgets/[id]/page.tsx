@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ChevronRight } from "lucide-react";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
+import { BudgetHistoryCard } from "@/components/budget-history-card";
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { DetailActionsBar } from "@/components/detail-actions-bar";
 import { CurrencyChip } from "@/components/currency-chip";
@@ -22,9 +23,11 @@ import {
   API_BASE,
   deleteBudget,
   fetchCategories,
+  fetchBudgetHistory,
   fetchBudgetProgress,
   fetchBudgets,
   type EntitySource,
+  type BudgetHistoryPeriod,
   type BudgetOut,
   type BudgetProgress,
 } from "@/lib/api";
@@ -90,6 +93,8 @@ export default function BudgetDetailPage() {
 
   const [goal, setGoal] = useState<BudgetOut | null>(null);
   const [progress, setProgress] = useState<BudgetProgress | null>(null);
+  const [historyPeriods, setHistoryPeriods] = useState<BudgetHistoryPeriod[]>([]);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [categoryNodes, setCategoryNodes] = useState<CategoryNode[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -112,10 +117,17 @@ export default function BudgetDetailPage() {
     if (!silent) setLoading(true);
     setError(null);
     try {
-      const [goalsData, categoriesData, progressData] = await Promise.all([
+      const [goalsData, categoriesData, progressData, historyResult] = await Promise.all([
         fetchBudgets({ include_deleted: true }),
         fetchCategories(),
-        fetchBudgetProgress({ include_deleted: true, include_history: true }),
+        fetchBudgetProgress({ include_deleted: true }),
+        fetchBudgetHistory(goalId).then(
+          (periods) => ({ periods, error: null as string | null }),
+          (cause: unknown) => ({
+            periods: [] as BudgetHistoryPeriod[],
+            error: cause instanceof Error ? cause.message : "Не удалось загрузить историю",
+          })
+        ),
       ]);
       const found = goalsData.find((item) => item.id === goalId) ?? null;
       if (!found) {
@@ -126,6 +138,8 @@ export default function BudgetDetailPage() {
       setGoal(found);
       setCategoryNodes(categoriesData);
       setProgress(progressData.find((row) => row.goal_id === goalId) ?? null);
+      setHistoryPeriods(historyResult.periods);
+      setHistoryError(historyResult.error);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Не удалось загрузить бюджет");
     } finally {
@@ -167,7 +181,6 @@ export default function BudgetDetailPage() {
   const amountTone = isIncomeGoal ? "income" : "expense";
   const isDeleted = Boolean(goal?.deleted_at);
   const periodLabel = goal ? GOAL_PERIOD_LABELS[goal.period] : "";
-  const history = progress?.history ?? [];
 
   const backButton = (
     <IconButton variant="ghost" size="icon" asChild aria-label="К бюджетам">
@@ -351,51 +364,14 @@ export default function BudgetDetailPage() {
     />
   );
 
-  const historyCard =
-    history.length > 0 ? (
-      <section
-        className={cn(surfaceClass, "flex flex-col gap-3 px-4 py-4")}
-        style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
-      >
-        <h2 className="text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-          Предыдущие периоды
-        </h2>
-        <div className="space-y-3">
-          {history.map((period) => {
-            const ratio =
-              goal.amount > 0
-                ? period.rub_cents / goal.amount
-                : period.rub_cents > 0
-                  ? Number.POSITIVE_INFINITY
-                  : 0;
-            const barColor = getGoalProgressColor(
-              Number.isFinite(ratio) ? ratio : 1,
-              isIncomeGoal
-            );
-            return (
-              <div key={`${period.start_date}-${period.end_date}`} className="space-y-1">
-                <div className="flex items-center justify-between gap-3 text-sm font-normal">
-                  <span style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                    {formatGoalDateDayMonth(period.start_date)} —{" "}
-                    {formatGoalDateDayMonth(period.end_date)}
-                  </span>
-                  <span style={{ color: ACTIVE_TEXT_DARK }}>
-                    {formatAmount(period.rub_cents)} / {formatAmount(goal.amount)}
-                  </span>
-                </div>
-                <GoalProgressBar
-                  progress={ratio}
-                  color={barColor}
-                  showPercent={false}
-                  overageColor={isIncomeGoal ? GREEN_TRANSACTION : BURGUNDY}
-                  trackClassName="h-1.5"
-                />
-              </div>
-            );
-          })}
-        </div>
-      </section>
-    ) : null;
+  const historyCard = (
+    <BudgetHistoryCard
+      period={goal.period}
+      periods={historyPeriods}
+      isIncome={isIncomeGoal}
+      error={historyError}
+    />
+  );
 
   const transactionsNav = (
     <Link

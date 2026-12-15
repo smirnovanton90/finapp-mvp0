@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, time, timedelta, timezone, date as date_type
 from zoneinfo import ZoneInfo
 
@@ -6,11 +7,21 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from auth import get_current_user
+from budget_history import month_end as _month_end
+from budget_history import plan_amount_for_period, ranges_since_creation
 from category_service import resolve_category_or_400
 from db import get_db
-from models import Category, FxRate, Goal, Item, Transaction, User
+from models import Category, FxRate, Goal, Item, PlanSnapshot, Transaction, User
 from plan_snapshots import capture_on_change_snapshot
-from schemas import GoalCreate, GoalDeletedAtUpdate, GoalOut, GoalProgressOut, GoalProgressPeriodOut
+from schemas import (
+    GoalCreate,
+    GoalDeletedAtUpdate,
+    GoalHistoryOut,
+    GoalHistoryPeriodOut,
+    GoalOut,
+    GoalProgressOut,
+    GoalProgressPeriodOut,
+)
 from timezones import effective_timezone, transaction_instant
 
 # Prefix задаётся при include_router: /budgets (основной) и /goals (alias).
@@ -63,10 +74,22 @@ def list_goals(
     return list(db.execute(stmt).scalars())
 
 
-def _month_end(day: date_type) -> date_type:
-    if day.month == 12:
-        return date_type(day.year, 12, 31)
-    return date_type(day.year, day.month + 1, 1) - timedelta(days=1)
+def _local_day(value: datetime, zone: ZoneInfo) -> date_type:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(zone).date()
+
+
+def _goal_created_day(goal: Goal, zone: ZoneInfo, today: date_type) -> date_type:
+    if goal.created_at is None:
+        return today
+    return _local_day(goal.created_at, zone)
+
+
+def _history_until(goal: Goal, zone: ZoneInfo, today: date_type) -> date_type:
+    if goal.deleted_at is None:
+        return today
+    return min(today, _local_day(goal.deleted_at, zone))
 
 
 def _current_goal_range(goal: Goal, today: date_type) -> tuple[date_type, date_type] | None:
@@ -147,6 +170,129 @@ def _rate_on_or_before(series: list[tuple[date_type, float]], day: date_type) ->
     return best
 
 
+def _load_rub_buckets(
+    db: Session,
+    user: User,
+    zone: ZoneInfo,
+    window_start: date_type,
+    window_end: date_type,
+    category_ids: set[int] | None = None,
+) -> dict[int, dict[date_type, dict[str, int]]]:
+    """Факт ACTUAL в копейках RUB по категории и дню. Реализованные PLANNED не входят."""
+    buckets: dict[int, dict[date_type, dict[str, int]]] = {}
+    filters = [
+        Transaction.user_id == user.id,
+        Transaction.deleted_at.is_(None),
+        Transaction.is_split_parent.is_(False),
+        Transaction.category_id.isnot(None),
+        Transaction.direction.in_(("INCOME", "EXPENSE")),
+        Transaction.transaction_type == "ACTUAL",
+        Transaction.transaction_date >= datetime.combine(window_start, time.min) - timedelta(days=1),
+        Transaction.transaction_date <= datetime.combine(window_end, time.max) + timedelta(days=1),
+    ]
+    if category_ids is not None:
+        filters.append(Transaction.category_id.in_(category_ids))
+    tx_rows = (
+        db.query(
+            Transaction.direction,
+            Transaction.category_id,
+            Transaction.amount_primary_minor,
+            Transaction.transaction_date,
+            Transaction.timezone,
+            Item.currency_code,
+        )
+        .join(Item, Item.id == Transaction.primary_item_id)
+        .filter(*filters)
+        .all()
+    )
+    currencies = {
+        (row.currency_code or "RUB").upper()
+        for row in tx_rows
+        if (row.currency_code or "RUB").upper() != "RUB"
+    }
+    rate_series: dict[str, list[tuple[date_type, float]]] = {}
+    if currencies:
+        rate_rows = (
+            db.query(FxRate.rate_date, FxRate.char_code, FxRate.rate)
+            .filter(
+                FxRate.char_code.in_(currencies),
+                FxRate.rate_date <= window_end,
+                FxRate.rate_date >= window_start - timedelta(days=60),
+                FxRate.rate > 0,
+            )
+            .order_by(FxRate.rate_date.asc())
+            .all()
+        )
+        for rate_date, code, rate in rate_rows:
+            rate_series.setdefault(code, []).append((rate_date, float(rate)))
+    for row in tx_rows:
+        if row.category_id is None:
+            continue
+        local_day = transaction_instant(row.transaction_date, row.timezone).astimezone(zone).date()
+        if local_day < window_start or local_day > window_end:
+            continue
+        code = (row.currency_code or "RUB").upper()
+        amount = row.amount_primary_minor or 0
+        if code == "RUB":
+            rub = amount
+        else:
+            rate = _rate_on_or_before(rate_series.get(code, []), local_day)
+            if rate is None:
+                continue
+            rub = int(round((amount / 100) * rate * 100))
+        if rub == 0:
+            continue
+        days = buckets.setdefault(row.category_id, {})
+        dirs = days.setdefault(local_day, {})
+        dirs[row.direction] = dirs.get(row.direction, 0) + rub
+    return buckets
+
+
+def _amount_from_budgets_json(raw: object, goal_id: int) -> int | None:
+    budgets = raw
+    if isinstance(raw, str):
+        try:
+            budgets = json.loads(raw)
+        except json.JSONDecodeError:
+            return None
+    if not isinstance(budgets, list):
+        return None
+    for item in budgets:
+        if not isinstance(item, dict):
+            continue
+        try:
+            if int(item.get("id")) != goal_id:
+                continue
+            return int(item.get("amount_rub"))
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def _budget_amount_timeline(
+    db: Session,
+    user_id: int,
+    goal_id: int,
+    zone: ZoneInfo,
+) -> list[tuple[date_type, int]]:
+    """Снимки лимита этого бюджета по дате, от ранних к поздним."""
+    rows = (
+        db.query(PlanSnapshot.as_of, PlanSnapshot.payload["sections"]["budgets"])
+        .filter(PlanSnapshot.user_id == user_id)
+        .order_by(PlanSnapshot.as_of.asc(), PlanSnapshot.id.asc())
+        .all()
+    )
+    timeline: list[tuple[date_type, int]] = []
+    for as_of, budgets in rows:
+        if as_of is None:
+            continue
+        amount = _amount_from_budgets_json(budgets, goal_id)
+        if amount is None:
+            continue
+        timeline.append((_local_day(as_of, zone), amount))
+    return timeline
+
+
 @router.get("/progress", response_model=list[GoalProgressOut])
 def goal_progress(
     include_deleted: bool = Query(default=False),
@@ -184,69 +330,7 @@ def goal_progress(
             window_end = end if window_end is None else max(window_end, end)
     buckets: dict[int, dict[date_type, dict[str, int]]] = {}
     if window_start and window_end:
-        tx_rows = (
-            db.query(
-                Transaction.direction,
-                Transaction.category_id,
-                Transaction.amount_primary_minor,
-                Transaction.transaction_date,
-                Transaction.timezone,
-                Item.currency_code,
-            )
-            .join(Item, Item.id == Transaction.primary_item_id)
-            .filter(
-                Transaction.user_id == user.id,
-                Transaction.deleted_at.is_(None),
-                Transaction.is_split_parent.is_(False),
-                Transaction.category_id.isnot(None),
-                Transaction.direction.in_(("INCOME", "EXPENSE")),
-                # Только ACTUAL: реализованные PLANNED не входят в факт целей.
-                Transaction.transaction_type == "ACTUAL",
-                Transaction.transaction_date >= datetime.combine(window_start, time.min) - timedelta(days=1),
-                Transaction.transaction_date <= datetime.combine(window_end, time.max) + timedelta(days=1),
-            )
-            .all()
-        )
-        currencies = {
-            (row.currency_code or "RUB").upper()
-            for row in tx_rows
-            if (row.currency_code or "RUB").upper() != "RUB"
-        }
-        rate_series: dict[str, list[tuple[date_type, float]]] = {}
-        if currencies:
-            rate_rows = (
-                db.query(FxRate.rate_date, FxRate.char_code, FxRate.rate)
-                .filter(
-                    FxRate.char_code.in_(currencies),
-                    FxRate.rate_date <= window_end,
-                    FxRate.rate_date >= window_start - timedelta(days=60),
-                    FxRate.rate > 0,
-                )
-                .order_by(FxRate.rate_date.asc())
-                .all()
-            )
-            for rate_date, code, rate in rate_rows:
-                rate_series.setdefault(code, []).append((rate_date, float(rate)))
-        for row in tx_rows:
-            if row.category_id is None:
-                continue
-            local_day = transaction_instant(row.transaction_date, row.timezone).astimezone(zone).date()
-            if local_day < window_start or local_day > window_end:
-                continue
-            code = (row.currency_code or "RUB").upper()
-            amount = row.amount_primary_minor or 0
-            if code == "RUB":
-                rub = amount
-            else:
-                rate = _rate_on_or_before(rate_series.get(code, []), local_day)
-                if rate is None:
-                    continue
-                rub = int(round((amount / 100) * rate * 100))
-            if rub == 0:
-                continue
-            days = buckets.setdefault(row.category_id, {})
-            dirs = days.setdefault(local_day, {})
-            dirs[row.direction] = dirs.get(row.direction, 0) + rub
+        buckets = _load_rub_buckets(db, user, zone, window_start, window_end)
 
     def amount_for(goal: Goal, start: date_type, end: date_type) -> int:
         scope = scopes.get(goal.category_id)
@@ -277,6 +361,70 @@ def goal_progress(
             )
         )
     return result
+
+
+@router.get("/{goal_id}/history", response_model=GoalHistoryOut)
+def goal_history(
+    goal_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """План и факт по каждому периоду с момента создания бюджета."""
+    goal = (
+        db.query(Goal)
+        .filter(Goal.id == goal_id, Goal.user_id == user.id)
+        .first()
+    )
+    if not goal:
+        raise HTTPException(status_code=404, detail="Goal not found")
+
+    zone = ZoneInfo(effective_timezone(user))
+    today = datetime.now(zone).date()
+    created = _goal_created_day(goal, zone, today)
+    until = _history_until(goal, zone, today)
+    ranges = ranges_since_creation(
+        goal.period,
+        created,
+        until,
+        goal.custom_start_date,
+        goal.custom_end_date,
+    )
+    timeline = _budget_amount_timeline(db, user.id, goal.id, zone)
+    current_amount = int(goal.amount_rub or 0)
+    scope = db.query(Category.scope).filter(Category.id == goal.category_id).scalar()
+    direction = "INCOME" if scope == "INCOME" else "EXPENSE"
+    category_ids = _category_descendants(db).get(goal.category_id, {goal.category_id})
+    buckets: dict[int, dict[date_type, dict[str, int]]] = {}
+    if ranges:
+        window_start = min(start for start, _end in ranges)
+        window_end = max(end for _start, end in ranges)
+        buckets = _load_rub_buckets(
+            db, user, zone, window_start, window_end, category_ids
+        )
+
+    def amount_for(start: date_type, end: date_type) -> int:
+        total = 0
+        for category_id in category_ids:
+            for day, dirs in buckets.get(category_id, {}).items():
+                if start <= day <= end:
+                    total += dirs.get(direction, 0)
+        return total
+
+    return GoalHistoryOut(
+        goal_id=goal.id,
+        periods=[
+            GoalHistoryPeriodOut(
+                start_date=start,
+                end_date=end,
+                plan_rub=plan_amount_for_period(
+                    timeline, start, end, today, current_amount
+                ),
+                rub_cents=amount_for(start, end),
+                is_current=goal.deleted_at is None and start <= today <= end,
+            )
+            for start, end in ranges
+        ],
+    )
 
 
 @router.post("", response_model=GoalOut)

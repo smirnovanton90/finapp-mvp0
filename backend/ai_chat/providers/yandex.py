@@ -145,6 +145,26 @@ def _format_api_error(status: int, body: str) -> str:
     return f"HTTP {status}: {message}"
 
 
+def _messages_for_yandex(
+    messages: list[dict[str, Any]],
+    model: str,
+    tools: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    """YandexGPT ignores DeepSeek reasoning. Hosted DeepSeek still needs it."""
+    if tools and "deepseek" in (model or "").lower():
+        from ai_chat.providers.deepseek import prepare_messages_for_tool_request
+
+        return prepare_messages_for_tool_request(messages)
+    if not any(isinstance(msg, dict) and "reasoning_content" in msg for msg in messages):
+        return messages
+    cleaned: list[dict[str, Any]] = []
+    for msg in messages:
+        if isinstance(msg, dict) and "reasoning_content" in msg:
+            msg = {k: v for k, v in msg.items() if k != "reasoning_content"}
+        cleaned.append(msg)
+    return cleaned
+
+
 def chat_completions(
     *,
     api_key: str,
@@ -167,7 +187,7 @@ def chat_completions(
             for model_uri in _model_uri_candidates(model, folder):
                 body: dict[str, Any] = {
                     "model": model_uri,
-                    "messages": messages,
+                    "messages": _messages_for_yandex(messages, model, tools),
                     "temperature": 0.2,
                 }
                 if tools:

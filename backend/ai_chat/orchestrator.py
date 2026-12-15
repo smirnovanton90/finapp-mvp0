@@ -403,11 +403,20 @@ def _msg_to_openai(m: AiChatMessage) -> dict[str, Any]:
         out["tool_calls"] = m.tool_calls_json
         if "content" not in out:
             out["content"] = None
+    if m.role == "assistant" and isinstance(m.reasoning_content, str) and m.reasoning_content.strip():
+        out["reasoning_content"] = m.reasoning_content
     if m.role == "tool":
         out["tool_call_id"] = m.tool_call_id
         if m.name:
             out["name"] = m.name
     return out
+
+
+def _reasoning_from_model(msg: dict[str, Any]) -> str | None:
+    raw = msg.get("reasoning_content")
+    if isinstance(raw, str) and raw.strip():
+        return raw
+    return None
 
 
 def _turn_needs_vision(
@@ -463,6 +472,7 @@ def _persist(
     ui_cards_json: Any = None,
     attachments_json: Any = None,
     persona_id: str | None = None,
+    reasoning_content: str | None = None,
 ) -> AiChatMessage:
     row = AiChatMessage(
         thread_id=thread.id,
@@ -474,6 +484,7 @@ def _persist(
         ui_cards_json=ui_cards_json,
         attachments_json=attachments_json,
         persona_id=persona_id,
+        reasoning_content=reasoning_content,
     )
     db.add(row)
     db.commit()
@@ -776,6 +787,9 @@ def _run_chat_turn_locked(
         msg = choice.get("message") or {}
         tool_calls = msg.get("tool_calls") or []
         content = msg.get("content")
+        if content is not None and not isinstance(content, str):
+            content = str(content)
+        reasoning = _reasoning_from_model(msg)
 
         if tool_calls:
             assistant_tool_row = _persist(
@@ -785,6 +799,7 @@ def _run_chat_turn_locked(
                 content=content,
                 tool_calls_json=tool_calls,
                 persona_id=persona_id,
+                reasoning_content=reasoning,
             )
             messages.append(_msg_to_openai(assistant_tool_row))
 
@@ -864,6 +879,8 @@ def _run_chat_turn_locked(
                 ),
                 tool_calls_json=synthetic_calls,
                 persona_id=persona_id,
+                reasoning_content=reasoning
+                or "Нужны актуальные данные из интернета — вызываю поиск.",
             )
             messages.append(_msg_to_openai(assistant_tool_row))
             _run_one_tool(
@@ -893,6 +910,7 @@ def _run_chat_turn_locked(
             role="assistant",
             content=content or "",
             persona_id=persona_id,
+            reasoning_content=reasoning,
         )
         break
     else:

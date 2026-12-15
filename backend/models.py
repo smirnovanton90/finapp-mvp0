@@ -189,6 +189,8 @@ class AiChatMessage(Base):
     tool_call_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
     name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     tool_calls_json: Mapped[list | dict | None] = mapped_column(JSONB, nullable=True)
+    # DeepSeek thinking mode: must be replayed on later turns when tools are sent.
+    reasoning_content: Mapped[str | None] = mapped_column(Text, nullable=True)
     ui_cards_json: Mapped[list | dict | None] = mapped_column(JSONB, nullable=True)
     attachments_json: Mapped[list | dict | None] = mapped_column(JSONB, nullable=True)
     persona_id: Mapped[str | None] = mapped_column(String(40), nullable=True)

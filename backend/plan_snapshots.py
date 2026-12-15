@@ -14,6 +14,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from auth import get_current_user
+from category_service import is_analytics_excluded_category_name
 from db import get_db
 from models import Category, FxRate, Goal, Item, Plan, PlanSnapshot, Transaction, User, UserCategoryState
 from schemas import (
@@ -753,6 +754,35 @@ def _timeline_buckets(
     return buckets
 
 
+def _category_root_names(db: Session) -> dict[int, str]:
+    """category_id → имя L1-категории."""
+    rows = db.query(Category.id, Category.parent_id, Category.name).all()
+    parents = {row.id: row.parent_id for row in rows}
+    names = {row.id: row.name for row in rows}
+    roots: dict[int, str] = {}
+
+    def resolve(category_id: int) -> str:
+        cached = roots.get(category_id)
+        if cached is not None:
+            return cached
+        seen: set[int] = set()
+        current = category_id
+        while parents.get(current) and current not in seen:
+            seen.add(current)
+            parent = parents.get(current)
+            if parent is None:
+                break
+            current = parent
+        name = names.get(current) or ""
+        for seen_id in seen | {category_id, current}:
+            roots[seen_id] = name
+        return name
+
+    for category_id in parents:
+        resolve(category_id)
+    return roots
+
+
 def _live_payments_section(
     db: Session,
     user: User,
@@ -764,6 +794,7 @@ def _live_payments_section(
 ) -> PlanFactPaymentsSection:
     zone = ZoneInfo(effective_timezone(user))
     series = _fx_series(db)
+    root_names = _category_root_names(db)
     start_dt = datetime.combine(start, time.min, tzinfo=zone)
     end_dt = datetime.combine(end + timedelta(days=1), time.min, tzinfo=zone)
 
@@ -781,6 +812,11 @@ def _live_payments_section(
                 return key
         return None
 
+    def is_excluded_category(category_id: int | None) -> bool:
+        if category_id is None:
+            return False
+        return is_analytics_excluded_category_name(root_names.get(int(category_id)))
+
     # Факт всегда из живых ACTUAL.
     actual_rows = (
         db.query(
@@ -788,6 +824,7 @@ def _live_payments_section(
             Transaction.amount_primary_minor,
             Transaction.transaction_date,
             Transaction.timezone,
+            Transaction.category_id,
             Item.currency_code,
         )
         .join(Item, Item.id == Transaction.primary_item_id)
@@ -802,7 +839,9 @@ def _live_payments_section(
         )
         .all()
     )
-    for direction, amount, tx_date, tz_name, currency_code in actual_rows:
+    for direction, amount, tx_date, tz_name, category_id, currency_code in actual_rows:
+        if is_excluded_category(category_id):
+            continue
         instant = transaction_instant(tx_date, tz_name)
         day = instant.astimezone(zone).date()
         if not (start <= day <= end):
@@ -824,6 +863,8 @@ def _live_payments_section(
         )
         for row in planned_rows:
             if row.get("parent_id") is not None:
+                continue
+            if is_excluded_category(row.get("category_id")):
                 continue
             date_raw = str(row.get("date") or "")
             try:
@@ -855,6 +896,7 @@ def _live_payments_section(
                 Transaction.amount_primary_minor,
                 Transaction.transaction_date,
                 Transaction.timezone,
+                Transaction.category_id,
                 Item.currency_code,
             )
             .join(Item, Item.id == Transaction.primary_item_id)
@@ -871,7 +913,9 @@ def _live_payments_section(
             )
             .all()
         )
-        for direction, amount, tx_date, tz_name, currency_code in planned_rows:
+        for direction, amount, tx_date, tz_name, category_id, currency_code in planned_rows:
+            if is_excluded_category(category_id):
+                continue
             instant = transaction_instant(tx_date, tz_name)
             day = instant.astimezone(zone).date()
             if not (start <= day <= end):
@@ -1238,7 +1282,9 @@ def _build_plan_fact_table(
     l1_cats = [
         c
         for c in categories
-        if (c.parent_id is None or c.parent_id not in cat_by_id) and _is_enabled(c.id)
+        if (c.parent_id is None or c.parent_id not in cat_by_id)
+        and _is_enabled(c.id)
+        and not is_analytics_excluded_category_name(c.name)
     ]
     l1_cats.sort(key=lambda c: (0 if c.scope == "INCOME" else 1, c.name.lower()))
 

@@ -27,6 +27,31 @@ const LEGACY_CATEGORY_STORAGE_KEY = "finapp.categories.v1";
 export const CATEGORY_STORAGE_KEY = "finapp.categories.v2";
 export const CATEGORY_ETAG_STORAGE_KEY = "finapp.categories.etag.v2";
 
+/** Системные категории купли/продажи активов — не в виджетах cashflow и отчётах. */
+export const ANALYTICS_EXCLUDED_CATEGORY_NAMES = new Set([
+  "Приобретение активов",
+  "Продажа активов",
+]);
+
+export function isAnalyticsExcludedCategoryName(name: string | null | undefined): boolean {
+  return Boolean(name) && ANALYTICS_EXCLUDED_CATEGORY_NAMES.has(name!);
+}
+
+/** True, если L1-предок категории — системная «купля/продажа активов». */
+export function isAnalyticsExcludedCategoryId(
+  categoryId: number | null | undefined,
+  categoryById: Map<number, CategoryNode>
+): boolean {
+  if (categoryId == null) return false;
+  let current = categoryById.get(categoryId);
+  while (current?.parent_id != null) {
+    const parent = categoryById.get(current.parent_id);
+    if (!parent) break;
+    current = parent;
+  }
+  return isAnalyticsExcludedCategoryName(current?.name);
+}
+
 function createId() {
   return Math.floor(Math.random() * 1_000_000_000) + Date.now();
 }

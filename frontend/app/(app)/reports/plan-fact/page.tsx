@@ -255,11 +255,18 @@ function CategorySection({
   if (visible.length === 0) return null;
 
   const isIncome = visible[0]?.direction === "INCOME";
-  const rowMetrics = visible.map((row) => {
-    const plan = planLimitRub(row, layers);
-    const fact = Math.max(0, row.fact_rub);
-    return { row, plan, fact };
-  });
+  const rowMetrics = visible
+    .map((row) => {
+      const plan = planLimitRub(row, layers);
+      const fact = Math.max(0, row.fact_rub);
+      return { row, plan, fact };
+    })
+    .sort((a, b) => {
+      if (b.plan !== a.plan) return b.plan - a.plan;
+      return a.row.category_name.localeCompare(b.row.category_name, "ru", {
+        sensitivity: "base",
+      });
+    });
   const scaleMax = Math.max(
     1,
     ...rowMetrics.map(({ plan, fact }) => Math.max(plan, fact))

@@ -39,6 +39,8 @@ import {
   buildCategoryDescendants,
   buildCategoryLookup,
   CategoryNode,
+  isAnalyticsExcludedCategoryId,
+  isAnalyticsExcludedCategoryName,
   makeCategoryPathKey,
 } from "@/lib/categories";
 import { ACCENT, ACCENT2, ACTIVE_TEXT_DARK, BACKGROUND_DT, GREEN, MODAL_BG, PLACEHOLDER_COLOR_DARK, RED } from "@/lib/colors";
@@ -195,7 +197,7 @@ function buildCategoryBreakdownByPeriod(
     const trail = resolveTrail(categoryId);
     if (trail.length === 0) return;
     const [l1, l2, l3] = trail;
-    if (!l1) return;
+    if (!l1 || isAnalyticsExcludedCategoryName(l1.name)) return;
     const currencyCode = itemsById.get(tx.primary_item_id)?.currency_code ?? "RUB";
     const rubCents = getRubEquivalentCents(tx, currencyCode, ratesByDate);
     if (rubCents === null) return;
@@ -358,7 +360,7 @@ function buildCategoryRows(
     const trail = resolveTrail(categoryId);
     if (trail.length === 0) return;
     const [l1, l2, l3] = trail;
-    if (!l1) return;
+    if (!l1 || isAnalyticsExcludedCategoryName(l1.name)) return;
 
     labels.set(l1.id, l1.name);
     if (!tree.has(l1.id)) tree.set(l1.id, new Map());
@@ -1690,6 +1692,8 @@ export default function IncomeExpenseDynamicsPage() {
     [itemsById, chartRatesByDate]
   );
 
+  const categoryById = useMemo(() => buildCategoryIndex(categoryNodes), [categoryNodes]);
+
   const chartSumsByPeriodIncome = useMemo(() => {
     const map = new Map<string, number>();
     chartPeriodPoints.forEach((p) => map.set(p.periodKey, 0));
@@ -1698,6 +1702,7 @@ export default function IncomeExpenseDynamicsPage() {
       if (tx.direction !== "INCOME") return;
       // Факт: только ACTUAL. Реализованные PLANNED не входят.
       if (tx.transaction_type !== "ACTUAL") return;
+      if (isAnalyticsExcludedCategoryId(tx.category_id, categoryById)) return;
       const dateKey = toTxDateKey(tx.transaction_date, tx.timezone);
       if (!dateKey) return;
       const periodKey = getPeriodKey(dateKey, granularity);
@@ -1706,7 +1711,7 @@ export default function IncomeExpenseDynamicsPage() {
       if (cents > 0) map.set(periodKey, (map.get(periodKey) ?? 0) + cents);
     });
     return map;
-  }, [chartTxList, chartPeriodPoints, granularity, sumTxToRubCents]);
+  }, [categoryById, chartTxList, chartPeriodPoints, granularity, sumTxToRubCents]);
 
   const chartSumsByPeriodExpense = useMemo(() => {
     const map = new Map<string, number>();
@@ -1715,6 +1720,7 @@ export default function IncomeExpenseDynamicsPage() {
       if (tx.is_split_parent) return;
       if (tx.direction !== "EXPENSE") return;
       if (tx.transaction_type !== "ACTUAL") return;
+      if (isAnalyticsExcludedCategoryId(tx.category_id, categoryById)) return;
       const dateKey = toTxDateKey(tx.transaction_date, tx.timezone);
       if (!dateKey) return;
       const periodKey = getPeriodKey(dateKey, granularity);
@@ -1723,7 +1729,7 @@ export default function IncomeExpenseDynamicsPage() {
       if (cents > 0) map.set(periodKey, (map.get(periodKey) ?? 0) + cents);
     });
     return map;
-  }, [chartTxList, chartPeriodPoints, granularity, sumTxToRubCents]);
+  }, [categoryById, chartTxList, chartPeriodPoints, granularity, sumTxToRubCents]);
 
   const chartSumsByPeriodForecastIncome = useMemo(() => {
     if (!showForecast) return new Map<string, number>();
@@ -1740,6 +1746,7 @@ export default function IncomeExpenseDynamicsPage() {
       } else {
         return;
       }
+      if (isAnalyticsExcludedCategoryId(tx.category_id, categoryById)) return;
       const dateKey = toTxDateKey(tx.transaction_date, tx.timezone);
       if (!dateKey) return;
       const periodKey = getPeriodKey(dateKey, granularity);
@@ -1748,7 +1755,7 @@ export default function IncomeExpenseDynamicsPage() {
       if (cents > 0) map.set(periodKey, (map.get(periodKey) ?? 0) + cents);
     });
     return map;
-  }, [chartTxList, chartPeriodPoints, granularity, showForecast, sumTxToRubCents]);
+  }, [categoryById, chartTxList, chartPeriodPoints, granularity, showForecast, sumTxToRubCents]);
 
   const chartSumsByPeriodForecastExpense = useMemo(() => {
     if (!showForecast) return new Map<string, number>();
@@ -1764,6 +1771,7 @@ export default function IncomeExpenseDynamicsPage() {
       } else {
         return;
       }
+      if (isAnalyticsExcludedCategoryId(tx.category_id, categoryById)) return;
       const dateKey = toTxDateKey(tx.transaction_date, tx.timezone);
       if (!dateKey) return;
       const periodKey = getPeriodKey(dateKey, granularity);
@@ -1772,7 +1780,7 @@ export default function IncomeExpenseDynamicsPage() {
       if (cents > 0) map.set(periodKey, (map.get(periodKey) ?? 0) + cents);
     });
     return map;
-  }, [chartTxList, chartPeriodPoints, granularity, showForecast, sumTxToRubCents]);
+  }, [categoryById, chartTxList, chartPeriodPoints, granularity, showForecast, sumTxToRubCents]);
 
   const chartDataIncome = useMemo(() => {
     return chartPeriodPoints.map((p) => ({
@@ -2163,7 +2171,6 @@ export default function IncomeExpenseDynamicsPage() {
     };
   }, [markerPointsForClickedPeriods, chartData]);
 
-  const categoryById = useMemo(() => buildCategoryIndex(categoryNodes), [categoryNodes]);
   const categoryBreakdownIncome = useMemo(() => {
     if (clickedChartPeriodKeys.length === 0) return { rows: [] as CategoryRow[], totals: new Map<number, Record<string, number>>() };
     return buildCategoryBreakdownByPeriod(

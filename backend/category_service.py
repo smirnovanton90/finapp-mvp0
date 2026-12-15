@@ -4,6 +4,18 @@ from sqlalchemy.orm import Session
 
 from models import Category, User, UserCategoryState
 
+# Системные категории купли/продажи активов: не входят в виджеты cashflow и отчёты.
+ANALYTICS_EXCLUDED_CATEGORY_NAMES = frozenset(
+    {
+        "Приобретение активов",
+        "Продажа активов",
+    }
+)
+
+
+def is_analytics_excluded_category_name(name: str | None) -> bool:
+    return bool(name) and name in ANALYTICS_EXCLUDED_CATEGORY_NAMES
+
 
 def resolve_category_or_none(
     db: Session, user: User, category_id: int | None

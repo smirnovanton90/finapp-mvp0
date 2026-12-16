@@ -83,7 +83,7 @@ const PLAN_SOURCE_LABELS: Record<PlanSource, string> = {
   AI: "создано ИИ",
 };
 
-type PlanOpStatus = "realized" | "overdue" | "upcoming";
+type PlanOpStatus = "realized" | "skipped" | "overdue" | "upcoming";
 
 function txDateKey(value: string) {
   return value.slice(0, 10);
@@ -91,6 +91,7 @@ function txDateKey(value: string) {
 
 function classifyPlanOp(tx: TransactionOut, todayKey: string): PlanOpStatus {
   if (tx.status === "REALIZED" || tx.realizing_actual_id != null) return "realized";
+  if (tx.status === "SKIPPED") return "skipped";
   const dateKey = txDateKey(tx.transaction_date);
   if (dateKey && dateKey < todayKey) return "overdue";
   return "upcoming";
@@ -230,6 +231,7 @@ export default function PlanDetailPage() {
   const opsByStatus = useMemo(() => {
     const groups: Record<PlanOpStatus, TransactionOut[]> = {
       realized: [],
+      skipped: [],
       overdue: [],
       upcoming: [],
     };
@@ -522,6 +524,7 @@ export default function PlanDetailPage() {
           const plannedAmount = tx.amount;
           const actualAmount = actualByPlannedId[tx.id]?.amount;
           const showFact = status === "realized";
+          const showSkipped = status === "skipped";
           return (
             <button
               key={tx.id}
@@ -534,6 +537,11 @@ export default function PlanDetailPage() {
                 style={{ color: ACTIVE_TEXT_DARK }}
               >
                 {dateLabel}
+                {showSkipped ? (
+                  <span className="ml-2 font-normal" style={{ color: MUTED }}>
+                    Не состоялся
+                  </span>
+                ) : null}
               </span>
               {showFact ? (
                 <span className="flex shrink-0 items-center gap-1.5">
@@ -542,6 +550,29 @@ export default function PlanDetailPage() {
                     style={{ color: GREEN_TRANSACTION }}
                   >
                     {formatAmount(actualAmount ?? plannedAmount)}
+                  </span>
+                  <CurrencyChip code={currency} className="shrink-0" />
+                  <span
+                    className="text-sm font-medium leading-4"
+                    style={{ color: MUTED }}
+                  >
+                    /
+                  </span>
+                  <span
+                    className="text-sm font-medium tabular-nums leading-4"
+                    style={{ color: ACTIVE_TEXT_DARK }}
+                  >
+                    {formatAmount(plannedAmount)}
+                  </span>
+                  <CurrencyChip code={currency} className="shrink-0" />
+                </span>
+              ) : showSkipped ? (
+                <span className="flex shrink-0 items-center gap-1.5">
+                  <span
+                    className="text-sm font-medium tabular-nums leading-4"
+                    style={{ color: MUTED }}
+                  >
+                    {formatAmount(0)}
                   </span>
                   <CurrencyChip code={currency} className="shrink-0" />
                   <span
@@ -748,7 +779,10 @@ export default function PlanDetailPage() {
       primaryLabel="Прикрепить"
       preset={{
         planMissing: true,
-        directions: [plan.direction === "INCOME" ? "INCOME" : "EXPENSE"],
+        directions: [
+          plan.direction === "INCOME" ? "INCOME" : "EXPENSE",
+          "TRANSFER",
+        ],
       }}
       onClose={() => setAttachPickerOpen(false)}
       onConfirm={async (selected) => {

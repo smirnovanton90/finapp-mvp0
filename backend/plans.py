@@ -53,6 +53,7 @@ def _plan_metrics(txs: list[Transaction]) -> dict:
     today = today_in_timezone(DEFAULT_TIMEZONE).date()
     total = 0
     realized = 0
+    skipped = 0
     overdue = 0
     upcoming = 0
     planned_amount = 0
@@ -60,6 +61,7 @@ def _plan_metrics(txs: list[Transaction]) -> dict:
     overdue_amount = 0
     upcoming_amount = 0
     realized_amount = 0
+    skipped_amount = 0
     realized_via_actual = 0
     first_date = None
     last_date = None
@@ -83,6 +85,9 @@ def _plan_metrics(txs: list[Transaction]) -> dict:
             if tx.status == "REALIZED":
                 realized += 1
                 due_amount += amount
+            elif tx.status == "SKIPPED":
+                skipped += 1
+                skipped_amount += amount
             else:
                 if tx_date < today:
                     overdue += 1
@@ -111,6 +116,7 @@ def _plan_metrics(txs: list[Transaction]) -> dict:
     return {
         "total_count": total,
         "realized_count": realized,
+        "skipped_count": skipped,
         "overdue_count": overdue,
         "upcoming_count": upcoming,
         "planned_amount_minor": planned_amount,
@@ -118,6 +124,7 @@ def _plan_metrics(txs: list[Transaction]) -> dict:
         "overdue_amount_minor": overdue_amount,
         "upcoming_amount_minor": upcoming_amount,
         "realized_amount_minor": realized_amount,
+        "skipped_amount_minor": skipped_amount,
         "first_transaction_date": first_date,
         "last_transaction_date": last_date,
     }
@@ -267,7 +274,8 @@ def delete_plan(
                 Transaction.plan_id == plan.id,
                 Transaction.user_id == user.id,
                 Transaction.transaction_type == "PLANNED",
-                Transaction.status != "REALIZED",
+                # Закрытые (с фактом или SKIPPED) оставляем в истории.
+                Transaction.status.notin_(("REALIZED", "SKIPPED")),
                 Transaction.deleted_at.is_(None),
             )
             .update({"deleted_at": now}, synchronize_session=False)
@@ -318,10 +326,37 @@ def attach_transactions_to_plan(
         )
 
     attached_ids: list[int] = []
+    parent_ids = [tx.id for tx in txs if tx.is_split_parent]
+    children_by_parent: dict[int, list[Transaction]] = {}
+    if parent_ids:
+        child_rows = (
+            db.query(Transaction)
+            .filter(
+                Transaction.user_id == user.id,
+                Transaction.parent_transaction_id.in_(parent_ids),
+                Transaction.deleted_at.is_(None),
+            )
+            .all()
+        )
+        for child in child_rows:
+            parent_id = child.parent_transaction_id
+            if parent_id is None:
+                continue
+            children_by_parent.setdefault(parent_id, []).append(child)
+
+    seen: set[int] = set()
     for tx in txs:
         ensure_plan_direction_compatible(plan, tx.direction)
         tx.plan_id = plan.id
-        attached_ids.append(tx.id)
+        if tx.id not in seen:
+            attached_ids.append(tx.id)
+            seen.add(tx.id)
+        for child in children_by_parent.get(tx.id, []):
+            ensure_plan_direction_compatible(plan, child.direction)
+            child.plan_id = plan.id
+            if child.id not in seen:
+                attached_ids.append(child.id)
+                seen.add(child.id)
 
     db.commit()
     capture_on_change_snapshot(db, user)

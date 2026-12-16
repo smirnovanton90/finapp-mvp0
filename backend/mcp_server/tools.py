@@ -576,7 +576,7 @@ def register_tools(mcp: FastMCP) -> None:
             "full DB count for the filters (use this or get_transaction_stats for totals). "
             "Parameters: limit, date_from, date_to (YYYY-MM-DD), item_ids, "
             "category_ids, counterparty_ids, comment_query, direction (INCOME|EXPENSE|TRANSFER), "
-            "status (CONFIRMED|UNCONFIRMED|REALIZED), transaction_type (ACTUAL|PLANNED), "
+            "status (CONFIRMED|UNCONFIRMED|REALIZED|SKIPPED), transaction_type (ACTUAL|PLANNED), "
             "sources (include only these source codes), exclude_sources (omit these). "
             "For income/expense analytics exclude system bookkeeping with "
             "exclude_sources=['AUTO_ITEM_OPENING','AUTO_ITEM_CLOSING','AUTO_ITEM_COMMISSION'] "
@@ -843,7 +843,8 @@ def register_tools(mcp: FastMCP) -> None:
         name="delete_plan",
         description=(
             "Soft-delete a Plan. soft_delete_planned=true (default) also soft-deletes "
-            "non-REALIZED PLANNED transactions under the plan; set false to keep them. "
+            "open PLANNED transactions under the plan (keeps REALIZED and SKIPPED); "
+            "set false to keep them. "
             "ACTUAL txs stay; their plan_id remains but the plan is marked deleted."
         ),
     )
@@ -874,7 +875,8 @@ def register_tools(mcp: FastMCP) -> None:
         name="attach_transactions_to_plan",
         description=(
             "Attach existing transactions to a Plan (set plan_id). "
-            "transaction_ids=[...]. Direction of each tx must match plan.direction. "
+            "transaction_ids=[...]. INCOME/EXPENSE must match plan.direction; "
+            "TRANSFER is allowed on any plan. Split children are attached with the parent. "
             "Prefer create_transactions with plan_id for brand-new PLANNED rows."
         ),
     )
@@ -980,7 +982,8 @@ def register_tools(mcp: FastMCP) -> None:
             "keep the parent direction and cannot be a transfer. "
             "Args: pay_from_item_id (cash account), liability_item_id (loan/mortgage), "
             "total_amount and interest_amount in minor units, category_id, transaction_date (ISO). "
-            "transaction_type=PLANNED (default ACTUAL) and optional plan_id attach the parent to a plan. "
+            "transaction_type=PLANNED (default ACTUAL) and optional plan_id attach the parent, "
+            "interest expense and principal transfer to a plan. "
             "Optional expense_related_item_id links the payment and the interest to another asset "
             "(for example a car) with expense_asset_link_type=ASSET_EXPENSE (default), "
             "ASSET_PURCHASE or ASSET_INVESTMENT. Works for ACTUAL and PLANNED. "
@@ -1165,6 +1168,57 @@ def register_tools(mcp: FastMCP) -> None:
             try:
                 return services.unlink_actual_from_planned_mcp(
                     db, user, actual_id=actual_id, planned_id=planned_id
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="skip_planned_transaction",
+        description=(
+            "Close a PLANNED transaction without creating/linking an ACTUAL (status=SKIPPED). "
+            "Use when the user cancelled the payment / decided not to pay / close plan with zero fact. "
+            "The planned amount stays in plan-fact reports; fact stays 0; it leaves open/overdue lists. "
+            "Do NOT soft-delete and do NOT create a zero-amount ACTUAL. "
+            "Resolve planned_id via search_transactions (transaction_type=PLANNED) / get_transaction."
+        ),
+    )
+    def skip_planned_transaction(planned_id: int) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.skip_planned_transaction_mcp(
+                    db, user, planned_id=planned_id
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="unskip_planned_transaction",
+        description=(
+            "Re-open a SKIPPED planned transaction (back to UNCONFIRMED). "
+            "Use when the user wants to restore a cancelled/skipped planned payment into the open schedule."
+        ),
+    )
+    def unskip_planned_transaction(planned_id: int) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.unskip_planned_transaction_mcp(
+                    db, user, planned_id=planned_id
                 )
             except Exception as exc:  # noqa: BLE001
                 return _mcp_error(exc)

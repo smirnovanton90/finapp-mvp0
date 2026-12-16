@@ -30,7 +30,11 @@ function isActualCashflowTransaction(tx: TransactionOut) {
 }
 
 function isOpenPlannedTransaction(tx: TransactionOut) {
-  return tx.transaction_type === "PLANNED" && tx.status !== "REALIZED";
+  return (
+    tx.transaction_type === "PLANNED" &&
+    tx.status !== "REALIZED" &&
+    tx.status !== "SKIPPED"
+  );
 }
 
 export function classifyCashflowBucket(

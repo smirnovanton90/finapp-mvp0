@@ -19,7 +19,13 @@ export function plannedDueBucket(
 ): "overdue" | "upcoming" | null {
   if (tx.is_split_parent) return null;
   if (tx.transaction_type !== "PLANNED") return null;
-  if (tx.status === "REALIZED" || tx.realizing_actual_id != null) return null;
+  if (
+    tx.status === "REALIZED" ||
+    tx.status === "SKIPPED" ||
+    tx.realizing_actual_id != null
+  ) {
+    return null;
+  }
   const dateKey = transactionDateKey(tx.transaction_date, tx.timezone, displayTimezone);
   if (!dateKey) return null;
   return dateKey < todayKey ? "overdue" : "upcoming";

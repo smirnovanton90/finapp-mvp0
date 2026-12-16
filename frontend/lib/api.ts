@@ -406,7 +406,11 @@ export type CategoryCreate = {
 
 export type TransactionDirection = "INCOME" | "EXPENSE" | "TRANSFER";
 export type TransactionType = "ACTUAL" | "PLANNED";
-export type TransactionStatus = "CONFIRMED" | "UNCONFIRMED" | "REALIZED";
+export type TransactionStatus =
+  | "CONFIRMED"
+  | "UNCONFIRMED"
+  | "REALIZED"
+  | "SKIPPED";
 export type TransactionSource =
   | "AUTO_ITEM_OPENING"
   | "AUTO_ITEM_CLOSING"
@@ -563,6 +567,7 @@ export type PlanOut = {
   created_at: string;
   total_count: number;
   realized_count: number;
+  skipped_count?: number;
   overdue_count: number;
   upcoming_count: number;
   planned_amount_minor: number;
@@ -573,6 +578,8 @@ export type PlanOut = {
   /** Сумма плановых предстоящих. */
   upcoming_amount_minor: number;
   realized_amount_minor: number;
+  /** Сумма плановых, закрытых без факта (SKIPPED). */
+  skipped_amount_minor?: number;
   /** ISO date (YYYY-MM-DD) самой ранней транзакции плана. */
   first_transaction_date: string | null;
   /** ISO date (YYYY-MM-DD) самой поздней транзакции плана. */
@@ -2658,6 +2665,28 @@ export async function realizePlannedTransaction(
     planned: mapTransactionFromApi(raw.planned),
     actual: mapTransactionFromApi(raw.actual),
   };
+}
+
+/** Закрыть плановую без фактической (SKIPPED): план в отчётах, факт 0. */
+export async function skipPlannedTransaction(
+  id: number
+): Promise<TransactionOut> {
+  const res = await authFetch(`${API_BASE}/transactions/${id}/skip`, {
+    method: "POST",
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return mapTransactionFromApi(await res.json());
+}
+
+/** Вернуть SKIPPED плановую в открытый план. */
+export async function unskipPlannedTransaction(
+  id: number
+): Promise<TransactionOut> {
+  const res = await authFetch(`${API_BASE}/transactions/${id}/unskip`, {
+    method: "POST",
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return mapTransactionFromApi(await res.json());
 }
 
 export async function fetchBudgets(options?: {

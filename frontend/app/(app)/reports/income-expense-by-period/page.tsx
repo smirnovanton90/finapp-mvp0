@@ -1596,7 +1596,7 @@ export default function IncomeExpenseDynamicsPage() {
               if (tx.deleted_at) return false;
               if (mode === "realized") return tx.status === "REALIZED";
               if (mode === "total") return true;
-              if (tx.status === "REALIZED") return false;
+              if (tx.status === "REALIZED" || tx.status === "SKIPPED") return false;
               const dateKey = toTxDateKey(tx.transaction_date, tx.timezone);
               if (!dateKey) return false;
               if (mode === "overdue") return dateKey < todayKey;
@@ -1741,7 +1741,11 @@ export default function IncomeExpenseDynamicsPage() {
       // Прогноз: ACTUAL + открытые PLANNED. Реализованные PLANNED не входят.
       if (tx.transaction_type === "ACTUAL") {
         /* ok */
-      } else if (tx.transaction_type === "PLANNED" && tx.status !== "REALIZED") {
+      } else if (
+        tx.transaction_type === "PLANNED" &&
+        tx.status !== "REALIZED" &&
+        tx.status !== "SKIPPED"
+      ) {
         /* ok */
       } else {
         return;
@@ -1766,7 +1770,11 @@ export default function IncomeExpenseDynamicsPage() {
       if (tx.direction !== "EXPENSE") return;
       if (tx.transaction_type === "ACTUAL") {
         /* ok */
-      } else if (tx.transaction_type === "PLANNED" && tx.status !== "REALIZED") {
+      } else if (
+        tx.transaction_type === "PLANNED" &&
+        tx.status !== "REALIZED" &&
+        tx.status !== "SKIPPED"
+      ) {
         /* ok */
       } else {
         return;

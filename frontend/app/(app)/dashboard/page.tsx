@@ -906,7 +906,11 @@ function isActualDashboardTransaction(tx: TransactionOut) {
 }
 
 function isOpenPlannedTransaction(tx: TransactionOut) {
-  return tx.transaction_type === "PLANNED" && tx.status !== "REALIZED";
+  return (
+    tx.transaction_type === "PLANNED" &&
+    tx.status !== "REALIZED" &&
+    tx.status !== "SKIPPED"
+  );
 }
 
 /** Учитывать ли транзакцию в цифрах дашборда при включённом/выключенном «Плане». */

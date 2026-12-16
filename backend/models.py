@@ -1173,7 +1173,10 @@ class Transaction(Base):
     __table_args__ = (
         CheckConstraint("direction in ('INCOME','EXPENSE','TRANSFER')", name="ck_transactions_direction"),
         CheckConstraint("transaction_type in ('ACTUAL','PLANNED')", name="ck_transactions_type"),
-        CheckConstraint("status in ('CONFIRMED','UNCONFIRMED','REALIZED')", name="ck_transactions_status"),
+        CheckConstraint(
+            "status in ('CONFIRMED','UNCONFIRMED','REALIZED','SKIPPED')",
+            name="ck_transactions_status",
+        ),
         CheckConstraint("amount_rub >= 0", name="ck_transactions_amount_non_negative"),
         CheckConstraint(
             "(source is null) or (source in ("

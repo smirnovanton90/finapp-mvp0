@@ -24,7 +24,7 @@ def get_planned_transactions_for_notification(
         Transaction.user_id == user.id,
         Transaction.transaction_type == "PLANNED",
         Transaction.deleted_at.is_(None),
-        Transaction.status != "REALIZED",
+        Transaction.status.notin_(("REALIZED", "SKIPPED")),
     )
 
     txs = (

@@ -528,7 +528,7 @@ export function TxPlanField({
   value: PlanOut | null;
   onChange: (plan: PlanOut) => void;
   onClear?: () => void;
-  /** Доход — только планы дохода, расход — только планы расхода. */
+  /** Доход — планы дохода, расход — планы расхода, перевод — любой план. */
   direction?: "INCOME" | "EXPENSE" | "TRANSFER";
   /** В edit-field — false (сначала страница поля); в визарде можно true. */
   autoOpen?: boolean;
@@ -536,6 +536,9 @@ export function TxPlanField({
   const compatiblePlans = useMemo(() => {
     if (direction === "INCOME" || direction === "EXPENSE") {
       return plans.filter((plan) => plan.direction === direction);
+    }
+    if (direction === "TRANSFER") {
+      return plans;
     }
     return [];
   }, [plans, direction]);

@@ -18,6 +18,7 @@ import {
   GREEN_FILL,
   GREEN_TRANSACTION,
   MODAL_BG,
+  PLACEHOLDER_COLOR_DARK,
   RED,
   RED_FILL,
   TX_HEADER_EXPENSE_BG,
@@ -33,7 +34,12 @@ import { cn } from "@/lib/utils";
 
 const MUTED = "rgba(255,255,255,0.55)";
 
-export type PlanMetricFilter = "total" | "realized" | "overdue" | "upcoming";
+export type PlanMetricFilter =
+  | "total"
+  | "realized"
+  | "skipped"
+  | "overdue"
+  | "upcoming";
 
 /** «с 31 января 2026 по 31 декабря 2027» или одна дата, если совпадают. */
 export function formatPlanDateRange(
@@ -258,10 +264,12 @@ export function PlanMetricsList({
     PlanOut,
     | "total_count"
     | "realized_count"
+    | "skipped_count"
     | "overdue_count"
     | "upcoming_count"
     | "planned_amount_minor"
     | "realized_amount_minor"
+    | "skipped_amount_minor"
     | "overdue_amount_minor"
     | "upcoming_amount_minor"
   >;
@@ -297,6 +305,14 @@ export function PlanMetricsList({
       amountMinor: plan.realized_amount_minor,
       valueColor: GREEN_TRANSACTION,
       bg: GREEN_FILL,
+    },
+    {
+      filter: "skipped",
+      label: "Не состоялся",
+      count: plan.skipped_count ?? 0,
+      amountMinor: plan.skipped_amount_minor ?? 0,
+      valueColor: PLACEHOLDER_COLOR_DARK,
+      bg: MODAL_BG,
     },
     {
       filter: "overdue",
@@ -570,10 +586,12 @@ export function PlanSummaryCard({
       plan={{
         total_count: 0,
         realized_count: realizedCount,
+        skipped_count: 0,
         overdue_count: overdue,
         upcoming_count: upcoming,
         planned_amount_minor: planned,
         realized_amount_minor: realized,
+        skipped_amount_minor: 0,
         overdue_amount_minor: overdueAmount,
         upcoming_amount_minor: upcomingAmount,
       }}

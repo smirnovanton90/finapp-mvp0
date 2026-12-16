@@ -53,6 +53,8 @@ from transactions import (
     _do_unsplit,
     create_debts_transaction,
     create_they_paid_for_me_transaction,
+    skip_planned_transaction_impl,
+    unskip_planned_transaction_impl,
 )
 
 AI_MCP_IMPORT_SOURCE = "AI_MCP_IMPORT"
@@ -1891,8 +1893,8 @@ def create_loan_repayment_mcp(
 ) -> dict[str, Any]:
     """Как кнопка «Погашение кредитов»: родитель + расход процентов + перевод основного долга.
 
-    transaction_type=PLANNED — тот же состав для графика. plan_id вешается на родителя
-    (расход процентов наследует план, перевод на обязательство к плану не привязывается).
+    transaction_type=PLANNED — тот же состав для графика. plan_id вешается на родителя;
+    расход процентов и перевод основного долга наследуют план.
     """
     tx_type = str(transaction_type or "ACTUAL").strip().upper()
     if tx_type not in ("ACTUAL", "PLANNED"):
@@ -1955,39 +1957,41 @@ def create_loan_repayment_mcp(
     db.flush()
     interest_tx = None
     if interest_amount > 0:
+        interest_body: dict[str, Any] = {
+            **base,
+            "amount_primary_minor": interest_amount,
+            "direction": "EXPENSE",
+            "category_id": category_id,
+            "related_item_id": expense_related_item_id or liability_item_id,
+            "asset_link_type": expense_link_type if expense_related_item_id else "ASSET_EXPENSE",
+            "parent_transaction_id": parent.id,
+        }
+        if plan_id is not None:
+            interest_body["plan_id"] = plan_id
         interest_tx = _create_transaction_impl(
             db,
             user,
-            TransactionCreate.model_validate(
-                {
-                    **base,
-                    "amount_primary_minor": interest_amount,
-                    "direction": "EXPENSE",
-                    "category_id": category_id,
-                    "related_item_id": expense_related_item_id or liability_item_id,
-                    "asset_link_type": expense_link_type if expense_related_item_id else "ASSET_EXPENSE",
-                    "parent_transaction_id": parent.id,
-                }
-            ),
+            TransactionCreate.model_validate(interest_body),
         )
         interest_tx.source = AI_MCP_IMPORT_SOURCE
         db.add(interest_tx)
         db.flush()
     principal_tx = None
     if principal > 0:
+        principal_body: dict[str, Any] = {
+            **base,
+            "amount_primary_minor": principal,
+            "direction": "TRANSFER",
+            "counterparty_item_id": liability_item_id,
+            "category_id": None,
+            "parent_transaction_id": parent.id,
+        }
+        if plan_id is not None:
+            principal_body["plan_id"] = plan_id
         principal_tx = _create_transaction_impl(
             db,
             user,
-            TransactionCreate.model_validate(
-                {
-                    **base,
-                    "amount_primary_minor": principal,
-                    "direction": "TRANSFER",
-                    "counterparty_item_id": liability_item_id,
-                    "category_id": None,
-                    "parent_transaction_id": parent.id,
-                }
-            ),
+            TransactionCreate.model_validate(principal_body),
         )
         principal_tx.source = AI_MCP_IMPORT_SOURCE
         db.add(principal_tx)
@@ -2101,8 +2105,15 @@ def confirm_transactions_batch(
     status: str = "CONFIRMED",
     apply: bool | None = None,
 ) -> dict[str, Any]:
-    if status not in ("CONFIRMED", "UNCONFIRMED", "REALIZED"):
-        raise HTTPException(status_code=400, detail="Invalid status")
+    if status not in ("CONFIRMED", "UNCONFIRMED"):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "confirm_transactions only supports CONFIRMED|UNCONFIRMED. "
+                "For SKIPPED use skip_planned_transaction / unskip_planned_transaction; "
+                "for REALIZED use link_actual_to_planned."
+            ),
+        )
     using_filters = bool(filters) and not ids
     do_apply = True if ids and apply is None else bool(apply)
     rows = _select_transactions_for_bulk(db, user, ids=ids, filters=filters)
@@ -2170,6 +2181,39 @@ def update_transaction_partial(
     unknown = [k for k in patch if k not in allowed]
     if unknown:
         raise HTTPException(status_code=400, detail=f"Unsupported patch fields: {unknown}")
+    if "status" in patch:
+        target = patch.get("status")
+        if target == "SKIPPED":
+            updated = skip_planned_transaction_impl(db, user, tx_id)
+            return {
+                "ok": True,
+                "id": updated.id,
+                "status": updated.status,
+                "comment": updated.comment,
+                "category_id": updated.category_id,
+                "amount_minor": updated.amount_primary_minor,
+                "plan_id": updated.plan_id,
+                "realizes_planned_id": updated.realizes_planned_id,
+                "realizing_actual_id": None,
+            }
+        if tx.status == "SKIPPED" and target in ("CONFIRMED", "UNCONFIRMED"):
+            updated = unskip_planned_transaction_impl(db, user, tx_id)
+            return {
+                "ok": True,
+                "id": updated.id,
+                "status": updated.status,
+                "comment": updated.comment,
+                "category_id": updated.category_id,
+                "amount_minor": updated.amount_primary_minor,
+                "plan_id": updated.plan_id,
+                "realizes_planned_id": updated.realizes_planned_id,
+                "realizing_actual_id": None,
+            }
+        if target == "REALIZED":
+            raise HTTPException(
+                status_code=400,
+                detail="Use link_actual_to_planned to mark planned as REALIZED",
+            )
     for key, value in patch.items():
         if key in ("amount", "amount_primary_minor"):
             merged["amount_primary_minor"] = value
@@ -2330,6 +2374,74 @@ def unlink_actual_from_planned_mcp(
     }
 
 
+def skip_planned_transaction_mcp(
+    db: Session,
+    user: User,
+    *,
+    planned_id: int,
+) -> dict[str, Any]:
+    """Закрыть PLANNED без ACTUAL (SKIPPED). План остаётся в отчётах, факт = 0."""
+    planned = (
+        db.query(Transaction)
+        .filter(
+            Transaction.id == planned_id,
+            Transaction.user_id == user.id,
+            Transaction.deleted_at.is_(None),
+        )
+        .first()
+    )
+    if not planned:
+        raise HTTPException(status_code=404, detail="Planned transaction not found")
+    if planned.transaction_type != "PLANNED":
+        raise HTTPException(
+            status_code=400,
+            detail="planned_id must be a PLANNED transaction",
+        )
+    previous_status = planned.status
+    updated = skip_planned_transaction_impl(db, user, planned_id)
+    return {
+        "ok": True,
+        "planned_id": updated.id,
+        "status": updated.status,
+        "previous_status": previous_status,
+        "changed": previous_status != updated.status,
+    }
+
+
+def unskip_planned_transaction_mcp(
+    db: Session,
+    user: User,
+    *,
+    planned_id: int,
+) -> dict[str, Any]:
+    """Вернуть SKIPPED PLANNED в открытый план (UNCONFIRMED)."""
+    planned = (
+        db.query(Transaction)
+        .filter(
+            Transaction.id == planned_id,
+            Transaction.user_id == user.id,
+            Transaction.deleted_at.is_(None),
+        )
+        .first()
+    )
+    if not planned:
+        raise HTTPException(status_code=404, detail="Planned transaction not found")
+    if planned.transaction_type != "PLANNED":
+        raise HTTPException(
+            status_code=400,
+            detail="planned_id must be a PLANNED transaction",
+        )
+    previous_status = planned.status
+    updated = unskip_planned_transaction_impl(db, user, planned_id)
+    return {
+        "ok": True,
+        "planned_id": updated.id,
+        "status": updated.status,
+        "previous_status": previous_status,
+        "changed": previous_status != updated.status,
+    }
+
+
 def update_transactions_batch(
     db: Session,
     user: User,
@@ -2350,6 +2462,14 @@ def update_transactions_batch(
             ),
             "fields": unsafe,
         }
+    if "status" in patch and patch["status"] not in ("CONFIRMED", "UNCONFIRMED"):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Bulk status only supports CONFIRMED|UNCONFIRMED. "
+                "Use skip_planned_transaction / link_actual_to_planned."
+            ),
+        )
     using_filters = bool(filters) and not ids
     do_apply = True if ids and apply is None else bool(apply)
     rows = _select_transactions_for_bulk(db, user, ids=ids, filters=filters)
@@ -2392,7 +2512,7 @@ def update_transactions_batch(
             if "counterparty_id" in patch:
                 tx.counterparty_id = patch.get("counterparty_id")
                 changed = True
-            if "status" in patch and patch["status"] in ("CONFIRMED", "UNCONFIRMED", "REALIZED"):
+            if "status" in patch:
                 tx.status = patch["status"]
                 changed = True
             if changed:

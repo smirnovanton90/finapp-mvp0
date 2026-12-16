@@ -1741,7 +1741,7 @@ def dashboard_cashflow(
             Transaction.deleted_at.is_(None),
             Transaction.is_split_parent.is_(False),
             Transaction.transaction_type == "PLANNED",
-            Transaction.status != "REALIZED",
+            Transaction.status.notin_(("REALIZED", "SKIPPED")),
             Transaction.direction.in_(("INCOME", "EXPENSE")),
             Transaction.transaction_date >= start,
             Transaction.transaction_date <= end,

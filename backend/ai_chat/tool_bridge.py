@@ -351,7 +351,8 @@ def openai_tool_definitions(*, include_web: bool = False) -> list[dict[str, Any]
         _tool(
             "attach_transactions_to_plan",
             "Attach existing transactions to a Plan (set plan_id). "
-            "transaction_ids required; directions must match plan.direction.",
+            "transaction_ids required; INCOME/EXPENSE must match plan.direction; "
+            "TRANSFER is allowed on any plan. Split children are attached with the parent.",
             {
                 "plan_id": {"type": "integer"},
                 "transaction_ids": {
@@ -616,6 +617,19 @@ def openai_tool_definitions(*, include_web: bool = False) -> list[dict[str, Any]
                 "actual_id": {"type": "integer"},
                 "planned_id": {"type": "integer"},
             },
+        ),
+        _tool(
+            "skip_planned_transaction",
+            "Close PLANNED without ACTUAL (SKIPPED): payment cancelled / not made. "
+            "Plan stays in reports, fact=0. Do not soft-delete or create zero ACTUAL.",
+            {"planned_id": {"type": "integer"}},
+            ["planned_id"],
+        ),
+        _tool(
+            "unskip_planned_transaction",
+            "Re-open a SKIPPED planned payment back into the schedule (UNCONFIRMED).",
+            {"planned_id": {"type": "integer"}},
+            ["planned_id"],
         ),
         _tool(
             "update_transactions",
@@ -1326,6 +1340,16 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
             planned_id=int(a["planned_id"]) if a.get("planned_id") is not None else None,
         )
 
+    def skip_planned_transaction(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.skip_planned_transaction_mcp(
+            db, user, planned_id=int(a["planned_id"])
+        )
+
+    def unskip_planned_transaction(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.unskip_planned_transaction_mcp(
+            db, user, planned_id=int(a["planned_id"])
+        )
+
     def update_transactions(db: Session, user: User, a: dict[str, Any]) -> Any:
         return services.update_transactions_batch(
             db,
@@ -1544,6 +1568,8 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
         "update_transaction": update_transaction,
         "link_actual_to_planned": link_actual_to_planned,
         "unlink_actual_from_planned": unlink_actual_from_planned,
+        "skip_planned_transaction": skip_planned_transaction,
+        "unskip_planned_transaction": unskip_planned_transaction,
         "update_transactions": update_transactions,
         "delete_transaction": delete_transaction,
         "delete_transactions": delete_transactions,

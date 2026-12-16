@@ -466,6 +466,9 @@ export function MobileAddPlanWizard({
       preset={{
         planMissing: true,
         initialSelected: pendingAttach,
+        directions: direction
+          ? [direction === "INCOME" ? "INCOME" : "EXPENSE", "TRANSFER"]
+          : undefined,
       }}
       onClose={() => setAttachPickerOpen(false)}
       onConfirm={(selected) => {

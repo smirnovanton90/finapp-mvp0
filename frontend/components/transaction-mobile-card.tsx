@@ -594,9 +594,13 @@ export function TransactionMobileCard({
   const isPlannedRealized =
     tx.transaction_type === "PLANNED" &&
     (tx.status === "REALIZED" || tx.realizing_actual_id != null);
-  const isPlanned = tx.transaction_type === "PLANNED" && !isPlannedRealized;
+  const isPlannedSkipped =
+    tx.transaction_type === "PLANNED" && tx.status === "SKIPPED";
+  const isPlanned =
+    tx.transaction_type === "PLANNED" && !isPlannedRealized && !isPlannedSkipped;
   const isConfirmed =
     isPlannedRealized ||
+    isPlannedSkipped ||
     tx.status === "CONFIRMED" ||
     tx.status === "REALIZED";
   const accountName = itemName(primaryDisplayId) || "Счёт не указан";

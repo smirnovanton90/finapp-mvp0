@@ -9,7 +9,7 @@ InterestPayoutOrder = Literal["END_OF_TERM", "MONTHLY"]
 CardKind = Literal["DEBIT", "CREDIT"]
 TransactionDirection = Literal["INCOME", "EXPENSE", "TRANSFER"]
 TransactionType = Literal["ACTUAL", "PLANNED"]
-TransactionStatus = Literal["CONFIRMED", "UNCONFIRMED", "REALIZED"]
+TransactionStatus = Literal["CONFIRMED", "UNCONFIRMED", "REALIZED", "SKIPPED"]
 PlanSource = Literal["AI", "MANUAL"]
 PlanDirection = Literal["INCOME", "EXPENSE"]
 PrimaryValueKind = Literal["BALANCE", "ACQUISITION", "INVESTED", "MARKET"]
@@ -911,6 +911,7 @@ class PlanOut(BaseModel):
     created_at: datetime
     total_count: int = 0
     realized_count: int = 0
+    skipped_count: int = 0
     overdue_count: int = 0
     upcoming_count: int = 0
     planned_amount_minor: int = 0
@@ -919,6 +920,7 @@ class PlanOut(BaseModel):
     overdue_amount_minor: int = 0
     upcoming_amount_minor: int = 0
     realized_amount_minor: int = 0
+    skipped_amount_minor: int = 0
     first_transaction_date: date | None = None
     last_transaction_date: date | None = None
 

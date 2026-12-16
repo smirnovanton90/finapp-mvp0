@@ -48,6 +48,9 @@ from counterparty_settlements import (
 
 router = APIRouter(prefix="/transactions", tags=["transactions"])
 
+# Плановая закрыта: либо фактом (REALIZED), либо сознательно без платежа (SKIPPED).
+_PLANNED_CLOSED_STATUSES = ("REALIZED", "SKIPPED")
+
 
 def _maybe_capture_plan_snapshot(db: Session, user: User, tx: Transaction | None) -> None:
     from plan_snapshots import capture_on_change_snapshot, transaction_affects_plan_snapshot
@@ -57,11 +60,13 @@ def _maybe_capture_plan_snapshot(db: Session, user: User, tx: Transaction | None
 
 
 def ensure_plan_direction_compatible(plan: Plan, direction: str) -> None:
-    """Доход можно привязать только к плану дохода, расход — только к плану расхода."""
+    """Доход — к плану дохода, расход — к плану расхода; перевод можно к любому плану."""
+    if direction == "TRANSFER":
+        return
     if direction not in ("INCOME", "EXPENSE"):
         raise HTTPException(
             status_code=400,
-            detail="Only INCOME/EXPENSE transactions can be linked to a plan",
+            detail="Only INCOME/EXPENSE/TRANSFER transactions can be linked to a plan",
         )
     plan_direction = plan.direction or "EXPENSE"
     if plan_direction != direction:
@@ -326,7 +331,7 @@ def _apply_transaction_list_filters(
         )
         open_planned = and_(
             Transaction.transaction_type == "PLANNED",
-            Transaction.status != "REALIZED",
+            Transaction.status.notin_(_PLANNED_CLOSED_STATUSES),
             Transaction.is_split_parent.is_(False),
             ~due_has_realizing_actual,
         )
@@ -1472,15 +1477,12 @@ def _create_transaction_impl(
     due = data.transaction_type == "ACTUAL" and is_occurred(wall, tx_timezone)
 
     plan_id = data.plan_id
-    # Часть разбиения остаётся в плане матери, в том числе перевод основного долга.
+    # Часть разбиения (в т.ч. перевод основного долга) остаётся в плане матери.
     inherit_plan = (
         plan_id is None
         and parent is not None
         and parent.plan_id is not None
-        and (
-            data.direction in ("INCOME", "EXPENSE")
-            or data.direction == "TRANSFER"
-        )
+        and data.direction in ("INCOME", "EXPENSE", "TRANSFER")
     )
     if inherit_plan:
         plan_id = parent.plan_id
@@ -1492,8 +1494,7 @@ def _create_transaction_impl(
         )
         if not plan:
             raise HTTPException(status_code=400, detail="Invalid plan_id")
-        if not (parent is not None and data.direction == "TRANSFER"):
-            ensure_plan_direction_compatible(plan, data.direction)
+        ensure_plan_direction_compatible(plan, data.direction)
 
     planned_to_realize: Transaction | None = None
     if data.realizes_planned_id is not None:
@@ -1512,6 +1513,9 @@ def _create_transaction_impl(
             or planned_to_realize.transaction_type != "PLANNED"
         ):
             raise HTTPException(status_code=400, detail="Invalid realizes_planned_id")
+        _ensure_realize_directions_compatible(
+            data.direction, planned_to_realize.direction
+        )
         _ensure_planned_available_for_realize(db, user, planned_to_realize)
         if plan_id is None:
             plan_id = planned_to_realize.plan_id
@@ -1698,7 +1702,7 @@ def list_dashboard_transactions(
                 Transaction.transaction_date >= start,
                 and_(
                     Transaction.transaction_type == "PLANNED",
-                    Transaction.status != "REALIZED",
+                    Transaction.status.notin_(_PLANNED_CLOSED_STATUSES),
                 ),
             ),
         )
@@ -1718,7 +1722,7 @@ def planned_due_summary(
 ):
     """Лёгкая сводка для виджета плановых/просроченных на дашборде.
 
-    Только открытые PLANNED (без REALIZED и без полного dashboard-feed).
+    Только открытые PLANNED (без REALIZED/SKIPPED и без полного dashboard-feed).
     """
     zone_name = resolve_timezone_name(display_timezone, user)
     zone = ZoneInfo(zone_name)
@@ -1730,7 +1734,7 @@ def planned_due_summary(
             Transaction.user_id == user.id,
             Transaction.deleted_at.is_(None),
             Transaction.transaction_type == "PLANNED",
-            Transaction.status != "REALIZED",
+            Transaction.status.notin_(_PLANNED_CLOSED_STATUSES),
             Transaction.is_split_parent.is_(False),
         )
         .order_by(Transaction.transaction_date.asc(), Transaction.id.asc())
@@ -1860,6 +1864,17 @@ def _release_deleted_realize_holders(
         db.add(holder)
 
 
+def _ensure_realize_directions_compatible(
+    actual_direction: str, planned_direction: str
+) -> None:
+    """Фактическая и плановая должны быть одного направления (в т.ч. TRANSFER↔TRANSFER)."""
+    if actual_direction != planned_direction:
+        raise HTTPException(
+            status_code=400,
+            detail="ACTUAL and PLANNED directions must match",
+        )
+
+
 def _ensure_planned_available_for_realize(
     db: Session,
     user: User,
@@ -1918,11 +1933,80 @@ def _heal_planned_realize_status(
             tx.status = "REALIZED"
             return "REALIZED"
         return None
+    # SKIPPED — закрытие без факта; heal его не трогает.
+    if tx.status == "SKIPPED":
+        return None
     # Без фактической связи REALIZED быть не должен.
     if tx.status == "REALIZED":
         tx.status = "UNCONFIRMED"
         return "UNCONFIRMED"
     return None
+
+
+def _load_planned_for_skip(
+    db: Session, user: User, tx_id: int
+) -> Transaction:
+    planned = (
+        db.query(Transaction)
+        .filter(Transaction.id == tx_id, Transaction.user_id == user.id)
+        .with_for_update()
+        .first()
+    )
+    if not planned:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    if planned.deleted_at is not None:
+        raise HTTPException(status_code=400, detail="Cannot update deleted transaction")
+    if planned.transaction_type != "PLANNED":
+        raise HTTPException(
+            status_code=400,
+            detail="Only PLANNED transactions can be skipped",
+        )
+    return planned
+
+
+def skip_planned_transaction_impl(
+    db: Session, user: User, tx_id: int, *, commit: bool = True
+) -> Transaction:
+    """Закрыть PLANNED без ACTUAL (SKIPPED). План остаётся в отчётах, факт = 0."""
+    planned = _load_planned_for_skip(db, user, tx_id)
+    if planned.status == "SKIPPED":
+        return planned
+    if _find_realizing_actual_id(db, user, planned.id) is not None:
+        raise HTTPException(
+            status_code=400,
+            detail="Unlink the ACTUAL before skipping the planned transaction",
+        )
+    if planned.status == "REALIZED":
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot skip a realized planned transaction",
+        )
+    planned.status = "SKIPPED"
+    db.add(planned)
+    if commit:
+        db.commit()
+        db.refresh(planned)
+        _maybe_capture_plan_snapshot(db, user, planned)
+    return planned
+
+
+def unskip_planned_transaction_impl(
+    db: Session, user: User, tx_id: int, *, commit: bool = True
+) -> Transaction:
+    """Вернуть SKIPPED PLANNED в открытый план (UNCONFIRMED)."""
+    planned = _load_planned_for_skip(db, user, tx_id)
+    if planned.status != "SKIPPED":
+        raise HTTPException(
+            status_code=400,
+            detail="Only SKIPPED planned transactions can be unskipped",
+        )
+    planned.status = "UNCONFIRMED"
+    db.add(planned)
+    if commit:
+        db.commit()
+        db.refresh(planned)
+        _maybe_capture_plan_snapshot(db, user, planned)
+    return planned
 
 
 def _to_transaction_out(db: Session, user: User, tx: Transaction) -> TransactionOut:
@@ -2018,6 +2102,7 @@ def link_actual_to_planned_transaction(
     if not planned or planned.transaction_type != "PLANNED":
         raise HTTPException(status_code=400, detail="Invalid realizes_planned_id")
 
+    _ensure_realize_directions_compatible(tx.direction, planned.direction)
     _ensure_planned_available_for_realize(
         db, user, planned, except_tx_id=tx.id
     )
@@ -2031,6 +2116,17 @@ def link_actual_to_planned_transaction(
 
     tx.realizes_planned_id = planned.id
     if tx.plan_id is None and planned.plan_id is not None:
+        linked_plan = (
+            db.query(Plan)
+            .filter(
+                Plan.id == planned.plan_id,
+                Plan.user_id == user.id,
+                Plan.deleted_at.is_(None),
+            )
+            .first()
+        )
+        if linked_plan:
+            ensure_plan_direction_compatible(linked_plan, tx.direction)
         tx.plan_id = planned.plan_id
     planned.status = "REALIZED"
     db.add(tx)
@@ -2465,7 +2561,40 @@ def _update_transaction_impl(
     tx.counterparty_quantity_units = data.counterparty_quantity_units if data.direction == "TRANSFER" else None
     tx.direction = data.direction
     tx.transaction_type = data.transaction_type
-    if data.status is not None:
+    if data.status is not None and data.status != tx.status:
+        if data.status == "SKIPPED":
+            if tx.transaction_type != "PLANNED":
+                raise HTTPException(
+                    status_code=400,
+                    detail="Only PLANNED transactions can be SKIPPED",
+                )
+            if _find_realizing_actual_id(db, user, tx.id) is not None:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Unlink the ACTUAL before skipping the planned transaction",
+                )
+            if tx.status == "REALIZED":
+                raise HTTPException(
+                    status_code=400,
+                    detail="Cannot skip a realized planned transaction",
+                )
+        elif tx.status == "SKIPPED" and data.status in ("CONFIRMED", "UNCONFIRMED"):
+            pass  # unskip
+        elif tx.transaction_type == "PLANNED" and data.status == "REALIZED":
+            if _find_realizing_actual_id(db, user, tx.id) is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Planned transaction can be REALIZED only via a linked ACTUAL",
+                )
+        elif (
+            tx.transaction_type == "PLANNED"
+            and data.status != "REALIZED"
+            and _find_realizing_actual_id(db, user, tx.id) is not None
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Unlink the ACTUAL before changing realized planned status",
+            )
         tx.status = data.status
     tx.category_id = category.id if category else None
     tx.comment = data.comment
@@ -2484,6 +2613,21 @@ def _update_transaction_impl(
                 raise HTTPException(status_code=400, detail="Invalid plan_id")
             ensure_plan_direction_compatible(plan, data.direction)
         tx.plan_id = data.plan_id
+        # Части разбиения (в т.ч. перевод основного долга) остаются в том же плане.
+        if tx.is_split_parent:
+            children = (
+                db.query(Transaction)
+                .filter(
+                    Transaction.user_id == user.id,
+                    Transaction.parent_transaction_id == tx.id,
+                    Transaction.deleted_at.is_(None),
+                )
+                .all()
+            )
+            for child in children:
+                if data.plan_id is not None:
+                    ensure_plan_direction_compatible(plan, child.direction)
+                child.plan_id = data.plan_id
     elif tx.plan_id is not None:
         linked_plan = (
             db.query(Plan)
@@ -2518,6 +2662,7 @@ def _update_transaction_impl(
             )
             if not planned or planned.transaction_type != "PLANNED":
                 raise HTTPException(status_code=400, detail="Invalid realizes_planned_id")
+            _ensure_realize_directions_compatible(tx.direction, planned.direction)
             _ensure_planned_available_for_realize(
                 db, user, planned, except_tx_id=tx.id
             )
@@ -2531,6 +2676,17 @@ def _update_transaction_impl(
                 )
             tx.realizes_planned_id = planned.id
             if tx.plan_id is None and planned.plan_id is not None:
+                linked_plan = (
+                    db.query(Plan)
+                    .filter(
+                        Plan.id == planned.plan_id,
+                        Plan.user_id == user.id,
+                        Plan.deleted_at.is_(None),
+                    )
+                    .first()
+                )
+                if linked_plan:
+                    ensure_plan_direction_compatible(linked_plan, tx.direction)
                 tx.plan_id = planned.plan_id
             planned.status = "REALIZED"
             db.add(planned)
@@ -2867,6 +3023,19 @@ def update_transaction_status(
         raise HTTPException(status_code=400, detail="Cannot update deleted transaction")
 
     if tx.status != data.status:
+        if data.status == "SKIPPED":
+            if tx.transaction_type != "PLANNED":
+                raise HTTPException(
+                    status_code=400,
+                    detail="Only PLANNED transactions can be SKIPPED",
+                )
+            return _to_transaction_out(
+                db, user, skip_planned_transaction_impl(db, user, tx.id)
+            )
+        if tx.status == "SKIPPED" and data.status in ("CONFIRMED", "UNCONFIRMED"):
+            return _to_transaction_out(
+                db, user, unskip_planned_transaction_impl(db, user, tx.id)
+            )
         if tx.transaction_type == "PLANNED" and data.status == "REALIZED":
             # REALIZED только через связь 1:1 с ACTUAL (realizes_planned_id).
             if _find_realizing_actual_id(db, user, tx.id) is None:
@@ -2888,6 +3057,28 @@ def update_transaction_status(
         db.refresh(tx)
         _maybe_capture_plan_snapshot(db, user, tx)
     return _to_transaction_out(db, user, tx)
+
+
+@router.post("/{tx_id}/skip", response_model=TransactionOut)
+def skip_planned_transaction(
+    tx_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Закрыть плановую без фактической: SKIPPED, план в отчётах, факт 0."""
+    planned = skip_planned_transaction_impl(db, user, tx_id)
+    return _to_transaction_out(db, user, planned)
+
+
+@router.post("/{tx_id}/unskip", response_model=TransactionOut)
+def unskip_planned_transaction(
+    tx_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Вернуть SKIPPED плановую в открытый план."""
+    planned = unskip_planned_transaction_impl(db, user, tx_id)
+    return _to_transaction_out(db, user, planned)
 
 
 @router.post("/{tx_id}/realize", response_model=RealizePlannedOut)

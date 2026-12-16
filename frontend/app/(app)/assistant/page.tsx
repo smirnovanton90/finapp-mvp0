@@ -25,6 +25,7 @@ import { MobileProfileHeader } from "@/components/mobile-profile-header";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { Button } from "@/components/ui/button";
 import { useSidebar } from "@/components/ui/sidebar-context";
+import { useKeyboardOverlap } from "@/hooks/use-keyboard-overlap";
 import { useMobileKeyboardOpen } from "@/hooks/use-mobile-keyboard-open";
 import { useStableSafeAreaBottom } from "@/hooks/use-stable-safe-area-bottom";
 import {
@@ -409,6 +410,10 @@ function AssistantPageInner() {
   const { status } = useSession();
   const { isDesktop } = useSidebar();
   const keyboardOpen = useMobileKeyboardOpen();
+  // overlays-content: layout не сжимается. Поднимаем композер marginBottom=overlap,
+  // оставаясь в потоке — иначе fixed вырывает панель и scrollTop ленты «улетает».
+  const keyboardOverlap = useKeyboardOverlap(!isDesktop);
+  const keyboardLift = !isDesktop && keyboardOverlap > 0;
   const safeBottom = useStableSafeAreaBottom();
   const safeBottomCss =
     safeBottom == null ? "env(safe-area-inset-bottom, 0px)" : `${safeBottom}px`;
@@ -668,11 +673,13 @@ function AssistantPageInner() {
       window.requestAnimationFrame(() => updateJumpToBottomVisibility());
       return;
     }
+    if (loading) return;
     if (!stickToBottomRef.current) return;
     const behavior: ScrollBehavior = scrollInstantRef.current ? "auto" : "smooth";
     scrollInstantRef.current = false;
     scrollChatToBottom(behavior);
   }, [
+    loading,
     messages,
     showThinking,
     pendingFiles,
@@ -681,8 +688,27 @@ function AssistantPageInner() {
     updateJumpToBottomVisibility,
   ]);
 
+  // После снятия loading контейнер только появляется — добиваем низ
+  // (виртуализатор / картинки могут ещё домерить высоту).
+  // Зависим от hasMessages (bool), не от length: подгрузка старых не должна сбрасывать позицию.
+  const hasMessages = messages.length > 0;
+  useLayoutEffect(() => {
+    if (loading || !hasMessages) return;
+    stickToBottomRef.current = true;
+    scrollChatToBottom("auto");
+    const raf = window.requestAnimationFrame(() => scrollChatToBottom("auto"));
+    const t1 = window.setTimeout(() => scrollChatToBottom("auto"), 80);
+    const t2 = window.setTimeout(() => scrollChatToBottom("auto"), 250);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [loading, hasMessages, scrollChatToBottom]);
+
   // Пока ответ растёт (индикатор / markdown / карточки) — держим низ ленты.
   useEffect(() => {
+    if (loading) return;
     const content = messagesContentRef.current;
     if (!content) return;
 
@@ -702,7 +728,30 @@ function AssistantPageInner() {
       if (raf) window.cancelAnimationFrame(raf);
       ro.disconnect();
     };
-  }, [showThinking, scrollChatToBottom]);
+  }, [loading, showThinking, scrollChatToBottom]);
+
+  // Клавиатура меняет высоту flex-колонки — если уже у низа, удерживаем низ.
+  useLayoutEffect(() => {
+    if (isDesktop || loading) return;
+    if (!stickToBottomRef.current) return;
+    scrollChatToBottom("auto");
+  }, [keyboardOpen, keyboardLift, keyboardOverlap, isDesktop, loading, scrollChatToBottom]);
+
+  // Старт фокуса: iOS ещё двигает scroll 200–400мс — добить низ несколько раз.
+  useLayoutEffect(() => {
+    if (isDesktop || loading || !keyboardOpen) return;
+    stickToBottomRef.current = true;
+    const timers = [50, 120, 280, 450].map((ms) =>
+      window.setTimeout(() => {
+        stickToBottomRef.current = true;
+        scrollChatToBottom("auto");
+        window.scrollTo(0, 0);
+        document.documentElement.scrollTop = 0;
+        document.body.scrollTop = 0;
+      }, ms)
+    );
+    return () => timers.forEach((id) => window.clearTimeout(id));
+  }, [keyboardOpen, isDesktop, loading, scrollChatToBottom]);
 
   const addPendingFiles = useCallback((files: File[]) => {
     if (!files.length) return;
@@ -1115,22 +1164,18 @@ function AssistantPageInner() {
 
       {/* Не <form>: на iOS PWA форма даёт accessory bar (↑↓ и ✓) над клавиатурой. */}
       <div
-        className={cn(
-          "z-[40] w-full shrink-0",
-          !isDesktop && keyboardOpen ? "fixed inset-x-0 bottom-0" : "relative z-[1]"
-        )}
+        className="relative z-[40] w-full shrink-0"
         style={
           !isDesktop
-            ? keyboardOpen
-              ? {
-                  // fixed bottom:0 → на iOS садится на низ visualViewport (над клавиатурой).
-                  // Нижняя панель в этот момент скрыта — не конкурирует и не залипает.
-                  paddingBottom: "12px",
-                  backgroundColor: "#000000",
-                }
-              : {
-                  paddingBottom: `calc(5.5rem + ${safeBottomCss})`,
-                }
+            ? {
+                // В потоке + marginBottom=overlap: лента сжимается вместе с подъёмом,
+                // scrollTop не «улетает», как при fixed.
+                marginBottom: keyboardLift ? keyboardOverlap : 0,
+                paddingBottom: keyboardLift
+                  ? "12px"
+                  : `calc(5.5rem + ${safeBottomCss})`,
+                backgroundColor: keyboardLift || keyboardOpen ? "#000000" : undefined,
+              }
             : undefined
         }
       >

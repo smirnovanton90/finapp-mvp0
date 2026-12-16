@@ -55,6 +55,8 @@ WRITE_TOOLS = frozenset(
         "update_transaction",
         "link_actual_to_planned",
         "unlink_actual_from_planned",
+        "skip_planned_transaction",
+        "unskip_planned_transaction",
         "update_transactions",
         "delete_transaction",
         "delete_transactions",
@@ -105,6 +107,8 @@ TOOL_LABELS: dict[str, str] = {
     "update_transaction": "Правка операции",
     "link_actual_to_planned": "Связь факта с планом",
     "unlink_actual_from_planned": "Снятие связи факта с планом",
+    "skip_planned_transaction": "Закрытие плановой без платежа",
+    "unskip_planned_transaction": "Возврат плановой в план",
     "update_transactions": "Правка операций",
     "delete_transaction": "Удаление операции",
     "delete_transactions": "Удаление операций",
@@ -158,6 +162,8 @@ _EXECUTABLE_KINDS = frozenset(
         "set_statuses",
         "link_actual",
         "unlink_actual",
+        "skip_planned",
+        "unskip_planned",
         "composite",
     }
 )
@@ -246,6 +252,15 @@ def prepare_undo(db: Session, user: User, name: str, args: dict[str, Any]) -> di
         if tx is None:
             return None
         return {"previous_planned_id": tx.realizes_planned_id, "actual_id": tx.id}
+
+    if name in ("skip_planned_transaction", "unskip_planned_transaction"):
+        planned_id = _as_int(args.get("planned_id"))
+        if planned_id is None:
+            return None
+        tx = _load_tx(db, user, planned_id)
+        if tx is None:
+            return None
+        return {"planned_id": tx.id, "previous_status": tx.status}
 
     if name == "attach_transactions_to_plan":
         raw_ids = args.get("transaction_ids") or []
@@ -407,6 +422,36 @@ def build_action_draft(
                 "actual_id": actual_id,
                 "planned_id": planned_id,
             },
+            "reversible": True,
+        }
+
+    if name == "skip_planned_transaction":
+        if result.get("changed") is False:
+            return None
+        planned_id = _as_int(result.get("planned_id")) or _as_int(args.get("planned_id"))
+        if planned_id is None:
+            return _note(name, label, [], hint)
+        return {
+            "summary": f"Плановая операция {planned_id} закрыта без платежа",
+            "entity_type": "transaction",
+            "entity_ids": [planned_id],
+            "effect": {"kind": "skip_planned", "planned_id": planned_id},
+            "undo": {"kind": "unskip_planned", "planned_id": planned_id},
+            "reversible": True,
+        }
+
+    if name == "unskip_planned_transaction":
+        if result.get("changed") is False:
+            return None
+        planned_id = _as_int(result.get("planned_id")) or _as_int(args.get("planned_id"))
+        if planned_id is None:
+            return _note(name, label, [], hint)
+        return {
+            "summary": f"Плановая операция {planned_id} возвращена в план",
+            "entity_type": "transaction",
+            "entity_ids": [planned_id],
+            "effect": {"kind": "unskip_planned", "planned_id": planned_id},
+            "undo": {"kind": "skip_planned", "planned_id": planned_id},
             "reversible": True,
         }
 
@@ -827,6 +872,14 @@ def execute_undo(db: Session, user: User, undo: dict[str, Any]) -> dict[str, Any
     if kind == "unlink_actual":
         return services.unlink_actual_from_planned_mcp(
             db, user, actual_id=int(undo["actual_id"]), planned_id=None
+        )
+    if kind == "skip_planned":
+        return services.skip_planned_transaction_mcp(
+            db, user, planned_id=int(undo["planned_id"])
+        )
+    if kind == "unskip_planned":
+        return services.unskip_planned_transaction_mcp(
+            db, user, planned_id=int(undo["planned_id"])
         )
     return {"ok": False, "error": "Для этого действия автооткат не записан"}
 

@@ -225,6 +225,7 @@ import {
   TransactionOut,
   updateTransaction,
   updateTransactionStatus,
+  skipPlannedTransaction,
   API_BASE,
   AssetLinkType,
   TransactionSplitCreate,
@@ -1782,12 +1783,14 @@ function TransactionCardRow({
   onToggleSelection,
   onCreateFrom,
   onRealize,
+  onSkip,
   onEdit,
   onDelete,
   onRestore,
   isDeleting,
   onConfirm,
   isConfirming,
+  isSkipping = false,
   onReady,
   relatedItem,
   relatedItemCounterparty,
@@ -1815,12 +1818,14 @@ function TransactionCardRow({
   onToggleSelection: (id: number, checked: boolean) => void;
   onCreateFrom: (tx: TransactionCard, trigger?: HTMLElement | null) => void;
   onRealize: (tx: TransactionCard, trigger?: HTMLElement | null) => void;
+  onSkip: (tx: TransactionCard) => void;
   onEdit: (tx: TransactionCard, trigger?: HTMLElement | null) => void;
   onDelete: (id: number) => void;
   onRestore?: (id: number) => void;
   isDeleting: boolean;
   onConfirm: (tx: TransactionCard) => void;
   isConfirming: boolean;
+  isSkipping?: boolean;
   onReady?: () => void;
   relatedItem: ItemOut | null;
   relatedItemCounterparty: CounterpartyOut | null;
@@ -1839,6 +1844,7 @@ function TransactionCardRow({
   const isPlanned = tx.transaction_type === "PLANNED";
   const isConfirmed = tx.status === "CONFIRMED";
   const isRealized = tx.status === "REALIZED";
+  const isSkipped = tx.status === "SKIPPED";
   const isSplitParent = tx.is_split_parent === true;
   const isChild = tx.parent_transaction_id != null;
   /** Дочерняя внутри блока разбиения — вложенный вид без левой обводки */
@@ -1930,7 +1936,8 @@ function TransactionCardRow({
 
   const dateKey = getDateKey(tx.transaction_date, tx.timezone);
   const todayKey = todayDateKey();
-  const isOverduePlanned = isPlanned && !isRealized && dateKey < todayKey;
+  const isOverduePlanned =
+    isPlanned && !isRealized && !isSkipped && dateKey < todayKey;
 
   // Цвета и заливки по новому дизайну карточки
   const stripeColor = isIncome ? GREEN : isExpense ? RED : ACCENT2;
@@ -2031,30 +2038,44 @@ function TransactionCardRow({
   const isEditDisabled = tx.isDeleted || isDeleting;
   const isDeleteDisabled = tx.isDeleted || isDeleting;
   const isCreateDisabled = isDeleting;
-  const isRealizeDisabled = tx.isDeleted || isDeleting || isRealized;
-  const canRealize = isPlanned && !tx.isDeleted && !isRealized;
+  const isRealizeDisabled =
+    tx.isDeleted || isDeleting || isRealized || isSkipped || isSkipping;
+  const canRealize = isPlanned && !tx.isDeleted && !isRealized && !isSkipped;
+  const canSkip = canRealize;
 
-  const StatusIcon = isRealized ? BadgeCheck : isConfirmed ? CheckCircle2 : CircleDashed;
+  const StatusIcon = isSkipped
+    ? Ban
+    : isRealized
+      ? BadgeCheck
+      : isConfirmed
+        ? CheckCircle2
+        : CircleDashed;
   const statusBaseClass = tx.isDeleted
     ? "text-slate-400"
-    : isRealized
-      ? "text-sky-600"
-      : isConfirmed
-        ? "text-emerald-600"
-        : "text-amber-600";
+    : isSkipped
+      ? "text-slate-500"
+      : isRealized
+        ? "text-sky-600"
+        : isConfirmed
+          ? "text-emerald-600"
+          : "text-amber-600";
   const statusHoverClass = tx.isDeleted
     ? ""
-    : isRealized
-      ? "hover:text-sky-700"
-      : isConfirmed
-        ? "hover:text-emerald-700"
-        : "hover:text-amber-700";
+    : isSkipped
+      ? ""
+      : isRealized
+        ? "hover:text-sky-700"
+        : isConfirmed
+          ? "hover:text-emerald-700"
+          : "hover:text-amber-700";
 
-  const statusHint = isRealized
-    ? "Реализована"
-    : isConfirmed
-      ? "Подтверждена"
-      : "Неподтверждена. Нажмите, чтобы подтвердить";
+  const statusHint = isSkipped
+    ? "Не состоялся"
+    : isRealized
+      ? "Реализована"
+      : isConfirmed
+        ? "Подтверждена"
+        : "Неподтверждена. Нажмите, чтобы подтвердить";
 
   const commentText = tx.comment?.trim() ? tx.comment : "-";
   const planLabel =
@@ -2627,7 +2648,8 @@ function TransactionCardRow({
                   isDeleting ||
                   isConfirming ||
                   isConfirmed ||
-                  isRealized
+                  isRealized ||
+                  isSkipped
                 }
                 >
                   <StatusIcon />
@@ -2644,6 +2666,18 @@ function TransactionCardRow({
                   disabled={isRealizeDisabled}
                 >
                   <Sparkles />
+                </IconButton>
+              </Tooltip>
+            )}
+            {canSkip && (
+              <Tooltip content="Пропустить">
+                <IconButton
+                  aria-label="Пропустить плановую транзакцию"
+                  style={{ color: PLACEHOLDER_COLOR_DARK }}
+                  onClick={() => onSkip(tx)}
+                  disabled={isRealizeDisabled}
+                >
+                  <Ban />
                 </IconButton>
               </Tooltip>
             )}
@@ -3166,6 +3200,7 @@ function TransactionsView({
   const [deleteIds, setDeleteIds] = useState<number[] | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [confirmingTxId, setConfirmingTxId] = useState<number | null>(null);
+  const [skippingTxId, setSkippingTxId] = useState<number | null>(null);
   const [isBulkConfirming, setIsBulkConfirming] = useState(false);
   const txRequestIdRef = useRef(0);
   const onboardingAppliedRef = useRef<string | null>(null);
@@ -4606,7 +4641,13 @@ function TransactionsView({
   };
 
   const handleConfirmStatus = async (tx: TransactionCard) => {
-    if (tx.status === "CONFIRMED" || tx.status === "REALIZED") return;
+    if (
+      tx.status === "CONFIRMED" ||
+      tx.status === "REALIZED" ||
+      tx.status === "SKIPPED"
+    ) {
+      return;
+    }
     setConfirmingTxId(tx.id);
     setError(null);
     try {
@@ -4632,6 +4673,31 @@ function TransactionsView({
       setError(e?.message ?? "Не удалось подтвердить транзакцию.");
     } finally {
       setConfirmingTxId(null);
+    }
+  };
+
+  const handleSkipPlanned = async (tx: TransactionCard) => {
+    if (
+      tx.transaction_type !== "PLANNED" ||
+      tx.status === "REALIZED" ||
+      tx.status === "SKIPPED" ||
+      tx.isDeleted
+    ) {
+      return;
+    }
+    setSkippingTxId(tx.id);
+    setError(null);
+    try {
+      const updated = await skipPlannedTransaction(tx.id);
+      setTxs((prev) =>
+        prev.map((item) =>
+          item.id === tx.id ? { ...item, status: updated.status } : item
+        )
+      );
+    } catch (e: any) {
+      setError(e?.message ?? "Не удалось закрыть плановую транзакцию без платежа.");
+    } finally {
+      setSkippingTxId(null);
     }
   };
 
@@ -5548,7 +5614,7 @@ function TransactionsView({
       return enriched.filter((tx) => {
         if (tx.isDeleted || tx.is_split_parent) return false;
         if (tx.transaction_type !== "PLANNED") return false;
-        if (tx.status === "REALIZED") return false;
+        if (tx.status === "REALIZED" || tx.status === "SKIPPED") return false;
         return getDateKey(tx.transaction_date, tx.timezone) === todayKey;
       });
     }
@@ -5602,8 +5668,8 @@ function TransactionsView({
         if (mode === "realized") return tx.status === "REALIZED";
         if (mode === "total") return true;
 
-        // overdue/upcoming: нереализованные
-        if (tx.status === "REALIZED") return false;
+        // overdue/upcoming: открытые (не REALIZED и не SKIPPED)
+        if (tx.status === "REALIZED" || tx.status === "SKIPPED") return false;
         const dateKey = getDateKey(tx.transaction_date, tx.timezone);
         if (!dateKey) return false;
         if (mode === "overdue") return dateKey < todayKey;
@@ -6432,6 +6498,7 @@ function TransactionsView({
       onToggleSelection={toggleTxSelection}
       onCreateFrom={openCreateFromDialog}
       onRealize={openRealizeDialog}
+      onSkip={handleSkipPlanned}
       onEdit={openEditDialog}
       onDelete={(id) => openDeleteDialog([id])}
       onRestore={handleRestoreTransaction}
@@ -6441,6 +6508,7 @@ function TransactionsView({
         confirmingTxId === tx.id ||
         (isBulkConfirming && selectedConfirmableIdSet.has(tx.id))
       }
+      isSkipping={skippingTxId === tx.id}
       relatedItem={tx.related_item_id != null ? itemsById.get(tx.related_item_id) ?? null : null}
       relatedItemCounterparty={tx.related_item_id != null ? getCounterpartyForItemId(tx.related_item_id) ?? null : null}
       onUnsplit={(t) => setUnsplitConfirmTxId(t.id)}

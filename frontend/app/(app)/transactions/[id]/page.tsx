@@ -8,7 +8,9 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowDown,
   ArrowLeftRight,
+  Ban,
   Building2,
+  RotateCcw,
   User,
   Wallet,
 } from "lucide-react";
@@ -46,7 +48,9 @@ import {
   fetchTransactionFilterFacets,
   fetchAllTransactionsPaged,
   linkActualToPlanned,
+  skipPlannedTransaction,
   unlinkActualFromPlanned,
+  unskipPlannedTransaction,
   updateTransactionStatus,
   type AssetLinkType,
   type CounterpartyOut,
@@ -446,12 +450,15 @@ export default function TransactionDetailPage() {
     (tx.status === "REALIZED" ||
       tx.realizing_actual_id != null ||
       linkedMatchesCurrent);
+  const isPlannedSkipped =
+    tx.transaction_type === "PLANNED" && tx.status === "SKIPPED";
   const isConfirmed =
     isPlannedRealized ||
+    isPlannedSkipped ||
     tx.status === "CONFIRMED" ||
     tx.status === "REALIZED";
   const isPlannedType = tx.transaction_type === "PLANNED";
-  const isPlanned = isPlannedType && !isPlannedRealized;
+  const isPlanned = isPlannedType && !isPlannedRealized && !isPlannedSkipped;
   const amountColor = isIncome ? GREEN : isTransfer ? ACTIVE_TEXT_DARK : RED;
   const amountPrefix = isIncome ? "+" : isTransfer ? "−" : "−";
   const signedAmount = `${amountPrefix}${formatAmount(Math.abs(tx.amount))}`;
@@ -485,7 +492,13 @@ export default function TransactionDetailPage() {
     : isIncome
       ? TX_DETAIL_HEADER_GRADIENT_INCOME
       : TX_DETAIL_HEADER_GRADIENT_EXPENSE;
-  const statusLabel = isConfirmed ? "Подтверждена" : "Требует подтверждения";
+  const statusLabel = isPlannedSkipped
+    ? "Не состоялся"
+    : isPlannedRealized
+      ? "Реализована"
+      : isConfirmed
+        ? "Подтверждена"
+        : "Требует подтверждения";
   const isActualType = tx.transaction_type === "ACTUAL";
   const currencyCode = (primaryItem?.currency_code ?? "RUB").toUpperCase();
   const destinationCurrency = (destinationItem?.currency_code ?? currencyCode).toUpperCase();
@@ -556,18 +569,22 @@ export default function TransactionDetailPage() {
 
   const statusBadge = (
     <div className="inline-flex items-center gap-1.5 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-      <Image
-        src={
-          isConfirmed
-            ? "/images/transaction-status/confirmed.png"
-            : "/images/transaction-status/unconfirmed.png"
-        }
-        width={16}
-        height={16}
-        alt=""
-        unoptimized
-        className="shrink-0"
-      />
+      {isPlannedSkipped ? (
+        <Ban className="size-4 shrink-0" aria-hidden />
+      ) : (
+        <Image
+          src={
+            isConfirmed
+              ? "/images/transaction-status/confirmed.png"
+              : "/images/transaction-status/unconfirmed.png"
+          }
+          width={16}
+          height={16}
+          alt=""
+          unoptimized
+          className="shrink-0"
+        />
+      )}
       <span>{statusLabel}</span>
     </div>
   );
@@ -1036,12 +1053,14 @@ export default function TransactionDetailPage() {
           isActualType
             ? {
                 transactionTypes: ["PLANNED"],
+                directions: [tx.direction],
                 status: ["UNCONFIRMED", "CONFIRMED"],
                 realizeLinkFilter: "missing",
                 excludeIds: [tx.id],
               }
             : {
                 transactionTypes: ["ACTUAL"],
+                directions: [tx.direction],
                 realizeLinkFilter: "missing",
                 excludeIds: [tx.id],
               }
@@ -1093,6 +1112,42 @@ export default function TransactionDetailPage() {
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Не удалось подтвердить транзакцию"
+      );
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const skipPlanned = async () => {
+    if (actionBusy || !isPlanned || isDeleted) return;
+    setActionBusy(true);
+    setError(null);
+    try {
+      const updated = await skipPlannedTransaction(tx.id);
+      setTx(updated);
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Не удалось закрыть плановую транзакцию без платежа"
+      );
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const unskipPlanned = async () => {
+    if (actionBusy || !isPlannedSkipped || isDeleted) return;
+    setActionBusy(true);
+    setError(null);
+    try {
+      const updated = await unskipPlannedTransaction(tx.id);
+      setTx(updated);
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Не удалось вернуть плановую транзакцию в план"
       );
     } finally {
       setActionBusy(false);
@@ -1152,6 +1207,24 @@ export default function TransactionDetailPage() {
           setEditingField(null);
           setRealizeScreenOpen(true);
         },
+      });
+      squareActions.push({
+        key: "skip",
+        label: "Пропустить",
+        ariaLabel: "Закрыть плановую транзакцию без платежа",
+        Icon: Ban,
+        disabled: actionBusy,
+        onClick: () => void skipPlanned(),
+      });
+    }
+    if (isPlannedSkipped) {
+      squareActions.push({
+        key: "unskip",
+        label: "Вернуть в план",
+        ariaLabel: "Вернуть плановую транзакцию в открытый план",
+        Icon: RotateCcw,
+        disabled: actionBusy,
+        onClick: () => void unskipPlanned(),
       });
     }
     if (canLinkPlannedToActual) {

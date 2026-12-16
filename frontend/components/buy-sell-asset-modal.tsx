@@ -12,7 +12,7 @@ import { FormField } from "@/components/ui/form-field";
 import { TextField, DateField } from "@/components/ui/form-field";
 import { ItemSelector } from "@/components/item-selector";
 import { SegmentedSelector } from "@/components/ui/segmented-selector";
-import { createTransaction, fetchCategories, fetchMarketInstrumentPrices, ItemOut, CounterpartyOut, API_BASE } from "@/lib/api";
+import { createTransaction, fetchCategories, fetchItemCosts, fetchMarketInstrumentPrices, ItemOut, CounterpartyOut, API_BASE } from "@/lib/api";
 import { getItemTypeLabel } from "@/lib/item-types";
 import { getEffectiveItemKind, getItemPrimaryValueCents } from "@/lib/item-utils";
 import { formatCentsForInput, formatRubInput, normalizeRubOnBlur, parseRubToCents } from "@/lib/format-rub";
@@ -20,9 +20,9 @@ import { findCategoryIdByExactNameOrSynonym } from "@/lib/import-match-helpers";
 import type { CategoryNode } from "@/lib/categories";
 import { ACTIVE_TEXT_DARK, RED } from "@/lib/colors";
 
-const CATEGORY_ACQUISITION = "Приобретение активов";
-const CATEGORY_SALE = "Продажа активов";
 const CATEGORY_COMMISSION = "Комиссии от торговли на финансовом рынке";
+const CATEGORY_OTHER_INCOME = "Прочие доходы";
+const CATEGORY_OTHER_EXPENSE = "Прочие расходы";
 
 function getTodayDateKey() {
   const now = new Date();
@@ -295,12 +295,12 @@ export function BuySellAssetModal({
     const transactionDate = date;
 
     const categoryNodes = categories ?? [];
-    const categoryAcquisition =
-      findCategoryIdByExactNameOrSynonym(CATEGORY_ACQUISITION, categoryNodes);
-    const categorySale =
-      findCategoryIdByExactNameOrSynonym(CATEGORY_SALE, categoryNodes);
     const categoryCommission =
       findCategoryIdByExactNameOrSynonym(CATEGORY_COMMISSION, categoryNodes);
+    const categoryOtherIncome =
+      findCategoryIdByExactNameOrSynonym(CATEGORY_OTHER_INCOME, categoryNodes);
+    const categoryOtherExpense =
+      findCategoryIdByExactNameOrSynonym(CATEGORY_OTHER_EXPENSE, categoryNodes);
 
     const priceStrForComment =
       dealsTotals.averagePriceCents != null ? formatCentsForInput(dealsTotals.averagePriceCents) : "";
@@ -311,44 +311,99 @@ export function BuySellAssetModal({
 
     setLoading(true);
     try {
+      const payItem = items.find((item) => item.id === paymentItemId);
+      const sameCurrency =
+        (payItem?.currency_code ?? "RUB").toUpperCase() ===
+        (asset.currency_code ?? "RUB").toUpperCase();
+      let transferAmount = amountRubCents;
+      let salePnl: { direction: "INCOME" | "EXPENSE"; amount: number; categoryId: number } | null =
+        null;
+      if (mode === "SELL" && sameCurrency) {
+        try {
+          const costs = await fetchItemCosts(asset.id);
+          const basis = costs.acquisition_rub ?? 0;
+          const fullExit =
+            (isCrypto &&
+              asset.quantity_units != null &&
+              quantityNum === Number(asset.quantity_units)) ||
+            (!isCrypto && asset.position_lots != null && quantityNum === asset.position_lots);
+          if (basis > 0 && fullExit) {
+            const costOfSold = basis;
+            const diff = amountRubCents - costOfSold;
+            const pnlCategory = diff > 0 ? categoryOtherIncome : categoryOtherExpense;
+            if (diff !== 0 && costOfSold > 0 && pnlCategory) {
+              transferAmount = costOfSold;
+              salePnl = {
+                direction: diff > 0 ? "INCOME" : "EXPENSE",
+                amount: Math.abs(diff),
+                categoryId: pnlCategory,
+              };
+            }
+          }
+        } catch {
+          transferAmount = amountRubCents;
+          salePnl = null;
+        }
+      }
+
       if (mode === "BUY") {
         await createTransaction({
           transaction_date: transactionDate,
           primary_item_id: paymentItemId,
-          counterparty_item_id: null,
+          counterparty_item_id: asset.id,
           counterparty_id: null,
           amount: amountRubCents,
-          amount_counterparty: null,
-          primary_quantity_lots: isCrypto ? null : quantityNum,
-          counterparty_quantity_lots: null,
-          primary_quantity_units: isCrypto ? quantityNum : null,
-          counterparty_quantity_units: null,
-          direction: "EXPENSE",
+          amount_counterparty: amountRubCents,
+          primary_quantity_lots: null,
+          counterparty_quantity_lots: isCrypto ? null : quantityNum,
+          primary_quantity_units: null,
+          counterparty_quantity_units: isCrypto ? quantityNum : null,
+          direction: "TRANSFER",
           transaction_type: "ACTUAL",
-          category_id: categoryAcquisition,
+          category_id: null,
           comment: buyComment,
-          related_item_id: asset.id,
-          asset_link_type: "ASSET_PURCHASE",
+          related_item_id: null,
+          asset_link_type: null,
         });
       } else {
         await createTransaction({
           transaction_date: transactionDate,
-          primary_item_id: paymentItemId,
-          counterparty_item_id: null,
+          primary_item_id: asset.id,
+          counterparty_item_id: paymentItemId,
           counterparty_id: null,
-          amount: amountRubCents,
-          amount_counterparty: null,
+          amount: transferAmount,
+          amount_counterparty: transferAmount,
           primary_quantity_lots: isCrypto ? null : quantityNum,
           counterparty_quantity_lots: null,
           primary_quantity_units: isCrypto ? quantityNum : null,
           counterparty_quantity_units: null,
-          direction: "INCOME",
+          direction: "TRANSFER",
           transaction_type: "ACTUAL",
-          category_id: categorySale,
+          category_id: null,
           comment: null,
-          related_item_id: asset.id,
-          asset_link_type: "ASSET_SALE",
+          related_item_id: null,
+          asset_link_type: null,
         });
+        if (salePnl) {
+          await createTransaction({
+            transaction_date: transactionDate,
+            primary_item_id: paymentItemId,
+            counterparty_item_id: null,
+            counterparty_id: null,
+            amount: salePnl.amount,
+            amount_counterparty: null,
+            primary_quantity_lots: null,
+            counterparty_quantity_lots: null,
+            primary_quantity_units: null,
+            counterparty_quantity_units: null,
+            direction: salePnl.direction,
+            transaction_type: "ACTUAL",
+            category_id: salePnl.categoryId,
+            comment: null,
+            related_item_id: asset.id,
+            asset_link_type: salePnl.direction === "INCOME" ? "ASSET_INCOME" : "ASSET_EXPENSE",
+          });
+        }
       }
 
       if (hasCommissionInput && commissionCents > 0 && commissionItemId) {

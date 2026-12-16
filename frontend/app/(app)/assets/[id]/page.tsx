@@ -143,6 +143,7 @@ import { useSidebar } from "@/components/ui/sidebar-context";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   toTxDateKey,
+  capitalTransferBucket,
   getTxDeltaForItem,
   getRateForDate,
   isMoexItem,
@@ -1068,7 +1069,13 @@ export default function AssetDetailPage() {
   const purchaseTxsForAsset = useMemo(() => {
     if (!item?.id) return [];
     return dynamicsTxsActive
-      .filter((tx) => tx.related_item_id === item.id && tx.asset_link_type === "ASSET_PURCHASE")
+      .filter(
+        (tx) =>
+          !tx.is_split_parent &&
+          ((tx.related_item_id === item.id && tx.asset_link_type === "ASSET_PURCHASE") ||
+            (tx.direction === "TRANSFER" &&
+              (tx.counterparty_item_id === item.id || tx.counterparty_card_item_id === item.id)))
+      )
       .sort((a, b) => (toTxDateKey(b.transaction_date)).localeCompare(toTxDateKey(a.transaction_date)));
   }, [item?.id, dynamicsTxsActive]);
   const investmentTxsForAsset = useMemo(() => {
@@ -1182,6 +1189,18 @@ export default function AssetDetailPage() {
         }
       }
       if (tx.direction === "TRANSFER") {
+        const bucket = capitalTransferBucket(tx, it.id, it.primary_value_kind, isMarketOrCrypto);
+        if (bucket === "skip") return;
+        if (bucket === "purchase") {
+          totalExpenseRub += Math.abs(rubCents);
+          if (curUnits != null) totalExpenseCur += Math.abs(curUnits);
+          return;
+        }
+        if (bucket === "sale") {
+          totalSaleRub += Math.abs(rubCents);
+          if (curUnits != null) totalSaleCur += Math.abs(curUnits);
+          return;
+        }
         totalTransferRub += rubCents;
         if (curUnits != null) totalTransferCur += curUnits;
         return;
@@ -1638,6 +1657,18 @@ export default function AssetDetailPage() {
         }
       }
       if (tx.direction === "TRANSFER") {
+        const bucket = capitalTransferBucket(tx, it.id, it.primary_value_kind, isMarketOrCrypto);
+        if (bucket === "skip") return;
+        if (bucket === "purchase") {
+          totalExpenseRub += Math.abs(rubCents);
+          if (curUnits != null) totalExpenseCur += Math.abs(curUnits);
+          return;
+        }
+        if (bucket === "sale") {
+          totalSaleRub += Math.abs(rubCents);
+          if (curUnits != null) totalSaleCur += Math.abs(curUnits);
+          return;
+        }
         totalTransferRub += rubCents;
         if (curUnits != null) totalTransferCur += curUnits;
         return;

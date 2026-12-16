@@ -38,6 +38,27 @@ export function getTxDeltaForItem(
   return null;
 }
 
+/** Покупка/продажа позиции в формуле потока: как старые расход и доход, не как перевод счёта. */
+export function capitalTransferBucket(
+  tx: TransactionOut,
+  itemId: number,
+  primaryValueKind: string | null | undefined,
+  isMarketOrCrypto: boolean
+): "transfer" | "purchase" | "sale" | "skip" {
+  if (tx.direction !== "TRANSFER") return "transfer";
+  if (tx.is_split_parent) return "skip";
+  const touches =
+    tx.primary_item_id === itemId ||
+    tx.primary_card_item_id === itemId ||
+    tx.counterparty_item_id === itemId ||
+    tx.counterparty_card_item_id === itemId;
+  const position = isMarketOrCrypto || (primaryValueKind ?? "BALANCE") !== "BALANCE";
+  if (!touches || !position) return "transfer";
+  const moneyIn =
+    tx.counterparty_item_id === itemId || tx.counterparty_card_item_id === itemId;
+  return moneyIn ? "purchase" : "sale";
+}
+
 export function isMoexItem(item: ItemOut): boolean {
   if (item.type_code === "crypto") return false;
   return Boolean(item.instrument_id);

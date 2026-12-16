@@ -102,6 +102,7 @@ from mcp_server.oauth_ui import router as mcp_oauth_ui_router
 from mcp_server.server import get_mcp_app, get_mcp_oauth_starlette_routes
 from tg_bot.bot import run_bot as telegram_run_bot, stop_bot as telegram_stop_bot
 from tg_bot.scheduler import start_scheduler as telegram_start_scheduler, stop_scheduler as telegram_stop_scheduler
+from capital_flow import capital_position_event
 from market_utils import CRYPTO_BOARD_ID, is_crypto_item, is_crypto_type, is_moex_item, is_moex_type
 from timezones import (
     as_wall_clock,
@@ -1487,19 +1488,7 @@ def get_item(
         latest = _get_latest_item_market_value_rub(db, item.id, user.id, item)
         if latest is not None:
             setattr(item, "latest_market_value_rub", latest)
-    acq = (
-        db.query(func.coalesce(func.sum(Transaction.amount_primary_minor), 0))
-        .filter(
-            Transaction.user_id == user.id,
-            Transaction.related_item_id == item_id,
-            Transaction.asset_link_type == "ASSET_PURCHASE",
-            Transaction.transaction_type == "ACTUAL",
-            Transaction.deleted_at.is_(None),
-            Transaction.is_split_parent.is_(False),
-        )
-        .scalar()
-        or 0
-    )
+    acq = _compute_acquisition_cost_basis(db, user.id, item_id, item)
     inv_sum = (
         db.query(func.coalesce(func.sum(Transaction.amount_primary_minor), 0))
         .filter(
@@ -3074,11 +3063,20 @@ def _compute_acquisition_cost_basis(
             db.query(Transaction)
             .filter(
                 Transaction.user_id == user_id,
-                Transaction.related_item_id == item_id,
-                Transaction.asset_link_type == "ASSET_PURCHASE",
                 Transaction.transaction_type == "ACTUAL",
                 Transaction.deleted_at.is_(None),
                 Transaction.is_split_parent.is_(False),
+                or_(
+                    and_(
+                        Transaction.related_item_id == item_id,
+                        Transaction.asset_link_type == "ASSET_PURCHASE",
+                        Transaction.direction == "EXPENSE",
+                    ),
+                    and_(
+                        Transaction.direction == "TRANSFER",
+                        Transaction.counterparty_item_id == item_id,
+                    ),
+                ),
             )
         )
         if up_to_date is not None:
@@ -3114,11 +3112,20 @@ def _compute_acquisition_cost_basis(
             db.query(Transaction)
             .filter(
                 Transaction.user_id == user_id,
-                Transaction.related_item_id == item_id,
-                Transaction.asset_link_type == "ASSET_PURCHASE",
                 Transaction.transaction_type == "ACTUAL",
                 Transaction.deleted_at.is_(None),
                 Transaction.is_split_parent.is_(False),
+                or_(
+                    and_(
+                        Transaction.related_item_id == item_id,
+                        Transaction.asset_link_type == "ASSET_PURCHASE",
+                        Transaction.direction == "EXPENSE",
+                    ),
+                    and_(
+                        Transaction.direction == "TRANSFER",
+                        Transaction.counterparty_item_id == item_id,
+                    ),
+                ),
             )
         )
         if up_to_date is not None:
@@ -3152,31 +3159,44 @@ def _compute_acquisition_cost_basis(
         initial_acq = getattr(item, "initial_acquisition_rub", None) or 0
         return total + initial_acq
 
+    moex = is_moex_item(item)
     tx_q = (
         db.query(Transaction)
         .filter(
             Transaction.user_id == user_id,
-            Transaction.related_item_id == item_id,
-            Transaction.asset_link_type.in_(["ASSET_PURCHASE", "ASSET_SALE"]),
             Transaction.transaction_type == "ACTUAL",
             Transaction.deleted_at.is_(None),
             Transaction.is_split_parent.is_(False),
+            or_(
+                and_(
+                    Transaction.related_item_id == item_id,
+                    Transaction.asset_link_type.in_(["ASSET_PURCHASE", "ASSET_SALE"]),
+                ),
+                and_(
+                    Transaction.direction == "TRANSFER",
+                    or_(
+                        Transaction.primary_item_id == item_id,
+                        Transaction.counterparty_item_id == item_id,
+                    ),
+                ),
+            ),
         )
     )
-    if is_moex_item(item):
-        tx_q = tx_q.filter(Transaction.primary_quantity_lots.isnot(None))
-    else:
-        tx_q = tx_q.filter(Transaction.primary_quantity_units.isnot(None))
     all_txs_ordered = tx_q.order_by(Transaction.transaction_date.asc(), Transaction.id.asc()).all()
+    events_all: list[tuple[Transaction, tuple[str, float, int]]] = []
+    for tx in all_txs_ordered:
+        event = capital_position_event(tx, item_id, moex=moex)
+        if event is not None:
+            events_all.append((tx, event))
 
     def _tx_cal_day(tx: Transaction) -> date_type:
         td = tx.transaction_date
         return td.date() if hasattr(td, "date") else td  # type: ignore[return-value]
 
     if up_to_date is not None:
-        txs = [t for t in all_txs_ordered if _tx_cal_day(t) <= up_to_date]
+        events = [(tx, event) for tx, event in events_all if _tx_cal_day(tx) <= up_to_date]
     else:
-        txs = all_txs_ordered
+        events = events_all
 
     cost_basis: int = 0
     running_qty: int | float = 0
@@ -3184,46 +3204,21 @@ def _compute_acquisition_cost_basis(
     initial_acq = getattr(item, "initial_acquisition_rub", None) or 0
     if initial_acq > 0:
         cost_basis += initial_acq
-        if is_moex_item(item):
-            # Начальное количество до любых сделок — только из полной истории, иначе при up_to_date база искажена
-            total_buy_all: int | float = sum(
-                (tx.primary_quantity_lots or 0) for tx in all_txs_ordered if tx.asset_link_type == "ASSET_PURCHASE"
-            )
-            total_sell_all: int | float = sum(
-                (tx.primary_quantity_lots or 0) for tx in all_txs_ordered if tx.asset_link_type == "ASSET_SALE"
-            )
-            current_qty = item.position_lots or 0
-            running_qty = current_qty - total_buy_all + total_sell_all
-        else:
-            total_buy_all_c = sum(
-                float(tx.primary_quantity_units or 0) for tx in all_txs_ordered if tx.asset_link_type == "ASSET_PURCHASE"
-            )
-            total_sell_all_c = sum(
-                float(tx.primary_quantity_units or 0) for tx in all_txs_ordered if tx.asset_link_type == "ASSET_SALE"
-            )
-            current_qty_c = float(item.quantity_units or 0)
-            running_qty = current_qty_c - total_buy_all_c + total_sell_all_c
+        total_buy_all = sum(event[1] for _, event in events_all if event[0] == "buy")
+        total_sell_all = sum(event[1] for _, event in events_all if event[0] == "sell")
+        current_qty = (item.position_lots or 0) if moex else float(item.quantity_units or 0)
+        running_qty = current_qty - total_buy_all + total_sell_all
 
-    for tx in txs:
-        if tx.asset_link_type == "ASSET_PURCHASE":
-            cost_basis += tx.amount_primary_minor or 0
-            if is_moex_item(item):
-                running_qty += tx.primary_quantity_lots or 0
-            else:
-                running_qty += float(tx.primary_quantity_units or 0)
-        else:
-            # ASSET_SALE
-            if is_moex_item(item):
-                qty_sold = tx.primary_quantity_lots or 0
-            else:
-                qty_sold = float(tx.primary_quantity_units or 0)
-            if running_qty > 0 and qty_sold > 0:
-                avg_price = cost_basis / running_qty
-                cost_of_sold = qty_sold * avg_price
-                cost_basis = int(round(cost_basis - cost_of_sold))
-                running_qty -= qty_sold
-            elif qty_sold > 0:
-                running_qty -= qty_sold
+    for _tx, (side, qty, amount) in events:
+        if side == "buy":
+            cost_basis += amount
+            running_qty += qty
+        elif running_qty > 0 and qty > 0:
+            avg_price = cost_basis / running_qty
+            cost_basis = int(round(cost_basis - qty * avg_price))
+            running_qty -= qty
+        elif qty > 0:
+            running_qty -= qty
 
     return max(0, cost_basis)
 
@@ -3676,21 +3671,37 @@ def _build_item_cost_history(
             db.query(Transaction)
             .filter(
                 Transaction.user_id == user_id,
-                Transaction.related_item_id == item_id,
-                Transaction.asset_link_type.in_(["ASSET_PURCHASE", "ASSET_SALE"]),
-                Transaction.primary_quantity_lots.isnot(None),
                 Transaction.transaction_type == "ACTUAL",
                 Transaction.deleted_at.is_(None),
                 Transaction.is_split_parent.is_(False),
+                or_(
+                    and_(
+                        Transaction.related_item_id == item_id,
+                        Transaction.asset_link_type.in_(["ASSET_PURCHASE", "ASSET_SALE"]),
+                    ),
+                    and_(
+                        Transaction.direction == "TRANSFER",
+                        or_(
+                            Transaction.primary_item_id == item_id,
+                            Transaction.counterparty_item_id == item_id,
+                        ),
+                    ),
+                ),
             )
             .order_by(Transaction.transaction_date.asc())
             .all()
         )
+        lot_txs = [tx for tx in lot_txs if capital_position_event(tx, item_id, moex=True) is not None]
         current_lots = item.position_lots or 0
-        total_delta = sum(
-            (tx.primary_quantity_lots or 0) if tx.asset_link_type == "ASSET_PURCHASE" else -(tx.primary_quantity_lots or 0)
-            for tx in lot_txs
-        )
+
+        def _lot_delta(tx: Transaction) -> float:
+            event = capital_position_event(tx, item_id, moex=True)
+            if event is None:
+                return 0
+            side, qty, _amount = event
+            return qty if side == "buy" else -qty
+
+        total_delta = sum(_lot_delta(tx) for tx in lot_txs)
         lot_initial = current_lots - total_delta
 
     # For crypto: replay primary_quantity_units to get quantity_units per date
@@ -3702,21 +3713,39 @@ def _build_item_cost_history(
             db.query(Transaction)
             .filter(
                 Transaction.user_id == user_id,
-                Transaction.related_item_id == item_id,
-                Transaction.asset_link_type.in_(["ASSET_PURCHASE", "ASSET_SALE"]),
-                Transaction.primary_quantity_units.isnot(None),
                 Transaction.transaction_type == "ACTUAL",
                 Transaction.deleted_at.is_(None),
                 Transaction.is_split_parent.is_(False),
+                or_(
+                    and_(
+                        Transaction.related_item_id == item_id,
+                        Transaction.asset_link_type.in_(["ASSET_PURCHASE", "ASSET_SALE"]),
+                    ),
+                    and_(
+                        Transaction.direction == "TRANSFER",
+                        or_(
+                            Transaction.primary_item_id == item_id,
+                            Transaction.counterparty_item_id == item_id,
+                        ),
+                    ),
+                ),
             )
             .order_by(Transaction.transaction_date.asc())
             .all()
         )
+        crypto_units_txs = [
+            tx for tx in crypto_units_txs if capital_position_event(tx, item_id, moex=False) is not None
+        ]
         current_units = float(item.quantity_units or 0)
-        total_units_delta = sum(
-            (float(tx.primary_quantity_units or 0) if tx.asset_link_type == "ASSET_PURCHASE" else -float(tx.primary_quantity_units or 0))
-            for tx in crypto_units_txs
-        )
+
+        def _units_delta(tx: Transaction) -> float:
+            event = capital_position_event(tx, item_id, moex=False)
+            if event is None:
+                return 0
+            side, qty, _amount = event
+            return qty if side == "buy" else -qty
+
+        total_units_delta = sum(_units_delta(tx) for tx in crypto_units_txs)
         units_initial = current_units - total_units_delta
         try:
             # Для крипты берём цены в USD, чтобы рыночная стоимость в истории была в валюте актива
@@ -3759,7 +3788,7 @@ def _build_item_cost_history(
             tx_d = tx.transaction_date.date() if hasattr(tx.transaction_date, "date") else tx.transaction_date
             if tx_d > d:
                 break
-            delta = (tx.primary_quantity_lots or 0) if tx.asset_link_type == "ASSET_PURCHASE" else -(tx.primary_quantity_lots or 0)
+            delta = _lot_delta(tx)
             lot_balance += delta
             lot_tx_index += 1
 
@@ -3768,7 +3797,7 @@ def _build_item_cost_history(
             tx_d = tx.transaction_date.date() if hasattr(tx.transaction_date, "date") else tx.transaction_date
             if tx_d > d:
                 break
-            delta = (float(tx.primary_quantity_units or 0) if tx.asset_link_type == "ASSET_PURCHASE" else -float(tx.primary_quantity_units or 0))
+            delta = _units_delta(tx)
             units_balance += delta
             units_tx_index += 1
 

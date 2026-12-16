@@ -6,6 +6,7 @@ from db import get_db
 from auth import get_current_user
 from category_service import resolve_category_or_400, resolve_category_or_none
 from models import Transaction, Item, User, Counterparty, Category, Plan
+from capital_flow import prepare_capital_transaction, tracks_money_balance
 from market_utils import is_crypto_item, is_moex_item
 from schemas import (
     TransactionCreate,
@@ -538,17 +539,24 @@ def _apply_stored_actual_balance(db: Session, user: User, tx: Transaction) -> No
             _apply_position_delta(primary, -(tx.primary_quantity_lots or 0), tx_date)
         elif primary_is_crypto and tx.primary_quantity_units is not None:
             _apply_quantity_units_delta(primary, -float(tx.primary_quantity_units or 0), tx_date)
-        primary_delta = transfer_delta(primary.kind, True, amt)
-        primary_next = primary.current_value_rub + primary_delta
-        if primary_next < get_min_balance(primary):
-            raise HTTPException(
-                status_code=400,
-                detail=balance_violation_detail(primary, -primary_delta, tx_date),
-            )
-        primary.current_value_rub = primary_next
+        if tracks_money_balance(primary):
+            primary_delta = transfer_delta(primary.kind, True, amt)
+            primary_next = primary.current_value_rub + primary_delta
+            if primary_next < get_min_balance(primary):
+                raise HTTPException(
+                    status_code=400,
+                    detail=balance_violation_detail(primary, -primary_delta, tx_date),
+                )
+            primary.current_value_rub = primary_next
         if counter_is_moex and counter is not None:
             _apply_position_delta(counter, tx.counterparty_quantity_lots or 0, tx_date)
-        if counter is not None:
+        elif (
+            counter is not None
+            and is_crypto_item(counter)
+            and tx.counterparty_quantity_units is not None
+        ):
+            _apply_quantity_units_delta(counter, float(tx.counterparty_quantity_units or 0), tx_date)
+        if counter is not None and tracks_money_balance(counter):
             counter_delta = transfer_delta(counter.kind, False, amt_counterparty)
             counter_next = counter.current_value_rub + counter_delta
             if counter_next < get_min_balance(counter):
@@ -1269,6 +1277,7 @@ def _create_transaction_impl(
     *,
     capture_plan_snapshot: bool = True,
 ) -> Transaction:
+    data = prepare_capital_transaction(db, user, data)
     parent: Transaction | None = None
     if data.parent_transaction_id is not None:
         parent = (
@@ -1369,10 +1378,34 @@ def _create_transaction_impl(
         )
         counter = counter_side.effective_item
         counter_is_moex = is_moex_item(counter)
-        if counter_is_moex and data.counterparty_quantity_lots is None:
+        if (
+            counter_is_moex
+            and data.counterparty_quantity_lots is None
+            and not data.is_split_parent
+        ):
             raise HTTPException(
                 status_code=400,
                 detail="counterparty_quantity_lots is required for MOEX items",
+            )
+        if (
+            primary_is_moex
+            and not counter_is_moex
+            and data.primary_quantity_lots is None
+            and not data.is_split_parent
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="primary_quantity_lots is required for MOEX items",
+            )
+        if (
+            primary_is_crypto
+            and not is_crypto_item(counter)
+            and data.primary_quantity_units is None
+            and not data.is_split_parent
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="primary_quantity_units is required for crypto items",
             )
         if not counter_is_moex and data.counterparty_quantity_lots is not None:
             raise HTTPException(
@@ -1612,29 +1645,35 @@ def _create_transaction_impl(
                 _apply_position_delta(primary, -(data.primary_quantity_lots or 0), data.transaction_date)
             elif primary_is_crypto and data.primary_quantity_units is not None:
                 _apply_quantity_units_delta(primary, -(data.primary_quantity_units or 0), data.transaction_date)
-            primary_delta = transfer_delta(primary.kind, True, amt_primary)
-            primary_next = primary.current_balance_minor + primary_delta
-            if primary_next < get_min_balance(primary):
-                raise HTTPException(
-                    status_code=400,
-                    detail=balance_violation_detail(primary, -primary_delta, data.transaction_date),
-                )
-            primary.current_balance_minor = primary_next
-            if (primary.currency_code or "RUB").upper() == "RUB":
-                primary.current_value_rub = primary.current_balance_minor
+            if tracks_money_balance(primary):
+                primary_delta = transfer_delta(primary.kind, True, amt_primary)
+                primary_next = primary.current_balance_minor + primary_delta
+                if primary_next < get_min_balance(primary):
+                    raise HTTPException(
+                        status_code=400,
+                        detail=balance_violation_detail(primary, -primary_delta, data.transaction_date),
+                    )
+                primary.current_balance_minor = primary_next
+                if (primary.currency_code or "RUB").upper() == "RUB":
+                    primary.current_value_rub = primary.current_balance_minor
 
             if counter_is_moex:
                 _apply_position_delta(counter, data.counterparty_quantity_lots or 0, data.transaction_date)
-            counter_delta = transfer_delta(counter.kind, False, amt_counter)
-            counter_next = counter.current_balance_minor + counter_delta
-            if counter_next < get_min_balance(counter):
-                raise HTTPException(
-                    status_code=400,
-                    detail=balance_violation_detail(counter, -counter_delta, data.transaction_date),
+            elif is_crypto_item(counter) and data.counterparty_quantity_units is not None:
+                _apply_quantity_units_delta(
+                    counter, float(data.counterparty_quantity_units or 0), data.transaction_date
                 )
-            counter.current_balance_minor = counter_next
-            if (counter.currency_code or "RUB").upper() == "RUB":
-                counter.current_value_rub = counter.current_balance_minor
+            if tracks_money_balance(counter):
+                counter_delta = transfer_delta(counter.kind, False, amt_counter)
+                counter_next = counter.current_balance_minor + counter_delta
+                if counter_next < get_min_balance(counter):
+                    raise HTTPException(
+                        status_code=400,
+                        detail=balance_violation_detail(counter, -counter_delta, data.transaction_date),
+                    )
+                counter.current_balance_minor = counter_next
+                if (counter.currency_code or "RUB").upper() == "RUB":
+                    counter.current_value_rub = counter.current_balance_minor
 
         if related_item and related_is_moex and data.primary_quantity_lots is not None:
             if data.direction == "EXPENSE":
@@ -2179,6 +2218,7 @@ def _update_transaction_impl(
     *,
     capture_plan_snapshot: bool = True,
 ) -> Transaction:
+    data = prepare_capital_transaction(db, user, data)
     tx = (
         db.query(Transaction)
         .filter(Transaction.id == tx_id, Transaction.user_id == user.id)
@@ -2293,10 +2333,35 @@ def _update_transaction_impl(
             )
             new_counter = new_counter_side.effective_item
             new_counter_is_moex = is_moex_item(new_counter)
-            if new_counter_is_moex and data.counterparty_quantity_lots is None:
+            if (
+                new_counter_is_moex
+                and data.counterparty_quantity_lots is None
+                and not data.is_split_parent
+            ):
                 raise HTTPException(
                     status_code=400,
                     detail="counterparty_quantity_lots is required for MOEX items",
+                )
+            if (
+                new_primary_is_moex
+                and not new_counter_is_moex
+                and data.primary_quantity_lots is None
+                and not data.is_split_parent
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail="primary_quantity_lots is required for MOEX items",
+                )
+            if (
+                new_primary_is_crypto
+                and new_counter is not None
+                and not is_crypto_item(new_counter)
+                and data.primary_quantity_units is None
+                and not data.is_split_parent
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail="primary_quantity_units is required for crypto items",
                 )
             if not new_counter_is_moex and data.counterparty_quantity_lots is not None:
                 raise HTTPException(
@@ -2420,12 +2485,16 @@ def _update_transaction_impl(
                 add_lot_delta(old_primary.id, tx.primary_quantity_lots or 0)
             elif old_primary_is_crypto and tx.primary_quantity_units is not None:
                 add_units_delta(old_primary.id, float(tx.primary_quantity_units or 0))
-            old_primary_delta = transfer_delta(old_primary.kind, True, old_amt_primary)
-            add_delta(old_primary.id, -old_primary_delta)
+            if tracks_money_balance(old_primary):
+                old_primary_delta = transfer_delta(old_primary.kind, True, old_amt_primary)
+                add_delta(old_primary.id, -old_primary_delta)
             if old_counter_is_moex:
                 add_lot_delta(old_counter.id, -(tx.counterparty_quantity_lots or 0))
-            old_counter_delta = transfer_delta(old_counter.kind, False, old_amt_counter)
-            add_delta(old_counter.id, -old_counter_delta)
+            elif old_counter_is_crypto and tx.counterparty_quantity_units is not None:
+                add_units_delta(old_counter.id, -float(tx.counterparty_quantity_units or 0))
+            if tracks_money_balance(old_counter):
+                old_counter_delta = transfer_delta(old_counter.kind, False, old_amt_counter)
+                add_delta(old_counter.id, -old_counter_delta)
 
     if new_due:
         new_amt = data.amount_primary_minor
@@ -2465,12 +2534,16 @@ def _update_transaction_impl(
                 add_lot_delta(new_primary.id, -(data.primary_quantity_lots or 0))
             elif new_primary_is_crypto and data.primary_quantity_units is not None:
                 add_units_delta(new_primary.id, -float(data.primary_quantity_units or 0))
-            new_primary_delta = transfer_delta(new_primary.kind, True, new_amt_primary)
-            add_delta(new_primary.id, new_primary_delta)
+            if tracks_money_balance(new_primary):
+                new_primary_delta = transfer_delta(new_primary.kind, True, new_amt_primary)
+                add_delta(new_primary.id, new_primary_delta)
             if new_counter_is_moex:
                 add_lot_delta(new_counter.id, data.counterparty_quantity_lots or 0)
-            new_counter_delta = transfer_delta(new_counter.kind, False, new_amt_counter)
-            add_delta(new_counter.id, new_counter_delta)
+            elif is_crypto_item(new_counter) and data.counterparty_quantity_units is not None:
+                add_units_delta(new_counter.id, float(data.counterparty_quantity_units or 0))
+            if tracks_money_balance(new_counter):
+                new_counter_delta = transfer_delta(new_counter.kind, False, new_amt_counter)
+                add_delta(new_counter.id, new_counter_delta)
 
     items_by_id = {
         item.id: item
@@ -2777,14 +2850,16 @@ def _rollback_transaction_balance(db: Session, user: User, tx: Transaction) -> N
             _apply_position_delta(primary, tx.primary_quantity_lots or 0, tx.transaction_date)
         elif primary_is_crypto and tx.primary_quantity_units is not None:
             _apply_quantity_units_delta(primary, float(tx.primary_quantity_units or 0), tx.transaction_date)
-        else:
+        elif tracks_money_balance(primary):
             primary_delta = -transfer_delta(primary.kind, True, amt_primary)
             primary.current_balance_minor += primary_delta
             if (primary.currency_code or "RUB").upper() == "RUB":
                 primary.current_value_rub = primary.current_balance_minor
         if counter_is_moex:
             _apply_position_delta(counter, -(tx.counterparty_quantity_lots or 0), tx.transaction_date)
-        else:
+        elif counter_is_crypto and tx.counterparty_quantity_units is not None:
+            _apply_quantity_units_delta(counter, -float(tx.counterparty_quantity_units or 0), tx.transaction_date)
+        elif tracks_money_balance(counter):
             counter_delta = -transfer_delta(counter.kind, False, amt_counter)
             counter.current_balance_minor += counter_delta
             if (counter.currency_code or "RUB").upper() == "RUB":
@@ -2878,14 +2953,16 @@ def _apply_transaction_balance(db: Session, user: User, tx: Transaction) -> None
             _apply_position_delta(primary, -(tx.primary_quantity_lots or 0), tx.transaction_date)
         elif primary_is_crypto and tx.primary_quantity_units is not None:
             _apply_quantity_units_delta(primary, -(float(tx.primary_quantity_units or 0)), tx.transaction_date)
-        else:
+        elif tracks_money_balance(primary):
             primary_delta = transfer_delta(primary.kind, True, amt_primary)
             primary.current_balance_minor += primary_delta
             if (primary.currency_code or "RUB").upper() == "RUB":
                 primary.current_value_rub = primary.current_balance_minor
         if counter_is_moex:
             _apply_position_delta(counter, tx.counterparty_quantity_lots or 0, tx.transaction_date)
-        else:
+        elif counter_is_crypto and tx.counterparty_quantity_units is not None:
+            _apply_quantity_units_delta(counter, float(tx.counterparty_quantity_units or 0), tx.transaction_date)
+        elif tracks_money_balance(counter):
             counter_delta = transfer_delta(counter.kind, False, amt_counter)
             counter.current_balance_minor += counter_delta
             if (counter.currency_code or "RUB").upper() == "RUB":

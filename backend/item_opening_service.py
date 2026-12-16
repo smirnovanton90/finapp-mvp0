@@ -3,6 +3,7 @@ from datetime import date, datetime
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from capital_flow import is_capital_position_type, tracks_money_balance
 from category_service import resolve_category_or_400
 from models import Category, Item, Transaction, User
 from market_utils import is_crypto_item, is_moex_item
@@ -193,31 +194,33 @@ def _create_transfer(
             _apply_position_delta(primary, -(primary_quantity_lots or 0), tx_date)
         elif primary_is_crypto and primary_quantity_units is not None:
             _apply_quantity_units_delta(primary, -(primary_quantity_units or 0), tx_date)
-        primary_delta = transfer_delta(primary.kind, True, amount)
-        primary_next = primary.current_balance_minor + primary_delta
-        if primary_next < get_min_balance(primary):
-            raise HTTPException(
-                status_code=400,
-                detail="Opening transfer would make balance negative.",
-            )
-        primary.current_balance_minor = primary_next
-        if (primary.currency_code or "RUB").upper() == "RUB":
-            primary.current_value_rub = primary.current_balance_minor
+        if tracks_money_balance(primary):
+            primary_delta = transfer_delta(primary.kind, True, amount)
+            primary_next = primary.current_balance_minor + primary_delta
+            if primary_next < get_min_balance(primary):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Opening transfer would make balance negative.",
+                )
+            primary.current_balance_minor = primary_next
+            if (primary.currency_code or "RUB").upper() == "RUB":
+                primary.current_value_rub = primary.current_balance_minor
 
         if counter_is_moex and counterparty_quantity_lots:
             _apply_position_delta(counter, counterparty_quantity_lots or 0, tx_date)
         elif counter_is_crypto and primary_quantity_units is not None:
             _apply_quantity_units_delta(counter, primary_quantity_units or 0, tx_date)
-        counter_delta = transfer_delta(counter.kind, False, amount)
-        counter_next = counter.current_balance_minor + counter_delta
-        if counter_next < get_min_balance(counter):
-            raise HTTPException(
-                status_code=400,
-                detail="Opening transfer would make balance negative.",
-            )
-        counter.current_balance_minor = counter_next
-        if (counter.currency_code or "RUB").upper() == "RUB":
-            counter.current_value_rub = counter.current_balance_minor
+        if tracks_money_balance(counter):
+            counter_delta = transfer_delta(counter.kind, False, amount)
+            counter_next = counter.current_balance_minor + counter_delta
+            if counter_next < get_min_balance(counter):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Opening transfer would make balance negative.",
+                )
+            counter.current_balance_minor = counter_next
+            if (counter.currency_code or "RUB").upper() == "RUB":
+                counter.current_value_rub = counter.current_balance_minor
 
     tx = Transaction(
         user_id=user.id,
@@ -379,9 +382,17 @@ def create_opening_transactions(
     tx_date = item.open_date
     if counterparty:
         primary_value_kind = getattr(item, "primary_value_kind", None)
-        use_transfer_for_asset = primary_value_kind == "BALANCE" or primary_value_kind is None
+        use_transfer_for_asset = (
+            primary_value_kind in (None, "BALANCE")
+            or is_capital_position_type(item.type_code)
+        )
         if item.kind == "ASSET" and not use_transfer_for_asset:
-            # Стоимость приобретения / вложенных / рыночная — расход с категорией «Приобретение активов»
+            # Потребление (техника): расход, который виден в отчёте. Капитал уходит в перевод ниже.
+            opening_category = (
+                "Прочие расходы"
+                if item.type_code == "electronics"
+                else ACQUISITION_CATEGORY_NAME
+            )
             _create_income_expense(
                 db=db,
                 user=user,
@@ -389,7 +400,7 @@ def create_opening_transactions(
                 amount_primary_minor=amount_rub,
                 tx_date=tx_date,
                 direction="EXPENSE",
-                category_name=ACQUISITION_CATEGORY_NAME,
+                category_name=opening_category,
                 related_item_id=item.id,
                 comment=opening_comment,
                 primary_quantity_lots=quantity_lots if is_moex else None,
@@ -428,7 +439,7 @@ def create_opening_transactions(
                 counterparty_item_id=counter_id,
                 amount_primary_minor=amount_rub,
                 tx_date=tx_date,
-                related_item_id=None,
+                related_item_id=item.id,
                 source=AUTO_OPENING_SOURCE,
                 comment=opening_comment,
                 primary_quantity_lots=primary_lots,

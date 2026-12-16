@@ -313,6 +313,31 @@ def _asset_link_sums_by_item(
     return {int(rid): int(total or 0) for rid, total in rows if rid is not None}
 
 
+def _transfer_in_sums_by_item(
+    db: Session, user_id: int, item_ids: list[int]
+) -> dict[int, int]:
+    """Переводы на актив: деньги, которые стали вложенным капиталом."""
+    if not item_ids:
+        return {}
+    rows = (
+        db.query(
+            Transaction.counterparty_item_id,
+            func.coalesce(func.sum(Transaction.amount_primary_minor), 0),
+        )
+        .filter(
+            Transaction.user_id == user_id,
+            Transaction.counterparty_item_id.in_(item_ids),
+            Transaction.direction == "TRANSFER",
+            Transaction.transaction_type == "ACTUAL",
+            Transaction.deleted_at.is_(None),
+            Transaction.is_split_parent.is_(False),
+        )
+        .group_by(Transaction.counterparty_item_id)
+        .all()
+    )
+    return {int(item_id): int(total or 0) for item_id, total in rows if item_id is not None}
+
+
 def _latest_market_values_rub_by_item(
     db: Session, user_id: int, items: list[Item]
 ) -> dict[int, int]:
@@ -431,8 +456,9 @@ def _enrich_item_valuation(
 
     if acquisition_rub is None or invested_extra_rub is None:
         sums = _asset_link_sums_by_item(db, user.id, [item.id], "ASSET_PURCHASE")
+        transfers = _transfer_in_sums_by_item(db, user.id, [item.id])
         invs = _asset_link_sums_by_item(db, user.id, [item.id], "ASSET_INVESTMENT")
-        acq = acquisition_rub if acquisition_rub is not None else sums.get(item.id, 0)
+        acq = acquisition_rub if acquisition_rub is not None else sums.get(item.id, 0) + transfers.get(item.id, 0)
         inv_extra = (
             invested_extra_rub
             if invested_extra_rub is not None
@@ -524,6 +550,8 @@ def get_items(
 
     item_ids = [item.id for item in items_out]
     purchase_sums = _asset_link_sums_by_item(db, user.id, item_ids, "ASSET_PURCHASE")
+    for item_id, total in _transfer_in_sums_by_item(db, user.id, item_ids).items():
+        purchase_sums[item_id] = purchase_sums.get(item_id, 0) + total
     invest_sums = _asset_link_sums_by_item(db, user.id, item_ids, "ASSET_INVESTMENT")
     market_items = [
         item

@@ -37,6 +37,7 @@ import { FilterSection } from "@/components/filter-panel";
 import { DateField } from "@/components/ui/form-field";
 import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CategoryIconImage } from "@/components/category-icon-image";
+import { capitalTransferBucket } from "@/lib/asset-dynamics-utils";
 import { buildCategoryLookup, type CategoryNode } from "@/lib/categories";
 import { ItemSelector } from "@/components/item-selector";
 import { SegmentedSelector } from "@/components/ui/segmented-selector";
@@ -3131,6 +3132,23 @@ export default function AssetsDynamicsPage() {
                                               }
                                             }
                                             if (tx.direction === "TRANSFER") {
+                                              const bucket = capitalTransferBucket(
+                                                tx,
+                                                item.id,
+                                                item.primary_value_kind,
+                                                isMarketOrCryptoForFlow
+                                              );
+                                              if (bucket === "skip") return;
+                                              if (bucket === "purchase") {
+                                                totalExpenseRub += Math.abs(rubCents);
+                                                if (curUnits != null) totalExpenseCur += Math.abs(curUnits);
+                                                return;
+                                              }
+                                              if (bucket === "sale") {
+                                                totalSaleRub += Math.abs(rubCents);
+                                                if (curUnits != null) totalSaleCur += Math.abs(curUnits);
+                                                return;
+                                              }
                                               totalTransferRub += rubCents;
                                               if (curUnits != null) totalTransferCur += curUnits;
                                               return;

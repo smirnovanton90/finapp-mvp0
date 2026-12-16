@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
+from capital_flow import tracks_money_balance
 from market_utils import is_crypto_item, is_moex_item
 from models import Item, Transaction
 from timezones import transaction_instant
@@ -28,6 +29,9 @@ _reconcile_lock = threading.Lock()
 
 def signed_item_delta(tx: Transaction, item_id: int, items_by_id: dict[int, Item]) -> int:
     """Дельта транзакции в валюте счёта item_id. Та же формула, что у контрольных точек."""
+    item = items_by_id.get(item_id)
+    if item is not None and not tracks_money_balance(item):
+        return 0
     amt = tx.amount_primary_minor or 0
     amt_counterparty_raw = tx.amount_counterparty if tx.amount_counterparty is not None else amt
     if tx.primary_item_id == item_id:

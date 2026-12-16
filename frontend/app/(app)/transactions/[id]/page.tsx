@@ -8,7 +8,6 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowDown,
   ArrowLeftRight,
-  Ban,
   Building2,
   RotateCcw,
   User,
@@ -90,6 +89,7 @@ import {
   deleteIconPath,
   editIconPath,
   refreshIconPath,
+  skippedPlannedIconPath,
   splitIconPath,
   transactionTypeIconPath,
   transferIconPath,
@@ -569,22 +569,20 @@ export default function TransactionDetailPage() {
 
   const statusBadge = (
     <div className="inline-flex items-center gap-1.5 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-      {isPlannedSkipped ? (
-        <Ban className="size-4 shrink-0" aria-hidden />
-      ) : (
-        <Image
-          src={
-            isConfirmed
+      <Image
+        src={
+          isPlannedSkipped
+            ? skippedPlannedIconPath(tx.direction)
+            : isConfirmed
               ? "/images/transaction-status/confirmed.png"
               : "/images/transaction-status/unconfirmed.png"
-          }
-          width={16}
-          height={16}
-          alt=""
-          unoptimized
-          className="shrink-0"
-        />
-      )}
+        }
+        width={isPlannedSkipped ? 20 : 16}
+        height={isPlannedSkipped ? 20 : 16}
+        alt=""
+        unoptimized
+        className="shrink-0"
+      />
       <span>{statusLabel}</span>
     </div>
   );
@@ -1212,7 +1210,8 @@ export default function TransactionDetailPage() {
         key: "skip",
         label: "Пропустить",
         ariaLabel: "Закрыть плановую транзакцию без платежа",
-        Icon: Ban,
+        iconSrc: skippedPlannedIconPath(tx.direction),
+        iconPx: 34,
         disabled: actionBusy,
         onClick: () => void skipPlanned(),
       });

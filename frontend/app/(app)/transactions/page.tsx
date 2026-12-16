@@ -259,6 +259,7 @@ import {
   copyIconPath,
   counterpartyNoneIconPath,
   deleteIconPath,
+  skippedPlannedIconPath,
   transferIconPath,
 } from "@/lib/image-paths";
 import { resolveApiImageUrl } from "@/lib/api-image-url";
@@ -2043,13 +2044,11 @@ function TransactionCardRow({
   const canRealize = isPlanned && !tx.isDeleted && !isRealized && !isSkipped;
   const canSkip = canRealize;
 
-  const StatusIcon = isSkipped
-    ? Ban
-    : isRealized
-      ? BadgeCheck
-      : isConfirmed
-        ? CheckCircle2
-        : CircleDashed;
+  const StatusIcon = isRealized
+    ? BadgeCheck
+    : isConfirmed
+      ? CheckCircle2
+      : CircleDashed;
   const statusBaseClass = tx.isDeleted
     ? "text-slate-400"
     : isSkipped
@@ -2640,8 +2639,14 @@ function TransactionCardRow({
             <Tooltip content={statusHint}>
               <IconButton
                 aria-label={statusHint}
-                appearance={isConfirmed ? "inactive" : "default"}
-                style={isConfirmed ? { color: GREEN } : undefined}
+                appearance={isConfirmed || isSkipped ? "inactive" : "default"}
+                style={
+                  isSkipped
+                    ? undefined
+                    : isConfirmed
+                      ? { color: GREEN }
+                      : undefined
+                }
                 onClick={() => onConfirm(tx)}
                 disabled={
                   tx.isDeleted ||
@@ -2652,7 +2657,18 @@ function TransactionCardRow({
                   isSkipped
                 }
                 >
-                  <StatusIcon />
+                  {isSkipped ? (
+                    <NextImage
+                      src={skippedPlannedIconPath(tx.direction)}
+                      alt=""
+                      width={20}
+                      height={20}
+                      unoptimized
+                      className="size-5 object-contain"
+                    />
+                  ) : (
+                    <StatusIcon />
+                  )}
                 </IconButton>
             </Tooltip>
             {canRealize && (
@@ -2673,11 +2689,17 @@ function TransactionCardRow({
               <Tooltip content="Пропустить">
                 <IconButton
                   aria-label="Пропустить плановую транзакцию"
-                  style={{ color: PLACEHOLDER_COLOR_DARK }}
                   onClick={() => onSkip(tx)}
                   disabled={isRealizeDisabled}
                 >
-                  <Ban />
+                  <NextImage
+                    src={skippedPlannedIconPath(tx.direction)}
+                    alt=""
+                    width={22}
+                    height={22}
+                    unoptimized
+                    className="size-[22px] object-contain"
+                  />
                 </IconButton>
               </Tooltip>
             )}

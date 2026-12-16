@@ -198,6 +198,15 @@ export function transactionTypeIconPath(type: "ACTUAL" | "PLANNED"): string {
     : `${IMAGES_BASE}/transaction-type/planned.png`;
 }
 
+/** 3D-иконка «Пропустить» плановую: доход / расход (перевод — как расход). */
+export function skippedPlannedIconPath(
+  direction: "INCOME" | "EXPENSE" | "TRANSFER"
+): string {
+  return direction === "INCOME"
+    ? `${IMAGES_BASE}/transaction-status/skipped-income.png`
+    : `${IMAGES_BASE}/transaction-status/skipped-expense.png`;
+}
+
 /** 3D-иконка вида операции в мобильном визарде транзакции. */
 export type TransactionKindIcon =
   | "income"

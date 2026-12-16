@@ -66,6 +66,25 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   return w.SpeechRecognition || w.webkitSpeechRecognition || null;
 }
 
+/**
+ * Только читать уже выданное разрешение — без нового системного диалога.
+ * На iOS Permissions API для microphone часто нет: тогда не трогаем getUserMedia
+ * рядом с SpeechRecognition (иначе второй запрос доступа).
+ */
+async function isMicrophoneAlreadyGranted(): Promise<boolean> {
+  if (typeof navigator === "undefined") return false;
+  const perms = navigator.permissions;
+  if (!perms?.query) return false;
+  try {
+    const status = await perms.query({
+      name: "microphone" as PermissionName,
+    });
+    return status.state === "granted";
+  } catch {
+    return false;
+  }
+}
+
 export type AiChatComposerModelOption = {
   value: string;
   label: string;
@@ -280,9 +299,23 @@ export function AiChatComposerInput({
     setVoiceLevels(null);
   }, []);
 
+  const keepTextareaFocused = React.useCallback(() => {
+    const el = textareaRef.current;
+    if (!el || locked) return;
+    // preventScroll: iOS иначе дёргает ленту чата при возврате фокуса.
+    el.focus({ preventScroll: true });
+  }, [locked]);
+
   const startVoiceMeter = React.useCallback(async () => {
     stopVoiceMeter();
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      return;
+    }
+    // Не запрашиваем микрофон второй раз: live-волна только если доступ уже есть.
+    // Иначе CSS-fallback; разрешение даёт один раз SpeechRecognition (и PWA его помнит).
+    const alreadyGranted = await isMicrophoneAlreadyGranted();
+    if (!alreadyGranted) {
+      setVoiceLevels(null);
       return;
     }
     try {
@@ -463,6 +496,7 @@ export function AiChatComposerInput({
     try {
       recognition.start();
       setListening(true);
+      keepTextareaFocused();
       void startVoiceMeter();
     } catch {
       recognitionActiveRef.current = false;
@@ -470,13 +504,36 @@ export function AiChatComposerInput({
       setListening(false);
       onVoiceError?.("Не удалось запустить голосовой ввод");
     }
-  }, [onChange, onVoiceError, startVoiceMeter, stopVoiceMeter, value]);
+  }, [
+    keepTextareaFocused,
+    onChange,
+    onVoiceError,
+    startVoiceMeter,
+    stopVoiceMeter,
+    value,
+  ]);
 
   const toggleListening = () => {
     if (locked) return;
-    if (listening) stopListening();
-    else startListening();
+    if (listening) {
+      stopListening();
+      keepTextareaFocused();
+    } else {
+      startListening();
+    }
   };
+
+  // После смены UI (волна / крестик) iOS может снять фокус — вернуть, чтобы клавиатура жила.
+  React.useLayoutEffect(() => {
+    if (!listening) return;
+    keepTextareaFocused();
+    const t1 = window.setTimeout(keepTextareaFocused, 0);
+    const t2 = window.setTimeout(keepTextareaFocused, 50);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [listening, keepTextareaFocused]);
 
   const discardDictation = () => {
     if (locked) return;
@@ -589,7 +646,8 @@ export function AiChatComposerInput({
             value={value}
             rows={1}
             disabled={locked}
-            readOnly={listening}
+            // Не readOnly при диктовке: на iOS readOnly схлопывает клавиатуру.
+            // Ввод с клавиатуры режем в onChange/onKeyDown, фокус оставляем.
             placeholder={listening ? "Слушаю…" : placeholder}
             style={{
               ...(isDark
@@ -665,9 +723,16 @@ export function AiChatComposerInput({
                   "disabled:pointer-events-none disabled:opacity-50",
                   "hover:bg-[rgba(108,93,215,0.18)]"
                 )}
+                onPointerDown={(e) => {
+                  if (e.button !== 0) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
                 onClick={(e) => {
+                  e.preventDefault();
                   e.stopPropagation();
                   discardDictation();
+                  keepTextareaFocused();
                 }}
               >
                 <Image src="/images/chat-controls/close.png" width={20} height={20} alt="" unoptimized />
@@ -823,9 +888,17 @@ export function AiChatComposerInput({
                   "disabled:pointer-events-none disabled:opacity-50",
                   "hover:bg-[rgba(108,93,215,0.18)]"
                 )}
+                onPointerDown={(e) => {
+                  // Не даём снять фокус с textarea → клавиатура остаётся открытой.
+                  if (e.button !== 0) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
                 onClick={(e) => {
+                  e.preventDefault();
                   e.stopPropagation();
                   toggleListening();
+                  keepTextareaFocused();
                 }}
               >
                 {listening ? (

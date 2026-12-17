@@ -184,7 +184,7 @@ export function PlanSnapshotPeriodTotals({
       >
         <div className="flex flex-col gap-3 px-4 py-4">
           <h3 className="text-base font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-            Плановые платежи
+            Планы платежей
           </h3>
           <DirectionAmounts
             label="Доходы"
@@ -194,6 +194,27 @@ export function PlanSnapshotPeriodTotals({
           <DirectionAmounts
             label="Расходы"
             byCurrency={summary.plannedExpenseByCurrency}
+            tone="expense"
+          />
+        </div>
+      </section>
+
+      <section
+        className="relative w-full overflow-hidden rounded-lg outline-none"
+        style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+      >
+        <div className="flex flex-col gap-3 px-4 py-4">
+          <h3 className="text-base font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+            Платежи без плана
+          </h3>
+          <DirectionAmounts
+            label="Доходы"
+            byCurrency={summary.orphanIncomeByCurrency}
+            tone="income"
+          />
+          <DirectionAmounts
+            label="Расходы"
+            byCurrency={summary.orphanExpenseByCurrency}
             tone="expense"
           />
         </div>

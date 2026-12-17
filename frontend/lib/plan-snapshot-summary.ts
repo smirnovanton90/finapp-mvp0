@@ -175,10 +175,14 @@ export function budgetAmountForViewPeriod(
 }
 
 export type SnapshotPeriodSummary = {
-  /** Плановые доходы по валютам (минорные единицы). */
+  /** Доходы планов по валютам (минорные единицы). */
   plannedIncomeByCurrency: Record<string, number>;
-  /** Плановые расходы по валютам (минорные единицы). */
+  /** Расходы планов по валютам (минорные единицы). */
   plannedExpenseByCurrency: Record<string, number>;
+  /** Доходы плановых без плана по валютам. */
+  orphanIncomeByCurrency: Record<string, number>;
+  /** Расходы плановых без плана по валютам. */
+  orphanExpenseByCurrency: Record<string, number>;
   /** Бюджеты доходов за период (копейки RUB). */
   budgetsIncomeRub: number;
   /** Бюджеты расходов за период (копейки RUB). */
@@ -194,7 +198,7 @@ function addCurrencyAmount(
   bag[currency] = (bag[currency] ?? 0) + amount;
 }
 
-/** Свод плановых и бюджетов среза за выбранный период (без факта и без FX). */
+/** Свод планов / без плана / бюджетов за выбранный период (без факта и без FX). */
 export function computeSnapshotPeriodSummary(
   snapshot: PlanSnapshotOut,
   periodType: PlanSnapshotPeriodType,
@@ -209,19 +213,42 @@ export function computeSnapshotPeriodSummary(
   const endUtc = toDateOnly(end);
   const scopeById = options?.categoryScopeById;
 
+  // Переводы и операции планов-переводов не входят.
+  const planById = new Map(
+    (snapshot.payload?.sections?.plans ?? []).map((plan) => [plan.id, plan])
+  );
+
   const plannedIncomeByCurrency: Record<string, number> = {};
   const plannedExpenseByCurrency: Record<string, number> = {};
+  const orphanIncomeByCurrency: Record<string, number> = {};
+  const orphanExpenseByCurrency: Record<string, number> = {};
   for (const tx of snapshot.payload?.sections?.planned_transactions ?? []) {
     if (tx.parent_id != null) continue;
+    if (tx.direction !== "INCOME" && tx.direction !== "EXPENSE") continue;
+
     const day = Date.parse(`${String(tx.date).slice(0, 10)}T12:00:00`);
     if (!Number.isFinite(day)) continue;
     const utc = toDateOnly(new Date(day));
     if (utc < startUtc || utc > endUtc) continue;
     const currency = (tx.currency || "RUB").toUpperCase();
     const amount = Math.max(0, Number(tx.amount_minor) || 0);
-    if (tx.direction === "INCOME") {
+
+    if (tx.plan_id == null) {
+      if (tx.direction === "INCOME") {
+        addCurrencyAmount(orphanIncomeByCurrency, currency, amount);
+      } else {
+        addCurrencyAmount(orphanExpenseByCurrency, currency, amount);
+      }
+      continue;
+    }
+
+    const plan = planById.get(tx.plan_id);
+    if (!plan || (plan.direction !== "INCOME" && plan.direction !== "EXPENSE")) {
+      continue;
+    }
+    if (plan.direction === "INCOME") {
       addCurrencyAmount(plannedIncomeByCurrency, currency, amount);
-    } else if (tx.direction === "EXPENSE") {
+    } else {
       addCurrencyAmount(plannedExpenseByCurrency, currency, amount);
     }
   }
@@ -246,6 +273,8 @@ export function computeSnapshotPeriodSummary(
   return {
     plannedIncomeByCurrency,
     plannedExpenseByCurrency,
+    orphanIncomeByCurrency,
+    orphanExpenseByCurrency,
     budgetsIncomeRub,
     budgetsExpenseRub,
   };

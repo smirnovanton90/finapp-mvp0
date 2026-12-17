@@ -3,14 +3,10 @@
 import { useMemo, useState } from "react";
 
 import { CategoryIconImage } from "@/components/category-icon-image";
-import { CommentChip } from "@/components/comment-chip";
 import { CurrencyChip } from "@/components/currency-chip";
 import {
   formatPlanDateRange,
-  getPlanDueProgress,
-  getPlanScheduleProgress,
   PlanMetricsList,
-  PlanProgressBars,
   PlanVisualIcon,
   type PlanMetricFilter,
 } from "@/components/plan-card";
@@ -147,17 +143,7 @@ export function PlanSnapshotPlanCard({
     [transactions, asOfDateKey]
   );
 
-  const dueProgress = getPlanDueProgress(
-    metrics.realized_amount_minor,
-    metrics.due_amount_minor,
-    isIncome ? "INCOME" : "EXPENSE"
-  );
-  const scheduleProgress = getPlanScheduleProgress(
-    metrics.realized_amount_minor,
-    metrics.planned_amount_minor
-  );
   const periodLabel = formatPlanDateRange(firstDate, lastDate);
-  const commentText = plan.comment?.trim() || "";
 
   const opsForFilter = (filter: PlanMetricFilter): SnapshotPlanTx[] => {
     if (filter === "total") return transactions;
@@ -200,31 +186,6 @@ export function PlanSnapshotPlanCard({
         className="flex flex-col gap-3 px-4 py-3"
         style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
       >
-        <div className="flex flex-col gap-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span
-              className="text-[24px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
-              style={{ color: dueProgress.color }}
-            >
-              {formatAmount(metrics.realized_amount_minor)}
-            </span>
-            <span className="text-base font-medium" style={{ color: MUTED }}>
-              /
-            </span>
-            <span
-              className="text-[24px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
-              style={{ color: ACTIVE_TEXT_DARK }}
-            >
-              {formatAmount(metrics.planned_amount_minor)}
-            </span>
-            <CurrencyChip code={currency} />
-          </div>
-          <PlanProgressBars
-            dueProgress={dueProgress}
-            scheduleProgress={scheduleProgress}
-          />
-        </div>
-
         <PlanMetricsList
           plan={metrics}
           currency={currency}
@@ -309,8 +270,6 @@ export function PlanSnapshotPlanCard({
             );
           }}
         />
-
-        {commentText ? <CommentChip text={commentText} /> : null}
       </div>
     </article>
   );

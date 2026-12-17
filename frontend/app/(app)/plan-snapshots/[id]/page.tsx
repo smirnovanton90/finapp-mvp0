@@ -174,15 +174,27 @@ export default function PlanSnapshotDetailPage() {
 
   const title = formatSnapshotCardTitle(snapshot);
   const sections = snapshot.payload?.sections ?? {};
-  const plans = sections.plans ?? [];
+  const plans = (sections.plans ?? []).filter(
+    (plan) => plan.direction !== "TRANSFER"
+  );
   const plannedParents = (sections.planned_transactions ?? [])
     .filter((tx) => tx.parent_id == null)
+    .filter((tx) => tx.direction === "INCOME" || tx.direction === "EXPENSE")
     .filter((tx) => isDateInPeriod(tx.date, periodType, periodKey))
     .slice()
     .sort((a, b) => (a.date || "").localeCompare(b.date || "") || a.id - b.id);
+  const visiblePlanIds = new Set(plans.map((plan) => plan.id));
   const plannedByPlanId = new Map<number, typeof plannedParents>();
+  const orphanIncome: typeof plannedParents = [];
+  const orphanExpense: typeof plannedParents = [];
   for (const tx of plannedParents) {
-    if (tx.plan_id == null) continue;
+    if (tx.plan_id == null) {
+      if (tx.direction === "INCOME") orphanIncome.push(tx);
+      else orphanExpense.push(tx);
+      continue;
+    }
+    // Операции планов-переводов на этом экране не показываем.
+    if (!visiblePlanIds.has(tx.plan_id)) continue;
     const list = plannedByPlanId.get(tx.plan_id) ?? [];
     list.push(tx);
     plannedByPlanId.set(tx.plan_id, list);
@@ -216,18 +228,16 @@ export default function PlanSnapshotDetailPage() {
     />
   );
 
+  const hasOrphans = orphanIncome.length > 0 || orphanExpense.length > 0;
+
   const plansSection = (
     <section className="flex flex-col gap-3">
       <h2 className="px-1 text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
         Планы платежей
       </h2>
-      {plans.length === 0 ? (
+      {visiblePlans.length === 0 ? (
         <p className="px-1 text-sm leading-5" style={{ color: MUTED }}>
-          В срезе нет планов платежей.
-        </p>
-      ) : visiblePlans.length === 0 ? (
-        <p className="px-1 text-sm leading-5" style={{ color: MUTED }}>
-          В выбранном периоде нет плановых платежей.
+          В выбранном периоде нет планов платежей.
         </p>
       ) : (
         <div className="flex flex-col gap-3">
@@ -245,6 +255,46 @@ export default function PlanSnapshotDetailPage() {
       )}
     </section>
   );
+
+  const orphansSection = hasOrphans ? (
+    <section className="flex flex-col gap-3">
+      <h2 className="px-1 text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+        Платежи без плана
+      </h2>
+      <div className="flex flex-col gap-3">
+        {orphanIncome.length > 0 ? (
+          <PlanSnapshotPlanCard
+            key="orphan-income"
+            plan={{
+              id: -1,
+              name: "Доходы",
+              direction: "INCOME",
+              comment: null,
+            }}
+            transactions={orphanIncome}
+            asOfDateKey={asOfDateKey}
+            categoryLookup={categoryLookup}
+            apiBase={API_BASE}
+          />
+        ) : null}
+        {orphanExpense.length > 0 ? (
+          <PlanSnapshotPlanCard
+            key="orphan-expense"
+            plan={{
+              id: -2,
+              name: "Расходы",
+              direction: "EXPENSE",
+              comment: null,
+            }}
+            transactions={orphanExpense}
+            asOfDateKey={asOfDateKey}
+            categoryLookup={categoryLookup}
+            apiBase={API_BASE}
+          />
+        ) : null}
+      </div>
+    </section>
+  ) : null;
 
   const budgetsSection = (
     <section className="flex flex-col gap-3">
@@ -377,6 +427,7 @@ export default function PlanSnapshotDetailPage() {
             categoryLookup={categoryLookup}
           />
           {plansSection}
+          {orphansSection}
           {budgetsSection}
           {metaFooter}
         </div>

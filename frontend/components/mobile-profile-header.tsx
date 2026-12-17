@@ -71,7 +71,13 @@ export function MobileProfileHeader({
   return (
     <header
       data-screen-header
-      className={cn("sticky top-0 z-30 -mx-4 bg-black px-4 pb-2 pt-4", className)}
+      className={cn(
+        // Mobile: sticky на чёрном фоне с компенсацией padding оболочки.
+        // Desktop: тот же состав (аватар + имя + действия), без мобильной подложки.
+        "sticky top-0 z-30 -mx-4 bg-black px-4 pb-2 pt-4",
+        "md:static md:z-auto md:mx-0 md:bg-transparent md:px-0 md:pt-6 md:pb-3",
+        className
+      )}
       style={style}
     >
       <div className="flex items-center gap-3">

@@ -18,7 +18,6 @@ import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
-  User,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -53,15 +52,13 @@ import {
   type DashboardCashflowOut,
   type PlannedDueItemOut,
   type PlannedDueSummaryOut,
-  fetchUserMe,
-  fetchUserPhotoAsBlob,
   fetchAiDashboardBrief,
   FxRateOut,
   ItemKind,
   ItemOut,
   BudgetOut,
+  type BudgetPeriod,
   TransactionOut,
-  UserMeOut,
 } from "@/lib/api";
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { CurrencyChip, type CurrencyChipTone } from "@/components/currency-chip";
@@ -80,6 +77,7 @@ import {
 } from "@/lib/image-paths";
 import { ACCENT, ACCENT_FILL_LIGHT_SOLID, ACTIVE_TEXT_DARK, BURGUNDY, GREEN, GREEN_TRANSACTION, MODAL_BG, ORANGE, ORANGE_FILL, OVERDUE_FILL, RED, TX_HEADER_EXPENSE_BG, TX_HEADER_INCOME_BG } from "@/lib/colors";
 import { cn } from "@/lib/utils";
+import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import {
   CASHFLOW_BUCKET_ORDER,
   CASHFLOW_LABELS,
@@ -89,15 +87,51 @@ import {
 } from "@/lib/cashflow-buckets";
 import {
   DEFAULT_DASHBOARD_LAYERS,
-  DASHBOARD_LAYER_OPTIONS,
   buildBudgetGapsByLabel,
   cashflowAmountForLayers,
-  displayWealthForLayers,
   rangesExactlyMatch,
   toggleDashboardLayer,
   type BudgetLayerInput,
   type DashboardLayers,
 } from "@/lib/dashboard-layers";
+
+const CASHFLOW_LAYER_CHIPS = [
+  { key: "fact" as const, label: "Ф", ariaLabel: "Факт" },
+  { key: "planned" as const, label: "П", ariaLabel: "Плановые платежи" },
+  { key: "budgets" as const, label: "Б", ariaLabel: "Бюджеты" },
+];
+
+type BudgetPeriodFilter = Extract<BudgetPeriod, "WEEKLY" | "MONTHLY" | "YEARLY">;
+
+const BUDGET_PERIOD_FILTER_CHIPS: {
+  key: BudgetPeriodFilter;
+  label: string;
+  ariaLabel: string;
+}[] = [
+  { key: "WEEKLY", label: "Н", ariaLabel: "Еженедельные бюджеты" },
+  { key: "MONTHLY", label: "М", ariaLabel: "Ежемесячные бюджеты" },
+  { key: "YEARLY", label: "Г", ariaLabel: "Ежегодные бюджеты" },
+];
+
+const ALL_BUDGET_PERIOD_FILTERS = new Set<BudgetPeriodFilter>([
+  "WEEKLY",
+  "MONTHLY",
+  "YEARLY",
+]);
+
+function toggleBudgetPeriodFilter(
+  prev: Set<BudgetPeriodFilter>,
+  key: BudgetPeriodFilter
+): Set<BudgetPeriodFilter> {
+  const next = new Set(prev);
+  if (next.has(key)) {
+    if (next.size <= 1) return prev;
+    next.delete(key);
+  } else {
+    next.add(key);
+  }
+  return next;
+}
 
 /** Подложка в стиле карточки актива: MODAL_BG, rounded-lg, без бордера. */
 const assetCardSurfaceClass =
@@ -369,27 +403,6 @@ function CashflowStrike({
       data-on={on ? "true" : "false"}
       className={delay ? "cashflow-strike cashflow-strike-late" : "cashflow-strike"}
     />
-  );
-}
-
-function MobilePlusLink({ href, label }: { href: string; label: string }) {
-  return (
-    <Link
-      href={href}
-      aria-label={label}
-      className="grid size-9 shrink-0 place-items-center rounded-[4px] transition-transform active:scale-90"
-      style={{ backgroundColor: ACCENT }}
-    >
-      <Image
-        src="/images/navigation/add.png"
-        width={22}
-        height={22}
-        className="size-[22px] object-contain"
-        alt=""
-        draggable={false}
-        unoptimized
-      />
-    </Link>
   );
 }
 
@@ -1759,16 +1772,6 @@ export default function DashboardPage() {
   const [budgets, setBudgets] = useState<BudgetOut[]>([]);
   const [budgetProgress, setBudgetProgress] = useState<BudgetProgress[]>([]);
   const [budgetsProgressLoading, setBudgetsProgressLoading] = useState(true);
-  const [userProfile, setUserProfile] = useState<UserMeOut | null>(null);
-  /** Кэш имени: чтобы на мобилке сразу «Антон», а не логин из сессии до fetchUserMe. */
-  const [cachedGreetingName, setCachedGreetingName] = useState(() => {
-    if (typeof window === "undefined") return "";
-    try {
-      return window.localStorage.getItem("finapp.dashboard.greetingName")?.trim() || "";
-    } catch {
-      return "";
-    }
-  });
   const [aiBriefText, setAiBriefText] = useState<string | null>(null);
   const [aiBriefLoading, setAiBriefLoading] = useState(false);
   const [advisorNonce, setAdvisorNonce] = useState(0);
@@ -1777,7 +1780,6 @@ export default function DashboardPage() {
   const previousAdvisorTipsRef = useRef<string[]>([]);
   const advisorRequestIdRef = useRef(0);
   const advisorLoadingStartedAtRef = useRef(0);
-  const [userPhotoUrl, setUserPhotoUrl] = useState<string | null>(null);
   const [fxRates, setFxRates] = useState<FxRateOut[]>([]);
   const [categoryNodes, setCategoryNodes] = useState<CategoryNode[]>([]);
   const [fxRatesByDate, setFxRatesByDate] = useState<Record<string, FxRateOut[]>>(
@@ -1789,7 +1791,13 @@ export default function DashboardPage() {
   const [expenseHover, setExpenseHover] = useState<CategorySegment | null>(null);
   const [mobileDetail, setMobileDetail] = useState<"structure" | null>(null);
   const [mobileDetailExpanded, setMobileDetailExpanded] = useState(false);
-  const [layers, setLayers] = useState<DashboardLayers>(DEFAULT_DASHBOARD_LAYERS);
+  /** Слои F/B/P только для виджета «Доходы и расходы». */
+  const [cashflowLayers, setCashflowLayers] = useState<DashboardLayers>(
+    DEFAULT_DASHBOARD_LAYERS
+  );
+  const [budgetPeriodFilter, setBudgetPeriodFilter] = useState<Set<BudgetPeriodFilter>>(
+    () => new Set(ALL_BUDGET_PERIOD_FILTERS)
+  );
   /** Проекцию dailyRows всегда считаем с плановыми — нужна для слоя planned. */
   const showPlan = true;
   const [cashflowExpanded, setCashflowExpanded] = useState({
@@ -1958,50 +1966,6 @@ export default function DashboardPage() {
     };
   }, [session]);
 
-  useEffect(() => {
-    if (!session) return;
-    let active = true;
-    let blobUrl: string | null = null;
-
-    const loadProfile = async () => {
-      try {
-        const profile = await fetchUserMe();
-        if (!active) return;
-        setUserProfile(profile);
-        if (!profile.photo_url) return;
-        if (profile.photo_url.includes("googleusercontent.com")) {
-          setUserPhotoUrl(profile.photo_url);
-          return;
-        }
-        blobUrl = await fetchUserPhotoAsBlob();
-        if (active) setUserPhotoUrl(blobUrl);
-      } catch {
-        if (active) setUserPhotoUrl(null);
-      }
-    };
-
-    loadProfile();
-    return () => {
-      active = false;
-      if (blobUrl) URL.revokeObjectURL(blobUrl);
-    };
-  }, [session]);
-
-  const profileFirstName =
-    userProfile?.first_name?.trim() || userProfile?.name?.trim().split(/\s+/)[0] || "";
-  const greetingName = profileFirstName || cachedGreetingName;
-  const avatarLetter = greetingName.slice(0, 1).toUpperCase();
-
-  useEffect(() => {
-    if (!profileFirstName) return;
-    setCachedGreetingName(profileFirstName);
-    try {
-      window.localStorage.setItem("finapp.dashboard.greetingName", profileFirstName);
-    } catch {
-      /* ignore quota / private mode */
-    }
-  }, [profileFirstName]);
-
   const rateByCode = useMemo(() => {
     const map: Record<string, number> = { RUB: 1 };
     fxRates.forEach((rate) => {
@@ -2097,6 +2061,15 @@ export default function DashboardPage() {
     () => budgets.filter((budget) => !budget.deleted_at),
     [budgets]
   );
+
+  const filteredBudgets = useMemo(() => {
+    const showCustom =
+      budgetPeriodFilter.size === ALL_BUDGET_PERIOD_FILTERS.size;
+    return activeBudgets.filter((budget) => {
+      if (budget.period === "CUSTOM") return showCustom;
+      return budgetPeriodFilter.has(budget.period as BudgetPeriodFilter);
+    });
+  }, [activeBudgets, budgetPeriodFilter]);
 
   const budgetSummaryById = useMemo(() => {
     const progressById = new Map(budgetProgress.map((row) => [row.goal_id, row.rub_cents]));
@@ -2269,9 +2242,9 @@ export default function DashboardPage() {
       buildBudgetGapsByLabel({
         budgets: budgetLayerInputs.filter((b) => b.direction === "INCOME"),
         plannedByLabel: plannedByLabelIncome,
-        layers,
+        layers: cashflowLayers,
       }),
-    [budgetLayerInputs, layers, plannedByLabelIncome]
+    [budgetLayerInputs, cashflowLayers, plannedByLabelIncome]
   );
 
   const expenseBudgetGaps = useMemo(
@@ -2279,9 +2252,9 @@ export default function DashboardPage() {
       buildBudgetGapsByLabel({
         budgets: budgetLayerInputs.filter((b) => b.direction === "EXPENSE"),
         plannedByLabel: plannedByLabelExpense,
-        layers,
+        layers: cashflowLayers,
       }),
-    [budgetLayerInputs, layers, plannedByLabelExpense]
+    [budgetLayerInputs, cashflowLayers, plannedByLabelExpense]
   );
 
   const incomeBreakdown = useMemo(
@@ -2289,11 +2262,11 @@ export default function DashboardPage() {
       collapseCategoryRows(
         categoryRows(
           periodCashflow?.income,
-          layers.budgets ? incomeBudgetGaps.gapByLabel : undefined
+          cashflowLayers.budgets ? incomeBudgetGaps.gapByLabel : undefined
         ),
         CATEGORY_BREAKDOWN_LIMIT
       ),
-    [incomeBudgetGaps.gapByLabel, layers.budgets, periodCashflow]
+    [incomeBudgetGaps.gapByLabel, cashflowLayers.budgets, periodCashflow]
   );
 
   const expenseBreakdown = useMemo(
@@ -2301,11 +2274,11 @@ export default function DashboardPage() {
       collapseCategoryRows(
         categoryRows(
           periodCashflow?.expense,
-          layers.budgets ? expenseBudgetGaps.gapByLabel : undefined
+          cashflowLayers.budgets ? expenseBudgetGaps.gapByLabel : undefined
         ),
         CATEGORY_BREAKDOWN_LIMIT
       ),
-    [expenseBudgetGaps.gapByLabel, layers.budgets, periodCashflow]
+    [expenseBudgetGaps.gapByLabel, cashflowLayers.budgets, periodCashflow]
   );
 
   const incomeCashflow = useMemo(() => {
@@ -2358,7 +2331,7 @@ export default function DashboardPage() {
   const incomeBucketGroups = useMemo<CashflowBucketGroup[]>(() => {
     const categories = categoryRows(
       periodCashflow?.income,
-      layers.budgets ? incomeBudgetGaps.gapByLabel : undefined
+      cashflowLayers.budgets ? incomeBudgetGaps.gapByLabel : undefined
     );
     return [
       {
@@ -2369,12 +2342,12 @@ export default function DashboardPage() {
         categories,
       },
     ];
-  }, [incomeBudgetGaps.gapByLabel, layers.budgets, periodCashflow]);
+  }, [incomeBudgetGaps.gapByLabel, cashflowLayers.budgets, periodCashflow]);
 
   const expenseBucketGroups = useMemo<CashflowBucketGroup[]>(() => {
     const categories = categoryRows(
       periodCashflow?.expense,
-      layers.budgets ? expenseBudgetGaps.gapByLabel : undefined
+      cashflowLayers.budgets ? expenseBudgetGaps.gapByLabel : undefined
     );
     return [
       {
@@ -2385,7 +2358,7 @@ export default function DashboardPage() {
         categories,
       },
     ];
-  }, [expenseBudgetGaps.gapByLabel, layers.budgets, periodCashflow]);
+  }, [expenseBudgetGaps.gapByLabel, cashflowLayers.budgets, periodCashflow]);
 
   const toggleCashflowExpand = useCallback((direction: "income" | "expense") => {
     setCashflowExpanded((prev) => ({ ...prev, [direction]: !prev[direction] }));
@@ -2870,41 +2843,10 @@ export default function DashboardPage() {
   const netWorthBudgetDelta =
     incomeBudgetGaps.netWorthBudgetDelta + expenseBudgetGaps.netWorthBudgetDelta;
 
-  const displayNetTotal = useMemo(
-    () =>
-      displayWealthForLayers({
-        factValue: netTotal,
-        plannedDelta: planNetDelta,
-        budgetDelta: netWorthBudgetDelta,
-        layers,
-      }),
-    [layers, netTotal, netWorthBudgetDelta, planNetDelta]
-  );
-
-  const displayAssets = useMemo(
-    () =>
-      displayWealthForLayers({
-        factValue: totalAssets,
-        plannedDelta: planAssetsDelta,
-        budgetDelta: 0,
-        layers: { ...layers, budgets: false },
-      }),
-    [layers, planAssetsDelta, totalAssets]
-  );
-
-  const displayLiabilities = useMemo(
-    () =>
-      displayWealthForLayers({
-        factValue: totalLiabilities,
-        plannedDelta: planLiabilitiesDelta,
-        budgetDelta: 0,
-        layers: { ...layers, budgets: false },
-      }),
-    [layers, planLiabilitiesDelta, totalLiabilities]
-  );
-
-  const showWealthDeltaFormat = !layers.fact;
-  const showForecastSubtitle = layers.planned || layers.budgets;
+  // Чистые активы всегда показывают факт — слои F/B/P только у cashflow.
+  const displayNetTotal = netTotal;
+  const displayAssets = totalAssets;
+  const displayLiabilities = totalLiabilities;
 
   const netTotalChangePercent = useMemo(() => {
     if (loading) return null;
@@ -2940,25 +2882,6 @@ export default function DashboardPage() {
       setForecastDateKey(range.endKey);
     },
     []
-  );
-
-  const viewModeSwitcher = (
-    <div
-      className="flex shrink-0 gap-1"
-      role="group"
-      aria-label="Слои сумм: факт, бюджеты, плановые платежи"
-    >
-      {DASHBOARD_LAYER_OPTIONS.map((option) => (
-        <QuickFilterChip
-          key={option.key}
-          label={option.label}
-          ariaLabel={option.ariaLabel}
-          active={layers[option.key]}
-          onClick={() => setLayers((prev) => toggleDashboardLayer(prev, option.key))}
-          className="h-9 justify-center px-2"
-        />
-      ))}
-    </div>
   );
 
   const chartData = useMemo(
@@ -3036,7 +2959,6 @@ export default function DashboardPage() {
       categoriesR,
       budgetsR,
       progressR,
-      profileR,
       txR,
       periodR,
       comparisonR,
@@ -3047,7 +2969,6 @@ export default function DashboardPage() {
       fetchCategories({ includeArchived: false }),
       fetchBudgets(),
       fetchBudgetProgress(),
-      fetchUserMe(),
       fetchDashboardTransactions(feedStartKey),
       fetchDashboardCashflow(periodStartKey, periodEndKey, false),
       fetchDashboardCashflow(twelveMonthStartKey, twelveMonthEndKey, true),
@@ -3064,12 +2985,6 @@ export default function DashboardPage() {
     if (progressR.status === "fulfilled") {
       setBudgetProgress(progressR.value);
       setBudgetsProgressLoading(false);
-    }
-    if (profileR.status === "fulfilled") {
-      setUserProfile(profileR.value);
-      if (profileR.value.photo_url?.includes("googleusercontent.com")) {
-        setUserPhotoUrl(profileR.value.photo_url);
-      }
     }
     if (txR.status === "fulfilled") {
       setTxs(txR.value);
@@ -3199,7 +3114,7 @@ export default function DashboardPage() {
       }))
       .filter(
         (row) =>
-          cashflowAmountForLayers(row.value, row.planned, row.budgetGap, layers) > 0
+          cashflowAmountForLayers(row.value, row.planned, row.budgetGap, cashflowLayers) > 0
       )
       .sort((a, b) => {
         // При смене слоёв (факт / плановые / бюджеты) пересортировываем по убыванию.
@@ -3207,13 +3122,13 @@ export default function DashboardPage() {
           a.value,
           a.planned,
           a.budgetGap,
-          layers
+          cashflowLayers
         );
         const amountB = cashflowAmountForLayers(
           b.value,
           b.planned,
           b.budgetGap,
-          layers
+          cashflowLayers
         );
         return amountB - amountA;
       });
@@ -3241,9 +3156,9 @@ export default function DashboardPage() {
       return <p className="text-sm leading-4 text-white/55">Нет операций</p>;
     }
     const bucket =
-      layers.planned && layers.fact
+      cashflowLayers.planned && cashflowLayers.fact
         ? ("fact_plan" as const)
-        : layers.planned && !layers.fact
+        : cashflowLayers.planned && !cashflowLayers.fact
           ? ("planned" as const)
           : ("actual" as const);
     return (
@@ -3262,7 +3177,7 @@ export default function DashboardPage() {
             row.value,
             row.planned,
             row.budgetGap ?? 0,
-            layers
+            cashflowLayers
           );
           const amountLabel =
             direction === "expense"
@@ -3376,7 +3291,7 @@ export default function DashboardPage() {
         ? incomeBudgetGaps.incomeGapTotal
         : expenseBudgetGaps.expenseGapTotal;
     const budgetTotal = Math.max(0, budgetFull - excludedBudgetSum);
-    const total = cashflowAmountForLayers(factTotal, planTotal, budgetTotal, layers);
+    const total = cashflowAmountForLayers(factTotal, planTotal, budgetTotal, cashflowLayers);
     const sign = direction === "income" ? "+" : "−";
     const signColor = direction === "income" ? GREEN : RED;
     const headerBg = direction === "income" ? TX_HEADER_INCOME_BG : TX_HEADER_EXPENSE_BG;
@@ -3444,38 +3359,18 @@ export default function DashboardPage() {
 
   return (
     <>
-      <main className="min-h-0 text-white/85 md:mx-auto md:max-w-[560px] md:px-2 md:pb-10">
-        {!isDesktop ? (
-          <MobileProfileHeader showSearch={false} trailing={viewModeSwitcher} />
-        ) : (
-          <header
-            data-screen-header
-            className="relative flex flex-col items-center gap-2.5 px-1 pb-2 pt-8"
-          >
-            <div className="absolute right-1 top-8">{viewModeSwitcher}</div>
-            <Link
-              href="/cabinet"
-              aria-label="Открыть личный кабинет"
-              className="grid size-20 shrink-0 place-items-center overflow-hidden rounded-full bg-[rgba(93,95,215,0.22)] text-2xl font-semibold text-white"
-            >
-              {userPhotoUrl ? (
-                <img src={userPhotoUrl} alt="" className="h-full w-full object-cover" />
-              ) : avatarLetter ? (
-                avatarLetter
-              ) : (
-                <User className="size-8" />
-              )}
-            </Link>
-            <h1 className="text-center text-2xl font-semibold leading-none text-white/95">
-              {greetingName ? `Привет, ${greetingName}!` : "Привет!"}{" "}
-              <span aria-hidden>👋</span>
-            </h1>
-          </header>
+      <main
+        className={cn(
+          "min-h-0 text-white/85",
+          isDesktop && cn(CONTENT_WIDTH_CLASS, "px-2 pb-10")
         )}
+      >
+        <MobileProfileHeader showSearch={false} />
 
-        <div className={cn("flex flex-col gap-8", isDesktop ? "pt-6" : "pt-4")}>
+        <div className="flex flex-col gap-8 pt-4">
           <MobileWidgetStack
             storageKey="finapp.dashboard.mobileWidgets"
+            columns={isDesktop ? 2 : 1}
             items={{
               advisor: (
           <section className="flex flex-col gap-3">
@@ -3592,26 +3487,11 @@ export default function DashboardPage() {
                       Чистые активы
                     </h2>
                   </WidgetDragHandle>
-                  {!showForecastSubtitle ? (
-                    <p className="mt-1 text-sm leading-4 text-white/55">
-                      на текущий момент
-                    </p>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setForecastDialogOpen(true)}
-                      className="mt-1 block max-w-full truncate text-left text-sm leading-4 text-white/55 transition-opacity active:opacity-70"
-                      aria-label="Выбрать дату прогноза чистых активов"
-                    >
-                      прогноз на{" "}
-                      <span className="font-semibold" style={{ color: ACCENT }}>
-                        {forecastDateLabel}
-                      </span>
-                    </button>
-                  )}
+                  <p className="mt-1 text-sm leading-4 text-white/55">
+                    на текущий момент
+                  </p>
                 </div>
               </div>
-              <MobilePlusLink href="/assets?openCreate=1" label="Добавить актив" />
             </div>
             <MobileCardPress className="overflow-hidden rounded-[10px]">
             <button
@@ -3631,9 +3511,7 @@ export default function DashboardPage() {
                   <MobileNumberSkeleton className="h-8 w-44" />
                 ) : (
                   <span className="block truncate text-[28px] font-semibold leading-8 tracking-[-0.6px] tabular-nums text-white/85">
-                    {showWealthDeltaFormat
-                      ? formatDeltaRub(displayNetTotal)
-                      : formatSignedRub(displayNetTotal)}
+                    {formatSignedRub(displayNetTotal)}
                   </span>
                 )}
               </div>
@@ -3647,9 +3525,7 @@ export default function DashboardPage() {
                     <MobileNumberSkeleton className="mt-1 h-[18px] w-24" />
                   ) : (
                     <span className="mt-1 block text-base font-medium leading-[18px] tabular-nums text-white/90">
-                      {showWealthDeltaFormat
-                        ? formatDeltaRub(displayAssets)
-                        : formatRub(displayAssets)}
+                      {formatRub(displayAssets)}
                     </span>
                   )}
                 </div>
@@ -3659,9 +3535,7 @@ export default function DashboardPage() {
                     <MobileNumberSkeleton className="mt-1 h-[18px] w-20" />
                   ) : (
                     <span className="mt-1 block text-base font-medium leading-[18px] tabular-nums text-white/90">
-                      {showWealthDeltaFormat
-                        ? formatDeltaRub(displayLiabilities)
-                        : formatLiabilityRub(displayLiabilities)}
+                      {formatLiabilityRub(displayLiabilities)}
                     </span>
                   )}
                 </div>
@@ -3703,7 +3577,24 @@ export default function DashboardPage() {
                   </button>
                 </div>
               </div>
-              <MobilePlusLink href="/transactions?openCreate=1" label="Добавить транзакцию" />
+              <div
+                className="flex shrink-0 gap-1"
+                role="group"
+                aria-label="Слои сумм виджета: факт, бюджеты, плановые"
+              >
+                {CASHFLOW_LAYER_CHIPS.map((option) => (
+                  <QuickFilterChip
+                    key={option.key}
+                    label={option.label}
+                    ariaLabel={option.ariaLabel}
+                    active={cashflowLayers[option.key]}
+                    onClick={() =>
+                      setCashflowLayers((prev) => toggleDashboardLayer(prev, option.key))
+                    }
+                    className="h-9 w-9 justify-center px-0"
+                  />
+                ))}
+              </div>
             </div>
             {renderMobileCashflowCard("income")}
             {renderMobileCashflowCard("expense")}
@@ -3721,7 +3612,26 @@ export default function DashboardPage() {
                   </h2>
                 </WidgetDragHandle>
               </div>
-              <MobilePlusLink href="/budgets" label="Добавить бюджет" />
+              <div
+                className="flex shrink-0 gap-1"
+                role="group"
+                aria-label="Период бюджетов"
+              >
+                {BUDGET_PERIOD_FILTER_CHIPS.map((option) => (
+                  <QuickFilterChip
+                    key={option.key}
+                    label={option.label}
+                    ariaLabel={option.ariaLabel}
+                    active={budgetPeriodFilter.has(option.key)}
+                    onClick={() =>
+                      setBudgetPeriodFilter((prev) =>
+                        toggleBudgetPeriodFilter(prev, option.key)
+                      )
+                    }
+                    className="h-9 w-9 justify-center px-0"
+                  />
+                ))}
+              </div>
             </div>
             {loading ? (
               <div className="flex flex-col">
@@ -3736,11 +3646,15 @@ export default function DashboardPage() {
                   </div>
                 ))}
               </div>
-            ) : activeBudgets.length === 0 ? (
-              <p className="py-2 text-sm leading-4 text-white/55">Бюджетов пока нет</p>
+            ) : filteredBudgets.length === 0 ? (
+              <p className="py-2 text-sm leading-4 text-white/55">
+                {activeBudgets.length === 0
+                  ? "Бюджетов пока нет"
+                  : "Нет бюджетов за выбранный период"}
+              </p>
             ) : (
               <div className="flex flex-col">
-                {[...activeBudgets]
+                {[...filteredBudgets]
                   .sort((a, b) => {
                     if (b.amount !== a.amount) return b.amount - a.amount;
                     return a.name.localeCompare(b.name, "ru", { sensitivity: "base" });

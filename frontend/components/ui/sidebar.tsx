@@ -15,7 +15,7 @@ import { fetchUserMe, fetchUserPhotoAsBlob } from "@/lib/api";
 import { ACTIVE_TEXT_DARK, MODAL_BG, SIDEBAR_BG, SIDEBAR_TEXT_ACTIVE, SIDEBAR_TEXT_INACTIVE } from "@/lib/colors";
 import { useDisplayTimezone } from "@/components/timezone-context";
 import { timeInTimezone, timezoneCityName, timezoneUtcOffset } from "@/lib/timezone";
-import { SIDEBAR_FILTERS_SLOT_ID } from "@/lib/sidebar-filters-slot";
+import { SIDEBAR_FILTERS_SLOT_ID, pageHasFilterPanel } from "@/lib/sidebar-filters-slot";
 import { APP_NAV } from "@/lib/app-nav";
 import { requestAssistantHome } from "@/lib/assistant-home";
 
@@ -119,15 +119,6 @@ function IconFrame({ children }: { children: React.ReactNode }) {
   );
 }
 
-const FILTER_PAGES = ["/assets", "/transactions", "/financial-planning", "/budgets", "/goals", "/categories", "/counterparties"];
-
-/** Страница детального просмотра актива /assets/[id] — без панели фильтров. */
-function isAssetDetailPage(pathname: string): boolean {
-  if (!pathname.startsWith("/assets/")) return false;
-  const segments = pathname.split("/").filter(Boolean);
-  return segments.length === 2;
-}
-
 export function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
@@ -141,9 +132,9 @@ export function Sidebar() {
   const [userPhotoUrl, setUserPhotoUrl] = useState<string | null>(null);
   const userPhotoBlobRef = useRef<string | null>(null);
   const isCabinetActive = pathname === "/cabinet" || pathname.startsWith("/cabinet/");
-  const hasFilters =
-    !isAssetDetailPage(pathname ?? "") &&
-    FILTER_PAGES.some((p) => pathname === p || pathname.startsWith(p + "/"));
+  // List pages with filters only; entity detail routes hide the empty panel.
+  // isFilterPanelCollapsed is kept, so returning to the list restores open/closed.
+  const hasFilters = pageHasFilterPanel(pathname);
   const showFiltersSection = hasFilters && !isCollapsed;
   const isMobile = !isDesktop;
 

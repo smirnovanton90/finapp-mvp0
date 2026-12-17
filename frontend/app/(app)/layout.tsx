@@ -23,6 +23,10 @@ import { MobileWizardOpenProvider, useMobileWizardOpen } from "@/components/mobi
 import { MobileSectionsTrayProvider } from "@/components/mobile-sections-tray-context";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import { useVisualViewportFrame } from "@/hooks/use-visual-viewport-frame";
+import {
+  isFilterEntityDetailPage,
+  pageHasFilterPanel,
+} from "@/lib/sidebar-filters-slot";
 
 // Таймаут неактивности: только когда вкладка в фокусе (visible).
 // При переключении на другое приложение/вкладку таймер не идёт — разлогин не происходит.
@@ -44,33 +48,13 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
   const isDark = theme === "dark";
   const shellRef = useRef<HTMLDivElement>(null);
   useVisualViewportFrame(shellRef, !isDesktop);
-  const isTransactionsPage = pathname === "/transactions" || pathname?.startsWith("/transactions/");
-  const isTransactionDetailPage =
-    pathname?.startsWith("/transactions/") && (pathname.split("/").filter(Boolean).length === 2);
-  const isAssetsPage = pathname === "/assets" || pathname?.startsWith("/assets/");
-  const isAssetDetailPage =
-    pathname?.startsWith("/assets/") && (pathname.split("/").filter(Boolean).length === 2);
   const isDashboardPage = pathname === "/dashboard" || pathname?.startsWith("/dashboard/");
-  const isAssetsPageWithFilters = isAssetsPage && !isAssetDetailPage;
-  const isFinancialPlanningPage = pathname === "/financial-planning" || pathname?.startsWith("/financial-planning/");
-  const isPlanDetailPage =
-    pathname?.startsWith("/financial-planning/") &&
-    (pathname.split("/").filter(Boolean).length === 2);
-  const isFinancialPlanningListPage = isFinancialPlanningPage && !isPlanDetailPage;
-  const isBudgetsPage =
-    pathname === "/budgets" ||
-    pathname?.startsWith("/budgets/") ||
-    pathname === "/goals" ||
-    pathname?.startsWith("/goals/");
-  const isBudgetDetailPage =
-    (pathname?.startsWith("/budgets/") || pathname?.startsWith("/goals/")) &&
-    pathname.split("/").filter(Boolean).length === 2;
-  const isBudgetsPageWithFilters = isBudgetsPage && !isBudgetDetailPage;
-  const isCategoriesPage = pathname === "/categories" || pathname?.startsWith("/categories/");
-  const isCounterpartiesPage = pathname === "/counterparties" || pathname?.startsWith("/counterparties/");
+  const isEntityDetailPage = isFilterEntityDetailPage(pathname);
   const isAssistantPage = pathname === "/assistant" || pathname?.startsWith("/assistant/");
   const isCabinetPage = pathname === "/cabinet" || pathname?.startsWith("/cabinet/");
-  const isSpecialPage = isTransactionsPage || isAssetsPageWithFilters || isFinancialPlanningListPage || isBudgetsPageWithFilters || isCategoriesPage || isCounterpartiesPage || isAssistantPage;
+  // Filter list pages (not entity details) + assistant. Detail routes hide the filter panel;
+  // open/closed state is preserved in sidebar context for restore on back.
+  const isSpecialPage = pageHasFilterPanel(pathname) || isAssistantPage;
   const filtersOpen = isSpecialPage && !isFilterPanelCollapsed;
   const showFiltersStrip = isSpecialPage && !isCollapsed;
   const asidePadding = 20;
@@ -207,13 +191,9 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
                 "--app-bg": mobileCanvasBg,
                 // На карточке актива / бюджета / транзакции отступ safe-area задаёт сама шапка.
                 // Дэшборд / AI теперь используют MobileProfileHeader — safe-area на оболочке.
-                paddingTop:
-                  isAssetDetailPage ||
-                  isBudgetDetailPage ||
-                  isTransactionDetailPage ||
-                  isPlanDetailPage
-                    ? 0
-                    : "env(safe-area-inset-top, 0px)",
+                paddingTop: isEntityDetailPage
+                  ? 0
+                  : "env(safe-area-inset-top, 0px)",
                 paddingLeft: "env(safe-area-inset-left, 0px)",
                 paddingRight: "env(safe-area-inset-right, 0px)",
                 backgroundColor: mobileCanvasBg,
@@ -276,7 +256,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
               // Колонка, а не ряд: иначе блок контента сжимается по ширине и прилипает к левому краю.
               isDesktop &&
                 !isSpecialPage &&
-                !isAssetDetailPage &&
+                !isEntityDetailPage &&
                 !isCabinetPage &&
                 !isDashboardPage &&
                 "flex min-h-full flex-col justify-center",
@@ -317,10 +297,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
                   : undefined
               }
             >
-            {isSpecialPage ||
-            isAssetDetailPage ||
-            isBudgetDetailPage ||
-            isPlanDetailPage ? (
+            {isSpecialPage || isEntityDetailPage ? (
               <div className={cn("w-full min-w-0", !isDesktop && isAssistantPage && "flex min-h-0 flex-1 flex-col")}>
                 {/* Next.js App Router slot может приходить с key=null — keyed Fragment убирает warning. */}
                 <Fragment key="app-route-children">{children}</Fragment>

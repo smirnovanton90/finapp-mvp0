@@ -87,7 +87,6 @@ from transactions import (
 from plans import router as plans_router
 from plan_snapshots import router as plan_snapshots_router
 from categories import router as categories_router, invalidate_category_cache
-from category_service import is_analytics_excluded_category_name
 from goals import router as goals_router
 from counterparties import router as counterparties_router
 from receipts import router as receipts_router
@@ -1702,8 +1701,6 @@ def dashboard_cashflow(
             top_id, top_name = roots[row.category_id]
         else:
             top_id, top_name = None, "Без категории"
-        if is_analytics_excluded_category_name(top_name):
-            continue
         key = (row.direction, top_id)
         bucket = totals.get(key)
         if bucket is None:
@@ -1782,8 +1779,6 @@ def dashboard_cashflow(
             top_id, top_name = roots[row.category_id]
         else:
             top_id, top_name = None, "Без категории"
-        if is_analytics_excluded_category_name(top_name):
-            continue
         wall_day = as_wall_clock(row.transaction_date).date()
         if row.direction == "INCOME":
             if wall_day < today:

@@ -69,6 +69,7 @@ function PlanConfirmPreview({
     photo_url: null,
     photo_updated_at: null,
     deleted_at: null,
+    closed_at: null,
     created_at: new Date().toISOString(),
     total_count: 0,
     realized_count: 0,

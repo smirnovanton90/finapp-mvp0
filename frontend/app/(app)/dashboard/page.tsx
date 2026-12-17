@@ -3681,7 +3681,7 @@ export default function DashboardPage() {
                     return (
                       <Link
                         key={budget.id}
-                        href="/budgets"
+                        href={`/budgets/${budget.id}`}
                         className="flex items-center gap-2.5 py-2 transition-opacity active:opacity-70"
                       >
                         <CategoryIconImage

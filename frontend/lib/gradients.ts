@@ -110,3 +110,25 @@ export const LIABILITY_DETAIL_HEADER_GRADIENT_TX =
   "radial-gradient(ellipse 70% 50% at 18% 55%, rgba(58, 26, 82, 0.26) 0%, transparent 70%)," +
   "radial-gradient(ellipse 65% 45% at 82% 48%, rgba(122, 32, 64, 0.18) 0%, transparent 68%)," +
   "linear-gradient(180deg, #000000 0%, #120610 28%, #1e0c16 52%, #080306 78%, #000000 100%)";
+
+/**
+ * На десктопе: вместо чёрной «коробки» — мягкая полупрозрачная подложка
+ * (сходит в transparent вниз) + чуть усиленные цветные пятна.
+ * Иначе radials почти не читаются на APP_BG_GRADIENT.
+ */
+export function headerGradientWithoutBlackBase(gradient: string): string {
+  return gradient
+    .replace(
+      /,\s*linear-gradient\(180deg,\s*#000000[^)]*\)/,
+      ", linear-gradient(180deg, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0.22) 38%, rgba(0,0,0,0.06) 62%, transparent 82%)"
+    )
+    .replace(
+      /rgba\((\d+),\s*(\d+),\s*(\d+),\s*(0\.\d+|1(?:\.0+)?|\.\d+)\)/g,
+      (_match, r: string, g: string, b: string, a: string) => {
+        // Не трогаем чёрную подложку выше (rgb 0,0,0).
+        if (r === "0" && g === "0" && b === "0") return _match;
+        const next = Math.min(0.95, Number(a) * 1.75);
+        return `rgba(${r}, ${g}, ${b}, ${next.toFixed(2)})`;
+      }
+    );
+}

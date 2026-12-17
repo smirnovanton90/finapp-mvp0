@@ -48,7 +48,19 @@ import {
   buildCounterpartyDisplayName,
   getCounterpartyTypeLabel,
 } from "@/lib/counterparty-utils";
-import { TX_DETAIL_HEADER_GRADIENT_TRANSFER } from "@/lib/gradients";
+import {
+  detailBodyClass,
+  detailHeaderContentClass,
+  detailHeaderGradientClass,
+  detailHeaderGradientStyle,
+  detailHeaderPaddingTop,
+  detailHeaderShellClass,
+  detailPageMainClass,
+} from "@/lib/detail-header-layout";
+import {
+  TX_DETAIL_HEADER_GRADIENT_TRANSFER,
+  headerGradientWithoutBlackBase,
+} from "@/lib/gradients";
 import {
   addIconPath,
   deleteIconPath,
@@ -88,7 +100,9 @@ function resolveImageUrl(url: string | null | undefined) {
 export default function CounterpartyDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
-  const { isDesktop } = useSidebar();
+  const { isDesktop: viewportIsDesktop } = useSidebar();
+  /** Карточка контрагента: на desktop тот же UI, что на mobile. */
+  const isDesktop = false;
   const counterpartyId = Number(params?.id);
 
   const [counterparty, setCounterparty] = useState<CounterpartyOut | null>(null);
@@ -511,19 +525,26 @@ export default function CounterpartyDetailPage() {
     </>
   );
 
+  const heroGradient = viewportIsDesktop
+    ? headerGradientWithoutBlackBase(TX_DETAIL_HEADER_GRADIENT_TRANSFER)
+    : TX_DETAIL_HEADER_GRADIENT_TRANSFER;
+
   if (!isDesktop) {
     return (
-      <main className="w-full max-w-none min-h-screen px-0 pb-28 pt-0">
+      <main className={detailPageMainClass(viewportIsDesktop)}>
         <div className="relative mx-auto flex w-full flex-col">
           <div
             data-screen-header
-            className="relative flex w-screen max-w-none flex-col gap-5 px-4 pb-10 ml-[calc(-50vw+50%)]"
-            style={{ paddingTop: "calc(env(safe-area-inset-top, 0px) + 28px)" }}
+            className={detailHeaderShellClass(viewportIsDesktop)}
+            style={{ paddingTop: detailHeaderPaddingTop(viewportIsDesktop) }}
           >
             <div
               aria-hidden
-              className="pointer-events-none absolute inset-x-0 top-0 z-0 overflow-hidden"
-              style={{ bottom: showHeroPhoto ? "0px" : "-72px" }}
+              className={detailHeaderGradientClass(Boolean(showHeroPhoto && heroPhotoUrl))}
+              style={detailHeaderGradientStyle(
+                viewportIsDesktop,
+                Boolean(showHeroPhoto && heroPhotoUrl)
+              )}
             >
               {showHeroPhoto && heroPhotoUrl ? (
                 <div
@@ -554,46 +575,56 @@ export default function CounterpartyDetailPage() {
               ) : (
                 <div
                   className="absolute inset-0"
-                  style={{ background: TX_DETAIL_HEADER_GRADIENT_TRANSFER }}
+                  style={{ background: heroGradient }}
                 />
               )}
             </div>
-            <div className="relative z-10 flex min-h-9 items-center justify-center">
-              <div className="absolute left-0 top-1/2 -translate-y-1/2">{backButton}</div>
-            </div>
-            {showHeroPhoto ? (
-              canEdit ? (
-                <button
-                  type="button"
-                  className="relative z-10 h-[min(56vw,280px)] w-full shrink-0 active:opacity-90"
-                  aria-label={isLegal ? "Изменить логотип" : "Изменить фото"}
-                  onClick={() => openFieldEdit("image")}
-                />
-              ) : (
-                <div
-                  className="relative z-10 h-[min(56vw,280px)] w-full shrink-0"
-                  aria-hidden
-                />
-              )
-            ) : null}
-            <div
-              className={cn(
-                "relative z-10 flex flex-col items-center px-2 text-center",
-                showHeroPhoto && "gap-5"
-              )}
-            >
-              {!showHeroPhoto ? heroIcon : null}
+            <div className={detailHeaderContentClass(viewportIsDesktop)}>
+              <div className="pointer-events-auto relative z-10 flex min-h-9 items-center justify-center">
+                <div className="absolute left-0 top-1/2 -translate-y-1/2">{backButton}</div>
+              </div>
+              {showHeroPhoto ? (
+                canEdit ? (
+                  <button
+                    type="button"
+                    className="pointer-events-auto relative z-10 h-[min(56vw,280px)] w-full shrink-0 active:opacity-90"
+                    aria-label={isLegal ? "Изменить логотип" : "Изменить фото"}
+                    onClick={() => openFieldEdit("image")}
+                  />
+                ) : (
+                  <div
+                    className="relative z-10 h-[min(56vw,280px)] w-full shrink-0"
+                    aria-hidden
+                  />
+                )
+              ) : null}
               <div
                 className={cn(
-                  "flex w-full flex-col items-center",
-                  showHeroPhoto && "pt-2"
+                  "pointer-events-auto relative z-10 flex flex-col items-center px-2 text-center",
+                  showHeroPhoto && "gap-5"
                 )}
               >
-                {heroTitleBlock}
+                {!showHeroPhoto ? heroIcon : null}
+                <div
+                  className={cn(
+                    "flex w-full flex-col items-center",
+                    showHeroPhoto && "pt-2"
+                  )}
+                >
+                  {heroTitleBlock}
+                </div>
               </div>
             </div>
           </div>
-          <div className="relative z-10 -mt-4 flex w-full flex-col gap-6 px-4">{body}</div>
+          <div
+            className={detailBodyClass(
+              viewportIsDesktop,
+              "gap-6",
+              !viewportIsDesktop && "px-4"
+            )}
+          >
+            {body}
+          </div>
         </div>
         {editScreens}
       </main>

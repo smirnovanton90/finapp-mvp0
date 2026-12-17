@@ -69,7 +69,7 @@ import {
   loadAssetsFilters,
   saveAssetsFilters,
 } from "@/lib/assets-filters-persistence";
-import { ACCENT, ACCENT2, PLACEHOLDER_COLOR_DARK, ACTIVE_TEXT_DARK, SIDEBAR_TEXT_ACTIVE, SIDEBAR_TEXT_INACTIVE, DROPDOWN_BG, BACKGROUND_DT, ACCENT_FILL_LIGHT, ACCENT_FILL_MEDIUM, RED } from "@/lib/colors";
+import { ACCENT, ACCENT2, PLACEHOLDER_COLOR_DARK, ACTIVE_TEXT_DARK, SIDEBAR_TEXT_ACTIVE, SIDEBAR_TEXT_INACTIVE, DROPDOWN_BG, BACKGROUND_DT, ACCENT_FILL_LIGHT_SOLID, RED } from "@/lib/colors";
 import { PINK_GRADIENT } from "@/lib/gradients";
 import { cn } from "@/lib/utils";
 import { openAssistantWithPrompt } from "@/lib/assistant-prompt";
@@ -3140,7 +3140,7 @@ export default function Page() {
     isCollapsed,
     filtersSlotId,
     isDesktop,
-    setMobileFiltersOpen,
+    openFilters,
     setMobileFiltersOnReset,
   } = useSidebar();
 
@@ -3193,7 +3193,7 @@ export default function Page() {
       }}
       typeActive={filterTypeCodes.size > 0}
       counterpartyActive={filterCounterpartyIds.size > 0}
-      onOpenFilters={() => setMobileFiltersOpen(true)}
+      onOpenFilters={openFilters}
       availableTypeCodes={availableTypeCodes}
       selectedTypeCodes={filterTypeCodes}
       onToggleTypeCode={toggleFilterTypeCode}
@@ -3520,14 +3520,9 @@ export default function Page() {
       })()}
 
       <div className="flex-1 min-w-0">
-        <div
-          className={CONTENT_WIDTH_CLASS}
-          style={{ paddingTop: isDesktop ? "30px" : 0 }}
-        >
+        <div className={cn(CONTENT_WIDTH_CLASS, "pt-0")}>
             {loading || !countsLoaded ? (
-              <>
-                {/* На мобильной при загрузке сразу показываем шапку и скелетоны (без экрана «Загрузка…»). На десктопе этот блок скрыт через CSS. */}
-                <div className="relative md:hidden">
+              <div className="relative">
                   <MobileProfileHeader
                     searchOpen={mobileAssetsSearchOpen}
                     onToggleSearch={() => {
@@ -3559,101 +3554,7 @@ export default function Page() {
                     ))}
                   </div>
                 </div>
-                {/* Десктоп: скелетон с лэйаутом под выбранный режим (карточки / список). */}
-                <div className="hidden md:block">
-                  <div className="relative">
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-                      <Skeleton className="h-10 w-28 rounded-[9px]" aria-hidden />
-                      <div className="flex items-center rounded-[9px] border border-border overflow-hidden">
-                        <Tooltip content="Карточки">
-                          <button
-                            type="button"
-                            aria-label="Вид карточками"
-                            className={cn(
-                              "p-2 transition-colors",
-                              cardsViewMode !== "grid" && "bg-transparent text-muted-foreground hover:bg-input/20 dark:hover:bg-input/30"
-                            )}
-                            style={cardsViewMode === "grid" ? { backgroundColor: ACCENT, color: "white" } : undefined}
-                            onClick={() => setCardsViewMode("grid")}
-                          >
-                            <LayoutGrid className="h-4 w-4" />
-                          </button>
-                        </Tooltip>
-                        <Tooltip content="Список">
-                          <button
-                            type="button"
-                            aria-label="Вид списком"
-                            className={cn(
-                              "p-2 transition-colors",
-                              cardsViewMode !== "list" && "bg-transparent text-muted-foreground hover:bg-input/20 dark:hover:bg-input/30"
-                            )}
-                            style={cardsViewMode === "list" ? { backgroundColor: ACCENT, color: "white" } : undefined}
-                            onClick={() => setCardsViewMode("list")}
-                          >
-                            <List className="h-4 w-4" />
-                          </button>
-                        </Tooltip>
-                      </div>
-                    </div>
-                    <div className="space-y-8">
-                      {[1, 2, 3].map((sectionIdx) => (
-                        <div key={sectionIdx}>
-                          <div className="relative overflow-visible pt-5 pb-6 mb-4">
-                            <div
-                              className="relative flex flex-wrap items-center justify-between gap-x-3 gap-y-2 overflow-visible rounded-lg px-3 py-2"
-                              style={{ background: PINK_GRADIENT }}
-                            >
-                              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
-                                <Skeleton className="h-8 w-40 shrink rounded-[9px] opacity-90" aria-hidden />
-                                <div className="relative h-px w-[5.5rem] shrink-0 overflow-visible">
-                                  <Skeleton
-                                    className="absolute left-0 top-1/2 h-[5.5rem] w-[5.5rem] -translate-y-1/2 rounded-xl opacity-50"
-                                    aria-hidden
-                                  />
-                                </div>
-                              </div>
-                              <Skeleton className="h-8 w-24 rounded-[9px] opacity-90" aria-hidden />
-                            </div>
-                          </div>
-                          <div
-                            className={
-                              cardsViewMode === "list"
-                                ? "flex flex-col gap-4"
-                                : "columns-1 md:columns-2 @[1400px]:columns-3 gap-4"
-                            }
-                          >
-                            {cardsViewMode === "list"
-                              ? [1, 2, 3, 4, 5].map((j) => (
-                                  <Skeleton key={j} className="h-20 w-full rounded-lg" />
-                                ))
-                              : [1, 2, 3, 4, 5, 6].map((j) => (
-                                  <div key={j} style={{ breakInside: "avoid", marginBottom: "1rem" }}>
-                                    <Skeleton className="h-36 w-full rounded-lg" />
-                                  </div>
-                                ))}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </>
             ) : visibleItems.length === 0 ? (
-              isDesktop ? (
-                <div className="flex flex-col gap-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <Button
-                      className="rounded-[9px] border-0 flex items-center justify-center transition-colors hover:opacity-90 text-sm font-normal"
-                      style={{ backgroundColor: ACCENT }}
-                      onClick={() => openCreateModal("ASSET", ALL_TYPE_CODES, { general: true })}
-                    >
-                      <Plus className="h-5 w-5 mr-2" style={{ color: "white", opacity: 0.85 }} />
-                      <span style={{ color: "white", opacity: 0.85 }}>Добавить</span>
-                    </Button>
-                  </div>
-                  <EmptyState />
-                </div>
-              ) : (
                 <div className="relative">
                   <MobileProfileHeader
                     searchOpen={mobileAssetsSearchOpen}
@@ -3674,167 +3575,7 @@ export default function Page() {
                     <EmptyState />
                   </div>
                 </div>
-              )
-            ) : isDesktop ? (
-              /* Десктоп: кнопка «Добавить», переключатель вида, карточки и список */
-              <div className="relative">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-                  <Button
-                    className="rounded-[9px] border-0 flex items-center justify-center transition-colors hover:opacity-90 text-sm font-normal"
-                    style={{ backgroundColor: ACCENT }}
-                    onClick={() => openCreateModal("ASSET", ALL_TYPE_CODES, { general: true })}
-                  >
-                    <Plus className="h-5 w-5 mr-2" style={{ color: "white", opacity: 0.85 }} />
-                    <span style={{ color: "white", opacity: 0.85 }}>Добавить</span>
-                  </Button>
-                  <div className="flex items-center rounded-[9px] border border-border overflow-hidden">
-                    <Tooltip content="Карточки">
-                      <button
-                        type="button"
-                        aria-label="Вид карточками"
-                        className={cn(
-                          "p-2 transition-colors",
-                          cardsViewMode !== "grid" && "bg-transparent text-muted-foreground hover:bg-input/20 dark:hover:bg-input/30"
-                        )}
-                        style={cardsViewMode === "grid" ? { backgroundColor: ACCENT, color: "white" } : undefined}
-                        onClick={() => setCardsViewMode("grid")}
-                      >
-                        <LayoutGrid className="h-4 w-4" />
-                      </button>
-                    </Tooltip>
-                    <Tooltip content="Список">
-                      <button
-                        type="button"
-                        aria-label="Вид списком"
-                        className={cn(
-                          "p-2 transition-colors",
-                          cardsViewMode !== "list" && "bg-transparent text-muted-foreground hover:bg-input/20 dark:hover:bg-input/30"
-                        )}
-                        style={cardsViewMode === "list" ? { backgroundColor: ACCENT, color: "white" } : undefined}
-                        onClick={() => setCardsViewMode("list")}
-                      >
-                        <List className="h-4 w-4" />
-                      </button>
-                    </Tooltip>
-                  </div>
-                </div>
-                <div className="space-y-8">
-                  {orderedSectionsWithItems.map(({ section, items, totalRubCents }) => {
-                    const sectionCollapsed = collapsedSectionIds.has(section.id);
-                    return (
-                      <AssetSectionHeading
-                        key={section.id}
-                        sectionId={section.id}
-                        title={section.label}
-                        variant="desktop"
-                        kind={section.kind}
-                        collapsed={sectionCollapsed}
-                        onToggle={() => toggleSectionCollapsed(section.id)}
-                        amountContent={
-                          <>
-                            <span
-                              className="text-2xl font-medium tabular-nums"
-                              style={{
-                                color: section.kind === "LIABILITY" ? RED : ACTIVE_TEXT_DARK,
-                                textShadow: "0 1px 2px rgba(0, 0, 0, 0.55)",
-                              }}
-                            >
-                              {section.kind === "LIABILITY"
-                                ? totalRubCents < 0
-                                  ? formatRub(totalRubCents)
-                                  : `-${formatRub(totalRubCents)}`
-                                : formatRub(totalRubCents)}
-                            </span>
-                            <CurrencyChip code="RUB" />
-                          </>
-                        }
-                      >
-                        <div
-                          className={
-                            cardsViewMode === "list"
-                              ? "flex flex-col gap-4"
-                              : "columns-1 md:columns-2 @[1400px]:columns-3 gap-4"
-                          }
-                        >
-                          {items.map((item) => {
-                            const rate = rateByCode[item.currency_code];
-                            const rubEquivalent = getPrimaryValueRubCents(item);
-                            const counterparty = item.counterparty_id
-                              ? counterpartiesById.get(item.counterparty_id) ?? null
-                              : null;
-                            const linkedCards = linkedCardsByAccountId.get(item.id) ?? [];
-                            return cardsViewMode === "list" ? (
-                              <AssetCard
-                                key={item.id}
-                                item={item}
-                                layout="row"
-                                accountingStartDate={accountingStartDate}
-                                rate={rate}
-                                rubEquivalent={rubEquivalent}
-                                showRubEquivalent={isDesktop}
-                                primaryValueLabel={getPrimaryValueLabel(item.primary_value_kind)}
-                                counterparty={counterparty}
-                                counterpartiesById={counterpartiesById}
-                                linkedCards={linkedCards}
-                                moexMarketPrice={
-                                  MOEX_TYPE_CODES.includes(item.type_code)
-                                    ? moexMarketPrices.get(item.id) ?? null
-                                    : null
-                                }
-                                onEdit={(item) => openEditModal(item)}
-                                onDelete={(item) => onArchive(item)}
-                                onClose={(item) => onClose(item)}
-                                onBuySell={(item) => setBuySellAsset(item)}
-                                getItemDisplayBalanceCents={getItemDisplayBalanceCents}
-                                onNavigate={(it) => router.push(`/assets/${it.id}`)}
-                                latestCheckpoint={
-                                  latestCheckpointByItemId.get(item.id) ?? null
-                                }
-                              />
-                            ) : (
-                              <div
-                                key={item.id}
-                                style={{
-                                  breakInside: "avoid",
-                                  marginBottom: "1rem",
-                                }}
-                              >
-                                <AssetCard
-                                  item={item}
-                                  accountingStartDate={accountingStartDate}
-                                  rate={rate}
-                                  rubEquivalent={rubEquivalent}
-                                  showRubEquivalent={isDesktop}
-                                  primaryValueLabel={getPrimaryValueLabel(item.primary_value_kind)}
-                                  counterparty={counterparty}
-                                  counterpartiesById={counterpartiesById}
-                                  linkedCards={linkedCards}
-                                  moexMarketPrice={
-                                    MOEX_TYPE_CODES.includes(item.type_code)
-                                      ? moexMarketPrices.get(item.id) ?? null
-                                      : null
-                                  }
-                                  onEdit={(item) => openEditModal(item)}
-                                  onDelete={(item) => onArchive(item)}
-                                  onClose={(item) => onClose(item)}
-                                  onBuySell={(item) => setBuySellAsset(item)}
-                                  getItemDisplayBalanceCents={getItemDisplayBalanceCents}
-                                  onNavigate={(it) => router.push(`/assets/${it.id}`)}
-                                  latestCheckpoint={
-                                    latestCheckpointByItemId.get(item.id) ?? null
-                                  }
-                                />
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </AssetSectionHeading>
-                    );
-                  })}
-                </div>
-              </div>
             ) : (
-              /* Мобильная: шапка профиля + поиск по кнопке + карточки активов */
               <div className="relative">
                 <MobileProfileHeader
                   searchOpen={mobileAssetsSearchOpen}
@@ -3945,7 +3686,7 @@ export default function Page() {
                                       "w-full overflow-hidden border-0 outline-none p-4",
                                       linkedCardRadiusClass[radius]
                                     )}
-                                    style={{ backgroundColor: ACCENT_FILL_LIGHT }}
+                                    style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
                                   >
                                     {renderMobileAssetCard(card)}
                                   </div>
@@ -3954,7 +3695,7 @@ export default function Page() {
                                 <MobileTapScale className="block w-full">
                                   <div
                                     className="overflow-hidden rounded-[10px] border-0 outline-none p-4"
-                                    style={{ backgroundColor: ACCENT_FILL_LIGHT }}
+                                    style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
                                   >
                                     {renderMobileAssetCard(item)}
                                   </div>

@@ -20,7 +20,7 @@ import {
 } from "@/lib/api";
 import { buildCategoryLookup, type CategoryNode } from "@/lib/categories";
 import {
-  ACCENT_FILL_LIGHT,
+  ACCENT_FILL_LIGHT_SOLID,
   ACTIVE_TEXT_DARK,
   GREEN,
   PLACEHOLDER_COLOR_DARK,
@@ -219,7 +219,7 @@ export function MobileTransactionSplitScreen({
                     </IconButton>
                   ) : null}
                 </div>
-                <div className="grid gap-3 px-6 py-3" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
+                <div className="grid gap-3 px-6 py-3" style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
                   <TxAmountField
                     autoFocus={false}
                     value={part.amountStr}

@@ -29,7 +29,7 @@ import {
 } from "@/lib/categories";
 import {
   ACCENT,
-  ACCENT_FILL_LIGHT,
+  ACCENT_FILL_LIGHT_SOLID,
   ACTIVE_TEXT_DARK,
   BACKGROUND_DT,
   GREEN_TRANSACTION,
@@ -184,7 +184,7 @@ export function CategoryCard({
         {hasMobileBody ? (
           <div
             className="flex flex-col gap-3 px-4 py-3"
-            style={{ backgroundColor: ACCENT_FILL_LIGHT }}
+            style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
           >
             {synonymCount > 0 ? (
               <SynonymChipsRow synonyms={node.synonyms ?? []} />
@@ -444,7 +444,7 @@ export function CategoryMobileCardSkeleton() {
           <Skeleton className="h-3 w-2/5 rounded-[4px]" />
         </div>
       </div>
-      <div className="flex flex-col gap-2 px-4 py-3" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
+      <div className="flex flex-col gap-2 px-4 py-3" style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
         <div
           className="flex w-full flex-col gap-2 rounded-[10px] px-4 py-3"
           style={{ backgroundColor: MODAL_BG }}

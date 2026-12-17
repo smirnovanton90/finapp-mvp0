@@ -7,14 +7,13 @@ import { createPortal } from "react-dom";
 import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAccountingStart } from "@/components/accounting-start-context";
-import { Gauge, Plus } from "lucide-react";
+import { Gauge } from "lucide-react";
 
 import { ConfirmModal } from "@/components/confirm-modal";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { CreateCategoryModal } from "@/components/create-category-modal";
 import { CreateCounterpartyModal } from "@/components/create-counterparty-modal";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { buildCategoryPaths, CategorySelector } from "@/components/category-selector";
 import { FormModal } from "@/components/form-modal";
 import { MobileAddGoalWizard } from "@/components/mobile-add-goal-wizard";
@@ -57,11 +56,11 @@ import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
 import { MobileProfileHeader } from "@/components/mobile-profile-header";
 import { usePageFiltersReset } from "@/hooks/use-page-filters-reset";
 import { loadPageFilters, savePageFilters } from "@/lib/page-filters-persistence";
-import { GoalCard, GoalDesktopCardSkeleton, GoalMobileCardSkeleton } from "@/components/goal-card";
+import { GoalCard, GoalMobileCardSkeleton } from "@/components/goal-card";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { formatRubInput, normalizeRubOnBlur, parseRubToCents, formatCentsForInput } from "@/lib/format-rub";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
-import { PLACEHOLDER_COLOR_DARK, ACTIVE_TEXT_DARK, ACCENT } from "@/lib/colors";
+import { ACTIVE_TEXT_DARK } from "@/lib/colors";
 import { cn } from "@/lib/utils";
 
 const CATEGORY_PLACEHOLDER = "-";
@@ -173,7 +172,7 @@ export default function BudgetsPage() {
   const { data: session } = useSession();
   const { accountingStartDate } = useAccountingStart();
   const { activeStep, isWizardOpen } = useOnboarding();
-  const { isCollapsed, filtersSlotId, isDesktop, setMobileFiltersOpen } = useSidebar();
+  const { isCollapsed, filtersSlotId, isDesktop, openFilters } = useSidebar();
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -874,149 +873,100 @@ export default function BudgetsPage() {
       })()}
 
       <div className="flex-1 min-w-0">
-        <div
-          className={CONTENT_WIDTH_CLASS}
-          style={{ paddingTop: isDesktop ? "30px" : 0 }}
-        >
-          {!isDesktop ? (
-            <MobileProfileHeader
-              searchOpen={mobileSearchOpen}
-              onToggleSearch={() => {
-                setMobileSearchOpen((open) => {
-                  if (open) setFilterName("");
-                  return !open;
-                });
-              }}
-              searchValue={filterName}
-              onSearchChange={setFilterName}
-              searchAriaLabel="Поиск бюджетов"
-              onAdd={openCreateDialog}
-              addAriaLabel="Добавить бюджет"
+        <div className={cn(CONTENT_WIDTH_CLASS, "pt-0")}>
+          <MobileProfileHeader
+            searchOpen={mobileSearchOpen}
+            onToggleSearch={() => {
+              setMobileSearchOpen((open) => {
+                if (open) setFilterName("");
+                return !open;
+              });
+            }}
+            searchValue={filterName}
+            onSearchChange={setFilterName}
+            searchAriaLabel="Поиск бюджетов"
+            onAdd={openCreateDialog}
+            addAriaLabel="Добавить бюджет"
+          />
+          <SimpleMobileFilterBar
+            filtersActive={hasAnyGoalsFilter}
+            onOpenFilters={openFilters}
+          >
+            <QuickFilterChip
+              label="Доход"
+              active={filterDirection.has("INCOME")}
+              activeColor={DIRECTION_CHIP_ACTIVE_COLORS.INCOME}
+              onClick={() => toggleQuickDirection("INCOME")}
             />
-          ) : null}
-          {isDesktop ? (
-            <div className="mb-4 flex flex-wrap items-center gap-2">
-              <h1 className="mr-auto text-2xl font-semibold" style={{ color: ACTIVE_TEXT_DARK }}>
-                Бюджеты
-              </h1>
-              <Button
-                className="rounded-[9px] border-0 flex items-center justify-center transition-colors hover:opacity-90 text-sm font-normal"
-                style={{ backgroundColor: ACCENT }}
-                onClick={openCreateDialog}
-              >
-                <Plus className="h-5 w-5 mr-2" style={{ color: "white", opacity: 0.85 }} />
-                <span style={{ color: "white", opacity: 0.85 }}>Добавить</span>
-              </Button>
+            <QuickFilterChip
+              label="Расход"
+              active={filterDirection.has("EXPENSE")}
+              activeColor={DIRECTION_CHIP_ACTIVE_COLORS.EXPENSE}
+              onClick={() => toggleQuickDirection("EXPENSE")}
+            />
+            <QuickFilterChip
+              label="Месяц"
+              ariaLabel="Ежемесячный"
+              active={filterPeriod.has("MONTHLY")}
+              onClick={() => toggleQuickPeriod("MONTHLY")}
+            />
+            <QuickFilterChip
+              label="Год"
+              ariaLabel="Ежегодный"
+              active={filterPeriod.has("YEARLY")}
+              onClick={() => toggleQuickPeriod("YEARLY")}
+            />
+          </SimpleMobileFilterBar>
+          {error && (
+            <div className="mb-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-600">
+              {error}
             </div>
-          ) : null}
-          {!isDesktop ? (
-            <SimpleMobileFilterBar
-              filtersActive={hasAnyGoalsFilter}
-              onOpenFilters={() => setMobileFiltersOpen(true)}
-            >
-              <QuickFilterChip
-                label="Доход"
-                active={filterDirection.has("INCOME")}
-                activeColor={DIRECTION_CHIP_ACTIVE_COLORS.INCOME}
-                onClick={() => toggleQuickDirection("INCOME")}
-              />
-              <QuickFilterChip
-                label="Расход"
-                active={filterDirection.has("EXPENSE")}
-                activeColor={DIRECTION_CHIP_ACTIVE_COLORS.EXPENSE}
-                onClick={() => toggleQuickDirection("EXPENSE")}
-              />
-              <QuickFilterChip
-                label="Месяц"
-                ariaLabel="Ежемесячный"
-                active={filterPeriod.has("MONTHLY")}
-                onClick={() => toggleQuickPeriod("MONTHLY")}
-              />
-              <QuickFilterChip
-                label="Год"
-                ariaLabel="Ежегодный"
-                active={filterPeriod.has("YEARLY")}
-                onClick={() => toggleQuickPeriod("YEARLY")}
-              />
-            </SimpleMobileFilterBar>
-          ) : null}
-            {error && (
-              <div className="mb-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-600">
-                {error}
-              </div>
-            )}
+          )}
 
-            {loading ? (
-              <div
-                className={cn(
-                  isDesktop
-                    ? "columns-1 gap-4 md:columns-2 xl:columns-3"
-                    : "mt-8 flex flex-col gap-3"
-                )}
-                aria-busy
-                aria-label="Загрузка бюджетов"
-              >
-                {(isDesktop ? [1, 2, 3, 4, 5, 6] : [1, 2, 3]).map((idx) => (
-                  <div
-                    key={idx}
-                    style={isDesktop ? { breakInside: "avoid", marginBottom: "1rem" } : undefined}
-                  >
-                    {isDesktop ? <GoalDesktopCardSkeleton /> : <GoalMobileCardSkeleton />}
-                  </div>
-                ))}
-              </div>
-            ) : visibleGoals.length === 0 ? (
-              <div className={cn(!isDesktop && "mt-8")}>
-                <EmptyState message="Пока нет бюджетов. Добавьте лимит по категории на период." />
-              </div>
-            ) : (
-              <div
-                className={cn(
-                  isDesktop
-                    ? "columns-1 gap-4 md:columns-2 xl:columns-3"
-                    : "mt-8 flex flex-col gap-3"
-                )}
-                style={{
-                  position: "relative",
-                  zIndex: 2,
-                }}
-              >
-                {visibleGoals.map((goal) => {
-                  const summary = goalSummaryById.get(goal.id) ?? {
-                    amount: 0,
-                    progress: 0,
-                    rangeLabel: null,
-                    isIncome: false,
-                    history: [],
-                  };
-                  return (
-                    <div
-                      key={goal.id}
-                      style={isDesktop ? { breakInside: "avoid", marginBottom: "1rem" } : undefined}
-                    >
-                      <GoalCard
-                        goal={goal}
-                        isIncomeGoal={summary.isIncome}
-                        categoryLookup={categoryLookup}
-                        apiBase={API_BASE}
-                        categoryPathLabel={formatCategoryLabel(goal.category_id)}
-                        categoryDescendants={categoryDescendants}
-                        txs={txs}
-                        history={summary.history}
-                        currentAmount={summary.amount}
-                        currentProgress={summary.progress}
-                        onEdit={goal.deleted_at ? undefined : openEditDialog}
-                        onDelete={(g) => setDeleteTarget(g)}
-                        onOpen={(g) => router.push(`/budgets/${g.id}`)}
-                        variant={isDesktop ? "desktop" : "mobile"}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+          {loading ? (
+            <div className="mt-8 flex flex-col gap-3" aria-busy aria-label="Загрузка бюджетов">
+              {[1, 2, 3].map((idx) => (
+                <GoalMobileCardSkeleton key={idx} />
+              ))}
+            </div>
+          ) : visibleGoals.length === 0 ? (
+            <div className="mt-8">
+              <EmptyState message="Пока нет бюджетов. Добавьте лимит по категории на период." />
+            </div>
+          ) : (
+            <div className="relative z-[2] mt-8 flex flex-col gap-3">
+              {visibleGoals.map((goal) => {
+                const summary = goalSummaryById.get(goal.id) ?? {
+                  amount: 0,
+                  progress: 0,
+                  rangeLabel: null,
+                  isIncome: false,
+                  history: [],
+                };
+                return (
+                  <GoalCard
+                    key={goal.id}
+                    goal={goal}
+                    isIncomeGoal={summary.isIncome}
+                    categoryLookup={categoryLookup}
+                    apiBase={API_BASE}
+                    categoryPathLabel={formatCategoryLabel(goal.category_id)}
+                    categoryDescendants={categoryDescendants}
+                    txs={txs}
+                    history={summary.history}
+                    currentAmount={summary.amount}
+                    currentProgress={summary.progress}
+                    onEdit={goal.deleted_at ? undefined : openEditDialog}
+                    onDelete={(g) => setDeleteTarget(g)}
+                    onOpen={(g) => router.push(`/budgets/${g.id}`)}
+                    variant="mobile"
+                  />
+                );
+              })}
+            </div>
+          )}
         </div>
+      </div>
     </main>
   );
 }

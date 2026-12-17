@@ -58,7 +58,7 @@ export const TBANK = "#FFDD2D";
 // Accent fill colors
 // Light fill: #5D5FD7 @ 22%
 export const ACCENT_FILL_LIGHT = "rgba(93, 95, 215, 0.22)";
-/** Непрозрачный эквивалент ACCENT_FILL_LIGHT на чёрном — для наложений (стэк карточек и т.п.). */
+/** Непрозрачный эквивалент ACCENT_FILL_LIGHT на чёрном. Каноническая заливка нижней части карточек (одинаково на mobile/desktop). */
 export const ACCENT_FILL_LIGHT_SOLID = "#14152F";
 // Medium fill: #5D5FD7 @ 40%
 export const ACCENT_FILL_MEDIUM = "rgba(93, 95, 215, 0.40)";

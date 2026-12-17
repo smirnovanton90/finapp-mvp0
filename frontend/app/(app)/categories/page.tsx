@@ -25,8 +25,6 @@ import { usePageFiltersReset } from "@/hooks/use-page-filters-reset";
 import { clearPageFilters, loadPageFilters, savePageFilters } from "@/lib/page-filters-persistence";
 import {
   CategoryCard,
-  CategoryCardList,
-  CategoryDesktopCardSkeleton,
   CategoryMobileCardSkeleton,
   countCategoryDescendants,
 } from "@/components/category-card";
@@ -61,7 +59,6 @@ import { useOnboarding } from "@/components/onboarding-context";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import {
-  ACCENT,
   ACTIVE_TEXT_DARK,
   PLACEHOLDER_COLOR_DARK,
   MODAL_BG,
@@ -69,7 +66,7 @@ import {
 } from "@/lib/colors";
 import { EmptyState } from "@/components/empty-state";
 import { ChipsInput } from "@/components/ui/chips-input";
-import { Camera, Folder, Plus, Trash2, Upload } from "lucide-react";
+import { Camera, Folder, Trash2, Upload } from "lucide-react";
 
 const ALLOWED_ICON_TYPES = ["image/png", "image/jpeg", "image/webp"];
 const MAX_ICON_BYTES = 2 * 1024 * 1024;
@@ -162,7 +159,7 @@ function filterTreeByFilters(
 
 export default function CategoriesPage() {
   const { activeStep, isWizardOpen } = useOnboarding();
-  const { filtersSlotId, isDesktop, setMobileFiltersOpen } = useSidebar();
+  const { filtersSlotId, isDesktop, openFilters } = useSidebar();
   const router = useRouter();
   const searchParams = useSearchParams();
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
@@ -1029,27 +1026,25 @@ export default function CategoriesPage() {
           document.getElementById(filtersSlotId)!
         )}
 
-      <div className="flex-1 min-w-0" style={{ paddingTop: isDesktop ? "30px" : 0 }}>
+      <div className="flex-1 min-w-0 pt-0">
         <div className={CONTENT_WIDTH_CLASS}>
-          {!isDesktop ? (
-            <MobileProfileHeader
-              searchOpen={mobileSearchOpen}
-              onToggleSearch={() => {
-                setMobileSearchOpen((open) => {
-                  if (open) setNameFilter("");
-                  return !open;
-                });
-              }}
-              searchValue={nameFilter}
-              onSearchChange={setNameFilter}
-              searchAriaLabel="Поиск категорий"
-              onAdd={() => openAddDialog(null, null, 0)}
-              addAriaLabel="Добавить категорию"
-            />
-          ) : null}
+          <MobileProfileHeader
+            searchOpen={mobileSearchOpen}
+            onToggleSearch={() => {
+              setMobileSearchOpen((open) => {
+                if (open) setNameFilter("");
+                return !open;
+              });
+            }}
+            searchValue={nameFilter}
+            onSearchChange={setNameFilter}
+            searchAriaLabel="Поиск категорий"
+            onAdd={() => openAddDialog(null, null, 0)}
+            addAriaLabel="Добавить категорию"
+          />
           <SimpleMobileFilterBar
             filtersActive={hasAnyFilter}
-            onOpenFilters={() => setMobileFiltersOpen(true)}
+            onOpenFilters={openFilters}
           >
             <QuickFilterChip
               label="Доход"
@@ -1069,66 +1064,21 @@ export default function CategoriesPage() {
               onClick={toggleOnlyMine}
             />
           </SimpleMobileFilterBar>
-          {isDesktop ? (
-            <div className="mb-4 flex flex-wrap gap-2">
-              <Button
-                className="rounded-[9px] border-0 flex items-center justify-center gap-2 transition-colors hover:opacity-90 text-sm font-normal"
-                style={{ backgroundColor: ACCENT }}
-                onClick={() => openAddDialog(null, null, 0)}
-              >
-                <Plus className="h-5 w-5" style={{ color: "white", opacity: 0.85 }} />
-                <span style={{ color: "white", opacity: 0.85 }}>Добавить</span>
-              </Button>
-            </div>
-          ) : null}
           {error && (
             <div className="mb-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-600">
               {error}
             </div>
           )}
           {loading ? (
-            <div
-              className={cn(
-                "flex flex-col",
-                isDesktop ? "gap-0" : "mt-8 gap-3"
-              )}
-            >
-              {(isDesktop ? [1, 2, 3, 4, 5, 6] : [1, 2, 3]).map((idx) =>
-                isDesktop ? (
-                  <CategoryDesktopCardSkeleton key={idx} />
-                ) : (
-                  <CategoryMobileCardSkeleton key={idx} />
-                )
-              )}
+            <div className="mt-8 flex flex-col gap-3">
+              {[1, 2, 3].map((idx) => (
+                <CategoryMobileCardSkeleton key={idx} />
+              ))}
             </div>
           ) : visibleCategories.length === 0 ? (
-            <div className={cn(!isDesktop && "mt-8")}>
+            <div className="mt-8">
               <EmptyState />
             </div>
-          ) : isDesktop ? (
-            <CategoryCardList
-              nodes={visibleCategories}
-              depth={0}
-              parentName={null}
-              categoryLookup={categoryLookup}
-              apiBase={API_BASE}
-              onAddChild={(node, depth) =>
-                openAddDialog(node.id, node.name, depth, node.scope)
-              }
-              onDelete={(node) =>
-                setDeleteTarget({
-                  id: node.id,
-                  name: node.name,
-                  childCount: countCategoryDescendants(node),
-                  ownerUserId: node.owner_user_id,
-                })
-              }
-              onEdit={openEditDialog}
-              onOpen={(node) => router.push(`/categories/${node.id}`)}
-              expandedIds={expandedIds}
-              onToggleExpand={toggleExpand}
-              isFilterActive={isFilterActive}
-            />
           ) : (
             <div className="mt-8 flex flex-col gap-3">
               {visibleCategories.map((node) => (

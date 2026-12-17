@@ -80,6 +80,15 @@ import {
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
+import {
+  detailBodyClass,
+  detailHeaderContentClass,
+  detailHeaderGradientClass,
+  detailHeaderGradientStyle,
+  detailHeaderPaddingTop,
+  detailHeaderShellClass,
+  detailPageMainClass,
+} from "@/lib/detail-header-layout";
 import { getItemTypeLabel } from "@/lib/item-types";
 import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
 import { formatAmount, getItemPhotoUrl, getItemPrimaryValueCents, getEffectiveItemKind } from "@/lib/item-utils";
@@ -97,6 +106,7 @@ import { ACCENT, ACCENT2, ACCENT_FILL_LIGHT_SOLID, ACTIVE_TEXT_DARK, GREEN, RED,
 import {
   ASSET_DETAIL_HEADER_GRADIENT_TX,
   LIABILITY_DETAIL_HEADER_GRADIENT_TX,
+  headerGradientWithoutBlackBase,
   PINK_GRADIENT,
 } from "@/lib/gradients";
 import { TYPE_ICON_BY_CODE } from "@/lib/asset-icons";
@@ -456,7 +466,9 @@ function MobileAssetDetailCards({
 export default function AssetDetailPage() {
   const params = useParams();
   const router = useRouter();
-  const { isDesktop } = useSidebar();
+  const { isDesktop: viewportIsDesktop } = useSidebar();
+  /** Карточка актива: на desktop тот же UI, что на mobile. */
+  const isDesktop = false;
   const id = params?.id != null ? Number(params.id) : NaN;
   const [item, setItem] = useState<ItemOut | null>(null);
   const [costs, setCosts] = useState<ItemCostsOut | null>(null);
@@ -2692,9 +2704,13 @@ export default function AssetDetailPage() {
   const effectiveKind = getEffectiveItemKind(item, item.current_value_rub ?? 0);
   const isLiability = effectiveKind === "LIABILITY";
   // Форма как у TX (мягкое пятно → чёрный), палитра как у заголовков активов/пассивов.
-  const heroGradient = isLiability
+  const heroGradientRaw = isLiability
     ? LIABILITY_DETAIL_HEADER_GRADIENT_TX
     : ASSET_DETAIL_HEADER_GRADIENT_TX;
+  /** На десктопе без чёрной подложки — только цветные пятна поверх фона приложения. */
+  const heroGradient = viewportIsDesktop
+    ? headerGradientWithoutBlackBase(heroGradientRaw)
+    : heroGradientRaw;
   const canEditAsset = !isArchived && !isClosed;
   const itemSourceLabel = item.source
     ? ITEM_SOURCE_LABELS[item.source] ?? item.source
@@ -3139,22 +3155,18 @@ export default function AssetDetailPage() {
   };
 
   return (
-    <main className={`min-h-screen box-border ${CONTENT_WIDTH_CLASS} ${isDesktop ? "px-8 py-8" : "px-0 max-w-none pt-0 pb-28"} ${!isDesktop ? "w-full min-w-0" : ""}`}>
-      <div className={cn(!isDesktop && "w-full min-w-0")}>
-      <div className={cn("flex flex-col", !isDesktop ? "w-full min-w-0" : "w-full gap-6")}>
-        {/* Мобильная шапка по образцу деталей транзакции */}
-        {!isDesktop && (
-          <div
+    <main className={detailPageMainClass(viewportIsDesktop)}>
+      <div className="flex w-full min-w-0 flex-col">
+        {/* Шапка: full-bleed градиент на всю область контента */}
+        <div
             data-screen-header
-            className="pointer-events-none relative flex flex-col gap-5 px-4 pb-10 w-screen max-w-none ml-[calc(-50vw+50%)]"
-            style={{
-              paddingTop: "calc(env(safe-area-inset-top, 0px) + 28px)",
-            }}
+            className={detailHeaderShellClass(viewportIsDesktop)}
+            style={{ paddingTop: detailHeaderPaddingTop(viewportIsDesktop) }}
           >
             <div
               aria-hidden
-              className="pointer-events-none absolute inset-x-0 top-0 z-0 overflow-hidden"
-              style={{ bottom: photoUrl ? "0px" : "-72px" }}
+              className={detailHeaderGradientClass(Boolean(photoUrl))}
+              style={detailHeaderGradientStyle(viewportIsDesktop, Boolean(photoUrl))}
             >
               {photoUrl ? (
                 <div
@@ -3184,6 +3196,7 @@ export default function AssetDetailPage() {
                 <div className="absolute inset-0" style={{ background: heroGradient }} />
               )}
             </div>
+            <div className={detailHeaderContentClass(viewportIsDesktop)}>
             <div className="pointer-events-auto relative z-10 flex min-h-9 items-center justify-center">
               <div className="absolute left-0 top-1/2 -translate-y-1/2">{backButton}</div>
               {openDateLabel ? (
@@ -3331,8 +3344,8 @@ export default function AssetDetailPage() {
               )}
               </div>
             </div>
+            </div>
           </div>
-        )}
 
         {/* Мобильные блоки: контрольные точки, стоимость, доходы/расходы, транзакции */}
         {!isDesktop && (() => {
@@ -3466,7 +3479,7 @@ export default function AssetDetailPage() {
           const hasMoreCheckpoints = checkpointsSortedDesc.length > mobileCheckpointVisibleCount;
 
           return (
-            <div className="relative z-10 -mt-4 flex w-full min-w-0 flex-col gap-4">
+            <div className={detailBodyClass(viewportIsDesktop, "min-w-0 gap-4")}>
               {actionsBar}
               {!costs || !primaryRow ? (
                 <Skeleton className="h-[72px] w-full rounded-[9px]" />
@@ -5071,7 +5084,6 @@ export default function AssetDetailPage() {
             </div>
           </DialogContent>
         </Dialog>
-        </div>
       </div>
       </div>
 

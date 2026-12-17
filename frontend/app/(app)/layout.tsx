@@ -251,15 +251,15 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
                 (isAssistantPage
                   ? "overflow-hidden"
                   : "scrollbar-app overflow-y-auto overscroll-y-none"),
-              // Вертикальное центрирование только на десктопе — на мобиле оно обрезает верхние заголовки.
-              // Длинный контент (карточка актива, кабинет) иначе уезжает за верх экрана.
+              // Вертикальное центрирование коротких страниц — через my-auto у потомка
+              // (не justify-center: при длинном контенте верх уезжает и недоступен для скролла).
               // Колонка, а не ряд: иначе блок контента сжимается по ширине и прилипает к левому краю.
               isDesktop &&
                 !isSpecialPage &&
                 !isEntityDetailPage &&
                 !isCabinetPage &&
                 !isDashboardPage &&
-                "flex min-h-full flex-col justify-center",
+                "flex min-h-full flex-col",
               !isDesktop && isAssistantPage && "flex min-h-0 flex-col overflow-hidden px-4",
               !isDesktop &&
                 !isAssistantPage &&
@@ -286,7 +286,17 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
           >
             {/* Высота панели: 0.75rem от низа + 4rem сама панель. Запас сверху, чтобы последний блок целиком выезжал над ней. */}
             <div
-              className={cn("w-full min-w-0", !isDesktop && isAssistantPage && "flex min-h-0 flex-1 flex-col")}
+              className={cn(
+                "w-full min-w-0",
+                // Короткий контент центрируется; длинный (отчёты и т.п.) стартует сверху и полностью скроллится.
+                isDesktop &&
+                  !isSpecialPage &&
+                  !isEntityDetailPage &&
+                  !isCabinetPage &&
+                  !isDashboardPage &&
+                  "my-auto",
+                !isDesktop && isAssistantPage && "flex min-h-0 flex-1 flex-col"
+              )}
               style={
                 // Бар у низа экрана (paddingBottom = safe-area на самой панели).
                 !isDesktop && !isAssistantPage

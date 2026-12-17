@@ -226,22 +226,20 @@ export default function ReportsPage() {
       className="flex min-h-screen flex-col items-center px-0 sm:px-8"
       style={{ paddingTop: isDesktop ? undefined : 0, paddingBottom: isDesktop ? undefined : 0 }}
     >
-      <div className={cn("w-full space-y-6", isDesktop ? "py-8" : "pt-0")}>
-        {!isDesktop ? (
-          <MobileProfileHeader
-            searchOpen={mobileSearchOpen}
-            onToggleSearch={() => {
-              setMobileSearchOpen((open) => {
-                if (open) setMobileSearch("");
-                return !open;
-              });
-            }}
-            searchValue={mobileSearch}
-            onSearchChange={setMobileSearch}
-            searchAriaLabel="Поиск отчётов"
-          />
-        ) : null}
-        <section className={cn("flex flex-col gap-6", !isDesktop && "pt-3")}>
+      <div className="w-full space-y-6 pt-0">
+        <MobileProfileHeader
+          searchOpen={mobileSearchOpen}
+          onToggleSearch={() => {
+            setMobileSearchOpen((open) => {
+              if (open) setMobileSearch("");
+              return !open;
+            });
+          }}
+          searchValue={mobileSearch}
+          onSearchChange={setMobileSearch}
+          searchAriaLabel="Поиск отчётов"
+        />
+        <section className="flex flex-col gap-6 pt-3">
           {visibleReports.map((report) => (
             <ReportCard
               key={report.href}

@@ -1015,3 +1015,38 @@
     transition: none;
   }
 }
+
+/* Растворение карточек транзакций под sticky-шапкой: только opacity, без цветного оверлея. */
+@keyframes tx-card-exit-fade {
+  to {
+    opacity: 0;
+  }
+}
+@supports (animation-timeline: view()) {
+  @media (min-width: 768px) {
+    .tx-list-card-fade {
+      animation-name: tx-card-exit-fade;
+      animation-timing-function: linear;
+      animation-fill-mode: forwards;
+      animation-timeline: view();
+      /* Exit начинается на линии sticky-даты (~68px): к этому моменту opacity уже 0. */
+      view-timeline-inset: 68px 0;
+      animation-range: exit -90% exit 0%;
+    }
+    /* Уезжающая дата: растворяется, как только её выталкивают в зону шапки профиля. */
+    .tx-list-date-fade {
+      animation-name: tx-card-exit-fade;
+      animation-timing-function: linear;
+      animation-fill-mode: forwards;
+      animation-timeline: view();
+      view-timeline-inset: 68px 0;
+      animation-range: exit 0% exit 55%;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tx-list-card-fade,
+  .tx-list-date-fade {
+    animation: none !important;
+  }
+}

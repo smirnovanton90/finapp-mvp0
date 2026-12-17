@@ -7,7 +7,7 @@ import { UserAddedPortrait } from "@/components/user-added-portrait";
 import { useCounterpartyImage } from "@/hooks/use-counterparty-image";
 import { API_BASE, type CounterpartyOut } from "@/lib/api";
 import {
-  ACCENT_FILL_LIGHT,
+  ACCENT_FILL_LIGHT_SOLID,
   ACTIVE_TEXT_DARK,
   TX_HEADER_TRANSFER_BG,
 } from "@/lib/colors";
@@ -97,7 +97,7 @@ export function CounterpartyMobileCard({
       {hasBody ? (
         <div
           className="flex flex-col gap-2 px-6 py-3"
-          style={{ backgroundColor: ACCENT_FILL_LIGHT }}
+          style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
         >
           <SynonymChipsRow synonyms={synonyms} />
         </div>

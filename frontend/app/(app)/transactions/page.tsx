@@ -45,8 +45,7 @@ import {
 } from "@/lib/cashflow-buckets";
 import {
   ACCENT,
-  ACCENT_FILL_LIGHT,
-  ACCENT_FILL_MEDIUM,
+  ACCENT_FILL_LIGHT_SOLID,
   SIDEBAR_BG,
   SIDEBAR_TEXT_INACTIVE,
   SIDEBAR_TEXT_ACTIVE,
@@ -64,6 +63,7 @@ import {
   TX_HEADER_INCOME_BG,
 } from "@/lib/colors";
 import { PINK_GRADIENT } from "@/lib/gradients";
+import { StickyDaySection } from "@/components/sticky-day-header";
 import {
   AlertCircle,
   ArrowRight,
@@ -82,7 +82,6 @@ import {
   CheckCircle2,
   CircleDashed,
   Coins,
-  FileDown,
   FileText,
   Folder,
   Info,
@@ -98,11 +97,9 @@ import {
   Pencil,
   Plus,
   QrCode,
-  Receipt,
   RefreshCw,
   Shield,
   ShoppingCart,
-  SlidersHorizontal,
   Sparkles,
   Tag,
   Trophy,
@@ -164,7 +161,6 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog";
 import {
   DropdownMenu,
@@ -2803,6 +2799,7 @@ function TransactionsView({
     toggleFilterPanel,
     setMobileFiltersOpen,
     setMobileFiltersOnReset,
+    openFilters,
   } = useSidebar();
   const isPlanningView = view === "planning";
   const defaultShowActual = !isPlanningView;
@@ -4268,13 +4265,9 @@ function TransactionsView({
     params.delete("openCreate");
     const next = params.toString() ? `/transactions?${params}` : "/transactions";
     router.replace(next);
-    if (isDesktop) {
-      openCreateDialog();
-    } else {
-      setWizardEntry(null);
-      setTxWizardOpen(true);
-    }
-  }, [pathname, searchParams, router, isDesktop, openCreateDialog]);
+    setWizardEntry(null);
+    setTxWizardOpen(true);
+  }, [pathname, searchParams, router]);
 
   useEffect(() => {
     if (pathname !== "/transactions") return;
@@ -6499,52 +6492,12 @@ function TransactionsView({
   const isExpenseSelected = selectedDirections.has("EXPENSE");
   const isTransferSelected = selectedDirections.has("TRANSFER");
 
-  const renderDesktopTransactionCardRow = (
-    tx: TransactionCard,
-    opts?: { splitGroupParent?: boolean; splitGroupChild?: boolean }
-  ) => (
-    <TransactionCardRow
-      tx={tx}
-      counterparty={tx.counterparty_id ? counterpartiesById.get(tx.counterparty_id) ?? null : null}
-      itemName={itemName}
-      itemCurrencyCode={itemCurrencyCode}
-      getItemTypeCode={(id: number | null | undefined) => (id != null ? itemsById.get(id)?.type_code : undefined)}
-      primaryItemCounterparty={getItemCounterparty(tx.primary_card_item_id ?? tx.primary_item_id)}
-      counterpartyItemCounterparty={getItemCounterparty(tx.counterparty_card_item_id ?? tx.counterparty_item_id)}
-      apiBase={API_BASE}
-      itemBankName={itemBankName}
-      categoryLookup={categoryLookup}
-      categoryLinesForId={getCategoryLines}
-      getRubEquivalentCents={getRubEquivalentCents}
-      isSelected={!tx.isDeleted && selectedTxIds.has(tx.id)}
-      onToggleSelection={toggleTxSelection}
-      onCreateFrom={openCreateFromDialog}
-      onRealize={openRealizeDialog}
-      onSkip={handleSkipPlanned}
-      onEdit={openEditDialog}
-      onDelete={(id) => openDeleteDialog([id])}
-      onRestore={handleRestoreTransaction}
-      isDeleting={isDeleting}
-      onConfirm={handleConfirmStatus}
-      isConfirming={
-        confirmingTxId === tx.id ||
-        (isBulkConfirming && selectedConfirmableIdSet.has(tx.id))
-      }
-      isSkipping={skippingTxId === tx.id}
-      relatedItem={tx.related_item_id != null ? itemsById.get(tx.related_item_id) ?? null : null}
-      relatedItemCounterparty={tx.related_item_id != null ? getCounterpartyForItemId(tx.related_item_id) ?? null : null}
-      onUnsplit={(t) => setUnsplitConfirmTxId(t.id)}
-      onAddChild={openAddChildDialog}
-      childrenSumCents={tx.is_split_parent ? (childrenSumByParentId.get(tx.id) ?? null) : undefined}
-      isSplitGroupParentRow={opts?.splitGroupParent === true}
-      isSplitGroupChildRow={opts?.splitGroupChild === true}
-    />
-  );
-
-  const mobileCardActionProps = {
-    onCreateFrom: (tx: TransactionCard) => {
-      router.push(`/transactions/${tx.id}?createFrom=1`);
-    },
+  const listCardActionProps = {
+    onCreateFrom: isDesktop
+      ? openCreateFromDialog
+      : (tx: TransactionCard) => {
+          router.push(`/transactions/${tx.id}?createFrom=1`);
+        },
     onEdit: openEditDialog,
     onDelete: (id: number) => openDeleteDialog([id]),
     onRestore: handleRestoreTransaction,
@@ -6552,6 +6505,64 @@ function TransactionsView({
     onAddChild: openAddChildDialog,
     actionsDisabled: isDeleting,
   };
+
+  const renderListTransactionCard = (tx: TransactionCard) => (
+    <div
+      key={`${tx.id}-${tx.isDeleted ? "deleted" : "active"}`}
+      className={cn(
+        "w-full",
+        isDesktop && "max-w-[900px] @[1400px]:max-w-none",
+        isDesktop && "tx-list-card-fade"
+      )}
+    >
+      <TransactionMobileCard
+        tx={tx}
+        counterparty={
+          tx.counterparty_id ? counterpartiesById.get(tx.counterparty_id) ?? null : null
+        }
+        itemName={itemName}
+        categoryLookup={categoryLookup}
+        getCategoryLines={getCategoryLines}
+        itemsById={itemsById}
+        getItemCounterparty={getItemCounterparty}
+        apiBase={API_BASE}
+        getRubEquivalentCents={getRubEquivalentCents}
+        onConfirm={handleConfirmStatus}
+        isConfirming={confirmingTxId === tx.id}
+        {...listCardActionProps}
+      />
+    </div>
+  );
+
+  const renderListSplitGroup = (parent: TransactionCard, children: TransactionCard[]) => (
+    <div
+      key={`${parent.id}-split-${parent.isDeleted ? "deleted" : "active"}`}
+      className={cn(
+        "w-full",
+        isDesktop && "max-w-[900px] @[1400px]:max-w-none",
+        isDesktop && "tx-list-card-fade"
+      )}
+    >
+      <TransactionMobileSplitGroup
+        parent={parent}
+        childrenTxs={children}
+        counterpartyFor={(tx) =>
+          tx.counterparty_id ? counterpartiesById.get(tx.counterparty_id) ?? null : null
+        }
+        itemName={itemName}
+        categoryLookup={categoryLookup}
+        getCategoryLines={getCategoryLines}
+        itemsById={itemsById}
+        getItemCounterparty={getItemCounterparty}
+        apiBase={API_BASE}
+        getRubEquivalentCents={getRubEquivalentCents}
+        onConfirm={handleConfirmStatus}
+        confirmingTxId={confirmingTxId}
+        dateContext="list"
+        {...listCardActionProps}
+      />
+    </div>
+  );
 
   return (
     <main
@@ -6733,23 +6744,21 @@ function TransactionsView({
               receiptRecognizing={receiptRecognizing}
             />
 
-            {/* Мобильный полноэкранный визард добавления транзакции (открывается по "+", первый экран — выбор типа). */}
-            {!isDesktop && (
-              <MobileAddTransactionWizard
-                open={txWizardOpen}
-                onClose={() => setTxWizardOpen(false)}
-                entryFlow={wizardEntry}
-                onSelectReceipt={() => setTimeout(() => receiptToolbarInputRef.current?.click(), 0)}
-                items={items}
-                categoryNodes={categoryNodes}
-                counterparties={counterparties}
-                itemTxCounts={itemTxCounts}
-                counterpartyTxCounts={counterpartyTxCounts}
-                categoryTxCounts={categoryTxCountsById}
-                accountingStartDate={accountingStartDate ?? null}
-                onCreateSuccess={loadAll}
-              />
-            )}
+            {/* Полноэкранный визард добавления транзакции (открывается по "+", первый экран — выбор типа). */}
+            <MobileAddTransactionWizard
+              open={txWizardOpen}
+              onClose={() => setTxWizardOpen(false)}
+              entryFlow={wizardEntry}
+              onSelectReceipt={() => setTimeout(() => receiptToolbarInputRef.current?.click(), 0)}
+              items={items}
+              categoryNodes={categoryNodes}
+              counterparties={counterparties}
+              itemTxCounts={itemTxCounts}
+              counterpartyTxCounts={counterpartyTxCounts}
+              categoryTxCounts={categoryTxCountsById}
+              accountingStartDate={accountingStartDate ?? null}
+              onCreateSuccess={loadAll}
+            />
 
             {/* Unified Import: source selection then step-by-step modal */}
             <Dialog open={isImportDialogOpen} onOpenChange={handleImportOpenChange}>
@@ -7641,7 +7650,7 @@ function TransactionsView({
                     ) : isLoanRepayment ? null : (
                     <FormField
                       label="Характер транзакции"
-                      inlineLabel={!isDesktop}
+                      inlineLabel
                     >
                       <SegmentedSelector
                         options={[
@@ -7663,8 +7672,8 @@ function TransactionsView({
                     <FormField
                       label="Дата и время"
                       required
-                      inlineLabel={!isDesktop}
-                      icon={!isDesktop ? <Calendar className="h-5 w-5" /> : undefined}
+                      inlineLabel
+                      icon={<Calendar className="h-5 w-5" />}
                     >
                       <div className={`relative flex items-center gap-2 [&_input]:text-sm [&_input]:font-normal [&_div.relative.flex.items-center]:h-10 [&_div.relative.flex.items-center]:min-h-[40px] ${isDesktop ? "flex-nowrap" : "flex-wrap"}`}>
                         <div className="relative flex items-center min-h-[40px] shrink-0">
@@ -7690,15 +7699,15 @@ function TransactionsView({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <FormField
                         label="Откуда"
-                        inlineLabel={!isDesktop}
-                        icon={!isDesktop ? <Wallet className="h-5 w-5" /> : undefined}
+                        inlineLabel
+                        icon={<Wallet className="h-5 w-5" />}
                       >
                         <ItemSelector
                           items={primarySelectItems}
                           selectedIds={primaryItemId ? [primaryItemId] : []}
                           onChange={(ids) => setPrimaryItemId(ids[0] ?? null)}
                           selectionMode="single"
-                          placeholder={!isDesktop ? "Откуда" : "Выберите"}
+                          placeholder={"Откуда"}
                           getItemTypeLabel={getItemTypeLabel}
                           getItemKind={resolveItemEffectiveKind}
                           getCounterpartyForItemId={getCounterpartyForItemId}
@@ -7712,8 +7721,8 @@ function TransactionsView({
                       </FormField>
                       <FormField
                         label="Куда"
-                        inlineLabel={!isDesktop}
-                        icon={!isDesktop ? <Wallet className="h-5 w-5" /> : undefined}
+                        inlineLabel
+                        icon={<Wallet className="h-5 w-5" />}
                       >
                         <ItemSelector
                           items={counterpartySelectItems.filter(
@@ -7724,7 +7733,7 @@ function TransactionsView({
                           }
                           onChange={(ids) => setCounterpartyItemId(ids[0] ?? null)}
                           selectionMode="single"
-                          placeholder={!isDesktop ? "Куда" : "Выберите"}
+                          placeholder={"Куда"}
                           getItemTypeLabel={getItemTypeLabel}
                           getItemKind={resolveItemEffectiveKind}
                           getCounterpartyForItemId={getCounterpartyForItemId}
@@ -7751,15 +7760,15 @@ function TransactionsView({
                                 : "Актив / обязательство"
                             : "Актив / обязательство"
                       }
-                      inlineLabel={!isDesktop}
-                      icon={!isDesktop ? <Wallet className="h-5 w-5" /> : undefined}
+                      inlineLabel
+                      icon={<Wallet className="h-5 w-5" />}
                     >
                       <ItemSelector
                         items={primarySelectItems}
                         selectedIds={primaryItemId ? [primaryItemId] : []}
                         onChange={(ids) => setPrimaryItemId(ids[0] ?? null)}
                         selectionMode="single"
-                        placeholder={!isDesktop ? (isLoanRepayment ? "Актив, с которого производится погашение" : isDebts ? (debtDirection === "I_PAID" || debtDirection === "I_PAID_FOR_SOMEONE" ? "Откуда заплатили" : debtDirection === "THEY_PAID" ? "Куда заплатили" : "Актив / обязательство") : "Актив / обязательство") : "Выберите"}
+                        placeholder={(isLoanRepayment ? "Актив, с которого производится погашение" : isDebts ? (debtDirection === "I_PAID" || debtDirection === "I_PAID_FOR_SOMEONE" ? "Откуда заплатили" : debtDirection === "THEY_PAID" ? "Куда заплатили" : "Актив / обязательство") : "Актив / обязательство")}
                         getItemTypeLabel={getItemTypeLabel}
                         getItemKind={resolveItemEffectiveKind}
                         getCounterpartyForItemId={getCounterpartyForItemId}
@@ -7780,8 +7789,8 @@ function TransactionsView({
                             ? "Обязательство"
                             : "Корреспондирующий актив"
                         }
-                        inlineLabel={!isDesktop}
-                        icon={!isDesktop ? <Wallet className="h-5 w-5" /> : undefined}
+                        inlineLabel
+                        icon={<Wallet className="h-5 w-5" />}
                       >
                         <ItemSelector
                           items={counterpartySelectItems.filter(
@@ -7792,7 +7801,7 @@ function TransactionsView({
                           }
                           onChange={(ids) => setCounterpartyItemId(ids[0] ?? null)}
                           selectionMode="single"
-                          placeholder={!isDesktop ? (isLoanRepayment ? "Обязательство" : "Корреспондирующий актив") : "Выберите"}
+                          placeholder={(isLoanRepayment ? "Обязательство" : "Корреспондирующий актив")}
                           getItemTypeLabel={getItemTypeLabel}
                           getItemKind={resolveItemEffectiveKind}
                           getCounterpartyForItemId={getCounterpartyForItemId}
@@ -7812,15 +7821,15 @@ function TransactionsView({
                         <FormField
                           label="Где платите"
                           error={counterpartyError ?? undefined}
-                          inlineLabel={!isDesktop}
-                          icon={!isDesktop ? <User className="h-5 w-5" /> : undefined}
+                          inlineLabel
+                          icon={<User className="h-5 w-5" />}
                         >
                           <CounterpartySelector
                             counterparties={selectableCounterparties}
                             selectedIds={counterpartyId ? [counterpartyId] : []}
                             onChange={onCounterpartyChangeMain}
                             selectionMode="single"
-                            placeholder={!isDesktop ? "Где платите" : "Начните вводить название"}
+                            placeholder={"Где платите"}
                             disabled={counterpartyLoading}
                             counterpartyCounts={counterpartyTxCounts}
                             apiBase={API_BASE}
@@ -7829,15 +7838,15 @@ function TransactionsView({
                         </FormField>
                         <FormField
                           label="За кого платите"
-                          inlineLabel={!isDesktop}
-                          icon={!isDesktop ? <User className="h-5 w-5" /> : undefined}
+                          inlineLabel
+                          icon={<User className="h-5 w-5" />}
                         >
                           <CounterpartySelector
                             counterparties={selectableCounterparties}
                             selectedIds={debtPayForCounterpartyId ? [debtPayForCounterpartyId] : []}
                             onChange={onDebtPayForCounterpartyChange}
                             selectionMode="single"
-                            placeholder={!isDesktop ? "За кого платите" : "Начните вводить название"}
+                            placeholder={"За кого платите"}
                             disabled={counterpartyLoading}
                             counterpartyCounts={counterpartyTxCounts}
                             apiBase={API_BASE}
@@ -7851,15 +7860,15 @@ function TransactionsView({
                         <FormField
                           label="Кто платит"
                           error={counterpartyError ?? undefined}
-                          inlineLabel={!isDesktop}
-                          icon={!isDesktop ? <User className="h-5 w-5" /> : undefined}
+                          inlineLabel
+                          icon={<User className="h-5 w-5" />}
                         >
                           <CounterpartySelector
                             counterparties={selectableCounterparties}
                             selectedIds={counterpartyId ? [counterpartyId] : []}
                             onChange={onCounterpartyChangeMain}
                             selectionMode="single"
-                            placeholder={!isDesktop ? "Кто платит" : "Начните вводить название"}
+                            placeholder={"Кто платит"}
                             disabled={counterpartyLoading}
                             counterpartyCounts={counterpartyTxCounts}
                             apiBase={API_BASE}
@@ -7868,15 +7877,15 @@ function TransactionsView({
                         </FormField>
                         <FormField
                           label="Где платит"
-                          inlineLabel={!isDesktop}
-                          icon={!isDesktop ? <User className="h-5 w-5" /> : undefined}
+                          inlineLabel
+                          icon={<User className="h-5 w-5" />}
                         >
                           <CounterpartySelector
                             counterparties={selectableCounterparties}
                             selectedIds={wherePaidCounterpartyId ? [wherePaidCounterpartyId] : []}
                             onChange={onWherePaidCounterpartyChange}
                             selectionMode="single"
-                            placeholder={!isDesktop ? "Где платит" : "Начните вводить название"}
+                            placeholder={"Где платит"}
                             disabled={counterpartyLoading}
                             counterpartyCounts={counterpartyTxCounts}
                             apiBase={API_BASE}
@@ -7896,15 +7905,15 @@ function TransactionsView({
                               : "Контрагент"
                           }
                           error={counterpartyError ?? undefined}
-                          inlineLabel={!isDesktop}
-                          icon={!isDesktop ? <User className="h-5 w-5" /> : undefined}
+                          inlineLabel
+                          icon={<User className="h-5 w-5" />}
                         >
                           <CounterpartySelector
                             counterparties={selectableCounterparties}
                             selectedIds={counterpartyId ? [counterpartyId] : []}
                             onChange={onCounterpartyChangeWithDebtReset}
                             selectionMode="single"
-                            placeholder={!isDesktop ? (isDebts ? (debtDirection === "I_PAID" ? "Кому платите" : "Кто платит") : "Контрагент") : "Начните вводить название"}
+                            placeholder={(isDebts ? (debtDirection === "I_PAID" ? "Кому платите" : "Кто платит") : "Контрагент")}
                             disabled={counterpartyLoading}
                             counterpartyCounts={counterpartyTxCounts}
                             apiBase={API_BASE}
@@ -7937,8 +7946,8 @@ function TransactionsView({
                     {isDebts && debtDirection !== "DEBT_OFFSET" && currentDebtCounterpartyId != null && (
                       <FormField
                         label="Долг по контрагенту"
-                        inlineLabel={!isDesktop}
-                        icon={!isDesktop ? <Coins className="h-5 w-5" /> : undefined}
+                        inlineLabel
+                        icon={<Coins className="h-5 w-5" />}
                       >
                         <div className="grid gap-4">
                           <SegmentedSelector
@@ -8051,8 +8060,8 @@ function TransactionsView({
                         </div>
                         <FormField
                           label="Категория"
-                          inlineLabel={!isDesktop}
-                          icon={!isDesktop ? <Tag className="h-5 w-5" /> : undefined}
+                          inlineLabel
+                          icon={<Tag className="h-5 w-5" />}
                         >
                           <CategorySelector
                             categoryNodes={categoryNodes}
@@ -8064,7 +8073,7 @@ function TransactionsView({
                                 applyCategorySelection("", "", "");
                               }
                             }}
-                            placeholder={!isDesktop ? "Категория" : "Поиск категории"}
+                            placeholder={"Категория"}
                             direction="EXPENSE"
                             disabled={false}
                             onAddCategory={() => setCreateCategoryOpen(true)}
@@ -8119,8 +8128,8 @@ function TransactionsView({
                         ) : null}
                         <FormField
                           label={isDesktop && isTransfer && primaryItemId ? "" : "Сумма"}
-                          inlineLabel={!isDesktop}
-                          icon={!isDesktop ? <Banknote className="h-5 w-5" /> : undefined}
+                          inlineLabel
+                          icon={<Banknote className="h-5 w-5" />}
                         >
                           <TextField
                             label=""
@@ -8131,7 +8140,7 @@ function TransactionsView({
                               setAmountStr((prev) => normalizeRubOnBlur(prev))
                             }
                             inputMode="decimal"
-                            placeholder={!isDesktop ? "Сумма" : "Например: 1 234,56"}
+                            placeholder={"Сумма"}
                           />
                         </FormField>
                         {isDebtCrossCurrency && (
@@ -8200,8 +8209,8 @@ function TransactionsView({
                     {(!isTransfer && !isDebts) || (isDebts && debtDirection === "THEY_PAID_FOR_ME") || isLoanRepayment ? (
                       <FormField
                         label="Категория"
-                        inlineLabel={!isDesktop}
-                        icon={!isDesktop ? <Tag className="h-5 w-5" /> : undefined}
+                        inlineLabel
+                        icon={<Tag className="h-5 w-5" />}
                       >
                         <CategorySelector
                           categoryNodes={categoryNodes}
@@ -8213,7 +8222,7 @@ function TransactionsView({
                               applyCategorySelection("", "", "");
                             }
                           }}
-                          placeholder={!isDesktop ? "Категория" : "Поиск категории"}
+                          placeholder={"Категория"}
                           direction={isLoanRepayment || (isDebts && debtDirection === "THEY_PAID_FOR_ME") ? "EXPENSE" : direction === "TRANSFER" ? undefined : direction}
                           disabled={false}
                           onAddCategory={() => setCreateCategoryOpen(true)}
@@ -8225,8 +8234,8 @@ function TransactionsView({
                     {!(direction === "TRANSFER" || (isDebts && debtDirection === "DEBT_OFFSET")) && (
                     <FormField
                       label="Связанный актив"
-                      inlineLabel={!isDesktop}
-                      icon={!isDesktop ? <Link2 className="h-5 w-5" /> : undefined}
+                      inlineLabel
+                      icon={<Link2 className="h-5 w-5" />}
                     >
                       <ItemSelector
                         items={itemsForSelector}
@@ -8237,7 +8246,7 @@ function TransactionsView({
                           if (next == null) setAssetLinkType(null);
                         }}
                         selectionMode="single"
-                        placeholder={!isDesktop ? "Связанный актив" : "Выберите"}
+                        placeholder={"Связанный актив"}
                         getItemTypeLabel={getItemTypeLabel}
                         getItemKind={resolveItemEffectiveKind}
                         getCounterpartyForItemId={getCounterpartyForItemId}
@@ -8255,8 +8264,8 @@ function TransactionsView({
                     {direction !== "TRANSFER" && relatedItemId != null && (
                       <FormField
                         label="Тип привязки к активу"
-                        inlineLabel={!isDesktop}
-                        icon={!isDesktop ? <Link2 className="h-5 w-5" /> : undefined}
+                        inlineLabel
+                        icon={<Link2 className="h-5 w-5" />}
                       >
                         <SelectField
                           value={assetLinkType ?? "__none"}
@@ -8276,25 +8285,23 @@ function TransactionsView({
                                   { value: "ASSET_INCOME", label: "Доход от актива" },
                                 ]),
                           ]}
-                          placeholder={!isDesktop ? "Тип привязки к активу" : "Выберите тип"}
+                          placeholder={"Тип привязки к активу"}
                         />
                       </FormField>
                     )}
 
                     <FormField
                       label="Комментарий"
-                      inlineLabel={!isDesktop}
+                      inlineLabel
                       icon={
-                        !isDesktop ? (
-                          <img src={commentIconPath()} alt="" width={20} height={20} className="size-5 object-contain" />
-                        ) : undefined
+                        <img src={commentIconPath()} alt="" width={20} height={20} className="size-5 object-contain" />
                       }
                     >
                       <div className="relative [&_div.relative.flex.items-center]:h-10 [&_div.relative.flex.items-center]:min-h-[40px] [&_input]:text-sm [&_input]:font-normal">
                         <AuthInput
                           value={comment}
                           onChange={(e) => setComment(e.target.value)}
-                          placeholder={!isDesktop ? "Комментарий" : "Например: с коллегами"}
+                          placeholder={"Комментарий"}
                           className="w-full"
                         />
                       </div>
@@ -8516,7 +8523,7 @@ function TransactionsView({
                                           </Tooltip>
                                         )}
                                       </div>
-                                      <div className="grid gap-3 px-6 py-3" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
+                                      <div className="grid gap-3 px-6 py-3" style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
                                         <TextField
                                           label=""
                                           currencyCode={partsCurrencyCode ?? undefined}
@@ -8561,17 +8568,15 @@ function TransactionsView({
                                         />
                                         <FormField
                                           label=""
-                                          inlineLabel={!isDesktop}
+                                          inlineLabel
                                           icon={
-                                            !isDesktop ? (
-                                              <img
-                                                src={commentIconPath()}
-                                                alt=""
-                                                width={20}
-                                                height={20}
-                                                className="size-5 object-contain"
-                                              />
-                                            ) : undefined
+                                            <img
+                                              src={commentIconPath()}
+                                              alt=""
+                                              width={20}
+                                              height={20}
+                                              className="size-5 object-contain"
+                                            />
                                           }
                                         >
                                           <div className="relative [&_div.relative.flex.items-center]:h-10 [&_div.relative.flex.items-center]:min-h-[40px] [&_input]:text-sm [&_input]:font-normal">
@@ -8585,11 +8590,7 @@ function TransactionsView({
                                                 };
                                                 setSplitParts(next);
                                               }}
-                                              placeholder={
-                                                !isDesktop
-                                                  ? "Комментарий"
-                                                  : `Комментарий части ${idx + 1}`
-                                              }
+                                              placeholder="Комментарий"
                                               className="w-full"
                                               aria-label={`Комментарий части ${idx + 1}`}
                                             />
@@ -8766,474 +8767,59 @@ function TransactionsView({
               </div>
             </FormModal>
 
-        <div className={cn("min-w-0 flex-1", isDesktop ? "pt-[30px]" : "pt-0")}>
+        <div className="min-w-0 flex-1 pt-0">
           <div className={CONTENT_WIDTH_CLASS}>
-            {!isDesktop && (
-              <>
-                <TransactionsMobileHeader
-                  searchOpen={mobileTxSearchOpen}
-                  onToggleSearch={() => {
-                    setMobileTxSearchOpen((open) => {
-                      if (open) setMobileTxSearch("");
-                      return !open;
-                    });
-                  }}
-                  searchValue={mobileTxSearch}
-                  onSearchChange={setMobileTxSearch}
-                  searchAriaLabel="Поиск транзакций"
-                  onAdd={() => {
-                    setWizardEntry(null);
-                    setTxWizardOpen(true);
-                  }}
-                  addAriaLabel="Добавить транзакцию"
-                />
-                <TransactionsMobileFilterBar
-                  filtersActive={hasAnyFilter}
-                  selectedDirections={selectedDirections}
-                  dateFrom={dateFrom}
-                  dateTo={dateTo}
-                  accountActive={selectedItemIds.size > 0}
-                  categoryActive={selectedCategoryFilterKeys.size > 0}
-                  onOpenFilters={() => setMobileFiltersOpen(true)}
-                  onToggleDirection={toggleDirectionFilter}
-                  onChangeDates={(from, to) => {
-                    setDateFrom(from);
-                    setDateTo(to);
-                  }}
-                  items={itemsForSelector}
-                  selectedItemIds={selectedItemIds}
-                  onToggleItemId={(id) => {
-                    setSelectedItemIds((prev) => {
-                      const next = new Set(prev);
-                      if (next.has(id)) next.delete(id);
-                      else next.add(id);
-                      return next;
-                    });
-                  }}
-                  getCounterpartyForItemId={getCounterpartyForItemId}
-                  apiBase={API_BASE}
-                  categoryNodes={categoryNodes}
-                  selectedCategoryFilterKeys={selectedCategoryFilterKeys}
-                  onToggleCategoryPath={toggleCategoryFilterSelection}
-                  normalizeCategoryValue={normalizeCategoryValue}
-                  itemTxCounts={effectiveFilterFacets.items}
-                  categoryTxCounts={categoryTxCounts}
-                />
-              </>
-            )}
-            {isDesktop && (
-            <div className="mb-4 flex flex-wrap items-center gap-2">
-                <>
-                  <Dialog
-                    open={isDialogOpen}
-                    modal
-                    onOpenChange={(open) => {
-                      if (open) {
-                        if (dialogMode === "edit" || dialogMode === "bulk-edit") return;
-                        openCreateDialog();
-                      } else {
-                        closeDialog();
-                      }
-                    }}
-                  >
-                    <div className="flex rounded-[9px] overflow-hidden border-0">
-                      <DialogTrigger asChild>
-                        <Button
-                          className="rounded-r-none rounded-l-[9px] border-0 flex items-center justify-center transition-colors hover:opacity-90 text-sm font-normal"
-                          style={{ backgroundColor: ACCENT }}
-                        >
-                          <Plus className="h-5 w-5 mr-2" style={{ color: "white", opacity: 0.85 }} />
-                          <span style={{ color: "white", opacity: 0.85 }}>Простая транзакция</span>
-                        </Button>
-                      </DialogTrigger>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            type="button"
-                            className="rounded-l-none rounded-r-[9px] border-0 border-l border-white/30 flex items-center justify-center transition-colors hover:opacity-90 text-sm font-normal min-w-[44px] px-2"
-                            style={{ backgroundColor: ACCENT }}
-                            aria-label="Специальная транзакция"
-                          >
-                            <SlidersHorizontal className="h-5 w-5" style={{ color: "white", opacity: 0.85 }} />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-56">
-                          <DropdownMenuItem
-                            onSelect={openLoanRepaymentModal}
-                          >
-                            <GraduationCap className="mr-2 h-4 w-4" />
-                            Погашение кредитов
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onSelect={() => openCreateDialog("DEBTS")}
-                          >
-                            <Coins className="mr-2 h-4 w-4" />
-                            Долги
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
-                  </Dialog>
-                  <Button
-                    type="button"
-                    variant="glass"
-                    className="rounded-[9px] border-0 flex items-center justify-center text-sm font-normal"
-                    style={
-                      {
-                        "--glass-bg": "rgba(108, 93, 215, 0.22)",
-                        "--glass-bg-hover": "rgba(108, 93, 215, 0.4)",
-                      } as CSSProperties
-                    }
-                    onClick={() => receiptToolbarInputRef.current?.click()}
-                    disabled={receiptRecognizing}
-                  >
-                    {receiptRecognizing ? (
-                      <span style={{ color: "white", opacity: 0.85 }}>Распознавание…</span>
-                    ) : (
-                      <>
-                        <Receipt className="h-5 w-5 mr-2" style={{ color: "white", opacity: 0.85 }} />
-                        <span style={{ color: "white", opacity: 0.85 }}>Загрузить чек</span>
-                      </>
-                    )}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="glass"
-                    className="rounded-[9px] border-0 flex items-center justify-center text-sm font-normal"
-                    style={
-                      {
-                        "--glass-bg": "rgba(108, 93, 215, 0.22)",
-                        "--glass-bg-hover": "rgba(108, 93, 215, 0.4)",
-                      } as CSSProperties
-                    }
-                    onClick={() => handleImportOpenChange(true)}
-                  >
-                    <FileDown className="h-5 w-5 mr-2" style={{ color: "white", opacity: 0.85 }} />
-                    <span style={{ color: "white", opacity: 0.85 }}>Импорт</span>
-                  </Button>
-                </>
-            </div>
-            )}
-            <div className={cn("space-y-4", !isDesktop && "pt-6")}>
-              {isDesktop && (
-              <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-                <div className="flex items-center gap-2">
-                  <input
-                    ref={selectAllRef}
-                    type="checkbox"
-                    className="h-5 w-5 accent-violet-600"
-                    checked={allSelected}
-                    onChange={(e) => toggleAllSelection(e.target.checked)}
-                    disabled={selectableIds.length === 0}
-                    aria-label="Выбрать все транзакции"
-                  />
-                  <span>Выбрать все</span>
-                  {hasAnyFilter && !showAllFiltered && (
-                    <Button
-                      type="button"
-                      variant="glass"
-                      className="rounded-[9px] border-0 flex items-center justify-center text-sm font-normal"
-                      style={
-                        {
-                          "--glass-bg": "rgba(108, 93, 215, 0.22)",
-                          "--glass-bg-hover": "rgba(108, 93, 215, 0.4)",
-                        } as CSSProperties
-                      }
-                      onClick={() => {
-                        setShowAllFiltered(true);
-                        loadTransactions({ cursor: null, append: false });
-                      }}
-                      disabled={loading || isInitialLoading}
-                    >
-                      <span style={{ color: "white", opacity: 0.85 }}>Отобразить все</span>
-                    </Button>
-                  )}
-                  {hasAnyFilter && countsByDirection && (
-                    <div className="flex items-center gap-1.5">
-                      <div
-                        className="flex items-stretch overflow-hidden rounded-lg min-w-[2.5rem]"
-                        style={{
-                          boxSizing: "border-box",
-                          backgroundColor: MODAL_BG,
-                          borderStyle: "solid",
-                          borderWidth: 0,
-                          borderLeftWidth: 7,
-                          borderColor: GREEN_TRANSACTION,
-                        }}
-                        title="Доход"
-                      >
-                        <div
-                          className="flex items-center justify-center shrink-0"
-                          style={{
-                            width: 10,
-                            marginLeft: -10,
-                            backgroundColor: GREEN_TRANSACTION,
-                            boxShadow: `0 0 250px 50px ${GREEN_TRANSACTION}`,
-                          }}
-                        />
-                        <div
-                          className="flex items-center justify-center flex-1 px-2 py-1 text-sm font-medium tabular-nums"
-                          style={{ color: GREEN_TRANSACTION }}
-                        >
-                          {countsByDirection.income}
-                        </div>
-                      </div>
-                      <div
-                        className="flex items-stretch overflow-hidden rounded-lg min-w-[2.5rem]"
-                        style={{
-                          boxSizing: "border-box",
-                          backgroundColor: MODAL_BG,
-                          borderStyle: "solid",
-                          borderWidth: 0,
-                          borderLeftWidth: 7,
-                          borderColor: RED,
-                        }}
-                        title="Расход"
-                      >
-                        <div
-                          className="flex items-center justify-center shrink-0"
-                          style={{
-                            width: 10,
-                            marginLeft: -10,
-                            backgroundColor: RED,
-                            boxShadow: `0 0 250px 50px ${RED}`,
-                          }}
-                        />
-                        <div
-                          className="flex items-center justify-center flex-1 px-2 py-1 text-sm font-medium tabular-nums"
-                          style={{ color: RED }}
-                        >
-                          {countsByDirection.expense}
-                        </div>
-                      </div>
-                      <div
-                        className="flex items-stretch overflow-hidden rounded-lg min-w-[2.5rem]"
-                        style={{
-                          boxSizing: "border-box",
-                          backgroundColor: MODAL_BG,
-                          borderStyle: "solid",
-                          borderWidth: 0,
-                          borderLeftWidth: 7,
-                          borderColor: ACCENT2,
-                        }}
-                        title="Перевод"
-                      >
-                        <div
-                          className="flex items-center justify-center shrink-0"
-                          style={{
-                            width: 10,
-                            marginLeft: -10,
-                            backgroundColor: ACCENT2,
-                            boxShadow: `0 0 250px 50px ${ACCENT2}`,
-                          }}
-                        />
-                        <div
-                          className="flex items-center justify-center flex-1 px-2 py-1 text-sm font-medium tabular-nums"
-                          style={{ color: ACCENT2 }}
-                        >
-                          {countsByDirection.transfer}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-                <div className="flex flex-wrap items-center gap-2 ml-auto">
-                {selectedVisibleCount > 1 && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <IconButton
-                      type="button"
-                      aria-label="Подтвердить выбранные транзакции"
-                      onClick={handleBulkConfirm}
-                      disabled={
-                        isBulkConfirming ||
-                        isBulkEditing ||
-                        selectedConfirmableIds.length === 0
-                      }
-                      style={{ color: GREEN }}
-                    >
-                      <CheckCircle2 />
-                    </IconButton>
-                    <IconButton
-                      type="button"
-                      aria-label="Редактировать выбранные транзакции"
-                      onClick={openBulkEditDialog}
-                      disabled={isBulkEditing || isBulkConfirming}
-                    >
-                      <Pencil />
-                    </IconButton>
-                    <IconButton
-                      type="button"
-                      aria-label="Удалить выбранные транзакции"
-                      onClick={() => openDeleteDialog(selectedVisibleIds)}
-                      disabled={isDeleting || isBulkEditing || isBulkConfirming}
-                      style={{ color: RED }}
-                    >
-                      <Trash2 />
-                    </IconButton>
-                  </div>
-                )}
-                </div>
-              </div>
-              )}
-            {isDesktop ? (
-              <div className="relative">
-                {mergedRows.length === 0 ? (
-                  loading ? (
-                    <div className="h-1 w-full" aria-hidden />
-                  ) : hasAnyFilter ? (
-                    <p className="text-sm py-6 text-center" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                      Отсутствуют транзакции, подходящие под установленные фильтры
-                    </p>
-                  ) : (
-                    <EmptyState />
-                  )
-                ) : (
-                  <div className="space-y-3">
-                    {mergedRows.map((row, idx) => {
-                      if (row.type === "date_header") {
-                        if (!checkpointsVisible) {
-                          let hasTransactionOnDate = false;
-                          for (let i = idx + 1; i < mergedRows.length; i++) {
-                            const r = mergedRows[i];
-                            if (r.type === "date_header") break;
-                            if (r.type === "transaction" || r.type === "split_group") {
-                              hasTransactionOnDate = true;
-                              break;
-                            }
-                          }
-                          if (!hasTransactionOnDate) return null;
-                        }
-                        return (
-                          <div
-                            key={`date-${row.dateKey}`}
-                            className="text-2xl font-medium pt-1 pb-0.5 first:pt-0"
-                            style={{ color: ACTIVE_TEXT_DARK }}
-                          >
-                            {formatDateSectionHeader(row.dateKey)}
-                          </div>
-                        );
-                      }
-                      if (row.type === "checkpoint_line") {
-                        if (!checkpointsVisible) return null;
-                        const hasMismatch = row.checkpoints.some((c) => c.status === "MISMATCH");
-                        const lineColor = hasMismatch ? RED : GREEN;
-                        return (
-                          <div
-                            key={`cp-${row.dateKey}-${row.timeKey}-${idx}`}
-                            className="rounded-lg overflow-hidden"
-                          >
-                            <div className="px-3 py-2 space-y-1.5">
-                              {row.checkpoints.map((cp) => {
-                                const item = itemsById.get(cp.item_id);
-                                const currencyCode = item?.currency_code ?? "RUB";
-                                const dateTimeLabel = formatInstantDateTimeLabel(cp.checkpoint_at, displayTimezone);
-                                const cpOk = cp.status === "OK";
-                                return (
-                                  <div key={cp.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-                                    <span className="flex items-center gap-2 tabular-nums shrink-0" style={{ color: ACTIVE_TEXT_DARK }}>
-                                      {cpOk ? <MapPinCheck className="h-6 w-6 shrink-0" style={{ color: GREEN }} aria-hidden /> : <MapPinX className="h-6 w-6 shrink-0" style={{ color: RED }} aria-hidden />}
-                                      {dateTimeLabel}
-                                    </span>
-                                    {item ? (
-                                      <div className="flex items-center gap-2 shrink-0">
-                                        <div className="h-8 w-8 shrink-0 rounded overflow-hidden flex items-center justify-center">
-                                          <AssetItemIcon
-                                            item={item}
-                                            counterparty={getCounterpartyForItemId(cp.item_id)}
-                                            apiBase={API_BASE}
-                                            size={20}
-                                            className="h-5 w-5 rounded object-contain"
-                                            fallbackIconColor={ACTIVE_TEXT_DARK}
-                                            alt={cp.item_name}
-                                          />
-                                        </div>
-                                        <span className="font-medium" style={{ color: ACTIVE_TEXT_DARK }}>{cp.item_name}</span>
-                                      </div>
-                                    ) : (
-                                      <span className="font-medium" style={{ color: ACTIVE_TEXT_DARK }}>{cp.item_name}</span>
-                                    )}
-                                    <span className="tabular-nums flex items-center gap-1.5">
-                                      <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Расчётное сальдо:</span>
-                                      <span style={{ color: ACTIVE_TEXT_DARK }}>{formatAmount(cp.computed_balance_cents)}</span>
-                                      <CurrencyChip code={currencyCode} />
-                                    </span>
-                                    <span className="tabular-nums flex items-center gap-1.5">
-                                      <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Должно быть:</span>
-                                      <span style={{ color: ACTIVE_TEXT_DARK }}>{formatAmount(cp.stated_balance_cents)}</span>
-                                      <CurrencyChip code={currencyCode} />
-                                    </span>
-                                    <span
-                                      className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium shrink-0"
-                                      style={{
-                                        backgroundColor: "rgba(148, 163, 184, 0.2)",
-                                        color: PLACEHOLDER_COLOR_DARK,
-                                      }}
-                                    >
-                                      {checkpointSourceLabel(cp.source)}
-                                    </span>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                            <div
-                              className="h-1 w-full"
-                              style={{ backgroundColor: lineColor, opacity: 0.9 }}
-                              aria-hidden
-                            />
-                          </div>
-                        );
-                      }
-                      if (row.type === "split_group") {
-                        const { parent, children } = row;
-                        return (
-                          <div
-                            key={`split-${parent.id}-${parent.isDeleted ? "deleted" : "active"}`}
-                            className="rounded-[9px] overflow-hidden w-[900px] @[1400px]:w-full"
-                            style={{
-                              boxSizing: "border-box",
-                              backgroundColor: BACKGROUND_DT,
-                              borderLeftWidth: 7,
-                              borderLeftStyle: "solid",
-                              borderLeftColor: splitGroupContainerLeftBorderColor(parent),
-                            }}
-                          >
-                            {renderDesktopTransactionCardRow(parent, { splitGroupParent: true })}
-                            {children.map((child) => (
-                              <Fragment key={`${child.id}-${child.isDeleted ? "deleted" : "active"}`}>
-                                {renderDesktopTransactionCardRow(child, { splitGroupChild: true })}
-                              </Fragment>
-                            ))}
-                          </div>
-                        );
-                      }
-                      const tx = row.tx;
-                      return (
-                        <Fragment key={`${tx.id}-${tx.isDeleted ? "deleted" : "active"}`}>
-                          {renderDesktopTransactionCardRow(tx)}
-                        </Fragment>
-                      );
-                    })}
-                  </div>
-                )}
-                {showDesktopSkeleton && (
-                  <div className="absolute inset-0 z-10 pointer-events-none">
-                    <div className="space-y-3">
-                      {[1, 2, 3].map((sectionIdx) => (
-                        <div key={sectionIdx} className="space-y-3">
-                          <Skeleton className="h-8 w-32 rounded-[9px]" aria-hidden />
-                          {[1, 2, 3, 4, 5].map((rowIdx) => (
-                            <Skeleton
-                              key={rowIdx}
-                              className="h-20 w-[900px] @[1400px]:w-full rounded-lg"
-                            />
-                          ))}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            ) : isInitialLoading && !isDesktop ? (
+            <TransactionsMobileHeader
+              searchOpen={mobileTxSearchOpen}
+              onToggleSearch={() => {
+                setMobileTxSearchOpen((open) => {
+                  if (open) setMobileTxSearch("");
+                  return !open;
+                });
+              }}
+              searchValue={mobileTxSearch}
+              onSearchChange={setMobileTxSearch}
+              searchAriaLabel="Поиск транзакций"
+              onAdd={() => {
+                setWizardEntry(null);
+                setTxWizardOpen(true);
+              }}
+              addAriaLabel="Добавить транзакцию"
+            />
+            <TransactionsMobileFilterBar
+              filtersActive={hasAnyFilter}
+              selectedDirections={selectedDirections}
+              dateFrom={dateFrom}
+              dateTo={dateTo}
+              accountActive={selectedItemIds.size > 0}
+              categoryActive={selectedCategoryFilterKeys.size > 0}
+              onOpenFilters={openFilters}
+              onToggleDirection={toggleDirectionFilter}
+              onChangeDates={(from, to) => {
+                setDateFrom(from);
+                setDateTo(to);
+              }}
+              items={itemsForSelector}
+              selectedItemIds={selectedItemIds}
+              onToggleItemId={(id) => {
+                setSelectedItemIds((prev) => {
+                  const next = new Set(prev);
+                  if (next.has(id)) next.delete(id);
+                  else next.add(id);
+                  return next;
+                });
+              }}
+              getCounterpartyForItemId={getCounterpartyForItemId}
+              apiBase={API_BASE}
+              categoryNodes={categoryNodes}
+              selectedCategoryFilterKeys={selectedCategoryFilterKeys}
+              onToggleCategoryPath={toggleCategoryFilterSelection}
+              normalizeCategoryValue={normalizeCategoryValue}
+              itemTxCounts={effectiveFilterFacets.items}
+              categoryTxCounts={categoryTxCounts}
+            />
+            <div className="space-y-4 pt-6">
+            {!isDesktop && isInitialLoading ? (
               <div className="flex flex-col gap-8">
                 {[1, 2, 3].map((sectionIdx) => (
                   <div key={sectionIdx} className="flex flex-col gap-3">
@@ -9254,258 +8840,166 @@ function TransactionsView({
               ) : (
                 <EmptyState />
               )
-            ) : !isDesktop ? (
-              <div className="flex flex-col gap-8">
-                {mobileDaySections.map(({ dateKey, items }) => {
-                  const hasTx = items.some(
-                    (r) => r.type === "transaction" || r.type === "split_group"
-                  );
-                  const hasCp = items.some((r) => r.type === "checkpoint_line");
-                  if (!checkpointsVisible && !hasTx) return null;
-                  if (checkpointsVisible && !hasTx && !hasCp) return null;
-                  if (items.length === 0) return null;
-                  return (
-                    <section key={dateKey} className="flex flex-col gap-3">
-                      <h2 className="sticky top-[4.25rem] z-20 -mx-4 bg-black px-4 py-2 text-[22px] font-semibold leading-[23px] tracking-[-0.3px] text-white/95">
-                        {formatDateSectionHeader(dateKey)}
-                      </h2>
-                      <div className="flex flex-col gap-3">
-                          {items.flatMap((row, itemIdx) => {
-                            if (row.type === "checkpoint_line") {
-                              if (!checkpointsVisible) return [];
-                              const hasMismatch = row.checkpoints.some((c) => c.status === "MISMATCH");
-                              const lineColor = hasMismatch ? RED : GREEN;
-                              return [
-                                <div
-                                  key={`cp-${dateKey}-${row.timeKey}-${itemIdx}`}
-                                  className="overflow-hidden rounded-[10px]"
-                                >
-                                    <div className="space-y-1.5 px-6 py-[18px]">
-                                        {row.checkpoints.map((cp) => {
-                                          const item = itemsById.get(cp.item_id);
-                                          const currencyCode = item?.currency_code ?? "RUB";
-                                          const dateTimeLabel = formatInstantDateTimeLabel(cp.checkpoint_at, displayTimezone);
-                                          const cpOk = cp.status === "OK";
-                                          return (
-                                            <div key={cp.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                                              <span className="flex items-center gap-2 tabular-nums shrink-0" style={{ color: ACTIVE_TEXT_DARK }}>
-                                                {cpOk ? <MapPinCheck className="h-5 w-5 shrink-0" style={{ color: GREEN }} aria-hidden /> : <MapPinX className="h-5 w-5 shrink-0" style={{ color: RED }} aria-hidden />}
-                                                {dateTimeLabel}
-                                              </span>
-                                              {item ? (
-                                                <div className="flex items-center gap-2 shrink-0 min-w-0">
-                                                  <div className="h-7 w-7 shrink-0 rounded overflow-hidden flex items-center justify-center">
-                                                    <AssetItemIcon
-                                                      item={item}
-                                                      counterparty={getCounterpartyForItemId(cp.item_id)}
-                                                      apiBase={API_BASE}
-                                                      size={18}
-                                                      className="h-4 w-4 rounded object-contain"
-                                                      fallbackIconColor={ACTIVE_TEXT_DARK}
-                                                      alt={cp.item_name}
-                                                    />
-                                                  </div>
-                                                  <span className="font-medium truncate" style={{ color: ACTIVE_TEXT_DARK }}>{cp.item_name}</span>
-                                                </div>
-                                              ) : (
-                                                <span className="font-medium" style={{ color: ACTIVE_TEXT_DARK }}>{cp.item_name}</span>
-                                              )}
-                                              <span className="tabular-nums flex items-center gap-1.5 flex-wrap">
-                                                <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Расчётное сальдо:</span>
-                                                <span style={{ color: ACTIVE_TEXT_DARK }}>{formatAmount(cp.computed_balance_cents)}</span>
-                                                <CurrencyChip code={currencyCode} />
-                                              </span>
-                                              <span className="tabular-nums flex items-center gap-1.5 flex-wrap">
-                                                <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Должно быть:</span>
-                                                <span style={{ color: ACTIVE_TEXT_DARK }}>{formatAmount(cp.stated_balance_cents)}</span>
-                                                <CurrencyChip code={currencyCode} />
-                                              </span>
-                                            </div>
-                                          );
-                                        })}
-                                      </div>
-                                      <div
-                                        className="h-1 w-full"
-                                        style={{ backgroundColor: lineColor, opacity: 0.9 }}
-                                        aria-hidden
-                                      />
-                                </div>,
-                              ];
-                            }
-                            if (row.type === "split_group") {
-                              const { parent, children } = row;
-                              return [
-                                <TransactionMobileSplitGroup
-                                  key={`${parent.id}-split-${parent.isDeleted ? "deleted" : "active"}`}
-                                  parent={parent}
-                                  childrenTxs={children}
-                                  counterpartyFor={(tx) =>
-                                    tx.counterparty_id ? counterpartiesById.get(tx.counterparty_id) ?? null : null
-                                  }
-                                  itemName={itemName}
-                                  categoryLookup={categoryLookup}
-                                  getCategoryLines={getCategoryLines}
-                                  itemsById={itemsById}
-                                  getItemCounterparty={getItemCounterparty}
-                                  apiBase={API_BASE}
-                                  getRubEquivalentCents={getRubEquivalentCents}
-                                  onConfirm={handleConfirmStatus}
-                                  confirmingTxId={confirmingTxId}
-                                  dateContext="list"
-                                  {...mobileCardActionProps}
-                                />,
-                              ];
-                            }
-                            const tx = row.tx;
-                            return [
-                              <TransactionMobileCard
-                                key={`${tx.id}-${tx.isDeleted ? "deleted" : "active"}`}
-                                tx={tx}
-                                counterparty={tx.counterparty_id ? counterpartiesById.get(tx.counterparty_id) ?? null : null}
-                                itemName={itemName}
-                                categoryLookup={categoryLookup}
-                                getCategoryLines={getCategoryLines}
-                                itemsById={itemsById}
-                                getItemCounterparty={getItemCounterparty}
-                                apiBase={API_BASE}
-                                getRubEquivalentCents={getRubEquivalentCents}
-                                onConfirm={handleConfirmStatus}
-                                isConfirming={confirmingTxId === tx.id}
-                                {...mobileCardActionProps}
-                              />,
-                            ];
-                          })}
-                      </div>
-                    </section>
-                  );
-                })}
-              </div>
             ) : (
-              <div className="space-y-3">
-                {mergedRows.map((row, idx) => {
-                  if (row.type === "date_header") {
-                    if (!checkpointsVisible) {
-                      let hasTransactionOnDate = false;
-                      for (let i = idx + 1; i < mergedRows.length; i++) {
-                        const r = mergedRows[i];
-                        if (r.type === "date_header") break;
-                        if (r.type === "transaction" || r.type === "split_group") {
-                          hasTransactionOnDate = true;
-                          break;
-                        }
-                      }
-                      if (!hasTransactionOnDate) return null;
-                    }
-                    return (
-                      <div
-                        key={`date-${row.dateKey}`}
-                        className="text-2xl font-medium pt-1 pb-0.5 first:pt-0"
-                        style={{ color: ACTIVE_TEXT_DARK }}
-                      >
-                        {formatDateSectionHeader(row.dateKey)}
-                      </div>
-                    );
-                  }
-                  if (row.type === "checkpoint_line") {
-                    if (!checkpointsVisible) return null;
-                    const hasMismatch = row.checkpoints.some((c) => c.status === "MISMATCH");
-                    const lineColor = hasMismatch ? RED : GREEN;
-                    return (
-                      <div
-                        key={`cp-${row.dateKey}-${row.timeKey}-${idx}`}
-                        className="rounded-lg overflow-hidden"
-                      >
-                        <div className="px-3 py-2 space-y-1.5">
-                          {row.checkpoints.map((cp) => {
-                            const item = itemsById.get(cp.item_id);
-                            const currencyCode = item?.currency_code ?? "RUB";
-                            const dateTimeLabel = formatInstantDateTimeLabel(cp.checkpoint_at, displayTimezone);
-                            const cpOk = cp.status === "OK";
-                            return (
-                              <div key={cp.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-                                <span className="flex items-center gap-2 tabular-nums shrink-0" style={{ color: ACTIVE_TEXT_DARK }}>
-                                  {cpOk ? <MapPinCheck className="h-6 w-6 shrink-0" style={{ color: GREEN }} aria-hidden /> : <MapPinX className="h-6 w-6 shrink-0" style={{ color: RED }} aria-hidden />}
-                                  {dateTimeLabel}
-                                </span>
-                                {item ? (
-                                  <div className="flex items-center gap-2 shrink-0">
-                                    <div className="h-8 w-8 shrink-0 rounded overflow-hidden flex items-center justify-center">
-                                      <AssetItemIcon
-                                        item={item}
-                                        counterparty={getCounterpartyForItemId(cp.item_id)}
-                                        apiBase={API_BASE}
-                                        size={20}
-                                        className="h-5 w-5 rounded object-contain"
-                                        fallbackIconColor={ACTIVE_TEXT_DARK}
-                                        alt={cp.item_name}
-                                      />
+              <div className="relative">
+                {mergedRows.length === 0 ? (
+                  <div className="h-1 w-full" aria-hidden />
+                ) : (
+                  <div className="flex flex-col gap-8">
+                    {mobileDaySections.map(({ dateKey, items }) => {
+                      const hasTx = items.some(
+                        (r) => r.type === "transaction" || r.type === "split_group"
+                      );
+                      const hasCp = items.some((r) => r.type === "checkpoint_line");
+                      if (!checkpointsVisible && !hasTx) return null;
+                      if (checkpointsVisible && !hasTx && !hasCp) return null;
+                      if (items.length === 0) return null;
+                      return (
+                        <StickyDaySection
+                          key={dateKey}
+                          label={formatDateSectionHeader(dateKey)}
+                          isDesktop={isDesktop}
+                        >
+                            {items.flatMap((row, itemIdx) => {
+                              if (row.type === "checkpoint_line") {
+                                if (!checkpointsVisible) return [];
+                                const hasMismatch = row.checkpoints.some(
+                                  (c) => c.status === "MISMATCH"
+                                );
+                                const lineColor = hasMismatch ? RED : GREEN;
+                                return [
+                                  <div
+                                    key={`cp-${dateKey}-${row.timeKey}-${itemIdx}`}
+                                    className={cn(
+                                      "overflow-hidden rounded-[10px]",
+                                      isDesktop && "max-w-[900px] @[1400px]:max-w-none",
+                                      isDesktop && "tx-list-card-fade"
+                                    )}
+                                  >
+                                    <div className="space-y-1.5 px-6 py-[18px]">
+                                      {row.checkpoints.map((cp) => {
+                                        const item = itemsById.get(cp.item_id);
+                                        const currencyCode = item?.currency_code ?? "RUB";
+                                        const dateTimeLabel = formatInstantDateTimeLabel(
+                                          cp.checkpoint_at,
+                                          displayTimezone
+                                        );
+                                        const cpOk = cp.status === "OK";
+                                        return (
+                                          <div
+                                            key={cp.id}
+                                            className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"
+                                          >
+                                            <span
+                                              className="flex shrink-0 items-center gap-2 tabular-nums"
+                                              style={{ color: ACTIVE_TEXT_DARK }}
+                                            >
+                                              {cpOk ? (
+                                                <MapPinCheck
+                                                  className="h-5 w-5 shrink-0"
+                                                  style={{ color: GREEN }}
+                                                  aria-hidden
+                                                />
+                                              ) : (
+                                                <MapPinX
+                                                  className="h-5 w-5 shrink-0"
+                                                  style={{ color: RED }}
+                                                  aria-hidden
+                                                />
+                                              )}
+                                              {dateTimeLabel}
+                                            </span>
+                                            {item ? (
+                                              <div className="flex min-w-0 shrink-0 items-center gap-2">
+                                                <div className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded">
+                                                  <AssetItemIcon
+                                                    item={item}
+                                                    counterparty={getCounterpartyForItemId(
+                                                      cp.item_id
+                                                    )}
+                                                    apiBase={API_BASE}
+                                                    size={18}
+                                                    className="h-4 w-4 rounded object-contain"
+                                                    fallbackIconColor={ACTIVE_TEXT_DARK}
+                                                    alt={cp.item_name}
+                                                  />
+                                                </div>
+                                                <span
+                                                  className="truncate font-medium"
+                                                  style={{ color: ACTIVE_TEXT_DARK }}
+                                                >
+                                                  {cp.item_name}
+                                                </span>
+                                              </div>
+                                            ) : (
+                                              <span
+                                                className="font-medium"
+                                                style={{ color: ACTIVE_TEXT_DARK }}
+                                              >
+                                                {cp.item_name}
+                                              </span>
+                                            )}
+                                            <span className="flex flex-wrap items-center gap-1.5 tabular-nums">
+                                              <span style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                                                Расчётное сальдо:
+                                              </span>
+                                              <span style={{ color: ACTIVE_TEXT_DARK }}>
+                                                {formatAmount(cp.computed_balance_cents)}
+                                              </span>
+                                              <CurrencyChip code={currencyCode} />
+                                            </span>
+                                            <span className="flex flex-wrap items-center gap-1.5 tabular-nums">
+                                              <span style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                                                Должно быть:
+                                              </span>
+                                              <span style={{ color: ACTIVE_TEXT_DARK }}>
+                                                {formatAmount(cp.stated_balance_cents)}
+                                              </span>
+                                              <CurrencyChip code={currencyCode} />
+                                            </span>
+                                          </div>
+                                        );
+                                      })}
                                     </div>
-                                    <span className="font-medium" style={{ color: ACTIVE_TEXT_DARK }}>{cp.item_name}</span>
-                                  </div>
-                                ) : (
-                                  <span className="font-medium" style={{ color: ACTIVE_TEXT_DARK }}>{cp.item_name}</span>
-                                )}
-                                <span className="tabular-nums flex items-center gap-1.5">
-                                  <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Расчётное сальдо:</span>
-                                  <span style={{ color: ACTIVE_TEXT_DARK }}>{formatAmount(cp.computed_balance_cents)}</span>
-                                  <CurrencyChip code={currencyCode} />
-                                </span>
-                                <span className="tabular-nums flex items-center gap-1.5">
-                                  <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Должно быть:</span>
-                                  <span style={{ color: ACTIVE_TEXT_DARK }}>{formatAmount(cp.stated_balance_cents)}</span>
-                                  <CurrencyChip code={currencyCode} />
-                                </span>
-                                <span
-                                  className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium shrink-0"
-                                  style={{
-                                    backgroundColor: "rgba(148, 163, 184, 0.2)",
-                                    color: PLACEHOLDER_COLOR_DARK,
-                                  }}
-                                >
-                                  {checkpointSourceLabel(cp.source)}
-                                </span>
+                                    <div
+                                      className="h-1 w-full"
+                                      style={{ backgroundColor: lineColor, opacity: 0.9 }}
+                                      aria-hidden
+                                    />
+                                  </div>,
+                                ];
+                              }
+                              if (row.type === "split_group") {
+                                return [renderListSplitGroup(row.parent, row.children)];
+                              }
+                              return [renderListTransactionCard(row.tx)];
+                            })}
+                        </StickyDaySection>
+                      );
+                    })}
+                  </div>
+                )}
+                {showDesktopSkeleton ? (
+                  <div className="pointer-events-none absolute inset-0 z-10">
+                    <div className="flex flex-col gap-8">
+                      {[1, 2, 3].map((sectionIdx) => (
+                        <div key={sectionIdx} className="flex flex-col gap-3">
+                          <Skeleton className="h-[23px] w-40 rounded-[4px]" aria-hidden />
+                          <div className="flex flex-col gap-3">
+                            {[1, 2, 3].map((cardIdx) => (
+                              <div
+                                key={cardIdx}
+                                className="max-w-[900px] @[1400px]:max-w-none"
+                              >
+                                <TransactionMobileCardSkeleton />
                               </div>
-                            );
-                          })}
+                            ))}
+                          </div>
                         </div>
-                        <div
-                          className="h-1 w-full"
-                          style={{ backgroundColor: lineColor, opacity: 0.9 }}
-                          aria-hidden
-                        />
-                      </div>
-                    );
-                  }
-                  if (row.type === "split_group") {
-                    const { parent, children } = row;
-                    return (
-                      <div
-                        key={`split-${parent.id}-${parent.isDeleted ? "deleted" : "active"}`}
-                        className="rounded-[9px] overflow-hidden w-[900px] @[1400px]:w-full"
-                        style={{
-                          boxSizing: "border-box",
-                          backgroundColor: BACKGROUND_DT,
-                          borderLeftWidth: 7,
-                          borderLeftStyle: "solid",
-                          borderLeftColor: splitGroupContainerLeftBorderColor(parent),
-                        }}
-                      >
-                        {renderDesktopTransactionCardRow(parent, { splitGroupParent: true })}
-                        {children.map((child) => (
-                          <Fragment key={`${child.id}-${child.isDeleted ? "deleted" : "active"}`}>
-                            {renderDesktopTransactionCardRow(child, { splitGroupChild: true })}
-                          </Fragment>
-                        ))}
-                      </div>
-                    );
-                  }
-                  const tx = row.tx;
-                  return (
-                    <Fragment key={`${tx.id}-${tx.isDeleted ? "deleted" : "active"}`}>
-                      {renderDesktopTransactionCardRow(tx)}
-                    </Fragment>
-                  );
-                })}
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
               </div>
             )}
             {hasMoreTxs && (!hasAnyFilter || !showAllFiltered) && (

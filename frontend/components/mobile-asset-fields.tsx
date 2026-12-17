@@ -39,7 +39,7 @@ import {
   type RepaymentType,
   type TransactionOut,
 } from "@/lib/api";
-import { ACCENT_FILL_LIGHT, ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
+import { ACCENT_FILL_LIGHT, ACCENT_FILL_LIGHT_SOLID, ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
 import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
 import { assetIconPath, assetSectionIconPath, contactsIconPath } from "@/lib/image-paths";
 import { formatRubInput } from "@/lib/format-rub";
@@ -556,7 +556,7 @@ export function AssetConfirmPreview({
     <div className="flex flex-col gap-5">
       <div
         className="overflow-hidden rounded-lg border-0 outline-none shadow-lg p-4"
-        style={{ backgroundColor: ACCENT_FILL_LIGHT }}
+        style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
       >
         <Table className="table-fixed w-full border-separate border-spacing-0 [&_tr]:border-b-0">
           <TableBody className="[&_tr]:bg-transparent [&_tr:hover]:bg-transparent">

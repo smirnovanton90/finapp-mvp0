@@ -1043,7 +1043,7 @@ function AssistantPageInner() {
 
   const chatPane = (
     <section className="flex min-h-0 w-full flex-1 flex-col rounded-[9px] md:h-full">
-      {!isDesktop ? <MobileProfileHeader showSearch={false} /> : null}
+      <MobileProfileHeader showSearch={false} />
 
       <div className="relative min-h-0 flex-1">
         {/* Скролл на всю ширину области контента — полоса у правого края экрана (не колонки). */}

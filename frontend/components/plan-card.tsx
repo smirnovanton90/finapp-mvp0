@@ -11,13 +11,14 @@ import { CHIP_SHELL_CLASS } from "@/components/selection-chip";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   ACCENT,
-  ACCENT_FILL_LIGHT,
   ACCENT_FILL_LIGHT_SOLID,
   ACTIVE_TEXT_DARK,
   GREEN,
   GREEN_FILL,
   GREEN_TRANSACTION,
   MODAL_BG,
+  ORANGE,
+  ORANGE_FILL,
   PLACEHOLDER_COLOR_DARK,
   RED,
   RED_FILL,
@@ -327,8 +328,8 @@ export function PlanMetricsList({
       label: "Предстоит",
       count: plan.upcoming_count,
       amountMinor: plan.upcoming_amount_minor ?? 0,
-      valueColor: ACCENT,
-      bg: MODAL_BG,
+      valueColor: ORANGE,
+      bg: ORANGE_FILL,
     }
   );
 
@@ -444,7 +445,7 @@ export function PlanCard({
 
         <div
           className="flex flex-col gap-3 px-4 py-3"
-          style={{ backgroundColor: ACCENT_FILL_LIGHT }}
+          style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
         >
           <div className="flex flex-col gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -623,7 +624,7 @@ export function PlanSummaryCard({
         </div>
         <div
           className="flex flex-col gap-3 px-4 py-3"
-          style={{ backgroundColor: ACCENT_FILL_LIGHT }}
+          style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
         >
           <div className="flex flex-col gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -723,7 +724,7 @@ export function PlanMobileCardSkeleton() {
           <Skeleton className="h-4 w-3/5 rounded-[4px]" />
         </div>
       </div>
-      <div className="flex flex-col gap-3 px-4 py-3" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
+      <div className="flex flex-col gap-3 px-4 py-3" style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
         <div className="flex flex-col gap-2">
           <div className="flex items-center gap-1.5">
             <Skeleton className="h-7 w-16 rounded-[4px]" />
@@ -838,7 +839,7 @@ export function PlanSummaryCardSkeleton({
         <Skeleton className="size-9 shrink-0 rounded-[8px]" />
         <Skeleton className="h-4 w-28 rounded-[4px]" />
       </div>
-      <div className="flex flex-col gap-3 px-4 py-3" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
+      <div className="flex flex-col gap-3 px-4 py-3" style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
         <div className="flex items-center gap-1.5">
           <Skeleton className="h-7 w-16 rounded-[4px]" />
           <Skeleton className="h-4 w-3 rounded-[4px]" />

@@ -45,9 +45,19 @@ import {
 } from "@/lib/colors";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import {
+  detailBodyClass,
+  detailHeaderContentClass,
+  detailHeaderGradientClass,
+  detailHeaderGradientStyle,
+  detailHeaderPaddingTop,
+  detailHeaderShellClass,
+  detailPageMainClass,
+} from "@/lib/detail-header-layout";
+import {
   TX_DETAIL_HEADER_GRADIENT_EXPENSE,
   TX_DETAIL_HEADER_GRADIENT_INCOME,
   TX_DETAIL_HEADER_GRADIENT_TRANSFER,
+  headerGradientWithoutBlackBase,
 } from "@/lib/gradients";
 import {
   addIconPath,
@@ -74,7 +84,9 @@ function scopeHeroGradient(scope: CategoryNode["scope"]) {
 export default function CategoryDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
-  const { isDesktop } = useSidebar();
+  const { isDesktop: viewportIsDesktop } = useSidebar();
+  /** Карточка категории: на desktop тот же UI, что на mobile. */
+  const isDesktop = false;
   const categoryId = Number(params?.id);
 
   const [categories, setCategories] = useState<CategoryNode[]>([]);
@@ -146,11 +158,14 @@ export default function CategoryDetailPage() {
   const childCount = category?.children?.length ?? 0;
   const descendantCount = category ? countCategoryDescendants(category) : 0;
   const canAddChild = !isDeleted && depth < CATEGORY_MAX_DEPTH - 1;
-  const canEditFields = !isDesktop && !isDeleted;
+  const canEditFields = !isDeleted;
   const headerBg = category ? scopeHeaderBg(category.scope) : TX_HEADER_TRANSFER_BG;
-  const heroGradient = category
+  const heroGradientRaw = category
     ? scopeHeroGradient(category.scope)
     : TX_DETAIL_HEADER_GRADIENT_TRANSFER;
+  const heroGradient = viewportIsDesktop
+    ? headerGradientWithoutBlackBase(heroGradientRaw)
+    : heroGradientRaw;
   const sourceLabel = isGlobal ? "Системная" : "Добавлена вами";
 
   const backButton = (
@@ -241,10 +256,6 @@ export default function CategoryDetailPage() {
             iconPx: 30,
             disabled: actionBusy,
             onClick: () => {
-              if (isDesktop) {
-                router.push(`/categories?edit=${category.id}`);
-                return;
-              }
               setEditingField(null);
               setEditScreenOpen(true);
             },
@@ -259,12 +270,6 @@ export default function CategoryDetailPage() {
                   iconPx: 28,
                   disabled: actionBusy,
                   onClick: () => {
-                    if (isDesktop) {
-                      router.push(
-                        `/categories?addParent=${category.id}`
-                      );
-                      return;
-                    }
                     setAddChildOpen(true);
                   },
                 },
@@ -317,7 +322,7 @@ export default function CategoryDetailPage() {
         parentName={grandparentName}
         categoryLookup={categoryLookup}
         apiBase={API_BASE}
-        variant={isDesktop ? "desktop" : "mobile"}
+        variant="mobile"
         onOpen={(node) => router.push(`/categories/${node.id}`)}
       />
     </section>
@@ -407,10 +412,6 @@ export default function CategoryDetailPage() {
 
   const openAddChild = () => {
     if (!canAddChild) return;
-    if (isDesktop) {
-      router.push(`/categories?addParent=${category.id}`);
-      return;
-    }
     setAddChildOpen(true);
   };
 
@@ -454,7 +455,7 @@ export default function CategoryDetailPage() {
                 parentName={category.name}
                 categoryLookup={categoryLookup}
                 apiBase={API_BASE}
-                variant={isDesktop ? "desktop" : "mobile"}
+                variant="mobile"
                 onOpen={(node) => router.push(`/categories/${node.id}`)}
                 isExpanded={expandedIds.has(child.id)}
                 onToggleExpand={toggleExpand}
@@ -524,36 +525,38 @@ export default function CategoryDetailPage() {
 
   if (!isDesktop) {
     return (
-      <main className="w-full max-w-none min-h-screen px-0 pb-28 pt-0">
+      <main className={detailPageMainClass(viewportIsDesktop)}>
         <div className="relative mx-auto flex w-full flex-col">
           <div
             data-screen-header
-            className="relative flex w-screen max-w-none flex-col gap-5 px-4 pb-10 ml-[calc(-50vw+50%)]"
-            style={{ paddingTop: "calc(env(safe-area-inset-top, 0px) + 28px)" }}
+            className={detailHeaderShellClass(viewportIsDesktop)}
+            style={{ paddingTop: detailHeaderPaddingTop(viewportIsDesktop) }}
           >
             <div
               aria-hidden
-              className="pointer-events-none absolute inset-x-0 top-0 z-0 overflow-hidden"
+              className={detailHeaderGradientClass(false)}
               style={{
-                bottom: "-72px",
+                ...detailHeaderGradientStyle(viewportIsDesktop, false),
                 background: heroGradient,
               }}
             />
-            <div className="relative z-10 flex min-h-9 items-center justify-center">
-              <div className="absolute left-0 top-1/2 -translate-y-1/2">{backButton}</div>
-            </div>
-            <div className="relative z-10 flex flex-col items-center px-2 text-center">
-              {heroIcon}
-              <h1
-                className="mt-3 max-w-full break-words text-[22px] font-semibold leading-[26px] tracking-[-0.4px]"
-                style={{ color: ACTIVE_TEXT_DARK }}
-              >
-                {category.name}
-              </h1>
+            <div className={detailHeaderContentClass(viewportIsDesktop)}>
+              <div className="pointer-events-auto relative z-10 flex min-h-9 items-center justify-center">
+                <div className="absolute left-0 top-1/2 -translate-y-1/2">{backButton}</div>
+              </div>
+              <div className="pointer-events-auto relative z-10 flex flex-col items-center px-2 text-center">
+                {heroIcon}
+                <h1
+                  className="mt-3 max-w-full break-words text-[22px] font-semibold leading-[26px] tracking-[-0.4px]"
+                  style={{ color: ACTIVE_TEXT_DARK }}
+                >
+                  {category.name}
+                </h1>
+              </div>
             </div>
           </div>
 
-          <div className="relative z-10 -mt-4 flex w-full flex-col gap-4">
+          <div className={detailBodyClass(viewportIsDesktop, "gap-4")}>
             {actionsBar}
             {transactionsNav}
             {synonymsCard}
@@ -617,6 +620,38 @@ export default function CategoryDetailPage() {
         {childrenCard}
         {metaFooter}
       </div>
+
+      <MobileCategoryEditScreen
+        open={editScreenOpen}
+        category={category}
+        categoryNodes={categories}
+        onClose={() => setEditScreenOpen(false)}
+        onSaved={async () => {
+          await load(true);
+        }}
+      />
+      <MobileCategoryFieldEditor
+        open={editingField != null}
+        field={editingField}
+        category={category}
+        categoryNodes={categories}
+        onClose={() => setEditingField(null)}
+        onSaved={async () => {
+          await load(true);
+        }}
+      />
+      <MobileAddCategoryWizard
+        open={addChildOpen}
+        onClose={() => setAddChildOpen(false)}
+        parentId={category.id}
+        parentName={category.name}
+        parentDepth={depth}
+        parentScope={category.scope}
+        onSuccess={async (created) => {
+          await load(true);
+          router.push(`/categories/${created.id}`);
+        }}
+      />
     </main>
   );
 }

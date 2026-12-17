@@ -74,9 +74,19 @@ import {
 } from "@/lib/colors";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import {
+  detailBodyClass,
+  detailHeaderContentClass,
+  detailHeaderGradientClass,
+  detailHeaderGradientStyle,
+  detailHeaderPaddingTop,
+  detailHeaderShellClass,
+  detailPageMainClass,
+} from "@/lib/detail-header-layout";
+import {
   TX_DETAIL_HEADER_GRADIENT_EXPENSE,
   TX_DETAIL_HEADER_GRADIENT_INCOME,
   TX_DETAIL_HEADER_GRADIENT_TRANSFER,
+  headerGradientWithoutBlackBase,
 } from "@/lib/gradients";
 import { cn } from "@/lib/utils";
 import {
@@ -185,7 +195,9 @@ export default function TransactionDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { isDesktop } = useSidebar();
+  const { isDesktop: viewportIsDesktop } = useSidebar();
+  /** Карточка транзакции: на desktop тот же UI, что на mobile. */
+  const isDesktop = false;
   const id = Number(params.id);
   const [tx, setTx] = useState<TransactionOut | null>(null);
   const [items, setItems] = useState<ItemOut[]>([]);
@@ -487,11 +499,14 @@ export default function TransactionDetailPage() {
     : isIncome
       ? TX_HEADER_INCOME_BG
       : TX_HEADER_EXPENSE_BG;
-  const heroGradient = isTransfer
+  const heroGradientRaw = isTransfer
     ? TX_DETAIL_HEADER_GRADIENT_TRANSFER
     : isIncome
       ? TX_DETAIL_HEADER_GRADIENT_INCOME
       : TX_DETAIL_HEADER_GRADIENT_EXPENSE;
+  const heroGradient = viewportIsDesktop
+    ? headerGradientWithoutBlackBase(heroGradientRaw)
+    : heroGradientRaw;
   const statusLabel = isPlannedSkipped
     ? "Не состоялся"
     : isPlannedRealized
@@ -1546,24 +1561,23 @@ export default function TransactionDetailPage() {
 
   if (!isDesktop) {
     return (
-      <main className="w-full max-w-none min-h-screen px-0 pb-28 pt-0">
+      <main className={detailPageMainClass(viewportIsDesktop)}>
         <div className="relative mx-auto flex w-full flex-col">
-          {/* Шапка: градиент сверху и снизу уходит в чёрный, цвет зависит от направления */}
+          {/* Шапка: full-bleed градиент */}
           <div
             data-screen-header
-            className="pointer-events-none relative flex flex-col gap-5 px-4 pb-10 w-screen max-w-none ml-[calc(-50vw+50%)]"
-            style={{
-              paddingTop: "calc(env(safe-area-inset-top, 0px) + 28px)",
-            }}
+            className={detailHeaderShellClass(viewportIsDesktop)}
+            style={{ paddingTop: detailHeaderPaddingTop(viewportIsDesktop) }}
           >
             <div
               aria-hidden
-              className="pointer-events-none absolute inset-x-0 top-0 z-0 overflow-hidden"
+              className={detailHeaderGradientClass(false)}
               style={{
-                bottom: "-72px",
+                ...detailHeaderGradientStyle(viewportIsDesktop, false),
                 background: heroGradient,
               }}
             />
+            <div className={detailHeaderContentClass(viewportIsDesktop)}>
             <div className="pointer-events-auto relative z-10 flex items-center justify-center">
               <div className="absolute left-0 top-1/2 -translate-y-1/2">{backButton}</div>
               {!isPlannedType ? (
@@ -1626,9 +1640,10 @@ export default function TransactionDetailPage() {
                 {heroMeta}
               </TappableField>
             </div>
+            </div>
           </div>
 
-          <div className="relative z-10 -mt-4 flex w-full flex-col gap-4">
+          <div className={detailBodyClass(viewportIsDesktop, "gap-4")}>
             {actionsBar}
             {plannedScheduleCard}
             {titleCard}

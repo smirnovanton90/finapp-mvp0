@@ -22,6 +22,7 @@ import {
   BACKGROUND_DT,
   ACCENT,
   ACCENT_FILL_LIGHT,
+  ACCENT_FILL_LIGHT_SOLID,
   PLACEHOLDER_COLOR_DARK,
   ACTIVE_TEXT_DARK,
   GREEN_TRANSACTION,
@@ -423,7 +424,7 @@ export function GoalCard({
           />
         </div>
 
-        <div className="flex flex-col gap-3 px-4 py-3" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
+        <div className="flex flex-col gap-3 px-4 py-3" style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
           {currentRange ? (
             <div className="flex flex-col gap-2">
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -583,7 +584,7 @@ export function GoalMobileCardSkeleton() {
         </div>
         <Skeleton className="h-6 w-14 shrink-0 rounded-[4px]" />
       </div>
-      <div className="flex flex-col gap-3 px-4 py-3" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
+      <div className="flex flex-col gap-3 px-4 py-3" style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
         <div className="flex flex-col gap-2">
           <div className="flex items-center gap-1.5">
             <Skeleton className="h-7 w-16 rounded-[4px]" />

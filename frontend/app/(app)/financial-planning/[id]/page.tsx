@@ -54,10 +54,20 @@ import {
   RED,
 } from "@/lib/colors";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
+import {
+  detailBodyClass,
+  detailHeaderContentClass,
+  detailHeaderGradientClass,
+  detailHeaderGradientStyle,
+  detailHeaderPaddingTop,
+  detailHeaderShellClass,
+  detailPageMainClass,
+} from "@/lib/detail-header-layout";
 import { formatGoalDateDayMonth } from "@/lib/goal-period";
 import {
   TX_DETAIL_HEADER_GRADIENT_EXPENSE,
   TX_DETAIL_HEADER_GRADIENT_INCOME,
+  headerGradientWithoutBlackBase,
 } from "@/lib/gradients";
 import {
   AI_ASSISTANT_ICON_PATH,
@@ -117,7 +127,9 @@ function heroDateTimeLabel(value: string) {
 export default function PlanDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
-  const { isDesktop } = useSidebar();
+  const { isDesktop: viewportIsDesktop } = useSidebar();
+  /** Карточка плана: на desktop тот же UI, что на mobile. */
+  const isDesktop = false;
   const planId = Number(params?.id);
 
   const [plan, setPlan] = useState<PlanOut | null>(null);
@@ -240,10 +252,13 @@ export default function PlanDetailPage() {
     }
     return groups;
   }, [plannedOps, todayKey]);
-  const headerGradient =
+  const headerGradientRaw =
     plan?.direction === "INCOME"
       ? TX_DETAIL_HEADER_GRADIENT_INCOME
       : TX_DETAIL_HEADER_GRADIENT_EXPENSE;
+  const headerGradient = viewportIsDesktop
+    ? headerGradientWithoutBlackBase(headerGradientRaw)
+    : headerGradientRaw;
   const executionPercent = dueProgress.percent;
   const progressPercent = scheduleProgress.percent;
 
@@ -319,16 +334,8 @@ export default function PlanDetailPage() {
 
   const openEdit = () => {
     if (!plan || isDeleted) return;
-    if (!isDesktop) {
-      setEditingField(null);
-      setEditScreenOpen(true);
-      return;
-    }
-    setEditName(plan.name);
-    setEditComment(plan.comment ?? "");
-    setEditDirection(plan.direction === "INCOME" ? "INCOME" : "EXPENSE");
-    setEditError(null);
-    setEditOpen(true);
+    setEditingField(null);
+    setEditScreenOpen(true);
   };
 
   const handleEditSubmit = async (event: FormEvent) => {
@@ -444,7 +451,7 @@ export default function PlanDetailPage() {
     return <PlanDetailPageSkeleton />;
   }
 
-  const canEditFields = !isDesktop && !isDeleted;
+  const canEditFields = !isDeleted;
 
   const periodLabel = formatPlanDateRange(
     plan.first_transaction_date,
@@ -636,14 +643,8 @@ export default function PlanDetailPage() {
   const commentCard = (
     <TappableField
       ariaLabel="Изменить комментарий"
-      disabled={!canEditFields && !isDesktop}
-      onClick={
-        canEditFields
-          ? () => openFieldEdit("comment")
-          : isDesktop && !isDeleted
-            ? openEdit
-            : undefined
-      }
+      disabled={!canEditFields}
+      onClick={canEditFields ? () => openFieldEdit("comment") : undefined}
       className="w-full"
     >
       <section
@@ -752,7 +753,7 @@ export default function PlanDetailPage() {
     </FormModal>
   ) : null;
 
-  const mobileEditScreens = !isDesktop ? (
+  const mobileEditScreens = (
     <>
       <MobilePlanEditScreen
         open={editScreenOpen}
@@ -768,7 +769,7 @@ export default function PlanDetailPage() {
         onSaved={handlePlanSaved}
       />
     </>
-  ) : null;
+  );
 
   const attachPicker = plan ? (
     <MobileTransactionPickerScreen
@@ -797,17 +798,17 @@ export default function PlanDetailPage() {
 
   if (!isDesktop) {
     return (
-      <main className="w-full max-w-none min-h-screen px-0 pb-28 pt-0">
+      <main className={detailPageMainClass(viewportIsDesktop)}>
         <div className="relative mx-auto flex w-full flex-col">
           <div
             data-screen-header
-            className="relative flex w-screen max-w-none flex-col gap-5 px-4 pb-10 ml-[calc(-50vw+50%)]"
-            style={{ paddingTop: "calc(env(safe-area-inset-top, 0px) + 28px)" }}
+            className={detailHeaderShellClass(viewportIsDesktop)}
+            style={{ paddingTop: detailHeaderPaddingTop(viewportIsDesktop) }}
           >
             <div
               aria-hidden
-              className="pointer-events-none absolute inset-x-0 top-0 z-0 overflow-hidden"
-              style={{ bottom: photoUrl ? "0px" : "-72px" }}
+              className={detailHeaderGradientClass(Boolean(photoUrl))}
+              style={detailHeaderGradientStyle(viewportIsDesktop, Boolean(photoUrl))}
             >
               {photoUrl ? (
                 <div
@@ -838,66 +839,68 @@ export default function PlanDetailPage() {
                 <div className="absolute inset-0" style={{ background: headerGradient }} />
               )}
             </div>
-            <div className="relative z-10 flex min-h-9 items-center justify-center">
-              <div className="absolute left-0 top-1/2 -translate-y-1/2">{backButton}</div>
-            </div>
-            {photoUrl ? (
-              <button
-                type="button"
-                className="relative z-10 h-[min(56vw,280px)] w-full shrink-0 active:opacity-90"
-                onClick={!isDeleted ? () => photoInputRef.current?.click() : undefined}
-                aria-label="Изменить фотографию"
-                disabled={isDeleted || photoUploading}
-              />
-            ) : null}
-            <div
-              className={cn(
-                "relative z-10 flex flex-col items-center px-2 text-center",
-                photoUrl && "gap-5"
-              )}
-            >
-              {!photoUrl ? heroIconButton : null}
-              {photoInput}
-              {photoError ? (
-                <p className="mt-2 text-xs text-center" style={{ color: "#FB4C4F" }}>
-                  {photoError}
-                </p>
+            <div className={detailHeaderContentClass(viewportIsDesktop)}>
+              <div className="pointer-events-auto relative z-10 flex min-h-9 items-center justify-center">
+                <div className="absolute left-0 top-1/2 -translate-y-1/2">{backButton}</div>
+              </div>
+              {photoUrl ? (
+                <button
+                  type="button"
+                  className="pointer-events-auto relative z-10 h-[min(56vw,280px)] w-full shrink-0 active:opacity-90"
+                  onClick={!isDeleted ? () => photoInputRef.current?.click() : undefined}
+                  aria-label="Изменить фотографию"
+                  disabled={isDeleted || photoUploading}
+                />
               ) : null}
               <div
                 className={cn(
-                  "flex w-full flex-col items-center",
-                  !photoUrl && "mt-3",
-                  photoUrl && "pt-2"
+                  "pointer-events-auto relative z-10 flex flex-col items-center px-2 text-center",
+                  photoUrl && "gap-5"
                 )}
               >
-                <TappableField
-                  ariaLabel="Изменить название"
-                  disabled={!canEditFields}
-                  onClick={canEditFields ? () => openFieldEdit("name") : undefined}
+                {!photoUrl ? heroIconButton : null}
+                {photoInput}
+                {photoError ? (
+                  <p className="mt-2 text-xs text-center" style={{ color: "#FB4C4F" }}>
+                    {photoError}
+                  </p>
+                ) : null}
+                <div
+                  className={cn(
+                    "flex w-full flex-col items-center",
+                    !photoUrl && "mt-3",
+                    photoUrl && "pt-2"
+                  )}
                 >
-                  <h1
-                    className="max-w-full break-words text-[22px] font-semibold leading-[26px] tracking-[-0.4px]"
-                    style={{ color: ACTIVE_TEXT_DARK }}
+                  <TappableField
+                    ariaLabel="Изменить название"
+                    disabled={!canEditFields}
+                    onClick={canEditFields ? () => openFieldEdit("name") : undefined}
                   >
-                    {plan.name}
-                  </h1>
-                </TappableField>
-                <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
-                  <span
-                    className="text-[28px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
-                    style={{ color: ACTIVE_TEXT_DARK }}
-                  >
-                    {formatAmount(plan.planned_amount_minor)}
-                  </span>
-                  <CurrencyChip code={currency} className="shrink-0" />
+                    <h1
+                      className="max-w-full break-words text-[22px] font-semibold leading-[26px] tracking-[-0.4px]"
+                      style={{ color: ACTIVE_TEXT_DARK }}
+                    >
+                      {plan.name}
+                    </h1>
+                  </TappableField>
+                  <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
+                    <span
+                      className="text-[28px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
+                      style={{ color: ACTIVE_TEXT_DARK }}
+                    >
+                      {formatAmount(plan.planned_amount_minor)}
+                    </span>
+                    <CurrencyChip code={currency} className="shrink-0" />
+                  </div>
+                  {heroPeriod}
+                  {heroProgressBar}
                 </div>
-                {heroPeriod}
-                {heroProgressBar}
               </div>
             </div>
           </div>
 
-          <div className="relative z-10 -mt-4 flex w-full flex-col gap-4">
+          <div className={detailBodyClass(viewportIsDesktop, "gap-4")}>
             {actionsBar}
             {metricsCard}
             {commentCard}
@@ -941,7 +944,7 @@ export default function PlanDetailPage() {
         {commentCard}
         {metaFooter}
       </div>
-      {editModal}
+      {mobileEditScreens}
       {attachPicker}
     </main>
   );

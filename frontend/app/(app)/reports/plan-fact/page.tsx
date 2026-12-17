@@ -37,7 +37,7 @@ import {
 } from "@/lib/categories";
 import {
   ACCENT,
-  ACCENT_FILL_LIGHT,
+  ACCENT_FILL_LIGHT_SOLID,
   ACTIVE_TEXT_DARK,
   BACKGROUND_DT,
   BURGUNDY,
@@ -317,7 +317,7 @@ function CategorySection({
         <div className="px-4 py-3" style={{ backgroundColor: headerBg }}>
           <h3 className="text-base font-semibold text-white/95">{title}</h3>
         </div>
-        <div className="flex flex-col px-4" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
+        <div className="flex flex-col px-4" style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
           {rowMetrics.map(({ row, plan, fact }) => {
             const progress =
               plan > 0 ? fact / plan : fact > 0 ? Number.POSITIVE_INFINITY : 0;

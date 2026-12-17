@@ -45,6 +45,15 @@ import {
 } from "@/lib/colors";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import {
+  detailBodyClass,
+  detailHeaderContentClass,
+  detailHeaderGradientClass,
+  detailHeaderGradientStyle,
+  detailHeaderPaddingTop,
+  detailHeaderShellClass,
+  detailPageMainClass,
+} from "@/lib/detail-header-layout";
+import {
   formatGoalDateDayMonth,
   getCurrentGoalPeriodRange,
   GOAL_PERIOD_LABELS,
@@ -53,6 +62,7 @@ import { getGoalProgressColor } from "@/lib/goal-progress-color";
 import {
   TX_DETAIL_HEADER_GRADIENT_EXPENSE,
   TX_DETAIL_HEADER_GRADIENT_INCOME,
+  headerGradientWithoutBlackBase,
 } from "@/lib/gradients";
 import { deleteIconPath, editIconPath, transactionsNavIconPath } from "@/lib/image-paths";
 import { formatAmount } from "@/lib/item-utils";
@@ -87,7 +97,9 @@ function heroDateTimeLabel(value: string) {
 export default function BudgetDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
-  const { isDesktop } = useSidebar();
+  const { isDesktop: viewportIsDesktop } = useSidebar();
+  /** Карточка бюджета: на desktop тот же UI, что на mobile. */
+  const isDesktop = false;
   const { accountingStartDate } = useAccountingStart();
   const goalId = Number(params?.id);
 
@@ -174,9 +186,12 @@ export default function BudgetDetailPage() {
     : [];
   const categoryLeaf = [...categoryPath].reverse().find(Boolean) ?? "Без категории";
   const categoryParents = categoryPath.slice(0, -1);
-  const heroGradient = isIncomeGoal
+  const heroGradientRaw = isIncomeGoal
     ? TX_DETAIL_HEADER_GRADIENT_INCOME
     : TX_DETAIL_HEADER_GRADIENT_EXPENSE;
+  const heroGradient = viewportIsDesktop
+    ? headerGradientWithoutBlackBase(heroGradientRaw)
+    : heroGradientRaw;
   const headerBg = isIncomeGoal ? TX_HEADER_INCOME_BG : TX_HEADER_EXPENSE_BG;
   const amountTone = isIncomeGoal ? "income" : "expense";
   const isDeleted = Boolean(goal?.deleted_at);
@@ -227,10 +242,6 @@ export default function BudgetDetailPage() {
             iconPx: 30,
             disabled: actionBusy,
             onClick: () => {
-              if (isDesktop) {
-                router.push(`/budgets?edit=${goal.id}`);
-                return;
-              }
               setEditingField(null);
               setEditScreenOpen(true);
             },
@@ -265,7 +276,7 @@ export default function BudgetDetailPage() {
     return <AppLoadingScreen />;
   }
 
-  const canEditFields = !isDesktop && !isDeleted;
+  const canEditFields = !isDeleted;
 
   const transactionsHref = (() => {
     const params = new URLSearchParams();
@@ -432,68 +443,76 @@ export default function BudgetDetailPage() {
 
   if (!isDesktop) {
     return (
-      <main className="w-full max-w-none min-h-screen px-0 pb-28 pt-0">
+      <main className={detailPageMainClass(viewportIsDesktop)}>
         <div className="relative mx-auto flex w-full flex-col">
           <div
             data-screen-header
-            className="relative flex w-screen max-w-none flex-col gap-5 px-4 pb-10 ml-[calc(-50vw+50%)]"
-            style={{ paddingTop: "calc(env(safe-area-inset-top, 0px) + 28px)" }}
+            className={detailHeaderShellClass(viewportIsDesktop)}
+            style={{ paddingTop: detailHeaderPaddingTop(viewportIsDesktop) }}
           >
             <div
               aria-hidden
-              className="pointer-events-none absolute inset-x-0 top-0 z-0 overflow-hidden"
+              className={detailHeaderGradientClass(false)}
               style={{
-                bottom: "-72px",
+                ...detailHeaderGradientStyle(viewportIsDesktop, false),
                 background: heroGradient,
               }}
             />
-            <div className="relative z-10 flex min-h-9 items-center justify-center">
-              <div className="absolute left-0 top-1/2 -translate-y-1/2">{backButton}</div>
-            </div>
-            <div className="relative z-10 flex flex-col items-center px-2 text-center">
-              <div className="grid h-20 w-20 place-items-center overflow-hidden">{heroIcon}</div>
-              <TappableField
-                ariaLabel="Изменить название"
-                disabled={!canEditFields}
-                onClick={canEditFields ? () => openFieldEdit("name") : undefined}
-              >
-                <h1
-                  className="mt-3 max-w-full break-words text-[22px] font-semibold leading-[26px] tracking-[-0.4px]"
-                  style={{ color: ACTIVE_TEXT_DARK }}
-                >
-                  {goal.name}
-                </h1>
-              </TappableField>
-              <div className="mt-3 flex items-center justify-center gap-1.5">
-                <span
-                  className="text-[28px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
-                  style={{ color: currentBarColor }}
-                >
-                  {formatAmount(currentAmount)}
-                </span>
-                <span className="text-base font-medium" style={{ color: MUTED }}>
-                  /
-                </span>
+            <div className={detailHeaderContentClass(viewportIsDesktop)}>
+              <div className="pointer-events-auto relative z-10 flex min-h-9 items-center justify-center">
+                <div className="absolute left-0 top-1/2 -translate-y-1/2">{backButton}</div>
+              </div>
+              <div className="pointer-events-auto relative z-10 flex flex-col items-center px-2 text-center">
+                <div className="grid h-20 w-20 place-items-center overflow-hidden">{heroIcon}</div>
                 <TappableField
-                  ariaLabel="Изменить сумму бюджета"
+                  ariaLabel="Изменить название"
                   disabled={!canEditFields}
-                  onClick={canEditFields ? () => openFieldEdit("amount") : undefined}
-                  className="inline-flex items-center gap-1.5"
+                  onClick={canEditFields ? () => openFieldEdit("name") : undefined}
                 >
-                  <span
-                    className="text-[28px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
+                  <h1
+                    className="mt-3 max-w-full break-words text-[22px] font-semibold leading-[26px] tracking-[-0.4px]"
                     style={{ color: ACTIVE_TEXT_DARK }}
                   >
-                    {formatAmount(goal.amount)}
-                  </span>
-                  <CurrencyChip code="RUB" tone={amountTone} />
+                    {goal.name}
+                  </h1>
                 </TappableField>
+                <div className="mt-3 flex items-center justify-center gap-1.5">
+                  <span
+                    className="text-[28px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
+                    style={{ color: currentBarColor }}
+                  >
+                    {formatAmount(currentAmount)}
+                  </span>
+                  <span className="text-base font-medium" style={{ color: MUTED }}>
+                    /
+                  </span>
+                  <TappableField
+                    ariaLabel="Изменить сумму бюджета"
+                    disabled={!canEditFields}
+                    onClick={canEditFields ? () => openFieldEdit("amount") : undefined}
+                    className="inline-flex items-center gap-1.5"
+                  >
+                    <span
+                      className="text-[28px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
+                      style={{ color: ACTIVE_TEXT_DARK }}
+                    >
+                      {formatAmount(goal.amount)}
+                    </span>
+                    <CurrencyChip code="RUB" tone={amountTone} />
+                  </TappableField>
+                </div>
+                {heroProgressBar}
               </div>
-              {heroProgressBar}
             </div>
           </div>
 
-          <div className="relative z-10 -mt-4 flex w-full flex-col gap-6 px-4">
+          <div
+            className={detailBodyClass(
+              viewportIsDesktop,
+              "gap-6",
+              !viewportIsDesktop && "px-4"
+            )}
+          >
             {actionsBar}
             {transactionsNav}
             {categoryCard}
@@ -571,6 +590,37 @@ export default function BudgetDetailPage() {
         {historyCard}
         {metaFooter}
       </div>
+      <MobileGoalEditScreen
+        open={editScreenOpen}
+        goal={goal}
+        categoryNodes={categoryNodes}
+        accountingStartDate={accountingStartDate}
+        onClose={() => setEditScreenOpen(false)}
+        onSaved={async (updated) => {
+          setGoal(updated);
+          await load(true);
+        }}
+        onCategoriesChanged={async () => {
+          const cats = await fetchCategories();
+          setCategoryNodes(cats);
+        }}
+      />
+      <MobileGoalFieldEditor
+        open={editingField != null}
+        field={editingField}
+        goal={goal}
+        categoryNodes={categoryNodes}
+        accountingStartDate={accountingStartDate}
+        onClose={() => setEditingField(null)}
+        onSaved={async (updated) => {
+          setGoal(updated);
+          await load(true);
+        }}
+        onCategoriesChanged={async () => {
+          const cats = await fetchCategories();
+          setCategoryNodes(cats);
+        }}
+      />
     </main>
   );
 }

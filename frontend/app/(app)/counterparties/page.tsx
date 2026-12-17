@@ -5,10 +5,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { createPortal } from "react-dom";
 import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ChevronDown, Plus, Users } from "lucide-react";
+import { ChevronDown, Users } from "lucide-react";
 
 import { ConfirmModal } from "@/components/confirm-modal";
-import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { FormModal } from "@/components/form-modal";
 import { ChipsInput } from "@/components/ui/chips-input";
@@ -27,7 +26,6 @@ import {
 } from "@/lib/api";
 import { resolveApiImageUrlToBase } from "@/lib/api-image-url";
 import { useOnboarding } from "@/components/onboarding-context";
-import { CounterpartyCard } from "@/components/counterparty-card";
 import { CounterpartyMobileCard } from "@/components/counterparty-mobile-card";
 import { CounterpartyFormFields } from "@/components/counterparty-form-fields";
 import { CounterpartiesMobileFiltersForm } from "@/components/counterparties-mobile-filters-form";
@@ -42,7 +40,8 @@ import { loadPageFilters, savePageFilters } from "@/lib/page-filters-persistence
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { cn } from "@/lib/utils";
-import { ACCENT, ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
+import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
+import { ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
 import { EmptyState } from "@/components/empty-state";
 import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
 import {
@@ -97,8 +96,6 @@ export default function CounterpartiesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
-  const [readyCardCount, setReadyCardCount] = useState(0);
-  const readyCardSetRef = useRef<Set<number>>(new Set());
   useEffect(() => setMounted(true), []);
 
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -177,26 +174,8 @@ export default function CounterpartiesPage() {
   // Фильтр по имени применяется на бэкенде (name_query); список уже отфильтрован
   const filteredCounterparties = counterparties;
 
-  useEffect(() => {
-    const currentIds = new Set(filteredCounterparties.map((c) => c.id));
-    readyCardSetRef.current.forEach((id) => {
-      if (!currentIds.has(id)) readyCardSetRef.current.delete(id);
-    });
-    if (filteredCounterparties.length === 0) {
-      readyCardSetRef.current.clear();
-      setReadyCardCount(0);
-    }
-  }, [filteredCounterparties.map((c) => c.id).join(",")]);
-
-  const { isCollapsed, filtersSlotId, isDesktop, setMobileFiltersOpen } = useSidebar();
+  const { isCollapsed, filtersSlotId, isDesktop, openFilters } = useSidebar();
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
-
-  // Мобильные карточки не отслеживают загрузку картинок — ждать нечего.
-  const contentVisible =
-    !loading &&
-    (!isDesktop ||
-      filteredCounterparties.length === 0 ||
-      readyCardCount >= filteredCounterparties.length);
 
   // Открыть форму создания при переходе с чека с ИНН: ИНН добавляется как синоним
   useEffect(() => {
@@ -730,29 +709,24 @@ export default function CounterpartiesPage() {
       })()}
 
       <div className="flex-1 min-w-0">
-        <div
-          className="mx-auto w-full max-w-[900px] xl:max-w-[1350px]"
-          style={{ paddingTop: isDesktop ? "30px" : 0 }}
-        >
-          {!isDesktop ? (
-            <MobileProfileHeader
-              searchOpen={mobileSearchOpen}
-              onToggleSearch={() => {
-                setMobileSearchOpen((open) => {
-                  if (open) setNameFilter("");
-                  return !open;
-                });
-              }}
-              searchValue={nameFilter}
-              onSearchChange={setNameFilter}
-              searchAriaLabel="Поиск контрагентов"
-              onAdd={openCreateDialog}
-              addAriaLabel="Добавить контрагента"
-            />
-          ) : null}
+        <div className={cn(CONTENT_WIDTH_CLASS, "pt-0")}>
+          <MobileProfileHeader
+            searchOpen={mobileSearchOpen}
+            onToggleSearch={() => {
+              setMobileSearchOpen((open) => {
+                if (open) setNameFilter("");
+                return !open;
+              });
+            }}
+            searchValue={nameFilter}
+            onSearchChange={setNameFilter}
+            searchAriaLabel="Поиск контрагентов"
+            onAdd={openCreateDialog}
+            addAriaLabel="Добавить контрагента"
+          />
           <SimpleMobileFilterBar
             filtersActive={hasAnyFilter}
-            onOpenFilters={() => setMobileFiltersOpen(true)}
+            onOpenFilters={openFilters}
           >
             <QuickFilterChip
               label="Организации"
@@ -770,69 +744,20 @@ export default function CounterpartiesPage() {
               onClick={toggleOnlyMine}
             />
           </SimpleMobileFilterBar>
-          {isDesktop ? (
-            <div className="mb-4 flex flex-wrap items-center gap-2">
-              <Button
-                className="rounded-[9px] border-0 flex items-center justify-center transition-colors hover:opacity-90 text-sm font-normal"
-                style={{ backgroundColor: ACCENT }}
-                onClick={openCreateDialog}
-              >
-                <Plus className="h-5 w-5 mr-2" style={{ color: "white", opacity: 0.85 }} />
-                <span style={{ color: "white", opacity: 0.85 }}>Добавить</span>
-              </Button>
-            </div>
-          ) : null}
           {filteredCounterparties.length === 0 && !loading ? (
-            <div className={cn(!isDesktop && "mt-8")}>
+            <div className="mt-8">
               <EmptyState />
             </div>
           ) : (
             <>
-              <div
-                className={cn(
-                  isDesktop
-                    ? "columns-1 md:columns-2 @[1400px]:columns-3 gap-4"
-                    : "mt-8 flex flex-col gap-3"
-                )}
-                style={{
-                  opacity: contentVisible ? 1 : 0,
-                  transition: "opacity 0.3s ease-in-out",
-                }}
-              >
-                {filteredCounterparties.map((item) =>
-                  isDesktop ? (
-                    <div
-                      key={item.id}
-                      style={{
-                        breakInside: "avoid",
-                        marginBottom: "1rem",
-                      }}
-                    >
-                      <CounterpartyCard
-                        counterparty={item}
-                        onNavigate={openCounterpartyDetail}
-                        onEdit={(c) => {
-                          setEditing(c);
-                          setIsDialogOpen(true);
-                        }}
-                        onEditSynonyms={openDefaultSynonymsEditor}
-                        onDelete={(c) => setDeleteTarget(c)}
-                        onReady={() => {
-                          if (!readyCardSetRef.current.has(item.id)) {
-                            readyCardSetRef.current.add(item.id);
-                            setReadyCardCount((prev) => prev + 1);
-                          }
-                        }}
-                      />
-                    </div>
-                  ) : (
-                    <CounterpartyMobileCard
-                      key={item.id}
-                      counterparty={item}
-                      onNavigate={openCounterpartyDetail}
-                    />
-                  )
-                )}
+              <div className="mt-8 flex flex-col gap-3">
+                {filteredCounterparties.map((item) => (
+                  <CounterpartyMobileCard
+                    key={item.id}
+                    counterparty={item}
+                    onNavigate={openCounterpartyDetail}
+                  />
+                ))}
               </div>
               {hasMore && (
                 <div className="flex justify-center pt-2">

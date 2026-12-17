@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, Building2, Pencil, Plus, Trash2, Undo2, User, Wallet, type LucideIcon } from "lucide-react";
 import { CounterpartyOut, ItemOut, TransactionOut } from "@/lib/api";
 import {
-  ACCENT_FILL_LIGHT,
+  ACCENT_FILL_LIGHT_SOLID,
   ACTIVE_TEXT_DARK,
   DROPDOWN_BG,
   GREEN,
@@ -755,7 +755,14 @@ export function TransactionMobileCard({
           else openDetails();
         }
       }}
-      onContextMenu={(event) => event.preventDefault()}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        if (!canLongPress || isGestureBlockedTarget(event.target)) return;
+        openMenu(
+          { x: event.clientX, y: event.clientY, id: -1 },
+          false
+        );
+      }}
       onPointerDown={(event) => {
         if (event.pointerType === "mouse" && event.button !== 0) return;
         if (isGestureBlockedTarget(event.target)) return;
@@ -875,12 +882,12 @@ export function TransactionMobileCard({
       </div>
 
       <div
-        className="flex flex-col gap-3 px-6 py-3"
-        style={{ backgroundColor: isPlanned ? "transparent" : ACCENT_FILL_LIGHT }}
+        className="@container flex flex-col gap-3 px-6 py-3"
+        style={{ backgroundColor: isPlanned ? "transparent" : ACCENT_FILL_LIGHT_SOLID }}
       >
         {compact ? (
-          <>
-            <div className="flex items-center gap-3">
+          <div className="flex flex-col gap-3 @[560px]:flex-row @[560px]:items-center">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
               <div className="flex min-w-0 flex-1 items-center gap-3">
                 <AccountMark item={primaryItem} counterparty={primaryCounterparty} apiBase={apiBase} />
                 <p className="min-w-0 flex-1 truncate text-sm font-normal leading-4" style={{ color: ACTIVE_TEXT_DARK }}>
@@ -903,63 +910,83 @@ export function TransactionMobileCard({
                 </div>
               ) : null}
             </div>
-            {commentText ? <CommentChip text={commentText} /> : null}
-          </>
-        ) : isTransfer ? (
-          <div className="flex flex-col items-center gap-1">
-            <div className="flex w-full items-center gap-3">
-              <div className="flex shrink-0 flex-col justify-center rounded-[10px] px-6 py-3" style={{ backgroundColor: MODAL_BG }}>
-                <AmountWithChip text={signedAmount} color={transferOutColor} currency={primaryCode} tone="expense" />
-              </div>
-              <div className="flex min-w-0 flex-1 items-center gap-3">
-                <AccountMark item={primaryItem} counterparty={primaryCounterparty} apiBase={apiBase} />
-                <p className="min-w-0 flex-1 text-sm font-normal leading-4" style={{ color: ACTIVE_TEXT_DARK }}>
-                  {accountName}
-                </p>
-              </div>
-            </div>
-            <span className="text-xl font-semibold leading-none text-white">↓</span>
-            <div className="flex w-full items-center gap-3">
-              <div className="flex shrink-0 flex-col justify-center rounded-[10px] px-6 py-3" style={{ backgroundColor: MODAL_BG }}>
-                <AmountWithChip text={destinationAmount} color={transferInColor} currency={destinationCode} tone="income" />
-              </div>
-              <div className="flex min-w-0 flex-1 items-center gap-3">
-                <AccountMark item={counterpartyItem} counterparty={counterpartyItemCounterparty} apiBase={apiBase} />
-                <p className="min-w-0 flex-1 text-sm font-normal leading-4" style={{ color: ACTIVE_TEXT_DARK }}>
-                  {destinationName}
-                </p>
-              </div>
-            </div>
+            {commentText ? (
+              <CommentChip
+                text={commentText}
+                singleLine
+                className="w-full @[560px]:ml-auto @[560px]:w-auto @[560px]:max-w-[min(280px,40%)]"
+              />
+            ) : null}
           </div>
         ) : (
-          <div className="flex items-stretch gap-3">
-            <div className="flex shrink-0 flex-col justify-center rounded-[10px] px-6 py-3" style={{ backgroundColor: MODAL_BG }}>
-              <AmountWithChip text={signedAmount} color={amountColor} currency={primaryCode} tone={tone} />
-              {rubLine ? (
-                <p className="text-sm font-normal leading-4" style={{ color: MUTED }}>
-                  {rubLine}
-                </p>
-              ) : null}
-            </div>
-            <div className="flex min-w-0 flex-1 flex-col justify-center gap-3">
-              <div className="flex items-center gap-3">
-                <AccountMark item={primaryItem} counterparty={primaryCounterparty} apiBase={apiBase} />
-                <p className="min-w-0 flex-1 text-sm font-normal leading-4" style={{ color: ACTIVE_TEXT_DARK }}>
-                  {accountName}
-                </p>
-              </div>
-              {counterparty ? (
-                <div className="flex items-center gap-3">
-                  <CounterpartyMark counterparty={counterparty} apiBase={apiBase} />
-                  <p className="min-w-0 flex-1 text-sm font-normal leading-4 text-white">
-                    {counterpartyName}
-                  </p>
+          <div className="flex flex-col gap-3 @[560px]:flex-row @[560px]:items-stretch">
+            <div className="min-w-0 flex-1">
+              {isTransfer ? (
+                <div className="flex items-stretch gap-3">
+                  <div className="flex shrink-0 flex-col items-center gap-1">
+                    <div className="flex flex-col justify-center rounded-[10px] px-6 py-3" style={{ backgroundColor: MODAL_BG }}>
+                      <AmountWithChip text={signedAmount} color={transferOutColor} currency={primaryCode} tone="expense" />
+                    </div>
+                    <span className="text-xl font-semibold leading-none text-white" aria-hidden>
+                      ↓
+                    </span>
+                    <div className="flex flex-col justify-center rounded-[10px] px-6 py-3" style={{ backgroundColor: MODAL_BG }}>
+                      <AmountWithChip text={destinationAmount} color={transferInColor} currency={destinationCode} tone="income" />
+                    </div>
+                  </div>
+                  <div className="flex min-w-0 flex-1 flex-col justify-between gap-1 py-0.5">
+                    <div className="flex min-h-[3.25rem] items-center gap-3">
+                      <AccountMark item={primaryItem} counterparty={primaryCounterparty} apiBase={apiBase} />
+                      <p className="min-w-0 flex-1 text-sm font-normal leading-4" style={{ color: ACTIVE_TEXT_DARK }}>
+                        {accountName}
+                      </p>
+                    </div>
+                    <div className="flex min-h-[3.25rem] items-center gap-3">
+                      <AccountMark item={counterpartyItem} counterparty={counterpartyItemCounterparty} apiBase={apiBase} />
+                      <p className="min-w-0 flex-1 text-sm font-normal leading-4" style={{ color: ACTIVE_TEXT_DARK }}>
+                        {destinationName}
+                      </p>
+                    </div>
+                  </div>
                 </div>
-              ) : null}
+              ) : (
+                <div className="flex items-stretch gap-3">
+                  <div className="flex shrink-0 flex-col justify-center rounded-[10px] px-6 py-3" style={{ backgroundColor: MODAL_BG }}>
+                    <AmountWithChip text={signedAmount} color={amountColor} currency={primaryCode} tone={tone} />
+                    {rubLine ? (
+                      <p className="text-sm font-normal leading-4" style={{ color: MUTED }}>
+                        {rubLine}
+                      </p>
+                    ) : null}
+                  </div>
+                  <div className="flex min-w-0 flex-1 flex-col justify-center gap-3">
+                    <div className="flex items-center gap-3">
+                      <AccountMark item={primaryItem} counterparty={primaryCounterparty} apiBase={apiBase} />
+                      <p className="min-w-0 flex-1 text-sm font-normal leading-4" style={{ color: ACTIVE_TEXT_DARK }}>
+                        {accountName}
+                      </p>
+                    </div>
+                    {counterparty ? (
+                      <div className="flex items-center gap-3">
+                        <CounterpartyMark counterparty={counterparty} apiBase={apiBase} />
+                        <p className="min-w-0 flex-1 text-sm font-normal leading-4 text-white">
+                          {counterpartyName}
+                        </p>
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              )}
             </div>
+            {commentText ? (
+              <CommentChip
+                text={commentText}
+                singleLine
+                className="w-full self-stretch @[560px]:flex @[560px]:w-[min(280px,36%)] @[560px]:shrink-0 @[560px]:items-center"
+              />
+            ) : null}
           </div>
         )}
-        {!compact && commentText ? <CommentChip text={commentText} /> : null}
       </div>
     </article>
     {menuAnchor && contextActions.length > 0 ? (
@@ -1069,7 +1096,7 @@ export function TransactionMobileCardSkeleton() {
         <Skeleton className="h-3.5 min-w-0 flex-1 rounded-[4px]" />
         <Skeleton className="size-4 shrink-0 rounded-[4px]" />
       </div>
-      <div className="flex items-stretch gap-3 px-6 py-3" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
+      <div className="flex items-stretch gap-3 px-6 py-3" style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
         <div
           className="flex shrink-0 flex-col justify-center rounded-[10px] px-6 py-3"
           style={{ backgroundColor: MODAL_BG }}

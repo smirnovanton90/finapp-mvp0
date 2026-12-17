@@ -44,7 +44,7 @@ import { buildExportCsv } from "@/lib/data-export-import";
 import {
   MODAL_BG,
   ACCENT,
-  ACCENT_FILL_LIGHT,
+  ACCENT_FILL_LIGHT_SOLID,
   ACTIVE_TEXT_DARK,
   ACTIVE_TEXT_LIGHT,
   PLACEHOLDER_COLOR_DARK,
@@ -104,7 +104,7 @@ function CabinetCard({
           {title}
         </h3>
       </div>
-      <div className="p-4 md:p-6" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
+      <div className="p-4 md:p-6" style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
         {children}
       </div>
     </div>

@@ -159,9 +159,9 @@ export function TransactionsMobileFilterBar({
 
   return (
     <>
-      <div className="-mx-4 mb-1 mt-1">
+      <div className="-mx-4 mb-1 mt-1 md:mx-0">
         <div className="overflow-x-auto scrollbar-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          <div className="flex w-max min-w-full items-center gap-2 px-4">
+          <div className="flex w-max min-w-full items-center gap-2 px-4 md:px-0">
             <button
               type="button"
               onClick={onOpenFilters}

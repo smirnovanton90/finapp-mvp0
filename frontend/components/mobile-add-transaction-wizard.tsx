@@ -7,7 +7,7 @@ import { createPortal } from "react-dom";
 import { ArrowUpDown, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
-  ACCENT_FILL_LIGHT,
+  ACCENT_FILL_LIGHT_SOLID,
   ACTIVE_TEXT_DARK,
   GREEN,
   PLACEHOLDER_COLOR_DARK,
@@ -2083,7 +2083,7 @@ export function MobileAddTransactionWizard({
                             </IconButton>
                           )}
                         </div>
-                        <div className="grid gap-3 px-6 py-3" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
+                        <div className="grid gap-3 px-6 py-3" style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
                           <TxAmountField
                             autoFocus={false}
                             value={part.amountStr}

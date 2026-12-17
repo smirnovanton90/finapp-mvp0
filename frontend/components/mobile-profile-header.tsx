@@ -72,10 +72,9 @@ export function MobileProfileHeader({
     <header
       data-screen-header
       className={cn(
-        // Mobile: sticky на чёрном фоне с компенсацией padding оболочки.
-        // Desktop: тот же состав (аватар + имя + действия), без мобильной подложки.
+        // Sticky шапка: на mobile — чёрная подложка, на desktop — без заливки.
         "sticky top-0 z-30 -mx-4 bg-black px-4 pb-2 pt-4",
-        "md:static md:z-auto md:mx-0 md:bg-transparent md:px-0 md:pt-6 md:pb-3",
+        "md:mx-0 md:bg-transparent md:px-0",
         className
       )}
       style={style}

@@ -16,6 +16,8 @@ type SidebarContextType = {
   toggleSidebar: () => void;
   isFilterPanelCollapsed: boolean;
   toggleFilterPanel: () => void;
+  /** Открыть/закрыть фильтры: на desktop — toggle панели сайдбара, на mobile — шторку. */
+  openFilters: () => void;
   isDesktop: boolean;
   mobileFiltersOpen: boolean;
   setMobileFiltersOpen: (open: boolean) => void;
@@ -76,6 +78,14 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
     setIsFilterPanelCollapsed((prev) => !prev);
   };
 
+  const openFilters = useCallback(() => {
+    if (isDesktop) {
+      setIsFilterPanelCollapsed((prev) => !prev);
+      return;
+    }
+    setMobileFiltersOpen(true);
+  }, [isDesktop]);
+
   const filtersSlotId = isDesktop ? SIDEBAR_FILTERS_SLOT_ID : MOBILE_FILTERS_SLOT_ID;
 
   return (
@@ -85,6 +95,7 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
         toggleSidebar,
         isFilterPanelCollapsed,
         toggleFilterPanel,
+        openFilters,
         isDesktop,
         mobileFiltersOpen,
         setMobileFiltersOpen,

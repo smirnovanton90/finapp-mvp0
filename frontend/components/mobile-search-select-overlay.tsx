@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import { ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
 import { focusMobileSearchInput } from "@/lib/focus-mobile-search-input";
 import { IconButton } from "@/components/ui/icon-button";
+import { MobileAppOverlayFrame } from "@/components/mobile-app-overlay-frame";
 import {
   MobileSearchField,
   getMobileSearchFieldStyle,
@@ -73,7 +74,7 @@ export interface MobileSearchSelectOverlayProps<T> {
   renderTriggerContent?: (option: T) => React.ReactNode;
   /** Кастомное отображение пустого триггера. */
   renderEmptyTriggerContent?: () => React.ReactNode;
-  /** Открыть поиск сразу при монтировании (в т.ч. когда значение уже выбрано — для edit-field). */
+  /** Открыть поиск сразу при монтировании. В визардах создания обычно false. */
   autoOpen?: boolean;
   /** Текст поиска изменился. Для списков, которые ищутся на сервере, а не среди уже загруженных вариантов. */
   onQueryChange?: (query: string) => void;
@@ -129,7 +130,6 @@ export function MobileSearchSelectOverlay<T>({
   // Сначала рисуем страницу/триггер; поиск открываем после входа шторки.
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [headerVisible, setHeaderVisible] = useState(false);
   const [triggerFocused, setTriggerFocused] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -142,7 +142,6 @@ export function MobileSearchSelectOverlay<T>({
     const t = window.setTimeout(() => {
       flushSync(() => {
         setOpen(true);
-        setHeaderVisible(true);
       });
       focusMobileSearchInput(inputRef.current);
     }, 320);
@@ -178,7 +177,6 @@ export function MobileSearchSelectOverlay<T>({
     flushSync(() => {
       setOpen(true);
       setQuery("");
-      setHeaderVisible(true);
     });
     focusMobileSearchInput(inputRef.current);
   }, [disabled]);
@@ -215,35 +213,18 @@ export function MobileSearchSelectOverlay<T>({
     [onClear]
   );
 
-  useEffect(() => {
-    if (!open) {
-      const t = requestAnimationFrame(() => setHeaderVisible(false));
-      return () => cancelAnimationFrame(t);
-    }
-    setHeaderVisible(true);
-  }, [open]);
-
   const overlay = open &&
     typeof document !== "undefined" &&
     createPortal(
-      <div
-        className="fixed inset-0 flex flex-col z-[130]"
+      <MobileAppOverlayFrame
+        ariaLabel={searchPlaceholder}
+        zIndex={130}
+        onBackdropClick={handleClose}
         style={{
-          backgroundColor: "#000",
-          paddingTop: "env(safe-area-inset-top, 0px)",
           paddingBottom: "env(safe-area-inset-bottom, 0px)",
         }}
-        aria-modal
-        aria-label={searchPlaceholder}
-        role="dialog"
       >
-        <header
-          className="shrink-0 flex items-center gap-2 px-4 pt-4 pb-3 transition-[transform,opacity] duration-300 ease-out"
-          style={{
-            transform: headerVisible ? "translateY(0)" : "translateY(80px)",
-            opacity: headerVisible ? 1 : 0.6,
-          }}
-        >
+        <header className="flex shrink-0 items-center gap-2 px-4 pb-3 pt-4">
           <div className="flex-1 min-w-0">
             <MobileSearchField
               ref={inputRef}
@@ -346,7 +327,7 @@ export function MobileSearchSelectOverlay<T>({
             </ul>
           )}
         </div>
-      </div>,
+      </MobileAppOverlayFrame>,
       document.body
     );
 

@@ -395,9 +395,9 @@ function SuggestionPromptCards({
 }
 
 /** Высота нижнего fade ленты (mask → прозрачность, без чёрной заливки). */
-const CHAT_BOTTOM_FADE_PX = 56;
-/** Спейсер контента: больше градиента, чтобы последняя строка была выше поля ввода. */
-const CHAT_BOTTOM_SPACER_PX = 112;
+const CHAT_BOTTOM_FADE_PX = 28;
+/** Спейсер под последним сообщением — чуть больше fade, без большой «дыры». */
+const CHAT_BOTTOM_SPACER_PX = 36;
 
 const AUTH_PRIMARY_BUTTON_STYLE = {
   "--auth-primary-bg":
@@ -454,6 +454,8 @@ function AssistantPageInner() {
   const scrollInstantRef = useRef(false);
   const programmaticScrollRef = useRef(false);
   const programmaticScrollTimerRef = useRef<number | null>(null);
+  /** Повторные snap к низу: виртуализатор/картинки домеривают высоту после первого scroll. */
+  const scrollSettleTimersRef = useRef<number[]>([]);
   const sharedHandledRef = useRef(false);
   const promptHandledRef = useRef(false);
   const loadingOlderRef = useRef(false);
@@ -467,6 +469,13 @@ function AssistantPageInner() {
   const showThinking = sending;
   const isEmptyChat = messages.length === 0 && !showThinking;
 
+  const clearScrollSettleTimers = useCallback(() => {
+    for (const id of scrollSettleTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    scrollSettleTimersRef.current = [];
+  }, []);
+
   const markProgrammaticScroll = useCallback((settleMs: number) => {
     programmaticScrollRef.current = true;
     if (programmaticScrollTimerRef.current != null) {
@@ -478,40 +487,71 @@ function AssistantPageInner() {
     }, settleMs);
   }, []);
 
-  const scrollChatToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
+  const snapChatToBottom = useCallback(() => {
     const el = messagesScrollRef.current;
     if (!el) return;
-    const maxTop = () => Math.max(0, el.scrollHeight - el.clientHeight);
-    const target = maxTop();
-    stickToBottomRef.current = true;
-    setShowJumpToBottom(false);
-    // Уже у низа — не трогаем, иначе ResizeObserver + scroll дают цикл и вешают вкладку.
-    if (Math.abs(el.scrollTop - target) < 2) return;
+    const top = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (Math.abs(el.scrollTop - top) < 1) return;
+    el.scrollTop = top;
+  }, []);
 
-    if (behavior === "auto") {
-      markProgrammaticScroll(32);
-      el.scrollTop = target;
-      return;
-    }
-
-    // Не ставить scrollTop в rAF — это убивает smooth и даёт скачок.
-    markProgrammaticScroll(700);
-    el.scrollTo({ top: target, behavior: "smooth" });
-    if (programmaticScrollTimerRef.current != null) {
-      window.clearTimeout(programmaticScrollTimerRef.current);
-    }
-    // После анимации добить хвост, если браузер остановился чуть выше низа.
-    programmaticScrollTimerRef.current = window.setTimeout(() => {
-      const end = maxTop();
-      if (Math.abs(el.scrollTop - end) > 1) {
-        el.scrollTop = end;
+  /**
+   * Добиваем низ несколько раз: estimateSize виртуализатора и markdown/таблицы
+   * растят scrollHeight после первого scrollTo — иначе открытие «посередине»
+   * и кнопка «вниз» требует второго нажатия.
+   */
+  const scheduleScrollToBottomSettle = useCallback(
+    (delaysMs: number[]) => {
+      clearScrollSettleTimers();
+      const last = delaysMs[delaysMs.length - 1] ?? 0;
+      markProgrammaticScroll(last + 50);
+      for (const ms of delaysMs) {
+        const id = window.setTimeout(() => {
+          if (!stickToBottomRef.current) return;
+          snapChatToBottom();
+          if (ms === last) {
+            programmaticScrollRef.current = false;
+            programmaticScrollTimerRef.current = null;
+            setShowJumpToBottom(false);
+          }
+        }, ms);
+        scrollSettleTimersRef.current.push(id);
       }
-      programmaticScrollRef.current = false;
-      programmaticScrollTimerRef.current = null;
-    }, 700);
-  }, [markProgrammaticScroll]);
+    },
+    [clearScrollSettleTimers, markProgrammaticScroll, snapChatToBottom]
+  );
+
+  const scrollChatToBottom = useCallback(
+    (behavior: ScrollBehavior = "smooth") => {
+      const el = messagesScrollRef.current;
+      if (!el) return;
+      stickToBottomRef.current = true;
+      setShowJumpToBottom(false);
+
+      const maxTop = () => Math.max(0, el.scrollHeight - el.clientHeight);
+      const target = maxTop();
+
+      if (behavior === "auto") {
+        el.scrollTop = target;
+        // Короткие + длинные волны: measureElement виртуализатора и картинки.
+        scheduleScrollToBottomSettle([
+          16, 50, 120, 250, 450, 700, 1100, 1600, 2200,
+        ]);
+        return;
+      }
+
+      // Smooth к текущему max, затем жёсткие snap — браузер часто не доезжает
+      // и/или высота растёт во время анимации.
+      if (Math.abs(el.scrollTop - target) >= 2) {
+        el.scrollTo({ top: target, behavior: "smooth" });
+      }
+      scheduleScrollToBottomSettle([320, 520, 780, 1100, 1500, 2000]);
+    },
+    [scheduleScrollToBottomSettle]
+  );
 
   const updateJumpToBottomVisibility = useCallback(() => {
+    if (programmaticScrollRef.current) return;
     const el = messagesScrollRef.current;
     if (!el) {
       setShowJumpToBottom(false);
@@ -695,16 +735,12 @@ function AssistantPageInner() {
   useLayoutEffect(() => {
     if (loading || !hasMessages) return;
     stickToBottomRef.current = true;
+    scrollInstantRef.current = true;
     scrollChatToBottom("auto");
-    const raf = window.requestAnimationFrame(() => scrollChatToBottom("auto"));
-    const t1 = window.setTimeout(() => scrollChatToBottom("auto"), 80);
-    const t2 = window.setTimeout(() => scrollChatToBottom("auto"), 250);
     return () => {
-      window.cancelAnimationFrame(raf);
-      window.clearTimeout(t1);
-      window.clearTimeout(t2);
+      clearScrollSettleTimers();
     };
-  }, [loading, hasMessages, scrollChatToBottom]);
+  }, [loading, hasMessages, scrollChatToBottom, clearScrollSettleTimers]);
 
   // Пока ответ растёт (индикатор / markdown / карточки) — держим низ ленты.
   useEffect(() => {
@@ -715,12 +751,13 @@ function AssistantPageInner() {
     let raf = 0;
     const ro = new ResizeObserver(() => {
       if (!stickToBottomRef.current) return;
-      if (programmaticScrollRef.current) return;
-      // Схлопываем частые RO-события в один кадр — иначе scroll↔layout цикл вешает WebKit/PWA.
+      // Прямой snap без markProgrammatic — иначе settle блокирует RO и высота
+      // виртуализатора «убегает» от низа во время анимации.
       if (raf) return;
       raf = window.requestAnimationFrame(() => {
         raf = 0;
-        scrollChatToBottom(showThinking ? "smooth" : "auto");
+        if (!stickToBottomRef.current) return;
+        snapChatToBottom();
       });
     });
     ro.observe(content);
@@ -728,7 +765,17 @@ function AssistantPageInner() {
       if (raf) window.cancelAnimationFrame(raf);
       ro.disconnect();
     };
-  }, [loading, showThinking, scrollChatToBottom]);
+  }, [loading, snapChatToBottom]);
+
+  useEffect(() => {
+    return () => {
+      clearScrollSettleTimers();
+      if (programmaticScrollTimerRef.current != null) {
+        window.clearTimeout(programmaticScrollTimerRef.current);
+        programmaticScrollTimerRef.current = null;
+      }
+    };
+  }, [clearScrollSettleTimers]);
 
   // Клавиатура меняет высоту flex-колонки — если уже у низа, удерживаем низ.
   useLayoutEffect(() => {
@@ -855,7 +902,11 @@ function AssistantPageInner() {
     const el = document.querySelector<HTMLTextAreaElement>(
       '[data-ai-chat-composer="1"] textarea'
     );
-    el?.focus();
+    try {
+      el?.focus({ preventScroll: true });
+    } catch {
+      el?.focus();
+    }
   }, [scrollChatToBottom]);
 
   useEffect(() => {
@@ -1043,7 +1094,9 @@ function AssistantPageInner() {
 
   const chatPane = (
     <section className="flex min-h-0 w-full flex-1 flex-col rounded-[9px] md:h-full">
-      <MobileProfileHeader showSearch={false} />
+      <div className={cn(CONTENT_WIDTH_CLASS, "px-1 md:px-4")}>
+        <MobileProfileHeader showSearch={false} />
+      </div>
 
       <div className="relative min-h-0 flex-1">
         {/* Скролл на всю ширину области контента — полоса у правого края экрана (не колонки). */}
@@ -1060,6 +1113,7 @@ function AssistantPageInner() {
           className="scrollbar-app absolute inset-0 min-h-0 overflow-y-auto overscroll-y-none"
           data-app-scroll-container
           style={{
+            overflowAnchor: "none",
             WebkitMaskImage: `linear-gradient(to bottom, #000 0%, #000 calc(100% - ${CHAT_BOTTOM_FADE_PX}px), transparent 100%)`,
             maskImage: `linear-gradient(to bottom, #000 0%, #000 calc(100% - ${CHAT_BOTTOM_FADE_PX}px), transparent 100%)`,
           }}
@@ -1195,7 +1249,11 @@ function AssistantPageInner() {
             <button
               type="button"
               aria-label="Прокрутить вниз"
-              onClick={() => scrollChatToBottom("smooth")}
+              onClick={() => {
+                // auto + settle: один клик до реального низа (smooth часто недоезжает
+                // и виртуализатор домеривает высоту уже после анимации).
+                scrollChatToBottom("auto");
+              }}
               className="pointer-events-auto flex size-10 items-center justify-center rounded-full border border-white/10 shadow-[0_4px_16px_rgba(0,0,0,0.45)] transition-transform active:scale-95"
               style={{
                 backgroundColor: ACCENT_FILL_LIGHT_SOLID,
@@ -1206,7 +1264,7 @@ function AssistantPageInner() {
             </button>
           </div>
         ) : null}
-        <div className={cn(CONTENT_WIDTH_CLASS, "px-1 pt-[10px] md:px-4 md:pb-0")}>
+        <div className={cn(CONTENT_WIDTH_CLASS, "px-1 pt-2 md:px-4 md:pb-0")}>
           <AiChatComposerInput
             value={draft}
             onChange={setDraft}

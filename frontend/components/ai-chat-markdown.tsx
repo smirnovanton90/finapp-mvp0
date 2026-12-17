@@ -105,13 +105,13 @@ function AiMdTd({ children }: { children?: ReactNode }) {
 }
 AiMdTd.displayName = MD_CELL;
 
-function cellNodes(children: ReactNode): TableCell[] {
+function cellNodes(children: ReactNode, rowKey: string): TableCell[] {
   const out: TableCell[] = [];
   Children.forEach(children, (child, index) => {
     if (!isValidElement<{ children?: ReactNode }>(child)) return;
     if (typeName(child.type) !== MD_CELL) return;
     out.push({
-      key: child.key != null ? String(child.key) : `c${index}`,
+      key: `${rowKey}-c${index}`,
       node: child.props.children,
     });
   });
@@ -122,15 +122,13 @@ function collectTableRows(children: ReactNode): TableRow[] {
   const rows: TableRow[] = [];
 
   const walk = (nodes: ReactNode) => {
-    Children.forEach(nodes, (child, index) => {
+    Children.forEach(nodes, (child) => {
       if (!isValidElement<{ children?: ReactNode }>(child)) return;
       if (typeName(child.type) === MD_ROW) {
-        const cells = cellNodes(child.props.children);
+        const rowKey = `r${rows.length}`;
+        const cells = cellNodes(child.props.children, rowKey);
         if (cells.length) {
-          rows.push({
-            key: child.key != null ? String(child.key) : `r${index}`,
-            cells,
-          });
+          rows.push({ key: rowKey, cells });
         }
         return;
       }
@@ -140,6 +138,48 @@ function collectTableRows(children: ReactNode): TableRow[] {
 
   walk(children);
   return rows;
+}
+
+/** Собираем table сами — не тащим сырые `tr` с ключами `tr-0` из thead+tbody. */
+function BuiltMarkdownTable({
+  rows,
+  className,
+}: {
+  rows: TableRow[];
+  className: string;
+}) {
+  if (!rows.length) return null;
+  const [head, ...body] = rows;
+  return (
+    <table className={className} style={{ color: ACTIVE_TEXT_DARK }}>
+      <thead style={{ color: PLACEHOLDER_COLOR_DARK, backgroundColor: BACKGROUND_DT }}>
+        <tr>
+          {head.cells.map((cell) => (
+            <th key={cell.key} className="py-2.5 text-sm font-medium align-middle">
+              {withChips(cell.node)}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      {body.length > 0 ? (
+        <tbody>
+          {body.map((row) => (
+            <tr key={row.key}>
+              {row.cells.map((cell) => (
+                <td
+                  key={cell.key}
+                  className="py-2.5 text-sm align-middle"
+                  style={{ color: ACTIVE_TEXT_DARK }}
+                >
+                  {withChips(cell.node)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      ) : null}
+    </table>
+  );
 }
 
 const KV_HEADER_LABELS = new Set([
@@ -187,12 +227,15 @@ function AiChatMarkdownTable({ children }: { children: ReactNode }) {
         style={{ backgroundColor: MODAL_BG }}
       >
         <div className="hidden overflow-x-auto md:block">
-          <table
-            className={cn(TABLE_BASE, "w-full min-w-0", "[&_th:last-child]:text-right", "[&_td:last-child]:text-right")}
-            style={{ color: ACTIVE_TEXT_DARK }}
-          >
-            {children}
-          </table>
+          <BuiltMarkdownTable
+            rows={rows}
+            className={cn(
+              TABLE_BASE,
+              "w-full min-w-0",
+              "[&_th:last-child]:text-right",
+              "[&_td:last-child]:text-right"
+            )}
+          />
         </div>
 
         <div className="divide-y divide-white/10 md:hidden">
@@ -223,12 +266,10 @@ function AiChatMarkdownTable({ children }: { children: ReactNode }) {
       style={{ backgroundColor: MODAL_BG }}
     >
       <div className="max-w-full overflow-x-auto overscroll-x-contain">
-        <table
+        <BuiltMarkdownTable
+          rows={rows}
           className={cn(TABLE_BASE, "w-max min-w-full", "[&_th]:whitespace-nowrap")}
-          style={{ color: ACTIVE_TEXT_DARK }}
-        >
-          {children}
-        </table>
+        />
       </div>
     </div>
   );

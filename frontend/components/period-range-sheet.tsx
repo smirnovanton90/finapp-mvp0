@@ -9,9 +9,13 @@ import {
   type TouchEvent,
 } from "react";
 import { createPortal } from "react-dom";
+import { MobileAppOverlayFrame } from "@/components/mobile-app-overlay-frame";
 import { PeriodRangeCalendar } from "@/components/period-range-calendar";
 import { Button } from "@/components/ui/button";
+import { useIsDesktop } from "@/hooks/use-media-query";
+import { useMobileSheetSlide } from "@/hooks/use-mobile-sheet-slide";
 import { useStableSafeAreaBottom } from "@/hooks/use-stable-safe-area-bottom";
+import { MODAL_BG } from "@/lib/colors";
 import { cn } from "@/lib/utils";
 
 const SHEET_BG = "#1C1B2E";
@@ -67,36 +71,40 @@ export function PeriodRangeSheet({
   title = "Период",
   elevated = false,
 }: PeriodRangeSheetProps) {
+  const isDesktop = useIsDesktop();
   const safeAreaBottom = useStableSafeAreaBottom();
   const sheetRef = useRef<HTMLDivElement>(null);
   const touchStartY = useRef(0);
   const dragOffset = useRef(0);
   const [mounted, setMounted] = useState(false);
-  const [entered, setEntered] = useState(false);
   const [calendarKey, setCalendarKey] = useState(0);
   const [draftStart, setDraftStart] = useState(startKey);
   const [draftEnd, setDraftEnd] = useState(endKey);
+  const { shouldRender, panelClassName, durationMs } = useMobileSheetSlide(
+    open,
+    300,
+    isDesktop ? "top" : "bottom"
+  );
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
   useEffect(() => {
-    if (!open) {
-      setEntered(false);
-      return;
-    }
+    if (!open) return;
     setDraftStart(startKey);
     setDraftEnd(endKey);
     setCalendarKey((key) => key + 1);
-    const id = requestAnimationFrame(() => setEntered(true));
+  }, [open, startKey, endKey]);
+
+  useEffect(() => {
+    if (!shouldRender) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
-      cancelAnimationFrame(id);
       document.body.style.overflow = prevOverflow;
     };
-  }, [open, startKey, endKey]);
+  }, [shouldRender]);
 
   const close = useCallback(() => {
     onOpenChange(false);
@@ -139,32 +147,118 @@ export function PeriodRangeSheet({
     dragOffset.current = 0;
   }, [close]);
 
-  if (!mounted || (!open && !entered)) return null;
+  if (!mounted || !shouldRender || typeof document === "undefined") return null;
 
-  const overlayZ = elevated ? "z-[70]" : "z-[60]";
-  const sheetZ = elevated ? "z-[80]" : "z-[70]";
   const canApply = Boolean(draftStart);
+  const zIndex = elevated ? 80 : 70;
+
+  const calendarBlock = (
+    <>
+      <PeriodRangeCalendar
+        key={calendarKey}
+        startKey={draftStart}
+        endKey={draftEnd}
+        onChange={(range) => {
+          setDraftStart(range.startKey);
+          setDraftEnd(range.endKey);
+        }}
+      />
+      <div className="mt-4 flex justify-end">
+        <button
+          type="button"
+          onClick={() => {
+            const month = getCurrentMonthRangeKeys();
+            setDraftStart(month.startKey);
+            setDraftEnd(month.endKey);
+            setCalendarKey((key) => key + 1);
+          }}
+          className="text-sm font-medium text-violet-400 transition-opacity active:opacity-80"
+        >
+          Текущий месяц
+        </button>
+      </div>
+    </>
+  );
+
+  const actions = (
+    <div className={cn("grid gap-2", allowClear ? "grid-cols-2" : "grid-cols-1")}>
+      {allowClear ? (
+        <Button
+          type="button"
+          variant="glass"
+          onClick={() => {
+            onClear?.();
+            close();
+          }}
+          className="min-h-12 rounded-lg border-0 text-base font-medium"
+          style={GLASS_BUTTON_STYLE}
+        >
+          Сбросить
+        </Button>
+      ) : null}
+      <Button
+        type="button"
+        variant="authPrimary"
+        disabled={!canApply}
+        onClick={() => apply({ startKey: draftStart, endKey: draftEnd })}
+        className="min-h-12 rounded-lg border-0 text-base font-medium"
+        style={PRIMARY_BUTTON_STYLE}
+      >
+        Показать
+      </Button>
+    </div>
+  );
+
+  if (isDesktop) {
+    return createPortal(
+      <MobileAppOverlayFrame
+        ariaLabel={title}
+        panelClassName={panelClassName}
+        durationMs={durationMs}
+        zIndex={zIndex}
+        onBackdropClick={close}
+      >
+        <div className="shrink-0 px-5 pb-2 pt-5">
+          <h2 className="text-center text-lg font-semibold text-white">{title}</h2>
+        </div>
+        <div className="scrollbar-dropdown min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-5 pb-4 pt-2">
+          {calendarBlock}
+        </div>
+        <div
+          className="shrink-0 px-5 pt-2 pb-5"
+          style={{ backgroundColor: `var(--mobile-overlay-surface, ${MODAL_BG})` }}
+        >
+          {actions}
+        </div>
+      </MobileAppOverlayFrame>,
+      document.body
+    );
+  }
 
   return createPortal(
     <>
       <div
         className={cn(
           "fixed inset-0 bg-black/50 transition-opacity",
-          overlayZ,
-          open && entered ? "opacity-100" : "opacity-0 pointer-events-none"
+          elevated ? "z-[70]" : "z-[60]",
+          open ? "opacity-100" : "opacity-0 pointer-events-none"
         )}
+        style={{ transitionDuration: `${durationMs}ms` }}
         aria-hidden
         onClick={close}
       />
       <aside
         ref={sheetRef}
         className={cn(
-          "fixed inset-x-0 bottom-0 flex max-h-[92dvh] flex-col rounded-t-2xl shadow-xl transition-transform duration-300 ease-out",
-          sheetZ,
-          open && entered ? "translate-y-0" : "translate-y-full",
+          "fixed inset-x-0 bottom-0 flex max-h-[92dvh] flex-col rounded-t-2xl shadow-xl transition-transform ease-out",
+          elevated ? "z-[80]" : "z-[70]",
+          panelClassName,
           !open && "pointer-events-none"
         )}
-        style={{ backgroundColor: SHEET_BG }}
+        style={{
+          backgroundColor: SHEET_BG,
+          transitionDuration: `${durationMs}ms`,
+        }}
         aria-modal
         aria-label={title}
         role="dialog"
@@ -180,29 +274,7 @@ export function PeriodRangeSheet({
         </div>
 
         <div className="scrollbar-dropdown min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pb-4 pt-2">
-          <PeriodRangeCalendar
-            key={calendarKey}
-            startKey={draftStart}
-            endKey={draftEnd}
-            onChange={(range) => {
-              setDraftStart(range.startKey);
-              setDraftEnd(range.endKey);
-            }}
-          />
-          <div className="mt-4 flex justify-end">
-            <button
-              type="button"
-              onClick={() => {
-                const month = getCurrentMonthRangeKeys();
-                setDraftStart(month.startKey);
-                setDraftEnd(month.endKey);
-                setCalendarKey((key) => key + 1);
-              }}
-              className="text-sm font-medium text-violet-400 transition-opacity active:opacity-80"
-            >
-              Текущий месяц
-            </button>
-          </div>
+          {calendarBlock}
         </div>
 
         <div
@@ -214,32 +286,7 @@ export function PeriodRangeSheet({
                 : `max(0.75rem, ${safeAreaBottom}px)`,
           }}
         >
-          <div className={cn("grid gap-2", allowClear ? "grid-cols-2" : "grid-cols-1")}>
-            {allowClear ? (
-              <Button
-                type="button"
-                variant="glass"
-                onClick={() => {
-                  onClear?.();
-                  close();
-                }}
-                className="min-h-12 rounded-lg border-0 text-base font-medium"
-                style={GLASS_BUTTON_STYLE}
-              >
-                Сбросить
-              </Button>
-            ) : null}
-            <Button
-              type="button"
-              variant="authPrimary"
-              disabled={!canApply}
-              onClick={() => apply({ startKey: draftStart, endKey: draftEnd })}
-              className="min-h-12 rounded-lg border-0 text-base font-medium"
-              style={PRIMARY_BUTTON_STYLE}
-            >
-              Показать
-            </Button>
-          </div>
+          {actions}
         </div>
       </aside>
     </>,

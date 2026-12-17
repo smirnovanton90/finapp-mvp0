@@ -52,7 +52,8 @@ function buildMonthCells(year: number, monthIndex: number) {
       dateKey: toDateKey(new Date(year, monthIndex, day)),
     });
   }
-  while (cells.length % 7 !== 0) {
+  // Всегда 6 недель (42 ячейки) — иначе при смене месяца прыгает высота и кнопки.
+  while (cells.length < 42) {
     cells.push(null);
   }
   return cells;

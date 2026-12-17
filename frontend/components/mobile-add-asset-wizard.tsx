@@ -163,6 +163,8 @@ export function MobileAddAssetWizard({
   counterparties = [],
   itemTxCounts,
   counterpartyTxCounts,
+  initialCreateOptions = null,
+  initialCreateDefaults = null,
 }: {
   open: boolean;
   onClose: () => void;
@@ -173,6 +175,19 @@ export function MobileAddAssetWizard({
   counterparties?: CounterpartyOut[];
   itemTxCounts?: Map<number, number>;
   counterpartyTxCounts?: Map<number, number>;
+  /** Предвыбор при открытии (раздел/онбординг). */
+  initialCreateOptions?: {
+    kind: ItemKind;
+    typeCodes: string[];
+    general?: boolean;
+    sectionId?: string;
+  } | null;
+  initialCreateDefaults?: {
+    name?: string;
+    amountStr?: string;
+    openDate?: string;
+    typeCode?: string;
+  } | null;
 }) {
   const { accountingStartDate } = useAccountingStart();
   const todayKey = getTodayDateKey();
@@ -219,7 +234,6 @@ export function MobileAddAssetWizard({
 
   useEffect(() => {
     if (!open) return;
-    setStepIndex(0);
     setStepMotion("forward");
     setError(null);
     setKind(null);
@@ -253,7 +267,52 @@ export function MobileAddAssetWizard({
     setSynonyms([]);
     setPhotoFile(null);
     setPhotoError(null);
-  }, [open]);
+
+    if (!initialCreateOptions) {
+      setStepIndex(0);
+      return;
+    }
+
+    const nextKind = initialCreateOptions.kind;
+    setKind(nextKind);
+
+    const defaultType = initialCreateDefaults?.typeCode ?? "";
+    const sectionFromId =
+      initialCreateOptions.sectionId && nextKind
+        ? ITEM_SECTIONS.find(
+            (section) =>
+              section.id === initialCreateOptions.sectionId &&
+              section.kind === nextKind
+          )
+        : null;
+    const typeFromSection =
+      initialCreateOptions.sectionId === "third_party_assets"
+        ? "loan_to_third_party"
+        : initialCreateOptions.sectionId === "third_party_loans"
+          ? "private_loan"
+          : (sectionFromId?.typeCodes?.[0] ?? "");
+    const resolvedType = defaultType || (initialCreateOptions.sectionId ? typeFromSection : "");
+    const resolvedSectionId =
+      initialCreateOptions.sectionId ||
+      (resolvedType
+        ? ITEM_SECTIONS.find(
+            (section) =>
+              section.kind === nextKind && section.typeCodes.includes(resolvedType)
+          )?.id ?? ""
+        : "");
+
+    if (resolvedSectionId) setSectionId(resolvedSectionId);
+    if (resolvedType) setTypeCode(resolvedType);
+    if (initialCreateDefaults?.name) setName(initialCreateDefaults.name);
+    if (initialCreateDefaults?.amountStr) setBalance(initialCreateDefaults.amountStr);
+    if (initialCreateDefaults?.openDate) setOpenDate(initialCreateDefaults.openDate);
+
+    // kind=0, section=1, type=2, name=3 — пропускаем уже заполненные шаги.
+    let startStep = 1;
+    if (resolvedSectionId) startStep = 2;
+    if (resolvedType) startStep = 3;
+    setStepIndex(startStep);
+  }, [open, initialCreateOptions, initialCreateDefaults]);
 
   useEffect(() => {
     if (defaultBoardId && !boardId) setBoardId(defaultBoardId);

@@ -3,9 +3,12 @@
 import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import { MobileFieldFlowShell } from "@/components/mobile-field-flow-shell";
-import { TxAmountField, TxDateTimeFields } from "@/components/mobile-transaction-fields";
+import {
+  TxAmountField,
+  TxDateTimeFields,
+  TxTimezoneField,
+} from "@/components/mobile-transaction-fields";
 import { FormField } from "@/components/ui/form-field";
-import { TimezoneSelector } from "@/components/timezone-selector";
 import { CurrencyChip } from "@/components/currency-chip";
 import {
   createBalanceCheckpoint,
@@ -279,9 +282,7 @@ export function MobileAddCheckpointWizard({
           onTimeChange={setTimeStr}
         />
       </FormField>
-      <FormField label="Часовой пояс">
-        <TimezoneSelector value={timezone} onChange={setTimezone} />
-      </FormField>
+      <TxTimezoneField value={timezone} onChange={setTimezone} />
       <FormField label="Сумма" required>
         <TxAmountField
           value={amountStr}
@@ -351,9 +352,7 @@ export function MobileAddCheckpointWizard({
             onDateChange={setDateStr}
             onTimeChange={setTimeStr}
           />
-          <FormField label="Часовой пояс">
-            <TimezoneSelector value={timezone} onChange={setTimezone} />
-          </FormField>
+          <TxTimezoneField value={timezone} onChange={setTimezone} />
         </div>
       ) : null}
 

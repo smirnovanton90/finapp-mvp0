@@ -38,14 +38,18 @@ export function detailHeaderContentClass(viewportIsDesktop: boolean) {
 }
 
 /**
- * Слой градиента.
- * overflow-hidden только для фото (маска); иначе visible, чтобы пятно
- * мягко уходило вниз за шапку без жёсткого обреза.
+ * Слой градиента / фото-фона.
+ * overflow-hidden для mobile full-bleed фото; на desktop фото
+ * ограничено max-w-3xl внутри слоя, снаружи — мягкий цветной градиент.
  */
-export function detailHeaderGradientClass(hasPhoto: boolean) {
+export function detailHeaderGradientClass(
+  hasPhoto: boolean,
+  viewportIsDesktop = false
+) {
+  const mobilePhotoBleed = hasPhoto && !viewportIsDesktop;
   return cn(
     "pointer-events-none absolute inset-x-0 z-0",
-    hasPhoto ? "top-0 overflow-hidden" : "overflow-visible"
+    mobilePhotoBleed ? "top-0 overflow-hidden" : "overflow-visible"
   );
 }
 
@@ -53,11 +57,11 @@ export function detailHeaderGradientStyle(
   viewportIsDesktop: boolean,
   hasPhoto: boolean
 ): CSSProperties {
+  // С фото слой совпадает с высотой шапки (включая desktop-колонку фото).
   if (hasPhoto) {
-    return { bottom: "0px" };
+    return { top: 0, bottom: 0, left: 0, right: 0 };
   }
-  // Слой на всю ширину main; вниз чуть длиннее шапки — мягкий сход без маски,
-  // которая ранее съедала яркость пятна.
+  // Без фото — вниз чуть длиннее шапки, мягкий сход цветного пятна.
   return {
     top: 0,
     bottom: viewportIsDesktop ? "-6rem" : "-72px",

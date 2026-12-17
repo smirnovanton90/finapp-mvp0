@@ -25,6 +25,7 @@ import { useMobileOverlayScrollLock } from "@/hooks/use-mobile-overlay-scroll-lo
 import { useMobileSheetSlide } from "@/hooks/use-mobile-sheet-slide";
 import { useWizardSelectionPause } from "@/hooks/use-wizard-selection-pause";
 import { useMobileWizardOpen } from "@/components/mobile-wizard-open-context";
+import { MobileAppOverlayFrame } from "@/components/mobile-app-overlay-frame";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
 import {
   MobileFieldChoiceButton,
@@ -36,7 +37,6 @@ import { FormField, TextField, DateField, SelectField } from "@/components/ui/fo
 import { AuthInput } from "@/components/ui/auth-input";
 import { TimeInput } from "@/components/ui/time-input";
 import { DateInput } from "@/components/ui/date-input";
-import { TimezoneSelector } from "@/components/timezone-selector";
 import { useDisplayTimezone } from "@/components/timezone-context";
 import { nowInTimezone } from "@/lib/timezone";
 import { SegmentedSelector } from "@/components/ui/segmented-selector";
@@ -47,6 +47,7 @@ import { MobileAssetSearchOption } from "@/components/mobile-search-option-card"
 import {
   TxAmountField,
   TxCommentField,
+  TxTimezoneField,
 } from "@/components/mobile-transaction-fields";
 import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CategoryIconImage } from "@/components/category-icon-image";
@@ -1087,19 +1088,11 @@ export function MobileAddTransactionWizard({
   const nextLabel = isLastStep ? (submitting ? "Создание…" : "Добавить") : "Далее";
 
   const wizardContent = (
-    <div
-      className={cn(
-        "fixed inset-0 flex flex-col transition-transform ease-out motion-reduce:transition-none",
-        panelClassName
-      )}
-      style={{
-        backgroundColor: "#000000",
-        zIndex: 120,
-        paddingTop: "env(safe-area-inset-top, 0px)",
-        transitionDuration: `${durationMs}ms`,
-      }}
-      aria-modal
-      aria-label={`Добавить транзакцию — ${progressTitle || stepTitles[step] || ""}`}
+    <MobileAppOverlayFrame
+      ariaLabel={`Добавить транзакцию — ${progressTitle || stepTitles[step] || ""}`}
+      panelClassName={panelClassName}
+      durationMs={durationMs}
+      onBackdropClick={handleClose}
     >
       <header className="relative flex shrink-0 items-start justify-end p-5 pb-2">
         <IconButton
@@ -1433,9 +1426,9 @@ export function MobileAddTransactionWizard({
               </div>
               </MobileTapScale>
             </FormField>
-            <FormField label="Часовой пояс">
-              <TimezoneSelector value={txTimezone} onChange={setTxTimezone} />
-            </FormField>
+            <div className="mt-3">
+              <TxTimezoneField value={txTimezone} onChange={setTxTimezone} />
+            </div>
           </div>
         )}
 
@@ -1607,7 +1600,6 @@ export function MobileAddTransactionWizard({
               <FormField label="" inlineLabel>
                 <MobileTapScale className="block w-full">
                   <MobileSearchSelectOverlay
-                    autoOpen
                     value={counterpartyItemId != null ? itemsById.get(counterpartyItemId) ?? null : null}
                     options={counterpartySelectItems.filter((it) => it.id !== primaryItemId)}
                     getOptionLabel={(item) => item.name}
@@ -2327,7 +2319,7 @@ export function MobileAddTransactionWizard({
           className="shrink-0 px-5 pt-3"
           style={{
             paddingBottom: "calc(12px + env(safe-area-inset-bottom, 0px))",
-            backgroundColor: "#000000",
+            backgroundColor: "var(--mobile-overlay-surface, #000000)",
           }}
         >
           <div
@@ -2380,7 +2372,7 @@ export function MobileAddTransactionWizard({
           </div>
         </footer>
       )}
-    </div>
+    </MobileAppOverlayFrame>
   );
 
   if (!mounted || typeof document === "undefined") return null;

@@ -10,12 +10,10 @@ import {
 } from "lucide-react";
 
 import { MobileSearchSelectOverlay } from "@/components/mobile-search-select-overlay";
+import { getMobileSearchFieldStyle } from "@/components/mobile-search-field";
 import { useTheme } from "@/components/theme-provider";
 import {
   ACCENT,
-  ACCENT2,
-  ACCENT_FILL_LIGHT,
-  ACCENT_FILL_MEDIUM,
   ACTIVE_TEXT_DARK,
   PLACEHOLDER_COLOR_DARK,
   PLACEHOLDER_COLOR_LIGHT,
@@ -64,6 +62,46 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
     webkitSpeechRecognition?: SpeechRecognitionCtor;
   };
   return w.SpeechRecognition || w.webkitSpeechRecognition || null;
+}
+
+/**
+ * Контейнеры, которые браузер может прокрутить при focus в поле
+ * (включая overflow:hidden — Chrome/Edge крутят и их).
+ */
+function collectFocusScrollContainers(from: HTMLElement | null): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  const seen = new Set<HTMLElement>();
+  const add = (el: HTMLElement | null | undefined) => {
+    if (!el || seen.has(el)) return;
+    seen.add(el);
+    out.push(el);
+  };
+
+  document
+    .querySelectorAll<HTMLElement>("[data-app-scroll-container]")
+    .forEach((el) => add(el));
+
+  let node: HTMLElement | null = from;
+  while (node && node !== document.documentElement) {
+    const style = window.getComputedStyle(node);
+    const oy = style.overflowY;
+    if (
+      (oy === "auto" ||
+        oy === "scroll" ||
+        oy === "overlay" ||
+        oy === "hidden") &&
+      node.scrollHeight > node.clientHeight + 1
+    ) {
+      add(node);
+    }
+    node = node.parentElement;
+  }
+
+  const scrolling = document.scrollingElement;
+  if (scrolling instanceof HTMLElement) add(scrolling);
+  add(document.documentElement);
+  add(document.body);
+  return out;
 }
 
 /**
@@ -203,13 +241,15 @@ export function AiChatComposerInput({
   const { theme } = useTheme();
   const isDark = theme === "dark";
   const [isFocused, setIsFocused] = React.useState(false);
-  const [isHovered, setIsHovered] = React.useState(false);
   const [listening, setListening] = React.useState(false);
   const [speechSupported, setSpeechSupported] = React.useState(false);
   const [voiceLevels, setVoiceLevels] = React.useState<number[] | null>(null);
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const recognitionRef = React.useRef<SpeechRecognitionLike | null>(null);
+  /** Позиции скролла до фокуса — восстанавливаем, если браузер «утащил» ленту. */
+  const pinnedScrollRef = React.useRef<{ el: HTMLElement; top: number }[]>([]);
+  const scrollRestoreTimersRef = React.useRef<number[]>([]);
   const baseDraftRef = React.useRef(value);
   /** Текст до старта текущей диктовки — для кнопки «сбросить». */
   const dictationBaselineRef = React.useRef(value);
@@ -226,12 +266,11 @@ export function AiChatComposerInput({
   }, [value]);
 
   const hasValue = String(value ?? "").length > 0;
-  const backgroundColor = isFocused || isHovered ? ACCENT_FILL_MEDIUM : ACCENT_FILL_LIGHT;
-  const borderColor = isFocused || listening ? ACCENT2 : ACCENT_FILL_MEDIUM;
-  const insetBottom = `inset 0 -2px 0 0 ${borderColor}`;
-  const boxShadow = isFocused || listening
-    ? `${insetBottom}, 0 8px 25px -8px ${ACCENT2}`
-    : insetBottom;
+  /** Как MobileSearchField / поля транзакции: ACCENT_FILL, без бордера и тени. */
+  const shellStyle = getMobileSearchFieldStyle(
+    isFocused || listening,
+    hasValue || pendingFiles.length > 0 || listening
+  );
 
   const selectedModel = models.find((m) => m.value === model) ?? models[0] ?? null;
   const selectedProvider: AiChatProviderId = selectedModel
@@ -299,12 +338,68 @@ export function AiChatComposerInput({
     setVoiceLevels(null);
   }, []);
 
-  const keepTextareaFocused = React.useCallback(() => {
+  const clearScrollRestoreTimers = React.useCallback(() => {
+    for (const id of scrollRestoreTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    scrollRestoreTimersRef.current = [];
+  }, []);
+
+  const pinScrollContainers = React.useCallback(() => {
+    const els = collectFocusScrollContainers(textareaRef.current);
+    pinnedScrollRef.current = els.map((el) => ({ el, top: el.scrollTop }));
+  }, []);
+
+  const restorePinnedScroll = React.useCallback(() => {
+    for (const { el, top } of pinnedScrollRef.current) {
+      if (Math.abs(el.scrollTop - top) > 0) {
+        el.scrollTop = top;
+      }
+    }
+    // Window/document иногда уезжают отдельно от контейнера ленты.
+    if (window.scrollY !== 0) window.scrollTo(0, 0);
+    if (document.documentElement.scrollTop) {
+      document.documentElement.scrollTop = 0;
+    }
+    if (document.body.scrollTop) {
+      document.body.scrollTop = 0;
+    }
+  }, []);
+
+  /** Единый анти-jump: mobile + desktop — после focus дожимаем сохранённый scroll. */
+  const scheduleScrollRestore = React.useCallback(() => {
+    clearScrollRestoreTimers();
+    restorePinnedScroll();
+    const run = () => restorePinnedScroll();
+    requestAnimationFrame(() => {
+      run();
+      requestAnimationFrame(run);
+    });
+    for (const ms of [0, 32, 80, 160, 280]) {
+      scrollRestoreTimersRef.current.push(window.setTimeout(run, ms));
+    }
+  }, [clearScrollRestoreTimers, restorePinnedScroll]);
+
+  const focusComposerField = React.useCallback(() => {
     const el = textareaRef.current;
     if (!el || locked) return;
-    // preventScroll: iOS иначе дёргает ленту чата при возврате фокуса.
-    el.focus({ preventScroll: true });
-  }, [locked]);
+    pinScrollContainers();
+    // preventScroll: и iOS, и desktop Chromium иначе крутят ленту чата.
+    try {
+      el.focus({ preventScroll: true });
+    } catch {
+      el.focus();
+    }
+    scheduleScrollRestore();
+  }, [locked, pinScrollContainers, scheduleScrollRestore]);
+
+  const keepTextareaFocused = React.useCallback(() => {
+    focusComposerField();
+  }, [focusComposerField]);
+
+  React.useEffect(() => {
+    return () => clearScrollRestoreTimers();
+  }, [clearScrollRestoreTimers]);
 
   const startVoiceMeter = React.useCallback(async () => {
     stopVoiceMeter();
@@ -558,22 +653,21 @@ export function AiChatComposerInput({
     <div
       data-ai-chat-composer="1"
       className={cn("relative w-full cursor-text", className)}
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
+      onPointerDown={() => {
+        // Снимок до focus-scroll браузера (desktop + mobile).
+        pinScrollContainers();
+      }}
       onClick={(e) => {
         const target = e.target as HTMLElement;
         if (target.closest("button, [role='menuitem'], [role='dialog']")) {
           return;
         }
-        textareaRef.current?.focus();
+        focusComposerField();
       }}
     >
       <div
-        className="relative box-border overflow-hidden rounded-[12px] transition-[box-shadow,background-color] duration-200"
-        style={{
-          backgroundColor,
-          boxShadow,
-        }}
+        className="relative box-border overflow-hidden rounded-[9px] transition-[background-color] duration-200"
+        style={shellStyle}
       >
         {/* При диктовке форма та же: текст в textarea, крестик + стоп в ряду кнопок. */}
         <div className="relative z-10 flex flex-col gap-[8px] px-[12px] pb-[10px] pt-[12px]">
@@ -668,8 +762,15 @@ export function AiChatComposerInput({
               "transition-colors duration-200",
               isDark ? "" : "text-foreground"
             )}
-            onFocus={() => setIsFocused(true)}
+            onFocus={() => {
+              setIsFocused(true);
+              // Нативный клик по textarea игнорирует preventScroll — дожимаем позицию.
+              scheduleScrollRestore();
+            }}
             onBlur={() => setIsFocused(false)}
+            onPointerDown={() => {
+              pinScrollContainers();
+            }}
             onChange={(e) => {
               if (listening) return;
               onChange(e.target.value);

@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { AppLoadingScreen } from "@/components/app-loading-screen";
@@ -14,11 +14,9 @@ import {
   type PlanSnapshotFieldId,
 } from "@/components/mobile-plan-snapshot-field-editor";
 import { PlanSnapshotBudgetCard } from "@/components/plan-snapshot-budget-card";
+import { PlanSnapshotCollapsibleSection } from "@/components/plan-snapshot-collapsible-section";
 import { PlanSnapshotPlanCard } from "@/components/plan-snapshot-plan-card";
-import {
-  PlanSnapshotPeriodTotals,
-  PlanSnapshotSummaryCard,
-} from "@/components/plan-snapshot-summary-card";
+import { PlanSnapshotSummaryCard } from "@/components/plan-snapshot-summary-card";
 import { TappableField } from "@/components/mobile-tappable-field";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { IconButton } from "@/components/ui/icon-button";
@@ -58,6 +56,7 @@ import {
 } from "@/lib/plan-snapshot-labels";
 import {
   budgetAmountForViewPeriod,
+  computeSnapshotPeriodSummary,
   isDateInPeriod,
   periodKeyFromDate,
 } from "@/lib/plan-snapshot-summary";
@@ -67,6 +66,7 @@ const MUTED = "rgba(255,255,255,0.55)";
 
 export default function PlanSnapshotDetailPage() {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
   const { isDesktop: viewportIsDesktop } = useSidebar();
   const isDesktop = false;
   const snapshotId = Number(params?.id);
@@ -83,6 +83,9 @@ export default function PlanSnapshotDetailPage() {
   const [periodKey, setPeriodKey] = useState(() =>
     periodKeyFromDate(new Date(), "MONTHLY")
   );
+  const [plansExpanded, setPlansExpanded] = useState(false);
+  const [orphansExpanded, setOrphansExpanded] = useState(false);
+  const [budgetsExpanded, setBudgetsExpanded] = useState(false);
 
   const categoryLookup = useMemo(
     () => buildCategoryLookup(categoryNodes),
@@ -228,79 +231,108 @@ export default function PlanSnapshotDetailPage() {
     />
   );
 
-  const hasOrphans = orphanIncome.length > 0 || orphanExpense.length > 0;
+  const openPlan = (planId: number) => {
+    if (planId > 0) router.push(`/financial-planning/${planId}`);
+  };
+  const openTransaction = (txId: number) => {
+    if (txId > 0) router.push(`/transactions/${txId}`);
+  };
+  const openBudget = (budgetId: number) => {
+    if (budgetId > 0) router.push(`/budgets/${budgetId}`);
+  };
+
+  const periodSummary = computeSnapshotPeriodSummary(snapshot, periodType, periodKey, {
+    categoryScopeById: categoryLookup.idToScope,
+  });
 
   const plansSection = (
-    <section className="flex flex-col gap-3">
-      <h2 className="px-1 text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-        Планы платежей
-      </h2>
+    <PlanSnapshotCollapsibleSection
+      title="Планы платежей"
+      incomeByCurrency={periodSummary.plannedIncomeByCurrency}
+      expenseByCurrency={periodSummary.plannedExpenseByCurrency}
+      expanded={plansExpanded}
+      onExpandedChange={setPlansExpanded}
+    >
       {visiblePlans.length === 0 ? (
         <p className="px-1 text-sm leading-5" style={{ color: MUTED }}>
           В выбранном периоде нет планов платежей.
         </p>
       ) : (
-        <div className="flex flex-col gap-3">
-          {visiblePlans.map((plan) => (
+        visiblePlans.map((plan) => (
+          <PlanSnapshotPlanCard
+            key={plan.id}
+            plan={plan}
+            transactions={plannedByPlanId.get(plan.id) ?? []}
+            asOfDateKey={asOfDateKey}
+            categoryLookup={categoryLookup}
+            apiBase={API_BASE}
+            onOpenPlan={(item) => openPlan(item.id)}
+            onOpenTransaction={(tx) => openTransaction(tx.id)}
+          />
+        ))
+      )}
+    </PlanSnapshotCollapsibleSection>
+  );
+
+  const orphansSection = (
+    <PlanSnapshotCollapsibleSection
+      title="Платежи без плана"
+      incomeByCurrency={periodSummary.orphanIncomeByCurrency}
+      expenseByCurrency={periodSummary.orphanExpenseByCurrency}
+      expanded={orphansExpanded}
+      onExpandedChange={setOrphansExpanded}
+    >
+      {orphanIncome.length === 0 && orphanExpense.length === 0 ? (
+        <p className="px-1 text-sm leading-5" style={{ color: MUTED }}>
+          В выбранном периоде нет платежей без плана.
+        </p>
+      ) : (
+        <>
+          {orphanIncome.length > 0 ? (
             <PlanSnapshotPlanCard
-              key={plan.id}
-              plan={plan}
-              transactions={plannedByPlanId.get(plan.id) ?? []}
+              key="orphan-income"
+              plan={{
+                id: -1,
+                name: "Доходы",
+                direction: "INCOME",
+                comment: null,
+              }}
+              transactions={orphanIncome}
               asOfDateKey={asOfDateKey}
               categoryLookup={categoryLookup}
               apiBase={API_BASE}
+              onOpenTransaction={(tx) => openTransaction(tx.id)}
             />
-          ))}
-        </div>
+          ) : null}
+          {orphanExpense.length > 0 ? (
+            <PlanSnapshotPlanCard
+              key="orphan-expense"
+              plan={{
+                id: -2,
+                name: "Расходы",
+                direction: "EXPENSE",
+                comment: null,
+              }}
+              transactions={orphanExpense}
+              asOfDateKey={asOfDateKey}
+              categoryLookup={categoryLookup}
+              apiBase={API_BASE}
+              onOpenTransaction={(tx) => openTransaction(tx.id)}
+            />
+          ) : null}
+        </>
       )}
-    </section>
+    </PlanSnapshotCollapsibleSection>
   );
 
-  const orphansSection = hasOrphans ? (
-    <section className="flex flex-col gap-3">
-      <h2 className="px-1 text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-        Платежи без плана
-      </h2>
-      <div className="flex flex-col gap-3">
-        {orphanIncome.length > 0 ? (
-          <PlanSnapshotPlanCard
-            key="orphan-income"
-            plan={{
-              id: -1,
-              name: "Доходы",
-              direction: "INCOME",
-              comment: null,
-            }}
-            transactions={orphanIncome}
-            asOfDateKey={asOfDateKey}
-            categoryLookup={categoryLookup}
-            apiBase={API_BASE}
-          />
-        ) : null}
-        {orphanExpense.length > 0 ? (
-          <PlanSnapshotPlanCard
-            key="orphan-expense"
-            plan={{
-              id: -2,
-              name: "Расходы",
-              direction: "EXPENSE",
-              comment: null,
-            }}
-            transactions={orphanExpense}
-            asOfDateKey={asOfDateKey}
-            categoryLookup={categoryLookup}
-            apiBase={API_BASE}
-          />
-        ) : null}
-      </div>
-    </section>
-  ) : null;
-
   const budgetsSection = (
-    <section className="flex flex-col gap-3">
-      <h2 className="px-1 text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-        Бюджеты
-      </h2>
+    <PlanSnapshotCollapsibleSection
+      title="Бюджеты"
+      incomeByCurrency={{ RUB: periodSummary.budgetsIncomeRub }}
+      expenseByCurrency={{ RUB: periodSummary.budgetsExpenseRub }}
+      expanded={budgetsExpanded}
+      onExpandedChange={setBudgetsExpanded}
+    >
       {(sections.budgets ?? []).length === 0 ? (
         <p className="px-1 text-sm leading-5" style={{ color: MUTED }}>
           В срезе нет бюджетов.
@@ -310,18 +342,17 @@ export default function PlanSnapshotDetailPage() {
           В выбранном периоде нет бюджетов.
         </p>
       ) : (
-        <div className="flex flex-col gap-3">
-          {budgets.map((budget) => (
-            <PlanSnapshotBudgetCard
-              key={budget.id}
-              budget={budget}
-              categoryLookup={categoryLookup}
-              apiBase={API_BASE}
-            />
-          ))}
-        </div>
+        budgets.map((budget) => (
+          <PlanSnapshotBudgetCard
+            key={budget.id}
+            budget={budget}
+            categoryLookup={categoryLookup}
+            apiBase={API_BASE}
+            onOpen={(item) => openBudget(item.id)}
+          />
+        ))
       )}
-    </section>
+    </PlanSnapshotCollapsibleSection>
   );
 
   const commentText = snapshot.comment?.trim() || "";
@@ -419,12 +450,6 @@ export default function PlanSnapshotDetailPage() {
             periodKey={periodKey}
             onPeriodTypeChange={setPeriodType}
             onPeriodKeyChange={setPeriodKey}
-          />
-          <PlanSnapshotPeriodTotals
-            snapshot={snapshot}
-            periodType={periodType}
-            periodKey={periodKey}
-            categoryLookup={categoryLookup}
           />
           {plansSection}
           {orphansSection}

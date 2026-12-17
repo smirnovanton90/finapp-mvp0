@@ -259,8 +259,10 @@ export function AiChatMessageFeed({
   const virtualizer = useVirtualizer({
     count: useVirtual ? messages.length : 0,
     getScrollElement: () => scrollParentRef.current,
-    estimateSize: () => 140,
-    overscan: 10,
+    // Завышенный estimate: заниженный даёт «открытие посередине» и недоезд кнопки вниз
+    // (реальные ответы с таблицами сильно выше 140px).
+    estimateSize: () => 280,
+    overscan: 16,
     measureElement:
       typeof window !== "undefined" &&
       typeof window.ResizeObserver !== "undefined"

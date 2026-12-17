@@ -14,6 +14,7 @@ import {
 } from "@/lib/colors";
 import { GOAL_PERIOD_LABELS } from "@/lib/goal-period";
 import { formatAmount } from "@/lib/item-utils";
+import { cn } from "@/lib/utils";
 
 const MUTED = "rgba(255,255,255,0.55)";
 
@@ -31,12 +32,14 @@ type PlanSnapshotBudgetCardProps = {
   budget: SnapshotBudgetInfo;
   categoryLookup: CategoryLookup;
   apiBase: string;
+  onOpen?: (budget: SnapshotBudgetInfo) => void;
 };
 
 export function PlanSnapshotBudgetCard({
   budget,
   categoryLookup,
   apiBase,
+  onOpen,
 }: PlanSnapshotBudgetCardProps) {
   const path = categoryLookup.idToPath.get(budget.category_id) ?? [];
   const leaf = path.filter(Boolean).at(-1) ?? "";
@@ -47,9 +50,28 @@ export function PlanSnapshotBudgetCard({
   const periodLabel =
     GOAL_PERIOD_LABELS[budget.period as keyof typeof GOAL_PERIOD_LABELS] ??
     budget.period;
+  const canOpen = Boolean(onOpen) && budget.id > 0;
 
   return (
-    <article className="flex w-full flex-col overflow-hidden rounded-[10px] text-left">
+    <article
+      role={canOpen ? "button" : undefined}
+      tabIndex={canOpen ? 0 : undefined}
+      onClick={canOpen ? () => onOpen?.(budget) : undefined}
+      onKeyDown={
+        canOpen
+          ? (event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                onOpen?.(budget);
+              }
+            }
+          : undefined
+      }
+      className={cn(
+        "flex w-full flex-col overflow-hidden rounded-[10px] text-left",
+        canOpen && "cursor-pointer active:scale-[0.99] transition-transform"
+      )}
+    >
       <div className="flex items-center gap-3 px-4 py-3" style={{ backgroundColor: headerBg }}>
         <CategoryIconImage
           categoryId={budget.category_id}

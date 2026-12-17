@@ -14,6 +14,7 @@ import Image from "next/image";
 import { Check } from "lucide-react";
 
 import { buildCategoryPaths } from "@/components/category-selector";
+import { MobileAppOverlayFrame } from "@/components/mobile-app-overlay-frame";
 import { useMobileWizardOpen } from "@/components/mobile-wizard-open-context";
 import { useDisplayTimezone } from "@/components/timezone-context";
 import { TransactionMobileCard } from "@/components/transaction-mobile-card";
@@ -1056,21 +1057,11 @@ export function MobileTransactionPickerScreen({
   if (!shouldRender || typeof document === "undefined") return null;
 
   const content = (
-    <div
-      className={cn(
-        "fixed inset-0 flex flex-col transition-transform ease-out motion-reduce:transition-none",
-        panelClassName
-      )}
-      style={{
-        backgroundColor: "#000000",
-        zIndex: 120,
-        minHeight: "100dvh",
-        paddingTop: "env(safe-area-inset-top, 0px)",
-        transitionDuration: `${durationMs}ms`,
-      }}
-      aria-modal
-      aria-label={title}
-      role="dialog"
+    <MobileAppOverlayFrame
+      ariaLabel={title}
+      panelClassName={panelClassName}
+      durationMs={durationMs}
+      onBackdropClick={onClose}
     >
       <div className="relative flex min-h-0 flex-1 flex-col px-4">
         <TransactionsMobileHeader
@@ -1370,7 +1361,7 @@ export function MobileTransactionPickerScreen({
           />
         </LocalFiltersSheet>
       </div>
-    </div>
+    </MobileAppOverlayFrame>
   );
 
   return createPortal(content, document.body);

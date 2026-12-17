@@ -5,6 +5,7 @@ import Image from "next/image";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
+import { MobileAppOverlayFrame } from "@/components/mobile-app-overlay-frame";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { useMobileWizardOpen } from "@/components/mobile-wizard-open-context";
 import { useMobileOverlayScrollLock } from "@/hooks/use-mobile-overlay-scroll-lock";
@@ -163,19 +164,11 @@ export function MobileFieldFlowShell({
   const backHandler = onBack ?? onClose;
 
   const content = (
-    <div
-      className={cn(
-        "fixed inset-0 flex flex-col transition-transform ease-out motion-reduce:transition-none",
-        panelClassName
-      )}
-      style={{
-        backgroundColor: "#000000",
-        zIndex: 120,
-        paddingTop: "env(safe-area-inset-top, 0px)",
-        transitionDuration: `${durationMs}ms`,
-      }}
-      aria-modal
-      aria-label={ariaLabel}
+    <MobileAppOverlayFrame
+      ariaLabel={ariaLabel}
+      panelClassName={panelClassName}
+      durationMs={durationMs}
+      onBackdropClick={onClose}
     >
       <header className="relative flex shrink-0 items-start gap-3 p-5 pb-2">
         <div className="min-w-0 flex-1 pt-1.5">
@@ -232,7 +225,7 @@ export function MobileFieldFlowShell({
           className="shrink-0 px-5 pt-3"
           style={{
             paddingBottom: "calc(12px + env(safe-area-inset-bottom, 0px))",
-            backgroundColor: "#000000",
+            backgroundColor: "var(--mobile-overlay-surface, #000000)",
           }}
         >
           {showProgress ? (
@@ -274,7 +267,7 @@ export function MobileFieldFlowShell({
           </div>
         </footer>
       ) : null}
-    </div>
+    </MobileAppOverlayFrame>
   );
 
   return createPortal(content, document.body);

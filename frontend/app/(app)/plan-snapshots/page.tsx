@@ -141,8 +141,8 @@ export default function PlanSnapshotsPage() {
         open={createOpen}
         mode="create"
         onClose={() => setCreateOpen(false)}
-        onSubmit={async (label) => {
-          const created = await createPlanSnapshot({ label });
+        onCreate={async ({ label, comment }) => {
+          const created = await createPlanSnapshot({ label, comment });
           await load(true);
           router.push(`/plan-snapshots/${created.id}`);
         }}

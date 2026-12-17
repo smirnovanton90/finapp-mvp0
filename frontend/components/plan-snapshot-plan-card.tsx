@@ -126,17 +126,22 @@ export function PlanSnapshotPlanCard({
   asOfDateKey,
   categoryLookup,
   apiBase,
+  onOpenPlan,
+  onOpenTransaction,
 }: {
   plan: SnapshotPlanInfo;
   transactions: SnapshotPlanTx[];
   asOfDateKey: string;
   categoryLookup: CategoryLookup;
   apiBase: string;
+  onOpenPlan?: (plan: SnapshotPlanInfo) => void;
+  onOpenTransaction?: (tx: SnapshotPlanTx) => void;
 }) {
   const [expanded, setExpanded] = useState<PlanMetricFilter | null>(null);
   const isIncome = plan.direction === "INCOME";
   const headerBg = isIncome ? TX_HEADER_INCOME_BG : TX_HEADER_EXPENSE_BG;
   const currency = "RUB";
+  const canOpenPlan = Boolean(onOpenPlan) && plan.id > 0;
 
   const { metrics, byStatus, firstDate, lastDate } = useMemo(
     () => buildMetrics(transactions, asOfDateKey),
@@ -157,7 +162,23 @@ export function PlanSnapshotPlanCard({
   return (
     <article className="flex w-full flex-col overflow-hidden rounded-[10px] text-left">
       <div
-        className="flex items-center gap-3 px-4 py-3"
+        role={canOpenPlan ? "button" : undefined}
+        tabIndex={canOpenPlan ? 0 : undefined}
+        onClick={canOpenPlan ? () => onOpenPlan?.(plan) : undefined}
+        onKeyDown={
+          canOpenPlan
+            ? (event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  onOpenPlan?.(plan);
+                }
+              }
+            : undefined
+        }
+        className={cn(
+          "flex items-center gap-3 px-4 py-3",
+          canOpenPlan && "cursor-pointer active:opacity-90"
+        )}
         style={{ backgroundColor: headerBg }}
       >
         <PlanVisualIcon size={36} />
@@ -211,10 +232,35 @@ export function PlanSnapshotPlanCard({
                     ? formatGoalDateDayMonth(tx.date.slice(0, 10))
                     : "—";
                   const status = classifyOp(tx, asOfDateKey);
+                  const canOpenTx = Boolean(onOpenTransaction) && tx.id > 0;
                   return (
                     <div
                       key={tx.id}
-                      className="flex w-full items-center justify-between gap-3 rounded-md px-2 py-2"
+                      role={canOpenTx ? "button" : undefined}
+                      tabIndex={canOpenTx ? 0 : undefined}
+                      onClick={
+                        canOpenTx
+                          ? (event) => {
+                              event.stopPropagation();
+                              onOpenTransaction?.(tx);
+                            }
+                          : undefined
+                      }
+                      onKeyDown={
+                        canOpenTx
+                          ? (event) => {
+                              if (event.key === "Enter" || event.key === " ") {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                onOpenTransaction?.(tx);
+                              }
+                            }
+                          : undefined
+                      }
+                      className={cn(
+                        "flex w-full items-center justify-between gap-3 rounded-md px-2 py-2",
+                        canOpenTx && "cursor-pointer active:bg-white/5"
+                      )}
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-2">
                         {tx.category_id != null ? (

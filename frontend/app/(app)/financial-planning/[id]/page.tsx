@@ -57,6 +57,10 @@ import {
 } from "@/lib/colors";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import {
+  DetailHeaderPhotoBackdrop,
+  DetailHeaderPhotoStage,
+} from "@/components/detail-header-photo";
+import {
   detailBodyClass,
   detailHeaderContentClass,
   detailHeaderGradientClass,
@@ -874,8 +878,7 @@ export default function PlanDetailPage() {
     />
   ) : null;
 
-  if (!isDesktop) {
-    return (
+  return (
       <main className={detailPageMainClass(viewportIsDesktop)}>
         <div className="relative mx-auto flex w-full flex-col">
           <div
@@ -885,49 +888,34 @@ export default function PlanDetailPage() {
           >
             <div
               aria-hidden
-              className={detailHeaderGradientClass(Boolean(photoUrl))}
+              className={detailHeaderGradientClass(Boolean(photoUrl), viewportIsDesktop)}
               style={detailHeaderGradientStyle(viewportIsDesktop, Boolean(photoUrl))}
             >
               {photoUrl ? (
-                <div
-                  className="absolute inset-0"
-                  style={{
-                    WebkitMaskImage:
-                      "linear-gradient(180deg, transparent 0%, #000 12%, #000 38%, rgba(0,0,0,0.72) 55%, rgba(0,0,0,0.35) 72%, transparent 92%)",
-                    maskImage:
-                      "linear-gradient(180deg, transparent 0%, #000 12%, #000 38%, rgba(0,0,0,0.72) 55%, rgba(0,0,0,0.35) 72%, transparent 92%)",
-                  }}
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={photoUrl}
-                    alt=""
-                    className="absolute inset-x-0 w-full object-cover object-top"
-                    style={{ top: "-8%", height: "108%" }}
-                  />
-                  <div
-                    className="absolute inset-0"
-                    style={{
-                      background:
-                        "linear-gradient(180deg, rgba(0,0,0,0.42) 0%, rgba(0,0,0,0.28) 40%, rgba(0,0,0,0.16) 70%, transparent 100%)",
-                    }}
-                  />
-                </div>
-              ) : (
+                <DetailHeaderPhotoBackdrop
+                  src={photoUrl}
+                  isDesktop={viewportIsDesktop}
+                />
+              ) : null}
+              {!photoUrl || viewportIsDesktop ? (
                 <div className="absolute inset-0" style={{ background: headerGradient }} />
-              )}
+              ) : null}
             </div>
             <div className={detailHeaderContentClass(viewportIsDesktop)}>
               <div className="pointer-events-auto relative z-10 flex min-h-9 items-center justify-center">
                 <div className="absolute left-0 top-1/2 -translate-y-1/2">{backButton}</div>
               </div>
               {photoUrl ? (
-                <button
-                  type="button"
-                  className="pointer-events-auto relative z-10 h-[min(56vw,280px)] w-full shrink-0 active:opacity-90"
-                  onClick={canEditFields ? () => photoInputRef.current?.click() : undefined}
-                  aria-label="Изменить фотографию"
-                  disabled={!canEditFields || photoUploading}
+                <DetailHeaderPhotoStage
+                  src={photoUrl}
+                  isDesktop={viewportIsDesktop}
+                  editable={canEditFields && !photoUploading}
+                  ariaLabel="Изменить фотографию"
+                  onClick={
+                    canEditFields && !photoUploading
+                      ? () => photoInputRef.current?.click()
+                      : undefined
+                  }
                 />
               ) : null}
               <div
@@ -988,42 +976,5 @@ export default function PlanDetailPage() {
         {mobileEditScreens}
         {attachPicker}
       </main>
-    );
-  }
-
-  return (
-    <main className={cn("min-h-screen py-8", CONTENT_WIDTH_CLASS)}>
-      <div className="mx-auto max-w-3xl space-y-6">
-        <div className="flex items-center justify-between">{backButton}</div>
-
-        <div className="flex flex-col items-center text-center">
-          {heroIconButton}
-          {photoInput}
-          {photoError ? (
-            <p className="mt-2 text-xs" style={{ color: "#FB4C4F" }}>
-              {photoError}
-            </p>
-          ) : null}
-          <h1 className="mt-4 text-2xl font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-            {plan.name}
-          </h1>
-          <div className="mt-5 flex items-center gap-1.5">
-            <span className="text-3xl font-semibold tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
-              {formatAmount(plan.planned_amount_minor)}
-            </span>
-            <CurrencyChip code={currency} className="shrink-0" />
-          </div>
-          {heroPeriod}
-          {heroProgressBar}
-        </div>
-
-        {actionsBar}
-        {metricsCard}
-        {commentCard}
-        {metaFooter}
-      </div>
-      {mobileEditScreens}
-      {attachPicker}
-    </main>
   );
 }

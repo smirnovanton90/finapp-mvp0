@@ -31,6 +31,7 @@ import {
   MOBILE_SHEET_PRIMARY_BUTTON_STYLE,
 } from "@/lib/mobile-sheet-button-styles";
 import { normalizeTimeInput } from "@/lib/format-time";
+import { timezoneOptions, type TimezoneOption } from "@/lib/timezone";
 import { cn } from "@/lib/utils";
 
 export type TransactionFieldId =
@@ -159,6 +160,47 @@ export function TxDateField({
   onComplete?: (value: string) => void;
 }) {
   return <DateInput className="w-full" value={value} onChange={onChange} onComplete={onComplete} />;
+}
+
+/** Выбор часового пояса — тот же паттерн, что у остальных мобильных селекторов. */
+export function TxTimezoneField({
+  value,
+  onChange,
+  placeholder = "Часовой пояс",
+  searchPlaceholder = "Поиск города",
+  ariaLabel = "Часовой пояс",
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+  searchPlaceholder?: string;
+  ariaLabel?: string;
+}) {
+  const options = useMemo(() => timezoneOptions(), []);
+  const selected = useMemo(
+    () => options.find((option) => option.value === value) ?? null,
+    [options, value]
+  );
+
+  return (
+    <MobileSearchSelectOverlay
+      value={selected}
+      options={options}
+      getOptionLabel={(option) => option.label}
+      getOptionKey={(option) => option.value}
+      onSelect={(option) => onChange(option.value)}
+      placeholder={placeholder}
+      searchPlaceholder={searchPlaceholder}
+      ariaLabel={ariaLabel}
+      filterOptions={(opts, query) => {
+        const normalized = query.trim().replace(/\s+/g, " ").toLocaleLowerCase("ru");
+        if (!normalized) return opts;
+        return opts.filter((option: TimezoneOption) =>
+          option.searchText.includes(normalized)
+        );
+      }}
+    />
+  );
 }
 
 /** Дата + время в одной строке — как на шаге создания транзакции. */
@@ -530,7 +572,7 @@ export function TxPlanField({
   onClear?: () => void;
   /** Доход — планы дохода, расход — планы расхода, перевод — любой план. */
   direction?: "INCOME" | "EXPENSE" | "TRANSFER";
-  /** В edit-field — false (сначала страница поля); в визарде можно true. */
+  /** По умолчанию false: сначала поле, селектор по клику. */
   autoOpen?: boolean;
 }) {
   const compatiblePlans = useMemo(() => {

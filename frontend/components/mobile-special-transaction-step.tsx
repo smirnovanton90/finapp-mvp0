@@ -9,12 +9,15 @@ import { CounterpartyIconImage } from "@/components/counterparty-icon-image";
 import { MobileSearchSelectOverlay } from "@/components/mobile-search-select-overlay";
 import { MobileAssetSearchOption } from "@/components/mobile-search-option-card";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
-import { TimezoneSelector } from "@/components/timezone-selector";
 import { DateInput } from "@/components/ui/date-input";
 import { FormField, TextField } from "@/components/ui/form-field";
 import { SegmentedSelector } from "@/components/ui/segmented-selector";
 import { TimeInput } from "@/components/ui/time-input";
-import { TxAmountField, TxCommentField } from "@/components/mobile-transaction-fields";
+import {
+  TxAmountField,
+  TxCommentField,
+  TxTimezoneField,
+} from "@/components/mobile-transaction-fields";
 import { MobileWizardStepHeader } from "@/components/mobile-field-flow-shell";
 import { ACTIVE_TEXT_DARK, MODAL_BG, PLACEHOLDER_COLOR_DARK, RED } from "@/lib/colors";
 import { formatAmount } from "@/lib/item-utils";
@@ -161,7 +164,6 @@ export function MobileSpecialTransactionStep(props: SpecialStepProps) {
   ) => (
     <MobileTapScale className="block w-full">
       <MobileSearchSelectOverlay
-        autoOpen
         value={valueId != null ? props.itemsById.get(valueId) ?? null : null}
         options={options}
         getOptionLabel={(item) => item.name}
@@ -195,7 +197,6 @@ export function MobileSpecialTransactionStep(props: SpecialStepProps) {
   ) => (
     <MobileTapScale className="block w-full">
       <MobileSearchSelectOverlay
-        autoOpen
         value={valueId != null ? props.counterparties.find((c) => c.id === valueId) ?? null : null}
         options={props.counterparties}
         getOptionLabel={props.counterpartyName}
@@ -293,10 +294,8 @@ export function MobileSpecialTransactionStep(props: SpecialStepProps) {
             <TimeInput className="w-full" value={props.time} onChange={props.onTime} />
           </div>
         </div>
-        <div className="mt-4">
-          <FormField label="Часовой пояс">
-            <TimezoneSelector value={props.timezone} onChange={props.onTimezone} />
-          </FormField>
+        <div className="mt-3">
+          <TxTimezoneField value={props.timezone} onChange={props.onTimezone} />
         </div>
       </>
     );

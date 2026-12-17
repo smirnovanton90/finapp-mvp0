@@ -33,11 +33,21 @@ export function MobileTapScale({
   const onPointerLeave = useCallback(() => setPressed(false), []);
   const onPointerCancel = useCallback(() => setPressed(false), []);
 
+  const El = Component;
+
+  // На десктопе scale не нужен, но className (flex-1, w-[30%] и т.п.)
+  // должен остаться — иначе ломается вёрстка футеров визардов.
   if (isDesktop) {
-    return <>{children}</>;
+    if (!className && style == null) {
+      return <>{children}</>;
+    }
+    return (
+      <El className={cn("min-w-0 max-w-full", className)} style={style}>
+        {children}
+      </El>
+    );
   }
 
-  const El = Component;
   return (
     <El
       className={cn("inline-block min-w-0 max-w-full", className)}

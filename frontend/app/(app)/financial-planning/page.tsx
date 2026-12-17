@@ -22,9 +22,6 @@ import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
 import {
   PlanCard,
   PlanMobileCardSkeleton,
-  PlanSummaryCard,
-  PlanSummaryCardSkeleton,
-  type PlanMetricFilter,
 } from "@/components/plan-card";
 import { Button } from "@/components/ui/button";
 import { useSidebar } from "@/components/ui/sidebar-context";
@@ -442,41 +439,6 @@ export default function FinancialPlanningPage() {
     planMembership,
   ]);
 
-  const totals = useMemo(() => {
-    return visiblePlans.reduce(
-      (acc, plan) => {
-        acc.planned += plan.planned_amount_minor;
-        acc.realized += plan.realized_amount_minor;
-        acc.due += plan.due_amount_minor ?? 0;
-        acc.overdue += plan.overdue_count;
-        acc.upcoming += plan.upcoming_count;
-        acc.overdueAmount += plan.overdue_amount_minor ?? 0;
-        acc.upcomingAmount += plan.upcoming_amount_minor ?? 0;
-        acc.realizedCount += plan.realized_count;
-        return acc;
-      },
-      {
-        planned: 0,
-        realized: 0,
-        due: 0,
-        overdue: 0,
-        upcoming: 0,
-        overdueAmount: 0,
-        upcomingAmount: 0,
-        realizedCount: 0,
-      }
-    );
-  }, [visiblePlans]);
-
-  const openSummaryTransactions = (
-    filter: Exclude<PlanMetricFilter, "total">
-  ) => {
-    const params = new URLSearchParams();
-    params.set("preset", "plan");
-    params.set("plan_filter", filter);
-    router.push(`/transactions?${params.toString()}`);
-  };
-
   const toggleQuickDirection = (value: PlanDirection) => {
     const next = new Set(selectedDirections);
     if (next.has(value)) next.delete(value);
@@ -611,7 +573,6 @@ export default function FinancialPlanningPage() {
             aria-busy
             aria-label="Загрузка планов платежей"
           >
-            <PlanSummaryCardSkeleton variant="mobile" />
             {[1, 2, 3].map((idx) => (
               <PlanMobileCardSkeleton key={idx} />
             ))}
@@ -626,19 +587,6 @@ export default function FinancialPlanningPage() {
           </div>
         ) : (
           <div className="mt-8 flex flex-col gap-3">
-            <PlanSummaryCard
-              planned={totals.planned}
-              realized={totals.realized}
-              dueAmount={totals.due}
-              realizedCount={totals.realizedCount}
-              overdue={totals.overdue}
-              upcoming={totals.upcoming}
-              overdueAmount={totals.overdueAmount}
-              upcomingAmount={totals.upcomingAmount}
-              variant="mobile"
-              onMetricClick={openSummaryTransactions}
-            />
-
             {visiblePlans.map((plan) => (
               <PlanCard
                 key={plan.id}

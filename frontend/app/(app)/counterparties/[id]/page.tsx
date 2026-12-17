@@ -49,6 +49,10 @@ import {
   getCounterpartyTypeLabel,
 } from "@/lib/counterparty-utils";
 import {
+  DetailHeaderPhotoBackdrop,
+  DetailHeaderPhotoStage,
+} from "@/components/detail-header-photo";
+import {
   detailBodyClass,
   detailHeaderContentClass,
   detailHeaderGradientClass,
@@ -475,13 +479,6 @@ export default function CounterpartyDetailPage() {
     </TappableField>
   );
 
-  const hero = (
-    <div className="flex flex-col items-center text-center">
-      {heroIcon}
-      {heroTitleBlock}
-    </div>
-  );
-
   const transactionsNav = (
     <Link
       href={`/transactions?counterparty_id=${counterparty.id}&openFilters=1`}
@@ -529,8 +526,7 @@ export default function CounterpartyDetailPage() {
     ? headerGradientWithoutBlackBase(TX_DETAIL_HEADER_GRADIENT_TRANSFER)
     : TX_DETAIL_HEADER_GRADIENT_TRANSFER;
 
-  if (!isDesktop) {
-    return (
+  return (
       <main className={detailPageMainClass(viewportIsDesktop)}>
         <div className="relative mx-auto flex w-full flex-col">
           <div
@@ -540,63 +536,41 @@ export default function CounterpartyDetailPage() {
           >
             <div
               aria-hidden
-              className={detailHeaderGradientClass(Boolean(showHeroPhoto && heroPhotoUrl))}
+              className={detailHeaderGradientClass(
+                Boolean(showHeroPhoto && heroPhotoUrl),
+                viewportIsDesktop
+              )}
               style={detailHeaderGradientStyle(
                 viewportIsDesktop,
                 Boolean(showHeroPhoto && heroPhotoUrl)
               )}
             >
               {showHeroPhoto && heroPhotoUrl ? (
-                <div
-                  className="absolute inset-0"
-                  style={{
-                    WebkitMaskImage:
-                      "linear-gradient(180deg, transparent 0%, #000 12%, #000 38%, rgba(0,0,0,0.72) 55%, rgba(0,0,0,0.35) 72%, transparent 92%)",
-                    maskImage:
-                      "linear-gradient(180deg, transparent 0%, #000 12%, #000 38%, rgba(0,0,0,0.72) 55%, rgba(0,0,0,0.35) 72%, transparent 92%)",
-                  }}
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element -- API photo URL */}
-                  <img
-                    src={heroPhotoUrl}
-                    alt=""
-                    className="absolute inset-x-0 w-full object-cover object-top"
-                    style={{ top: "-8%", height: "108%" }}
-                    onError={() => setHeroPhotoFailed(true)}
-                  />
-                  <div
-                    className="absolute inset-0"
-                    style={{
-                      background:
-                        "linear-gradient(180deg, rgba(0,0,0,0.42) 0%, rgba(0,0,0,0.28) 40%, rgba(0,0,0,0.16) 70%, transparent 100%)",
-                    }}
-                  />
-                </div>
-              ) : (
+                <DetailHeaderPhotoBackdrop
+                  src={heroPhotoUrl}
+                  isDesktop={viewportIsDesktop}
+                  onError={() => setHeroPhotoFailed(true)}
+                />
+              ) : null}
+              {!showHeroPhoto || viewportIsDesktop ? (
                 <div
                   className="absolute inset-0"
                   style={{ background: heroGradient }}
                 />
-              )}
+              ) : null}
             </div>
             <div className={detailHeaderContentClass(viewportIsDesktop)}>
               <div className="pointer-events-auto relative z-10 flex min-h-9 items-center justify-center">
                 <div className="absolute left-0 top-1/2 -translate-y-1/2">{backButton}</div>
               </div>
-              {showHeroPhoto ? (
-                canEdit ? (
-                  <button
-                    type="button"
-                    className="pointer-events-auto relative z-10 h-[min(56vw,280px)] w-full shrink-0 active:opacity-90"
-                    aria-label={isLegal ? "Изменить логотип" : "Изменить фото"}
-                    onClick={() => openFieldEdit("image")}
-                  />
-                ) : (
-                  <div
-                    className="relative z-10 h-[min(56vw,280px)] w-full shrink-0"
-                    aria-hidden
-                  />
-                )
+              {showHeroPhoto && heroPhotoUrl ? (
+                <DetailHeaderPhotoStage
+                  src={heroPhotoUrl}
+                  isDesktop={viewportIsDesktop}
+                  editable={canEdit}
+                  ariaLabel={isLegal ? "Изменить логотип" : "Изменить фото"}
+                  onClick={canEdit ? () => openFieldEdit("image") : undefined}
+                />
               ) : null}
               <div
                 className={cn(
@@ -617,28 +591,12 @@ export default function CounterpartyDetailPage() {
             </div>
           </div>
           <div
-            className={detailBodyClass(
-              viewportIsDesktop,
-              "gap-6",
-              !viewportIsDesktop && "px-4"
-            )}
+            className={detailBodyClass(viewportIsDesktop, "gap-6")}
           >
             {body}
           </div>
         </div>
         {editScreens}
       </main>
-    );
-  }
-
-  return (
-    <main className={cn("min-h-screen py-8", CONTENT_WIDTH_CLASS)}>
-      <div className="mx-auto max-w-3xl space-y-6">
-        <div className="flex items-center justify-between">{backButton}</div>
-        {hero}
-        {body}
-      </div>
-      {editScreens}
-    </main>
   );
 }

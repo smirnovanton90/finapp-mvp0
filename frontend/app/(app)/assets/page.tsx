@@ -3316,25 +3316,19 @@ export default function Page() {
       )}
     >
       <AddEditItemFormModal
-        open={isCreateOpen && (isDesktop || editingItem !== null)}
+        open={isCreateOpen && editingItem !== null}
         onOpenChange={(next) => {
           if (!next) setEditingItem(null);
           setIsCreateOpen(next);
         }}
-        onSuccess={async (created) => {
+        onSuccess={async () => {
           await loadItems();
           await loadCounts();
-          const wasCreate = editingItem == null;
           setIsCreateOpen(false);
           setEditingItem(null);
-          if (wasCreate && created) {
-            void offerPlanViaAi(created);
-          }
         }}
         editingItem={editingItem}
         onClearEditingItem={() => setEditingItem(null)}
-        initialCreateOptions={initialCreateOptions}
-        initialCreateDefaults={initialCreateDefaults}
         askConfirm={askConfirm}
         items={items}
         itemCounts={itemTxCounts}
@@ -3343,17 +3337,25 @@ export default function Page() {
       />
 
       <MobileAddAssetWizard
-        open={isCreateOpen && !isDesktop && editingItem === null}
+        open={isCreateOpen && editingItem === null}
         currencies={currencies}
         fxRates={fxRates}
         items={items}
         counterparties={counterparties}
         itemTxCounts={itemTxCounts}
         counterpartyTxCounts={counterpartyTxCounts}
-        onClose={() => setIsCreateOpen(false)}
+        initialCreateOptions={initialCreateOptions}
+        initialCreateDefaults={initialCreateDefaults}
+        onClose={() => {
+          setIsCreateOpen(false);
+          setInitialCreateOptions(null);
+          setInitialCreateDefaults(null);
+        }}
         onSuccess={async (created) => {
           await loadItems();
           await loadCounts();
+          setInitialCreateOptions(null);
+          setInitialCreateDefaults(null);
           if (created) void offerPlanViaAi(created);
         }}
       />

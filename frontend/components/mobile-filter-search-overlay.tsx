@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -11,6 +10,7 @@ import {
 import Image from "next/image";
 import { createPortal } from "react-dom";
 import { Check } from "lucide-react";
+import { MobileAppOverlayFrame } from "@/components/mobile-app-overlay-frame";
 import { MobileSearchField } from "@/components/mobile-search-field";
 import { IconButton } from "@/components/ui/icon-button";
 import { useStableSafeAreaBottom } from "@/hooks/use-stable-safe-area-bottom";
@@ -18,7 +18,7 @@ import {
   MOBILE_SEARCH_OPTION_ROW_CLASS,
   mobileSearchOptionRowStyle,
 } from "@/components/mobile-search-option-card";
-import { ACCENT, ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
+import { ACCENT, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
 import { focusMobileSearchInput } from "@/lib/focus-mobile-search-input";
 import { cn } from "@/lib/utils";
 
@@ -57,17 +57,14 @@ export function MobileFilterSearchOverlay<T>({
   renderOption,
 }: MobileFilterSearchOverlayProps<T>) {
   const [query, setQuery] = useState("");
-  const [headerVisible, setHeaderVisible] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const safeAreaBottom = useStableSafeAreaBottom();
 
   useLayoutEffect(() => {
     if (!open) {
       setQuery("");
-      setHeaderVisible(false);
       return;
     }
-    setHeaderVisible(true);
     focusMobileSearchInput(inputRef.current);
     const raf = window.requestAnimationFrame(() => {
       focusMobileSearchInput(inputRef.current);
@@ -93,23 +90,12 @@ export function MobileFilterSearchOverlay<T>({
   if (!open || typeof document === "undefined") return null;
 
   return createPortal(
-    <div
-      className="fixed inset-0 z-[110] flex flex-col"
-      style={{
-        backgroundColor: "#000",
-        paddingTop: "env(safe-area-inset-top, 0px)",
-      }}
-      aria-modal
-      aria-label={searchPlaceholder}
-      role="dialog"
+    <MobileAppOverlayFrame
+      ariaLabel={searchPlaceholder}
+      zIndex={110}
+      onBackdropClick={() => onOpenChange(false)}
     >
-      <header
-        className="flex shrink-0 items-center gap-2 px-4 pt-4 pb-3 transition-[transform,opacity] duration-300 ease-out"
-        style={{
-          transform: headerVisible ? "translateY(0)" : "translateY(80px)",
-          opacity: headerVisible ? 1 : 0.6,
-        }}
-      >
+      <header className="flex shrink-0 items-center gap-2 px-4 pb-3 pt-4">
         <div className="min-w-0 flex-1">
           <MobileSearchField
             ref={inputRef}
@@ -201,7 +187,7 @@ export function MobileFilterSearchOverlay<T>({
           Показать
         </button>
       </div>
-    </div>,
+    </MobileAppOverlayFrame>,
     document.body
   );
 }

@@ -1559,8 +1559,7 @@ export default function TransactionDetailPage() {
     </div>
   );
 
-  if (!isDesktop) {
-    return (
+  return (
       <main className={detailPageMainClass(viewportIsDesktop)}>
         <div className="relative mx-auto flex w-full flex-col">
           {/* Шапка: full-bleed градиент */}
@@ -1659,48 +1658,5 @@ export default function TransactionDetailPage() {
         </div>
         {transactionFlowOverlays}
       </main>
-    );
-  }
-
-  return (
-    <main className={cn("min-h-screen py-8", CONTENT_WIDTH_CLASS)}>
-      <div className="mx-auto max-w-3xl space-y-6">
-        <div className="flex items-center justify-between">
-          {backButton}
-        </div>
-
-        <div className="flex flex-col items-center text-center">
-          <div className="grid h-24 w-24 place-items-center overflow-hidden">{heroIcon}</div>
-          <h1 className="mt-4 text-2xl font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-            {isTransfer ? "Перевод" : merchantName}
-          </h1>
-          {!isPlannedType ? (
-            <div className="mt-2 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-              {heroDateLabel(tx.transaction_date)}
-            </div>
-          ) : null}
-          <div className="mt-5 flex items-center gap-2">
-            <span className="text-3xl font-semibold tabular-nums" style={{ color: amountColor }}>
-              {signedAmount}
-            </span>
-            <CurrencyChip code={currencyCode} tone={isIncome ? "income" : "expense"} />
-          </div>
-          <div className="mt-3">{heroMeta}</div>
-        </div>
-
-        {actionsBar}
-        {plannedScheduleCard}
-        {titleCard}
-        {transferDirectionArrow}
-        {accountsCard}
-        {assetLinkCard}
-        {commentCard}
-        {linkedRealizeCard}
-        {splitPartsCard}
-        {parentTxCard}
-        {metaFooter}
-      </div>
-      {transactionFlowOverlays}
-    </main>
   );
 }

@@ -441,8 +441,7 @@ export default function BudgetDetailPage() {
     />
   );
 
-  if (!isDesktop) {
-    return (
+  return (
       <main className={detailPageMainClass(viewportIsDesktop)}>
         <div className="relative mx-auto flex w-full flex-col">
           <div
@@ -507,11 +506,7 @@ export default function BudgetDetailPage() {
           </div>
 
           <div
-            className={detailBodyClass(
-              viewportIsDesktop,
-              "gap-6",
-              !viewportIsDesktop && "px-4"
-            )}
+            className={detailBodyClass(viewportIsDesktop, "gap-6")}
           >
             {actionsBar}
             {transactionsNav}
@@ -553,74 +548,5 @@ export default function BudgetDetailPage() {
           }}
         />
       </main>
-    );
-  }
-
-  return (
-    <main className={cn("min-h-screen py-8", CONTENT_WIDTH_CLASS)}>
-      <div className="mx-auto max-w-3xl space-y-6">
-        <div className="flex items-center justify-between">
-          {backButton}
-        </div>
-
-        <div className="flex flex-col items-center text-center">
-          <div className="grid h-24 w-24 place-items-center overflow-hidden">{heroIcon}</div>
-          <h1 className="mt-4 text-2xl font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-            {goal.name}
-          </h1>
-          <div className="mt-5 flex items-center gap-1.5">
-            <span className="text-3xl font-semibold tabular-nums" style={{ color: currentBarColor }}>
-              {formatAmount(currentAmount)}
-            </span>
-            <span className="text-lg font-medium" style={{ color: MUTED }}>
-              /
-            </span>
-            <span className="text-3xl font-semibold tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
-              {formatAmount(goal.amount)}
-            </span>
-            <CurrencyChip code="RUB" tone={amountTone} />
-          </div>
-          {heroProgressBar}
-        </div>
-
-        {actionsBar}
-        {transactionsNav}
-        {categoryCard}
-        {paramsCard}
-        {historyCard}
-        {metaFooter}
-      </div>
-      <MobileGoalEditScreen
-        open={editScreenOpen}
-        goal={goal}
-        categoryNodes={categoryNodes}
-        accountingStartDate={accountingStartDate}
-        onClose={() => setEditScreenOpen(false)}
-        onSaved={async (updated) => {
-          setGoal(updated);
-          await load(true);
-        }}
-        onCategoriesChanged={async () => {
-          const cats = await fetchCategories();
-          setCategoryNodes(cats);
-        }}
-      />
-      <MobileGoalFieldEditor
-        open={editingField != null}
-        field={editingField}
-        goal={goal}
-        categoryNodes={categoryNodes}
-        accountingStartDate={accountingStartDate}
-        onClose={() => setEditingField(null)}
-        onSaved={async (updated) => {
-          setGoal(updated);
-          await load(true);
-        }}
-        onCategoriesChanged={async () => {
-          const cats = await fetchCategories();
-          setCategoryNodes(cats);
-        }}
-      />
-    </main>
   );
 }

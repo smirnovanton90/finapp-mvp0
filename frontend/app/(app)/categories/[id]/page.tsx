@@ -523,8 +523,7 @@ export default function CategoryDetailPage() {
     </div>
   );
 
-  if (!isDesktop) {
-    return (
+  return (
       <main className={detailPageMainClass(viewportIsDesktop)}>
         <div className="relative mx-auto flex w-full flex-col">
           <div
@@ -598,60 +597,5 @@ export default function CategoryDetailPage() {
           }}
         />
       </main>
-    );
-  }
-
-  return (
-    <main className={cn("min-h-screen py-8", CONTENT_WIDTH_CLASS)}>
-      <div className="mx-auto max-w-3xl space-y-6">
-        <div className="flex items-center justify-between">{backButton}</div>
-
-        <div className="flex flex-col items-center text-center">
-          {heroIcon}
-          <h1 className="mt-4 text-2xl font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-            {category.name}
-          </h1>
-        </div>
-
-        {actionsBar}
-        {transactionsNav}
-        {synonymsCard}
-        {parentCard}
-        {childrenCard}
-        {metaFooter}
-      </div>
-
-      <MobileCategoryEditScreen
-        open={editScreenOpen}
-        category={category}
-        categoryNodes={categories}
-        onClose={() => setEditScreenOpen(false)}
-        onSaved={async () => {
-          await load(true);
-        }}
-      />
-      <MobileCategoryFieldEditor
-        open={editingField != null}
-        field={editingField}
-        category={category}
-        categoryNodes={categories}
-        onClose={() => setEditingField(null)}
-        onSaved={async () => {
-          await load(true);
-        }}
-      />
-      <MobileAddCategoryWizard
-        open={addChildOpen}
-        onClose={() => setAddChildOpen(false)}
-        parentId={category.id}
-        parentName={category.name}
-        parentDepth={depth}
-        parentScope={category.scope}
-        onSuccess={async (created) => {
-          await load(true);
-          router.push(`/categories/${created.id}`);
-        }}
-      />
-    </main>
   );
 }

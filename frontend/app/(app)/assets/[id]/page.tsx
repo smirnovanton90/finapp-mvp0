@@ -111,6 +111,10 @@ import {
 } from "@/lib/gradients";
 import { TYPE_ICON_BY_CODE } from "@/lib/asset-icons";
 import { addIconPath, assetIconPath, checkpointIconPath, checkpointsSectionIconPath, closeIconPath, deleteIconPath, editIconPath, refreshIconPath, transactionTypeIconPath, transactionsNavIconPath } from "@/lib/image-paths";
+import {
+  DetailHeaderPhotoBackdrop,
+  DetailHeaderPhotoStage,
+} from "@/components/detail-header-photo";
 import { CurrencyChip } from "@/components/currency-chip";
 import { CHIP_SHELL_CLASS } from "@/components/selection-chip";
 import { SynonymChipsRow } from "@/components/synonym-chip";
@@ -3165,36 +3169,18 @@ export default function AssetDetailPage() {
           >
             <div
               aria-hidden
-              className={detailHeaderGradientClass(Boolean(photoUrl))}
+              className={detailHeaderGradientClass(Boolean(photoUrl), viewportIsDesktop)}
               style={detailHeaderGradientStyle(viewportIsDesktop, Boolean(photoUrl))}
             >
               {photoUrl ? (
-                <div
-                  className="absolute inset-0"
-                  style={{
-                    WebkitMaskImage:
-                      "linear-gradient(180deg, transparent 0%, #000 12%, #000 38%, rgba(0,0,0,0.72) 55%, rgba(0,0,0,0.35) 72%, transparent 92%)",
-                    maskImage:
-                      "linear-gradient(180deg, transparent 0%, #000 12%, #000 38%, rgba(0,0,0,0.72) 55%, rgba(0,0,0,0.35) 72%, transparent 92%)",
-                  }}
-                >
-                  <img
-                    src={photoUrl}
-                    alt=""
-                    className="absolute inset-x-0 w-full object-cover object-top"
-                    style={{ top: "-8%", height: "108%" }}
-                  />
-                  <div
-                    className="absolute inset-0"
-                    style={{
-                      background:
-                        "linear-gradient(180deg, rgba(0,0,0,0.42) 0%, rgba(0,0,0,0.28) 40%, rgba(0,0,0,0.16) 70%, transparent 100%)",
-                    }}
-                  />
-                </div>
-              ) : (
+                <DetailHeaderPhotoBackdrop
+                  src={photoUrl}
+                  isDesktop={viewportIsDesktop}
+                />
+              ) : null}
+              {!photoUrl || viewportIsDesktop ? (
                 <div className="absolute inset-0" style={{ background: heroGradient }} />
-              )}
+              ) : null}
             </div>
             <div className={detailHeaderContentClass(viewportIsDesktop)}>
             <div className="pointer-events-auto relative z-10 flex min-h-9 items-center justify-center">
@@ -3213,11 +3199,12 @@ export default function AssetDetailPage() {
               )}
             </div>
             {photoUrl ? (
-              <button
-                type="button"
-                className="pointer-events-auto relative z-10 h-[min(56vw,280px)] w-full shrink-0 active:opacity-90"
+              <DetailHeaderPhotoStage
+                src={photoUrl}
+                isDesktop={viewportIsDesktop}
+                editable
+                ariaLabel="Изменить фотографию"
                 onClick={() => itemPhotoInputRef.current?.click()}
-                aria-label="Изменить фотографию"
               />
             ) : null}
             <div

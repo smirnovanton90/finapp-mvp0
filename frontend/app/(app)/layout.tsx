@@ -24,7 +24,7 @@ import { MobileSectionsTrayProvider } from "@/components/mobile-sections-tray-co
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import { useVisualViewportFrame } from "@/hooks/use-visual-viewport-frame";
 import {
-  isFilterEntityDetailPage,
+  isEntityDetailPage,
   pageHasFilterPanel,
 } from "@/lib/sidebar-filters-slot";
 
@@ -49,24 +49,22 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
   const shellRef = useRef<HTMLDivElement>(null);
   useVisualViewportFrame(shellRef, !isDesktop);
   const isDashboardPage = pathname === "/dashboard" || pathname?.startsWith("/dashboard/");
-  const isEntityDetailPage = isFilterEntityDetailPage(pathname);
+  const entityDetailPage = isEntityDetailPage(pathname);
   const isAssistantPage = pathname === "/assistant" || pathname?.startsWith("/assistant/");
   const isCabinetPage = pathname === "/cabinet" || pathname?.startsWith("/cabinet/");
-  // Filter list pages (not entity details) + assistant. Detail routes hide the filter panel;
-  // open/closed state is preserved in sidebar context for restore on back.
-  const isSpecialPage = pageHasFilterPanel(pathname) || isAssistantPage;
-  const filtersOpen = isSpecialPage && !isFilterPanelCollapsed;
-  const showFiltersStrip = isSpecialPage && !isCollapsed;
+  // Filter list pages (not entity details). Assistant — special layout, but без панели фильтров.
+  // open/closed фильтров сохраняется в sidebar context для возврата на список.
+  const hasFilterPanel = pageHasFilterPanel(pathname);
+  const isSpecialPage = hasFilterPanel || isAssistantPage;
+  const filtersOpen = hasFilterPanel && !isFilterPanelCollapsed;
   const asidePadding = 20;
   const collapsedNavWidth = 100;
   const filterPanelWidth = 400;
+  // Отступ только под реальную панель фильтров — иначе /assistant «уезжает» вправо,
+  // если фильтры были раскрыты на предыдущей странице.
   const contentMarginLeftDesktop = isCollapsed
-    ? asidePadding + collapsedNavWidth + (isSpecialPage && !isFilterPanelCollapsed ? filterPanelWidth : 0)
-    : filtersOpen
-      ? asidePadding + 300 + filterPanelWidth
-      : showFiltersStrip
-        ? asidePadding + 300
-        : asidePadding + 300;
+    ? asidePadding + collapsedNavWidth + (filtersOpen ? filterPanelWidth : 0)
+    : asidePadding + 300 + (filtersOpen ? filterPanelWidth : 0);
   const contentMarginLeft = isDesktop ? contentMarginLeftDesktop : 0;
 
   useEffect(() => {
@@ -191,7 +189,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
                 "--app-bg": mobileCanvasBg,
                 // На карточке актива / бюджета / транзакции отступ safe-area задаёт сама шапка.
                 // Дэшборд / AI теперь используют MobileProfileHeader — safe-area на оболочке.
-                paddingTop: isEntityDetailPage
+                paddingTop: entityDetailPage
                   ? 0
                   : "env(safe-area-inset-top, 0px)",
                 paddingLeft: "env(safe-area-inset-left, 0px)",
@@ -247,16 +245,17 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
               // Только margin — иначе при гидрации/скроллбаре анимируется ширина («сужение» экрана).
               "min-h-0 flex-1 transition-[margin-left] duration-300 @container",
               // Десктоп: скролл здесь. AI — свой внутренний скролл.
+              // overflow-clip: фокус в композер не крутит оболочку (hidden всё ещё scrollable).
               isDesktop &&
                 (isAssistantPage
-                  ? "overflow-hidden"
+                  ? "overflow-clip"
                   : "scrollbar-app overflow-y-auto overscroll-y-none"),
               // Вертикальное центрирование коротких страниц — через my-auto у потомка
               // (не justify-center: при длинном контенте верх уезжает и недоступен для скролла).
               // Колонка, а не ряд: иначе блок контента сжимается по ширине и прилипает к левому краю.
               isDesktop &&
                 !isSpecialPage &&
-                !isEntityDetailPage &&
+                !entityDetailPage &&
                 !isCabinetPage &&
                 !isDashboardPage &&
                 "flex min-h-full flex-col",
@@ -278,11 +277,13 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
                     // иначе Windows рисует в gutter чёрный/серый body вместо «прозрачности».
                     background: isDark ? APP_BG_GRADIENT : AUTH_BG_GRADIENT_LIGHT,
                     backgroundAttachment: "fixed",
+                    // AI: не даём focus-scroll и scroll anchoring дёргать оболочку.
+                    ...(isAssistantPage ? { overflowAnchor: "none" as const } : null),
                   }
             }
-            {...((isDesktop || (!isDesktop && !isAssistantPage)) && {
-              "data-app-scroll-container": true,
-            })}
+            {...(!isAssistantPage
+              ? { "data-app-scroll-container": true }
+              : {})}
           >
             {/* Высота панели: 0.75rem от низа + 4rem сама панель. Запас сверху, чтобы последний блок целиком выезжал над ней. */}
             <div
@@ -291,7 +292,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
                 // Короткий контент центрируется; длинный (отчёты и т.п.) стартует сверху и полностью скроллится.
                 isDesktop &&
                   !isSpecialPage &&
-                  !isEntityDetailPage &&
+                  !entityDetailPage &&
                   !isCabinetPage &&
                   !isDashboardPage &&
                   "my-auto",
@@ -307,7 +308,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
                   : undefined
               }
             >
-            {isSpecialPage || isEntityDetailPage ? (
+            {isSpecialPage || entityDetailPage ? (
               <div className={cn("w-full min-w-0", !isDesktop && isAssistantPage && "flex min-h-0 flex-1 flex-col")}>
                 {/* Next.js App Router slot может приходить с key=null — keyed Fragment убирает warning. */}
                 <Fragment key="app-route-children">{children}</Fragment>

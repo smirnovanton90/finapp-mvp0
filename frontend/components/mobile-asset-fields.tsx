@@ -234,13 +234,13 @@ export function AssetCurrencyField({
   currencies,
   value,
   onChange,
-  autoOpen = true,
+  autoOpen = false,
   disabled = false,
 }: {
   currencies: CurrencyOut[];
   value: string;
   onChange: (code: string) => void;
-  /** Открывать поиск сразу (в визарде — да, в общем экране edit — нет). */
+  /** Открывать поиск сразу при монтировании (по умолчанию нет — сначала поле, клик открывает). */
   autoOpen?: boolean;
   disabled?: boolean;
 }) {
@@ -1112,10 +1112,12 @@ export function AssetInstrumentField({
   typeCode,
   value,
   onChange,
+  autoOpen = false,
 }: {
   typeCode: string;
   value: MarketInstrumentOut | null;
   onChange: (instrument: MarketInstrumentOut) => void;
+  autoOpen?: boolean;
 }) {
   const [options, setOptions] = useState<MarketInstrumentOut[]>([]);
   const [loading, setLoading] = useState(false);
@@ -1153,7 +1155,7 @@ export function AssetInstrumentField({
 
   return (
     <MobileSearchSelectOverlay
-      autoOpen
+      autoOpen={autoOpen}
       value={value}
       options={options}
       getOptionLabel={(inst) => `${label(inst)} ${inst.secid} ${inst.isin ?? ""}`}

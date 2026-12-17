@@ -53,13 +53,6 @@ router = APIRouter(prefix="/transactions", tags=["transactions"])
 _PLANNED_CLOSED_STATUSES = ("REALIZED", "SKIPPED")
 
 
-def _maybe_capture_plan_snapshot(db: Session, user: User, tx: Transaction | None) -> None:
-    from plan_snapshots import capture_on_change_snapshot, transaction_affects_plan_snapshot
-
-    if transaction_affects_plan_snapshot(tx):
-        capture_on_change_snapshot(db, user)
-
-
 def ensure_plan_direction_compatible(plan: Plan, direction: str) -> None:
     """Доход — к плану дохода, расход — к плану расхода; перевод можно к любому плану."""
     if direction == "TRANSFER":
@@ -1274,8 +1267,6 @@ def _create_transaction_impl(
     db: Session,
     user: User,
     data: TransactionCreate,
-    *,
-    capture_plan_snapshot: bool = True,
 ) -> Transaction:
     data = prepare_capital_transaction(db, user, data)
     parent: Transaction | None = None
@@ -1522,7 +1513,12 @@ def _create_transaction_impl(
     if plan_id is not None:
         plan = (
             db.query(Plan)
-            .filter(Plan.id == plan_id, Plan.user_id == user.id, Plan.deleted_at.is_(None))
+            .filter(
+                Plan.id == plan_id,
+                Plan.user_id == user.id,
+                Plan.deleted_at.is_(None),
+                Plan.closed_at.is_(None),
+            )
             .first()
         )
         if not plan:
@@ -1697,8 +1693,6 @@ def _create_transaction_impl(
     db.add(tx)
     db.commit()
     db.refresh(tx)
-    if capture_plan_snapshot:
-        _maybe_capture_plan_snapshot(db, user, tx)
     return tx
 
 
@@ -2025,7 +2019,6 @@ def skip_planned_transaction_impl(
     if commit:
         db.commit()
         db.refresh(planned)
-        _maybe_capture_plan_snapshot(db, user, planned)
     return planned
 
 
@@ -2044,7 +2037,6 @@ def unskip_planned_transaction_impl(
     if commit:
         db.commit()
         db.refresh(planned)
-        _maybe_capture_plan_snapshot(db, user, planned)
     return planned
 
 
@@ -2172,7 +2164,6 @@ def link_actual_to_planned_transaction(
     db.add(planned)
     db.commit()
     db.refresh(tx)
-    _maybe_capture_plan_snapshot(db, user, planned)
     return _to_transaction_out(db, user, tx)
 
 
@@ -2206,7 +2197,6 @@ def unlink_actual_from_planned_transaction(
     db.add(tx)
     db.commit()
     db.refresh(tx)
-    _maybe_capture_plan_snapshot(db, user, tx)
     return _to_transaction_out(db, user, tx)
 
 
@@ -2215,8 +2205,6 @@ def _update_transaction_impl(
     user: User,
     tx_id: int,
     data: TransactionCreate,
-    *,
-    capture_plan_snapshot: bool = True,
 ) -> Transaction:
     data = prepare_capital_transaction(db, user, data)
     tx = (
@@ -2679,7 +2667,12 @@ def _update_transaction_impl(
         if data.plan_id is not None:
             plan = (
                 db.query(Plan)
-                .filter(Plan.id == data.plan_id, Plan.user_id == user.id, Plan.deleted_at.is_(None))
+                .filter(
+                    Plan.id == data.plan_id,
+                    Plan.user_id == user.id,
+                    Plan.deleted_at.is_(None),
+                    Plan.closed_at.is_(None),
+                )
                 .first()
             )
             if not plan:
@@ -2770,8 +2763,6 @@ def _update_transaction_impl(
 
     db.commit()
     db.refresh(tx)
-    if capture_plan_snapshot:
-        _maybe_capture_plan_snapshot(db, user, tx)
     return _to_transaction_out(db, user, tx)
 
 
@@ -3132,7 +3123,6 @@ def update_transaction_status(
         tx.status = data.status
         db.commit()
         db.refresh(tx)
-        _maybe_capture_plan_snapshot(db, user, tx)
     return _to_transaction_out(db, user, tx)
 
 
@@ -3216,14 +3206,11 @@ def realize_planned_transaction(
         plan_id=planned.plan_id,
         realizes_planned_id=planned.id,
     )
-    actual = _create_transaction_impl(
-        db, user, payload, capture_plan_snapshot=False
-    )
+    actual = _create_transaction_impl(db, user, payload)
     planned.status = "REALIZED"
     db.commit()
     db.refresh(planned)
     db.refresh(actual)
-    _maybe_capture_plan_snapshot(db, user, planned)
     return RealizePlannedOut(
         planned=TransactionOut.model_validate(planned),
         actual=TransactionOut.model_validate(actual),
@@ -3472,7 +3459,6 @@ def restore_transaction(
     _apply_transaction_restore(db, user, tx)
     db.commit()
     db.refresh(tx)
-    _maybe_capture_plan_snapshot(db, user, tx)
     return _to_transaction_out(db, user, tx)
 
 
@@ -3513,14 +3499,7 @@ def delete_transaction(
         parent_id = tx.parent_transaction_id
         _apply_transaction_soft_delete(db, user, tx)
     parent_id = tx.parent_transaction_id
-    should_snapshot = (
-        tx.transaction_type == "PLANNED"
-        or tx.plan_id is not None
-        or tx.realizes_planned_id is not None
-    )
     db.commit()
-    if should_snapshot:
-        _maybe_capture_plan_snapshot(db, user, tx)
 
     if parent_id is not None:
         remaining_parts = (

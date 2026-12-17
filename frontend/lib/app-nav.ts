@@ -41,6 +41,12 @@ export const APP_NAV: AppNavItem[] = [
     iconSrc: "/images/dashboard-widgets/goals.png",
   },
   {
+    href: "/plan-snapshots",
+    label: "Срезы планов",
+    shortLabel: "Срезы планов",
+    iconSrc: "/images/ui/checkpoint.png",
+  },
+  {
     href: "/categories",
     label: "Категории",
     shortLabel: "Категории",

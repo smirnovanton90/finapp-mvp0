@@ -563,6 +563,7 @@ export type PlanOut = {
   source: PlanSource;
   photo_url: string | null;
   photo_updated_at: string | null;
+  closed_at: string | null;
   deleted_at: string | null;
   created_at: string;
   total_count: number;
@@ -2469,8 +2470,13 @@ export async function updateTransactionStatus(
   return mapTransactionFromApi(raw);
 }
 
-export async function fetchPlans(): Promise<PlanOut[]> {
-  const res = await authFetch(`${API_BASE}/plans`);
+export async function fetchPlans(options?: {
+  includeClosed?: boolean;
+}): Promise<PlanOut[]> {
+  const params = new URLSearchParams();
+  if (options?.includeClosed) params.set("include_closed", "true");
+  const qs = params.toString();
+  const res = await authFetch(`${API_BASE}/plans${qs ? `?${qs}` : ""}`);
   if (!res.ok) throw new Error(await readError(res));
   return res.json() as Promise<PlanOut[]>;
 }
@@ -2634,6 +2640,22 @@ export async function unlinkActualFromPlanned(
     );
   }
   throw new Error(await readError(res));
+}
+
+export async function closePlan(id: number): Promise<PlanOut> {
+  const res = await authFetch(`${API_BASE}/plans/${id}/close`, {
+    method: "PATCH",
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json() as Promise<PlanOut>;
+}
+
+export async function reopenPlan(id: number): Promise<PlanOut> {
+  const res = await authFetch(`${API_BASE}/plans/${id}/reopen`, {
+    method: "PATCH",
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json() as Promise<PlanOut>;
 }
 
 export async function deletePlan(
@@ -3099,6 +3121,7 @@ export type PlanSnapshotListItem = {
   period_type: PlanSnapshotPeriodType | null;
   period_key: string | null;
   label: string | null;
+  comment: string | null;
   created_at: string;
   summary: PlanSnapshotSummary;
   content_hash: string;
@@ -3214,10 +3237,31 @@ export async function fetchPlanSnapshot(
   return res.json() as Promise<PlanSnapshotOut>;
 }
 
-export async function createPlanSnapshot(label?: string | null): Promise<PlanSnapshotOut> {
+export async function createPlanSnapshot(options?: {
+  label?: string | null;
+  comment?: string | null;
+}): Promise<PlanSnapshotOut> {
   const res = await authFetch(`${API_BASE}/plan-snapshots`, {
     method: "POST",
-    body: JSON.stringify({ label: label ?? null }),
+    body: JSON.stringify({
+      label: options?.label ?? null,
+      comment: options?.comment ?? null,
+    }),
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json() as Promise<PlanSnapshotOut>;
+}
+
+export async function updatePlanSnapshot(
+  id: number,
+  data: { label?: string | null; comment?: string | null }
+): Promise<PlanSnapshotOut> {
+  const body: Record<string, string | null> = {};
+  if ("label" in data) body.label = data.label ?? null;
+  if ("comment" in data) body.comment = data.comment ?? null;
+  const res = await authFetch(`${API_BASE}/plan-snapshots/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(await readError(res));
   return res.json() as Promise<PlanSnapshotOut>;

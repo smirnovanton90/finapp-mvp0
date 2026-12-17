@@ -55,6 +55,9 @@ export function MobileSectionsTray() {
     return null;
   }
 
+  const assistantItem = APP_NAV.find((item) => item.href === "/assistant") ?? null;
+  const gridItems = APP_NAV.filter((item) => item.href !== "/assistant");
+
   return (
     <div
       id={panelId}
@@ -94,68 +97,95 @@ export function MobileSectionsTray() {
       </header>
 
       <div className="flex min-h-0 flex-1 items-center justify-center px-5 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))]">
-        <div className="grid w-full max-w-md grid-cols-3 gap-x-4 gap-y-8">
-          {APP_NAV.map((item) => {
-            const active =
-              pathname === item.href ||
-              (pathname?.startsWith(item.href + "/") ?? false);
-            return (
-              <MobileTapScale key={item.href} className="min-w-0">
-                <Link
-                  href={item.href}
-                  aria-label={item.label}
-                  aria-current={active ? "page" : undefined}
-                  onPointerDown={() => triggerHaptic()}
-                  onClick={(e) => {
-                    if (item.href === "/assistant" && active) {
-                      e.preventDefault();
-                      requestAssistantHome();
-                    }
-                    setOpen(false);
-                  }}
-                  className="flex flex-col items-center gap-2.5 px-1 py-1"
-                >
-                  <span className="relative flex size-[4.5rem] items-center justify-center">
-                    {active ? (
-                      <span
-                        aria-hidden
-                        className="pointer-events-none absolute inset-0 rounded-2xl"
-                        style={{
-                          background:
-                            "radial-gradient(ellipse 70% 65% at 50% 40%, rgba(127, 92, 255, 0.45) 0%, transparent 72%)",
-                          filter: "blur(6px)",
-                        }}
-                      />
-                    ) : null}
-                    <picture className="relative z-[1] flex">
-                      {item.href === "/assistant" ? (
-                        <source
-                          media="(prefers-reduced-motion: no-preference)"
-                          srcSet="/images/navigation/assistant-blink.webp"
-                        />
-                      ) : null}
-                      <Image
-                        src={item.iconSrc}
-                        width={56}
-                        height={56}
-                        alt=""
-                        unoptimized
-                        className="size-14 object-contain"
-                      />
-                    </picture>
-                  </span>
-                  <span
-                    className="w-full text-center text-[15px] font-medium leading-tight whitespace-normal"
-                    style={{ color: active ? ACCENT : PLACEHOLDER_COLOR_DARK }}
-                  >
-                    {item.shortLabel}
-                  </span>
-                </Link>
-              </MobileTapScale>
-            );
-          })}
+        <div className="flex w-full max-w-md flex-col items-center gap-8">
+          <div className="grid w-full grid-cols-3 gap-x-4 gap-y-8">
+            {gridItems.map((item) => (
+              <TrayNavItem
+                key={item.href}
+                item={item}
+                pathname={pathname}
+                onNavigate={() => setOpen(false)}
+              />
+            ))}
+          </div>
+          {assistantItem ? (
+            <TrayNavItem
+              item={assistantItem}
+              pathname={pathname}
+              onNavigate={() => setOpen(false)}
+            />
+          ) : null}
         </div>
       </div>
     </div>
+  );
+}
+
+function TrayNavItem({
+  item,
+  pathname,
+  onNavigate,
+}: {
+  item: (typeof APP_NAV)[number];
+  pathname: string | null;
+  onNavigate: () => void;
+}) {
+  const active =
+    pathname === item.href ||
+    (pathname?.startsWith(item.href + "/") ?? false);
+
+  return (
+    <MobileTapScale className="min-w-0">
+      <Link
+        href={item.href}
+        aria-label={item.label}
+        aria-current={active ? "page" : undefined}
+        onPointerDown={() => triggerHaptic()}
+        onClick={(e) => {
+          if (item.href === "/assistant" && active) {
+            e.preventDefault();
+            requestAssistantHome();
+          }
+          onNavigate();
+        }}
+        className="flex flex-col items-center gap-2.5 px-1 py-1"
+      >
+        <span className="relative flex size-[4.5rem] items-center justify-center">
+          {active ? (
+            <span
+              aria-hidden
+              className="pointer-events-none absolute inset-0 rounded-2xl"
+              style={{
+                background:
+                  "radial-gradient(ellipse 70% 65% at 50% 40%, rgba(127, 92, 255, 0.45) 0%, transparent 72%)",
+                filter: "blur(6px)",
+              }}
+            />
+          ) : null}
+          <picture className="relative z-[1] flex">
+            {item.href === "/assistant" ? (
+              <source
+                media="(prefers-reduced-motion: no-preference)"
+                srcSet="/images/navigation/assistant-blink.webp"
+              />
+            ) : null}
+            <Image
+              src={item.iconSrc}
+              width={56}
+              height={56}
+              alt=""
+              unoptimized
+              className="size-14 object-contain"
+            />
+          </picture>
+        </span>
+        <span
+          className="w-full text-center text-[15px] font-medium leading-tight whitespace-normal"
+          style={{ color: active ? ACCENT : PLACEHOLDER_COLOR_DARK }}
+        >
+          {item.shortLabel}
+        </span>
+      </Link>
+    </MobileTapScale>
   );
 }

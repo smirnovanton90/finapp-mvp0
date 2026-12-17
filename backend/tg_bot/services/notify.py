@@ -3,11 +3,11 @@
 from datetime import date, datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import and_
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session, selectinload
 from zoneinfo import ZoneInfo
 
-from models import Transaction, User
+from models import Plan, Transaction, User
 from timezones import effective_timezone, transaction_instant
 
 
@@ -29,7 +29,15 @@ def get_planned_transactions_for_notification(
 
     txs = (
         db.query(Transaction)
-        .filter(base_filter)
+        .outerjoin(Plan, Plan.id == Transaction.plan_id)
+        .filter(
+            base_filter,
+            # Операции закрытых/удалённых планов не уведомляем.
+            or_(
+                Transaction.plan_id.is_(None),
+                and_(Plan.closed_at.is_(None), Plan.deleted_at.is_(None)),
+            ),
+        )
         .options(
             selectinload(Transaction.plan),
             selectinload(Transaction.primary_item),

@@ -31,9 +31,11 @@ import { MobileTransactionPickerScreen } from "@/components/mobile-transaction-p
 import {
   API_BASE,
   attachTransactionsToPlan,
+  closePlan,
   deletePlan,
   fetchAllTransactionsPaged,
   fetchPlan,
+  reopenPlan,
   updatePlan,
   uploadPlanPhoto,
   type PlanDirection,
@@ -73,9 +75,11 @@ import {
   AI_ASSISTANT_ICON_PATH,
   addIconPath,
   calendarIconPath,
+  closeIconPath,
   commentIconPath,
   deleteIconPath,
   editIconPath,
+  refreshIconPath,
 } from "@/lib/image-paths";
 import { formatAmount, getPlanPhotoUrl } from "@/lib/item-utils";
 import { todayDateKey } from "@/lib/timezone";
@@ -136,6 +140,7 @@ export default function PlanDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [closeOpen, setCloseOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [editScreenOpen, setEditScreenOpen] = useState(false);
   const [editingField, setEditingField] = useState<PlanFieldId | null>(null);
@@ -221,6 +226,7 @@ export default function PlanDetailPage() {
 
   const currency = "RUB";
   const isDeleted = Boolean(plan?.deleted_at);
+  const isClosed = Boolean(plan?.closed_at);
   const photoUrl = getPlanPhotoUrl(plan, API_BASE);
   const dueProgress = useMemo(
     () =>
@@ -380,61 +386,131 @@ export default function PlanDetailPage() {
     }
   };
 
+  const confirmClose = async () => {
+    if (!plan || actionBusy) return;
+    setActionBusy(true);
+    try {
+      const updated = await closePlan(plan.id);
+      setPlan(updated);
+      setCloseOpen(false);
+      router.push("/financial-planning");
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleReopen = async () => {
+    if (!plan || actionBusy) return;
+    setActionBusy(true);
+    try {
+      const updated = await reopenPlan(plan.id);
+      setPlan(updated);
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
   const actionsBar =
     plan && !isDeleted ? (
       <DetailActionsBar
         actions={[
-          {
-            key: "edit",
-            label: "Изменить",
-            ariaLabel: "Редактировать",
-            iconSrc: editIconPath(),
-            iconPx: 30,
-            disabled: actionBusy,
-            onClick: openEdit,
-          },
-          {
-            key: "attach",
-            label: "Прикрепить",
-            ariaLabel: "Прикрепить транзакции к плану платежей",
-            iconSrc: addIconPath(),
-            iconPx: 30,
-            disabled: actionBusy,
-            onClick: () => setAttachPickerOpen(true),
-          },
-          {
-            key: "ai",
-            label: "ИИ",
-            ariaLabel: "Дополнить через ИИ",
-            iconSrc: AI_ASSISTANT_ICON_PATH,
-            iconPx: 30,
-            disabled: actionBusy,
-            onClick: () =>
-              openAssistantWithPrompt(
-                router,
-                [
-                  `План «${plan.name}» УЖЕ существует (plan_id=${plan.id}, direction=${plan.direction}).`,
-                  "Сначала вызови get_plan с этим plan_id — не создавай новый план.",
-                  "Добавь недостающие плановые транзакции через create_transactions с plan_id и transaction_type=PLANNED.",
-                  "Платёж можно разбить на части через parts (сумма, категория) — они прикрепятся к плановой.",
-                  "Можно скорректировать суммы и даты существующих.",
-                ].join(" ")
-              ),
-          },
+          ...(isClosed
+            ? [
+                {
+                  key: "reopen",
+                  label: "Открыть",
+                  ariaLabel: "Снова открыть план платежей",
+                  iconSrc: refreshIconPath(),
+                  iconPx: 30,
+                  disabled: actionBusy,
+                  onClick: () => void handleReopen(),
+                },
+              ]
+            : [
+                {
+                  key: "edit",
+                  label: "Изменить",
+                  ariaLabel: "Редактировать",
+                  iconSrc: editIconPath(),
+                  iconPx: 30,
+                  disabled: actionBusy,
+                  onClick: openEdit,
+                },
+                {
+                  key: "attach",
+                  label: "Прикрепить",
+                  ariaLabel: "Прикрепить транзакции к плану платежей",
+                  iconSrc: addIconPath(),
+                  iconPx: 30,
+                  disabled: actionBusy,
+                  onClick: () => setAttachPickerOpen(true),
+                },
+                {
+                  key: "ai",
+                  label: "ИИ",
+                  ariaLabel: "Дополнить через ИИ",
+                  iconSrc: AI_ASSISTANT_ICON_PATH,
+                  iconPx: 30,
+                  disabled: actionBusy,
+                  onClick: () =>
+                    openAssistantWithPrompt(
+                      router,
+                      [
+                        `План «${plan.name}» УЖЕ существует (plan_id=${plan.id}, direction=${plan.direction}).`,
+                        "Сначала вызови get_plan с этим plan_id — не создавай новый план.",
+                        "Добавь недостающие плановые транзакции через create_transactions с plan_id и transaction_type=PLANNED.",
+                        "Платёж можно разбить на части через parts (сумма, категория) — они прикрепятся к плановой.",
+                        "Можно скорректировать суммы и даты существующих.",
+                      ].join(" ")
+                    ),
+                },
+                {
+                  key: "close",
+                  label: "Закрыть",
+                  ariaLabel: closeOpen
+                    ? "Скрыть подтверждение закрытия"
+                    : "Закрыть план платежей",
+                  iconSrc: closeIconPath(),
+                  iconPx: 34,
+                  disabled: actionBusy,
+                  onClick: () => {
+                    setDeleteOpen(false);
+                    setCloseOpen((open) => !open);
+                  },
+                },
+              ]),
           {
             key: "delete",
             label: "Удалить",
             ariaLabel: deleteOpen ? "Скрыть подтверждение удаления" : "Удалить",
             iconSrc: deleteIconPath(),
             disabled: actionBusy,
-            onClick: () => setDeleteOpen((open) => !open),
+            onClick: () => {
+              setCloseOpen(false);
+              setDeleteOpen((open) => !open);
+            },
           },
         ]}
-        confirmOpen={deleteOpen}
-        onConfirmOpenChange={setDeleteOpen}
-        confirmMessage="План платежей и его нереализованные плановые операции будут удалены."
-        onConfirm={() => void confirmDelete()}
+        confirmActionKey={closeOpen ? "close" : "delete"}
+        confirmOpen={closeOpen || deleteOpen}
+        onConfirmOpenChange={(open) => {
+          if (!open) {
+            setCloseOpen(false);
+            setDeleteOpen(false);
+            return;
+          }
+          if (closeOpen) setCloseOpen(true);
+          else setDeleteOpen(true);
+        }}
+        confirmMessage={
+          closeOpen
+            ? "План платежей будет закрыт и перестанет попадать в срезы и список активных планов. Операции сохранятся."
+            : "План платежей и его нереализованные плановые операции будут удалены."
+        }
+        onConfirm={() => void (closeOpen ? confirmClose() : confirmDelete())}
         confirmBusy={actionBusy}
+        confirmLabel={closeOpen ? "Закрыть" : "Удалить"}
+        confirmBusyLabel={closeOpen ? "Закрытие…" : "Удаление…"}
       />
     ) : null;
 
@@ -451,7 +527,7 @@ export default function PlanDetailPage() {
     return <PlanDetailPageSkeleton />;
   }
 
-  const canEditFields = !isDeleted;
+  const canEditFields = !isDeleted && !isClosed;
 
   const periodLabel = formatPlanDateRange(
     plan.first_transaction_date,
@@ -662,7 +738,8 @@ export default function PlanDetailPage() {
           />
         </div>
         <span className="min-w-0 break-words text-base font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-          {plan.comment?.trim() || (isDeleted ? "Без комментария" : "Добавить комментарий")}
+          {plan.comment?.trim() ||
+            (!canEditFields ? "Без комментария" : "Добавить комментарий")}
         </span>
       </section>
     </TappableField>
@@ -677,6 +754,7 @@ export default function PlanDetailPage() {
       {plan.source ? (
         <div>Источник: {PLAN_SOURCE_LABELS[plan.source] ?? plan.source}</div>
       ) : null}
+      {plan.closed_at ? <div>Закрыт {heroDateTimeLabel(plan.closed_at)}</div> : null}
       {plan.deleted_at ? <div>Удалён {heroDateTimeLabel(plan.deleted_at)}</div> : null}
     </div>
   );
@@ -688,7 +766,7 @@ export default function PlanDetailPage() {
       type="file"
       accept={ALLOWED_PHOTO_TYPES.join(",")}
       className="hidden"
-      disabled={photoUploading || isDeleted}
+      disabled={photoUploading || !canEditFields}
       onChange={(e) => handlePhotoChange(e.target.files?.[0] ?? null)}
     />
   );
@@ -698,11 +776,11 @@ export default function PlanDetailPage() {
       className={cn(
         "relative grid place-items-center overflow-hidden rounded-lg active:opacity-90",
         isDesktop ? "size-[88px]" : "size-[72px]",
-        isDeleted && "pointer-events-none"
+        !canEditFields && "pointer-events-none"
       )}
-      onClick={!isDeleted ? () => photoInputRef.current?.click() : undefined}
+      onClick={canEditFields ? () => photoInputRef.current?.click() : undefined}
       aria-label={photoUrl ? "Изменить фотографию" : "Добавить фотографию"}
-      disabled={isDeleted || photoUploading}
+      disabled={!canEditFields || photoUploading}
     >
       {photoUrl ? (
         // eslint-disable-next-line @next/next/no-img-element
@@ -847,9 +925,9 @@ export default function PlanDetailPage() {
                 <button
                   type="button"
                   className="pointer-events-auto relative z-10 h-[min(56vw,280px)] w-full shrink-0 active:opacity-90"
-                  onClick={!isDeleted ? () => photoInputRef.current?.click() : undefined}
+                  onClick={canEditFields ? () => photoInputRef.current?.click() : undefined}
                   aria-label="Изменить фотографию"
-                  disabled={isDeleted || photoUploading}
+                  disabled={!canEditFields || photoUploading}
                 />
               ) : null}
               <div

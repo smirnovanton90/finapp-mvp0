@@ -94,6 +94,13 @@ export const TX_DETAIL_HEADER_GRADIENT_TRANSFER =
   "radial-gradient(ellipse 65% 45% at 82% 48%, rgba(147, 112, 219, 0.16) 0%, transparent 68%)," +
   "linear-gradient(180deg, #000000 0%, #0a0818 28%, #16122e 52%, #05040c 78%, #000000 100%)";
 
+/** Шапка деталей среза / плановых: оранжево-жёлтая логика планирования. */
+export const TX_DETAIL_HEADER_GRADIENT_PLANNED =
+  "radial-gradient(ellipse 110% 70% at 50% 42%, rgba(255, 141, 40, 0.46) 0%, rgba(255, 196, 60, 0.22) 38%, transparent 72%)," +
+  "radial-gradient(ellipse 70% 50% at 18% 55%, rgba(255, 141, 40, 0.24) 0%, transparent 70%)," +
+  "radial-gradient(ellipse 65% 45% at 82% 48%, rgba(255, 221, 45, 0.18) 0%, transparent 68%)," +
+  "linear-gradient(180deg, #000000 0%, #140c06 28%, #241608 52%, #080503 78%, #000000 100%)";
+
 /**
  * Шапка деталей актива/обязательства (mobile): форма как у TX (пятно в середине → чёрный),
  * палитра как у заголовков разделов на списке активов.
@@ -110,6 +117,18 @@ export const LIABILITY_DETAIL_HEADER_GRADIENT_TX =
   "radial-gradient(ellipse 70% 50% at 18% 55%, rgba(58, 26, 82, 0.26) 0%, transparent 70%)," +
   "radial-gradient(ellipse 65% 45% at 82% 48%, rgba(122, 32, 64, 0.18) 0%, transparent 68%)," +
   "linear-gradient(180deg, #000000 0%, #120610 28%, #1e0c16 52%, #080306 78%, #000000 100%)";
+
+/**
+ * Шапка настроек отчёта / свод периода среза:
+ * глубина + лёгкое акцентное свечение.
+ */
+export const REPORT_SETTINGS_PANEL_STYLE = {
+  backgroundImage: [
+    "radial-gradient(120% 90% at 100% -10%, rgba(127, 92, 255, 0.34) 0%, transparent 52%)",
+    "radial-gradient(90% 70% at -5% 110%, rgba(85, 68, 209, 0.28) 0%, transparent 48%)",
+    "linear-gradient(165deg, #1C1A38 0%, #14152F 48%, #10122A 100%)",
+  ].join(", "),
+} as const;
 
 /**
  * На десктопе: вместо чёрной «коробки» — мягкая полупрозрачная подложка

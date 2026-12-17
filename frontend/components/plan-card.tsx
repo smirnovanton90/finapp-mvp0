@@ -107,7 +107,7 @@ export function getPlanScheduleProgress(
   };
 }
 
-function PlanProgressBars({
+export function PlanProgressBars({
   dueProgress,
   scheduleProgress,
   className,
@@ -374,6 +374,7 @@ export function PlanCard({
 }: PlanCardProps) {
   const currency = "RUB";
   const isDeleted = Boolean(plan.deleted_at);
+  const isClosed = Boolean(plan.closed_at);
   const isIncome = plan.direction === "INCOME";
   const headerBg = isIncome ? TX_HEADER_INCOME_BG : TX_HEADER_EXPENSE_BG;
   const stripeColor = isIncome ? GREEN_TRANSACTION : RED;
@@ -421,7 +422,7 @@ export function PlanCard({
         className={cn(
           "flex w-full flex-col overflow-hidden rounded-[10px] text-left",
           onOpen && "cursor-pointer active:scale-[0.99] transition-transform",
-          isDeleted && "opacity-60"
+          (isDeleted || isClosed) && "opacity-60"
         )}
       >
         <div
@@ -496,7 +497,7 @@ export function PlanCard({
       className={cn(
         "relative overflow-hidden rounded-lg",
         onOpen && "cursor-pointer transition-opacity hover:opacity-95",
-        isDeleted && "opacity-60"
+        (isDeleted || isClosed) && "opacity-60"
       )}
       style={{ backgroundColor: MODAL_BG }}
     >

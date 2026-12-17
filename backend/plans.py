@@ -25,7 +25,6 @@ from schemas import (
     PlanWithTransactionsOut,
     TransactionOut,
 )
-from plan_snapshots import capture_on_change_snapshot
 from timezones import DEFAULT_TIMEZONE, as_wall_clock, today_in_timezone
 from transactions import _create_transaction_impl, ensure_plan_direction_compatible
 
@@ -140,6 +139,7 @@ def _to_plan_out(plan: Plan, txs: list[Transaction] | None = None) -> PlanOut:
         source=plan.source or "MANUAL",  # type: ignore[arg-type]
         photo_url=apply_plan_photo_url(plan),
         photo_updated_at=plan.photo_updated_at,
+        closed_at=plan.closed_at,
         deleted_at=plan.deleted_at,
         created_at=plan.created_at,
         **metrics,
@@ -158,8 +158,14 @@ def get_plan_or_404(db: Session, user: User, plan_id: int) -> Plan:
     return plan
 
 
+def ensure_plan_is_open(plan: Plan) -> None:
+    if plan.closed_at is not None:
+        raise HTTPException(status_code=400, detail="Plan is closed")
+
+
 @router.get("", response_model=list[PlanOut])
 def list_plans(
+    include_closed: bool = Query(default=False),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -168,6 +174,8 @@ def list_plans(
         .options(selectinload(Plan.transactions))
         .filter(Plan.user_id == user.id, Plan.deleted_at.is_(None))
     )
+    if not include_closed:
+        q = q.filter(Plan.closed_at.is_(None))
     plans = q.order_by(Plan.created_at.desc()).all()
     return [_to_plan_out(p) for p in plans]
 
@@ -197,7 +205,6 @@ def create_plan(
     db.add(plan)
     db.commit()
     db.refresh(plan)
-    capture_on_change_snapshot(db, user)
     return _to_plan_out(plan, [])
 
 
@@ -221,13 +228,10 @@ def create_plan_with_transactions(
     created: list[Transaction] = []
     for tx_data in data.transactions:
         payload = tx_data.model_copy(update={"plan_id": plan.id})
-        tx = _create_transaction_impl(
-            db, user, payload, capture_plan_snapshot=False
-        )
+        tx = _create_transaction_impl(db, user, payload)
         created.append(tx)
 
     db.commit()
-    capture_on_change_snapshot(db, user)
     plan = get_plan_or_404(db, user, plan.id)
     for tx in created:
         db.refresh(tx)
@@ -253,7 +257,34 @@ def update_plan(
         plan.direction = data.direction
     db.commit()
     db.refresh(plan)
-    capture_on_change_snapshot(db, user)
+    return _to_plan_out(get_plan_or_404(db, user, plan.id))
+
+
+@router.patch("/{plan_id}/close", response_model=PlanOut)
+def close_plan(
+    plan_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    plan = get_plan_or_404(db, user, plan_id)
+    if plan.closed_at is None:
+        plan.closed_at = datetime.now(timezone.utc)
+        db.commit()
+        db.refresh(plan)
+    return _to_plan_out(get_plan_or_404(db, user, plan.id))
+
+
+@router.patch("/{plan_id}/reopen", response_model=PlanOut)
+def reopen_plan(
+    plan_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    plan = get_plan_or_404(db, user, plan_id)
+    if plan.closed_at is not None:
+        plan.closed_at = None
+        db.commit()
+        db.refresh(plan)
     return _to_plan_out(get_plan_or_404(db, user, plan.id))
 
 
@@ -281,7 +312,6 @@ def delete_plan(
             .update({"deleted_at": now}, synchronize_session=False)
         )
     db.commit()
-    capture_on_change_snapshot(db, user)
     return None
 
 
@@ -304,6 +334,7 @@ def attach_transactions_to_plan(
 ):
     """Прикрепить существующие транзакции к плану (выставить plan_id)."""
     plan = get_plan_or_404(db, user, plan_id)
+    ensure_plan_is_open(plan)
     ids = list(dict.fromkeys(int(x) for x in data.transaction_ids))
     if not ids:
         raise HTTPException(status_code=400, detail="transaction_ids required")
@@ -359,7 +390,6 @@ def attach_transactions_to_plan(
                 seen.add(child.id)
 
     db.commit()
-    capture_on_change_snapshot(db, user)
     plan = get_plan_or_404(db, user, plan.id)
     return PlanAttachTransactionsOut(
         plan=_to_plan_out(plan),

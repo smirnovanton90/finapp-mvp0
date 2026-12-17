@@ -35,6 +35,7 @@ import {
   buildCategoryLookup,
   type CategoryLookup,
 } from "@/lib/categories";
+import { formatSnapshotOptionLabel } from "@/lib/plan-snapshot-labels";
 import {
   ACCENT,
   ACCENT_FILL_LIGHT_SOLID,
@@ -49,6 +50,7 @@ import {
   TX_HEADER_INCOME_BG,
 } from "@/lib/colors";
 import { getGoalProgressColor } from "@/lib/goal-progress-color";
+import { REPORT_SETTINGS_PANEL_STYLE } from "@/lib/gradients";
 import { formatAmount } from "@/lib/item-utils";
 import {
   getPeriodKey,
@@ -67,39 +69,11 @@ const PERIOD_OPTIONS: { value: PlanSnapshotPeriodType; label: string }[] = [
 const LIVE_SNAPSHOT_VALUE = "live";
 const MUTED = "rgba(255,255,255,0.55)";
 
-/** Панель настроек отчёта: глубина + лёгкое акцентное свечение. */
-const REPORT_SETTINGS_PANEL_STYLE = {
-  backgroundImage: [
-    "radial-gradient(120% 90% at 100% -10%, rgba(127, 92, 255, 0.34) 0%, transparent 52%)",
-    "radial-gradient(90% 70% at -5% 110%, rgba(85, 68, 209, 0.28) 0%, transparent 48%)",
-    "linear-gradient(165deg, #1C1A38 0%, #14152F 48%, #10122A 100%)",
-  ].join(", "),
-} as const;
-
 type SnapshotOption = {
   id: number | null;
   label: string;
 };
 
-function formatSnapshotAsOf(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString("ru-RU", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function formatSnapshotOptionLabel(snap: PlanSnapshotListItem): string {
-  const when = formatSnapshotAsOf(snap.as_of);
-  if (snap.label?.trim()) return `${snap.label.trim()} · ${when}`;
-  if (snap.reason === "period_start") return `Начало периода · ${when}`;
-  if (snap.reason === "on_change") return `После изменения · ${when}`;
-  return `Срез · ${when}`;
-}
 
 type PlanLayers = {
   planned: boolean;
@@ -553,7 +527,7 @@ export default function PlanFactReportPage() {
   const loadSnapshots = useCallback(async () => {
     if (status !== "authenticated" || !session) return;
     try {
-      // Базовый срез периода + недавние on_change/manual.
+      // Базовый срез периода + недавние ежедневные/ручные срезы.
       const [periodSnaps, recentSnaps] = await Promise.all([
         fetchPlanSnapshots({
           period_type: periodType,

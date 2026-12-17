@@ -907,6 +907,7 @@ class PlanOut(BaseModel):
     source: PlanSource = "MANUAL"
     photo_url: str | None = None
     photo_updated_at: datetime | None = None
+    closed_at: datetime | None = None
     deleted_at: datetime | None = None
     created_at: datetime
     total_count: int = 0
@@ -1462,6 +1463,7 @@ class PlanSnapshotListItemOut(BaseModel):
     period_type: PlanSnapshotPeriodType | None = None
     period_key: str | None = None
     label: str | None = None
+    comment: str | None = None
     created_at: datetime
     summary: PlanSnapshotSummaryOut
     content_hash: str
@@ -1473,6 +1475,12 @@ class PlanSnapshotOut(PlanSnapshotListItemOut):
 
 class PlanSnapshotCreate(BaseModel):
     label: str | None = Field(default=None, max_length=200)
+    comment: str | None = None
+
+
+class PlanSnapshotUpdate(BaseModel):
+    label: str | None = Field(default=None, max_length=200)
+    comment: str | None = None
 
 
 class PlanSnapshotCompareCurrencyAmount(BaseModel):

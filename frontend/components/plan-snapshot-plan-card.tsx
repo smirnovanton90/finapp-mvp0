@@ -1,0 +1,317 @@
+"use client";
+
+import { useMemo, useState } from "react";
+
+import { CategoryIconImage } from "@/components/category-icon-image";
+import { CommentChip } from "@/components/comment-chip";
+import { CurrencyChip } from "@/components/currency-chip";
+import {
+  formatPlanDateRange,
+  getPlanDueProgress,
+  getPlanScheduleProgress,
+  PlanMetricsList,
+  PlanProgressBars,
+  PlanVisualIcon,
+  type PlanMetricFilter,
+} from "@/components/plan-card";
+import type { CategoryLookup } from "@/lib/categories";
+import {
+  ACCENT_FILL_LIGHT_SOLID,
+  ACTIVE_TEXT_DARK,
+  GREEN_TRANSACTION,
+  PLACEHOLDER_COLOR_DARK,
+  RED,
+  TX_HEADER_EXPENSE_BG,
+  TX_HEADER_INCOME_BG,
+} from "@/lib/colors";
+import { formatGoalDateDayMonth } from "@/lib/goal-period";
+import { formatAmount } from "@/lib/item-utils";
+import { cn } from "@/lib/utils";
+
+const MUTED = "rgba(255,255,255,0.55)";
+
+export type SnapshotPlanTx = {
+  id: number;
+  plan_id: number | null;
+  date: string;
+  amount_minor: number;
+  currency: string;
+  category_id: number | null;
+  direction: string;
+  status: string;
+  comment: string | null;
+  parent_id: number | null;
+};
+
+export type SnapshotPlanInfo = {
+  id: number;
+  name: string;
+  direction: string;
+  comment: string | null;
+};
+
+type OpStatus = "realized" | "skipped" | "overdue" | "upcoming";
+
+function classifyOp(tx: SnapshotPlanTx, asOfDateKey: string): OpStatus {
+  if (tx.status === "REALIZED") return "realized";
+  if (tx.status === "SKIPPED") return "skipped";
+  const dateKey = (tx.date || "").slice(0, 10);
+  if (dateKey && dateKey < asOfDateKey) return "overdue";
+  return "upcoming";
+}
+
+function buildMetrics(txs: SnapshotPlanTx[], asOfDateKey: string) {
+  let plannedAmount = 0;
+  let realizedAmount = 0;
+  let skippedAmount = 0;
+  let overdueAmount = 0;
+  let upcomingAmount = 0;
+  let realizedCount = 0;
+  let skippedCount = 0;
+  let overdueCount = 0;
+  let upcomingCount = 0;
+  let firstDate: string | null = null;
+  let lastDate: string | null = null;
+  const byStatus: Record<OpStatus, SnapshotPlanTx[]> = {
+    realized: [],
+    skipped: [],
+    overdue: [],
+    upcoming: [],
+  };
+
+  for (const tx of txs) {
+    const amount = Math.max(0, tx.amount_minor || 0);
+    const status = classifyOp(tx, asOfDateKey);
+    const dateKey = (tx.date || "").slice(0, 10) || null;
+    if (dateKey) {
+      if (!firstDate || dateKey < firstDate) firstDate = dateKey;
+      if (!lastDate || dateKey > lastDate) lastDate = dateKey;
+    }
+    plannedAmount += amount;
+    byStatus[status].push(tx);
+    if (status === "realized") {
+      realizedAmount += amount;
+      realizedCount += 1;
+    } else if (status === "skipped") {
+      skippedAmount += amount;
+      skippedCount += 1;
+    } else if (status === "overdue") {
+      overdueAmount += amount;
+      overdueCount += 1;
+    } else {
+      upcomingAmount += amount;
+      upcomingCount += 1;
+    }
+  }
+
+  return {
+    metrics: {
+      total_count: txs.length,
+      realized_count: realizedCount,
+      skipped_count: skippedCount,
+      overdue_count: overdueCount,
+      upcoming_count: upcomingCount,
+      planned_amount_minor: plannedAmount,
+      realized_amount_minor: realizedAmount,
+      skipped_amount_minor: skippedAmount,
+      overdue_amount_minor: overdueAmount,
+      upcoming_amount_minor: upcomingAmount,
+      due_amount_minor: realizedAmount + overdueAmount,
+    },
+    byStatus,
+    firstDate,
+    lastDate,
+  };
+}
+
+export function PlanSnapshotPlanCard({
+  plan,
+  transactions,
+  asOfDateKey,
+  categoryLookup,
+  apiBase,
+}: {
+  plan: SnapshotPlanInfo;
+  transactions: SnapshotPlanTx[];
+  asOfDateKey: string;
+  categoryLookup: CategoryLookup;
+  apiBase: string;
+}) {
+  const [expanded, setExpanded] = useState<PlanMetricFilter | null>(null);
+  const isIncome = plan.direction === "INCOME";
+  const headerBg = isIncome ? TX_HEADER_INCOME_BG : TX_HEADER_EXPENSE_BG;
+  const currency = "RUB";
+
+  const { metrics, byStatus, firstDate, lastDate } = useMemo(
+    () => buildMetrics(transactions, asOfDateKey),
+    [transactions, asOfDateKey]
+  );
+
+  const dueProgress = getPlanDueProgress(
+    metrics.realized_amount_minor,
+    metrics.due_amount_minor,
+    isIncome ? "INCOME" : "EXPENSE"
+  );
+  const scheduleProgress = getPlanScheduleProgress(
+    metrics.realized_amount_minor,
+    metrics.planned_amount_minor
+  );
+  const periodLabel = formatPlanDateRange(firstDate, lastDate);
+  const commentText = plan.comment?.trim() || "";
+
+  const opsForFilter = (filter: PlanMetricFilter): SnapshotPlanTx[] => {
+    if (filter === "total") return transactions;
+    return byStatus[filter] ?? [];
+  };
+
+  const toggle = (filter: PlanMetricFilter) => {
+    setExpanded((prev) => (prev === filter ? null : filter));
+  };
+
+  return (
+    <article className="flex w-full flex-col overflow-hidden rounded-[10px] text-left">
+      <div
+        className="flex items-center gap-3 px-4 py-3"
+        style={{ backgroundColor: headerBg }}
+      >
+        <PlanVisualIcon size={36} />
+        <div className="min-w-0 flex-1">
+          {periodLabel ? (
+            <p
+              className="truncate text-[11px] font-normal leading-4"
+              style={{ color: MUTED }}
+            >
+              {periodLabel}
+            </p>
+          ) : null}
+          <p
+            className={cn(
+              "truncate text-base font-semibold leading-[18px]",
+              periodLabel && "mt-0.5"
+            )}
+            style={{ color: ACTIVE_TEXT_DARK }}
+          >
+            {plan.name}
+          </p>
+        </div>
+      </div>
+
+      <div
+        className="flex flex-col gap-3 px-4 py-3"
+        style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+      >
+        <div className="flex flex-col gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <span
+              className="text-[24px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
+              style={{ color: dueProgress.color }}
+            >
+              {formatAmount(metrics.realized_amount_minor)}
+            </span>
+            <span className="text-base font-medium" style={{ color: MUTED }}>
+              /
+            </span>
+            <span
+              className="text-[24px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
+              style={{ color: ACTIVE_TEXT_DARK }}
+            >
+              {formatAmount(metrics.planned_amount_minor)}
+            </span>
+            <CurrencyChip code={currency} />
+          </div>
+          <PlanProgressBars
+            dueProgress={dueProgress}
+            scheduleProgress={scheduleProgress}
+          />
+        </div>
+
+        <PlanMetricsList
+          plan={metrics}
+          currency={currency}
+          expandedFilter={expanded}
+          onMetricClick={toggle}
+          renderExpanded={(filter) => {
+            const items = opsForFilter(filter);
+            if (items.length === 0) {
+              return (
+                <p className="px-2 py-1 text-sm leading-5" style={{ color: MUTED }}>
+                  Нет операций.
+                </p>
+              );
+            }
+            return (
+              <div className="flex flex-col">
+                {items.map((tx) => {
+                  const path = tx.category_id
+                    ? categoryLookup.idToPath.get(tx.category_id) ?? []
+                    : [];
+                  const leaf = path.filter(Boolean).at(-1) ?? "Без категории";
+                  const dateLabel = tx.date
+                    ? formatGoalDateDayMonth(tx.date.slice(0, 10))
+                    : "—";
+                  const status = classifyOp(tx, asOfDateKey);
+                  return (
+                    <div
+                      key={tx.id}
+                      className="flex w-full items-center justify-between gap-3 rounded-md px-2 py-2"
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        {tx.category_id != null ? (
+                          <CategoryIconImage
+                            categoryId={tx.category_id}
+                            categoryLookup={categoryLookup}
+                            apiBase={apiBase}
+                            size={28}
+                            className="size-7 shrink-0 rounded-[6px] object-contain"
+                            fallbackIconColor={ACTIVE_TEXT_DARK}
+                          />
+                        ) : null}
+                        <div className="min-w-0">
+                          <p
+                            className="truncate text-sm font-normal leading-4"
+                            style={{ color: ACTIVE_TEXT_DARK }}
+                          >
+                            {dateLabel}
+                            {status === "skipped" ? (
+                              <span className="ml-2" style={{ color: MUTED }}>
+                                Не состоялся
+                              </span>
+                            ) : null}
+                          </p>
+                          <p
+                            className="truncate text-xs leading-4"
+                            style={{ color: PLACEHOLDER_COLOR_DARK }}
+                          >
+                            {leaf}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="flex shrink-0 items-center gap-1.5">
+                        <span
+                          className="text-sm font-medium tabular-nums leading-4"
+                          style={{
+                            color:
+                              status === "realized"
+                                ? GREEN_TRANSACTION
+                                : status === "overdue"
+                                  ? RED
+                                  : ACTIVE_TEXT_DARK,
+                          }}
+                        >
+                          {formatAmount(tx.amount_minor)}
+                        </span>
+                        <CurrencyChip code={tx.currency || "RUB"} className="shrink-0" />
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          }}
+        />
+
+        {commentText ? <CommentChip text={commentText} /> : null}
+      </div>
+    </article>
+  );
+}

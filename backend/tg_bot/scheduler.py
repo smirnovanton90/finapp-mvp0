@@ -76,8 +76,8 @@ async def _send_notifications_job() -> None:
 
 
 async def _ensure_plan_baselines_job() -> None:
-    """Раз в сутки: baseline week/month/year для пользователей с планами/бюджетами."""
-    from plan_snapshots import ensure_baselines_for_user
+    """Раз в сутки: period baselines + on_change-срез при изменении плана/бюджетов."""
+    from plan_snapshots import capture_daily_change_for_user, ensure_baselines_for_user
 
     db = SessionLocal()
     try:
@@ -87,6 +87,7 @@ async def _ensure_plan_baselines_job() -> None:
                 ensure_baselines_for_user(db, user)
             except Exception:
                 logger.exception("Failed plan baselines for user %s", user.id)
+            capture_daily_change_for_user(db, user)
     finally:
         db.close()
 

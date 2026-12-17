@@ -35,6 +35,7 @@ from schemas import (
     PlanSnapshotPeriodType,
     PlanSnapshotSection,
     PlanSnapshotSummaryOut,
+    PlanSnapshotUpdate,
 )
 from timezones import effective_timezone, transaction_instant
 
@@ -48,6 +49,67 @@ SECTION_NAMES: tuple[PlanSnapshotSection, ...] = (
     "planned_transactions",
     "budgets",
 )
+
+
+_PERIOD_START_TITLES: dict[str, str] = {
+    "WEEKLY": "Начало недели",
+    "MONTHLY": "Начало месяца",
+    "YEARLY": "Начало года",
+}
+
+_MONTH_LABELS_RU = (
+    "Январь",
+    "Февраль",
+    "Март",
+    "Апрель",
+    "Май",
+    "Июнь",
+    "Июль",
+    "Август",
+    "Сентябрь",
+    "Октябрь",
+    "Ноябрь",
+    "Декабрь",
+)
+
+
+def format_period_key_label(period_type: str | None, period_key: str | None) -> str | None:
+    if not period_key:
+        return None
+    if period_type == "YEARLY":
+        return period_key
+    if period_type == "MONTHLY":
+        try:
+            year_str, month_str = period_key.split("-", 1)
+            year, month = int(year_str), int(month_str)
+            if 1 <= month <= 12:
+                return f"{_MONTH_LABELS_RU[month - 1]} {year}"
+        except ValueError:
+            pass
+        return period_key
+    if period_type == "WEEKLY":
+        try:
+            year_str, week_str = period_key.split("-W", 1)
+            return f"Неделя {int(week_str)}, {year_str}"
+        except ValueError:
+            return period_key
+    return period_key
+
+
+def default_auto_snapshot_label(
+    reason: SnapshotReason,
+    *,
+    period_type: str | None = None,
+    period_key: str | None = None,
+) -> str:
+    """Название, фиксируемое при автоматическом создании среза."""
+    if reason == "on_change":
+        return "Ежедневный срез"
+    if reason == "period_start":
+        base = _PERIOD_START_TITLES.get(period_type or "", "Начало периода")
+        period = format_period_key_label(period_type, period_key)
+        return f"{base} · {period}" if period else base
+    return "Срез плана"
 
 
 def period_key_for(period_type: str, day: date) -> str:
@@ -110,17 +172,25 @@ def build_plan_snapshot_payload(db: Session, user_id: int) -> dict[str, Any]:
     plans = list(
         db.execute(
             select(Plan)
-            .where(Plan.user_id == user_id, Plan.deleted_at.is_(None))
+            .where(
+                Plan.user_id == user_id,
+                Plan.deleted_at.is_(None),
+                Plan.closed_at.is_(None),
+            )
             .order_by(Plan.id.asc())
         ).scalars()
     )
     planned_rows = (
         db.query(Transaction, Item.currency_code)
         .join(Item, Item.id == Transaction.primary_item_id)
+        .outerjoin(Plan, Plan.id == Transaction.plan_id)
         .filter(
             Transaction.user_id == user_id,
             Transaction.deleted_at.is_(None),
             Transaction.transaction_type == "PLANNED",
+            # Закрытые/удалённые планы и их операции в срезы не попадают.
+            or_(Transaction.plan_id.is_(None), Plan.closed_at.is_(None)),
+            or_(Plan.id.is_(None), Plan.deleted_at.is_(None)),
         )
         .order_by(Transaction.transaction_date.asc(), Transaction.id.asc())
         .all()
@@ -219,6 +289,7 @@ def _to_list_item(snap: PlanSnapshot) -> PlanSnapshotListItemOut:
         period_type=snap.period_type,  # type: ignore[arg-type]
         period_key=snap.period_key,
         label=snap.label,
+        comment=snap.comment,
         created_at=snap.created_at,
         summary=_summary_from_payload(snap.payload or {}),
         content_hash=snap.content_hash,
@@ -259,6 +330,7 @@ def _insert_snapshot(
     period_type: str | None = None,
     period_key: str | None = None,
     label: str | None = None,
+    comment: str | None = None,
     commit: bool = True,
 ) -> PlanSnapshot:
     snap = PlanSnapshot(
@@ -270,6 +342,7 @@ def _insert_snapshot(
         content_hash=content_hash,
         payload=payload,
         label=label,
+        comment=comment,
     )
     db.add(snap)
     if commit:
@@ -281,8 +354,10 @@ def _insert_snapshot(
     return snap
 
 
-def capture_on_change_snapshot(db: Session, user: User, *, commit: bool = True) -> PlanSnapshot | None:
-    """Снять on_change-срез, если содержимое изменилось относительно последнего снапшота."""
+def capture_daily_change_snapshot(
+    db: Session, user: User, *, commit: bool = True
+) -> PlanSnapshot | None:
+    """Ежедневный on_change-срез, если содержимое изменилось относительно последнего снапшота."""
     payload = build_plan_snapshot_payload(db, user.id)
     content_hash = hash_payload(payload)
     last = _last_snapshot(db, user.id)
@@ -294,6 +369,7 @@ def capture_on_change_snapshot(db: Session, user: User, *, commit: bool = True) 
         reason="on_change",
         payload=payload,
         content_hash=content_hash,
+        label=default_auto_snapshot_label("on_change"),
         commit=commit,
     )
 
@@ -303,16 +379,24 @@ def capture_manual_snapshot(
     user: User,
     *,
     label: str | None = None,
+    comment: str | None = None,
     commit: bool = True,
 ) -> PlanSnapshot:
     payload = build_plan_snapshot_payload(db, user.id)
     content_hash = hash_payload(payload)
     last = _last_snapshot(db, user.id)
     clean_label = (label.strip() if label else None) or None
+    clean_comment = (comment.strip() if comment else None) or None
     if last is not None and last.content_hash == content_hash:
         # Дедуп: тот же контент уже зафиксирован — не плодим копии.
+        changed = False
         if clean_label and clean_label != last.label:
             last.label = clean_label
+            changed = True
+        if clean_comment and clean_comment != last.comment:
+            last.comment = clean_comment
+            changed = True
+        if changed:
             if commit:
                 db.commit()
                 db.refresh(last)
@@ -326,6 +410,7 @@ def capture_manual_snapshot(
         payload=payload,
         content_hash=content_hash,
         label=clean_label,
+        comment=clean_comment,
         commit=commit,
     )
 
@@ -372,6 +457,9 @@ def ensure_period_baseline(
             as_of=as_of,
             period_type=period_type,
             period_key=key,
+            label=default_auto_snapshot_label(
+                "period_start", period_type=period_type, period_key=key
+            ),
             commit=commit,
         )
     except Exception:
@@ -392,18 +480,6 @@ def ensure_period_baseline(
         raise
 
 
-def transaction_affects_plan_snapshot(tx: Transaction | None) -> bool:
-    if tx is None:
-        return False
-    if tx.transaction_type == "PLANNED":
-        return True
-    if tx.plan_id is not None:
-        return True
-    if tx.realizes_planned_id is not None:
-        return True
-    return False
-
-
 def ensure_baselines_for_user(db: Session, user: User) -> None:
     for period_type in ("WEEKLY", "MONTHLY", "YEARLY"):
         try:
@@ -412,6 +488,14 @@ def ensure_baselines_for_user(db: Session, user: User) -> None:
             logger.exception(
                 "Failed to ensure %s baseline for user %s", period_type, user.id
             )
+
+
+def capture_daily_change_for_user(db: Session, user: User) -> None:
+    """Снять ежедневный срез при изменении плана/бюджетов (для cron)."""
+    try:
+        capture_daily_change_snapshot(db, user)
+    except Exception:
+        logger.exception("Failed daily plan snapshot for user %s", user.id)
 
 
 # ---------------------------------------------------------------------------
@@ -1196,7 +1280,9 @@ def _build_plan_fact_table(
     start, end = period_bounds(period_type, period_key)
     zone = ZoneInfo(effective_timezone(user))
     today = datetime.now(zone).date()
-    if start > today:
+    # Для среза плановый период (в т.ч. будущий) допустим: смотрим план/бюджеты среза.
+    # Для живого план-факта период должен быть историческим.
+    if snapshot_id is None and start > today:
         raise HTTPException(
             status_code=400,
             detail="Период должен быть историческим (начало не позже сегодня)",
@@ -1540,7 +1626,34 @@ def create_manual_plan_snapshot(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    snap = capture_manual_snapshot(db, user, label=data.label, commit=True)
+    snap = capture_manual_snapshot(
+        db, user, label=data.label, comment=data.comment, commit=True
+    )
+    item = _to_list_item(snap)
+    return PlanSnapshotOut(**item.model_dump(), payload=snap.payload or {})
+
+
+@router.patch("/{snapshot_id}", response_model=PlanSnapshotOut)
+def update_plan_snapshot(
+    snapshot_id: int,
+    data: PlanSnapshotUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    snap = (
+        db.query(PlanSnapshot)
+        .filter(PlanSnapshot.id == snapshot_id, PlanSnapshot.user_id == user.id)
+        .first()
+    )
+    if not snap:
+        raise HTTPException(status_code=404, detail="Snapshot not found")
+    fields = data.model_fields_set
+    if "label" in fields:
+        snap.label = (data.label.strip() if data.label else None) or None
+    if "comment" in fields:
+        snap.comment = (data.comment.strip() if data.comment else None) or None
+    db.commit()
+    db.refresh(snap)
     item = _to_list_item(snap)
     return PlanSnapshotOut(**item.model_dump(), payload=snap.payload or {})
 

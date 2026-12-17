@@ -12,10 +12,11 @@ export const SIDEBAR_BG = BACKGROUND_DT; // Keep for backward compatibility
 // Modal/card background color
 export const MODAL_BG = "#25243F";
 
-/** Шапка мобильной карточки: доход / расход / перевод */
+/** Шапка мобильной карточки: доход / расход / перевод / плановое */
 export const TX_HEADER_INCOME_BG = "#1B3A32";
 export const TX_HEADER_EXPENSE_BG = "#3A1F28";
 export const TX_HEADER_TRANSFER_BG = "#2A2550";
+export const TX_HEADER_PLANNED_BG = "#3A2714";
 
 // Фон выпадающих списков (селекторы: активы, категории, контрагенты)
 export const DROPDOWN_BG = "#25243F";

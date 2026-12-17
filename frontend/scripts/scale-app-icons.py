@@ -1,4 +1,4 @@
-"""Scale Finatik app icon content to fill more of the canvas (less padding)."""
+"""Generate Finatik app icons: transparent any-icons, opaque maskable."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -6,14 +6,19 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-ROOT = Path(__file__).resolve().parents[1] / "public"
-SOURCE = ROOT / "images" / "brand" / "finatik-icon.png"
+ROOT = Path(__file__).resolve().parents[1]
+PUBLIC = ROOT / "public"
+SOURCE = PUBLIC / "images" / "brand" / "finatik-icon.png"
+APP_DIR = ROOT / "app"
 
-# Target fill for regular (any) icons — diamonds read smaller than circles/squares,
-# so aim high (~90%) to match dock visual weight (Chrome/Spotify).
-ANY_FILL = 0.90
-# Maskable safe zone is center 80%; keep content just inside that.
-MASKABLE_FILL = 0.78
+# Regular (any) icons — slightly inset so the stack doesn't crowd the tile
+# (Windows taskbar / dock). Transparent background — no black square.
+ANY_FILL = 0.72
+# Maskable safe zone is center 80%; keep content inside that.
+MASKABLE_FILL = 0.72
+
+TRANSPARENT = (0, 0, 0, 0)
+OPAQUE_BLACK = (0, 0, 0, 255)
 
 
 def content_bbox(im: Image.Image, bright_thresh: int = 18, alpha_thresh: int = 10):
@@ -32,9 +37,11 @@ def analyze(path: Path) -> None:
     x0, y0, x1, y1 = content_bbox(im)
     w, h = im.size
     bw, bh = x1 - x0, y1 - y0
+    corner = im.getpixel((0, 0))
     print(
         f"{path.name:32} {w}x{h} content={bw}x{bh} "
-        f"fill={bw / w:.1%}x{bh / h:.1%} pad=({x0},{y0},{w - x1},{h - y1})"
+        f"fill={bw / w:.1%}x{bh / h:.1%} pad=({x0},{y0},{w - x1},{h - y1}) "
+        f"corner={corner}"
     )
 
 
@@ -43,7 +50,7 @@ def make_icon(
     size: int,
     fill: float,
     *,
-    background: tuple[int, int, int, int] = (0, 0, 0, 255),
+    background: tuple[int, int, int, int] = TRANSPARENT,
 ) -> Image.Image:
     x0, y0, x1, y1 = content_bbox(source)
     cropped = source.crop((x0, y0, x1, y1))
@@ -64,50 +71,58 @@ def make_icon(
 def main() -> None:
     print("Before:")
     for rel in [
-        "images/brand/finatik-icon.png",
-        "icons/icon-512.png",
-        "icons/icon-192.png",
-        "icons/icon-512-maskable.png",
-        "apple-touch-icon.png",
+        PUBLIC / "images" / "brand" / "finatik-icon.png",
+        PUBLIC / "icons" / "icon-512.png",
+        PUBLIC / "icons" / "icon-192.png",
+        PUBLIC / "icons" / "icon-512-maskable.png",
+        PUBLIC / "apple-touch-icon.png",
+        APP_DIR / "icon.png",
+        APP_DIR / "apple-icon.png",
     ]:
-        analyze(ROOT / rel)
+        if rel.exists():
+            analyze(rel)
 
     source = Image.open(SOURCE).convert("RGBA")
 
-    # Master brand asset at 1024 with larger fill
-    brand = make_icon(source, 1024, ANY_FILL)
+    # Master brand asset — transparent, moderated fill
+    brand = make_icon(source, 1024, ANY_FILL, background=TRANSPARENT)
     brand.save(SOURCE, optimize=True)
     print(f"\nWrote {SOURCE}")
 
-    # Regular PWA icons
-    icon_512 = make_icon(source, 512, ANY_FILL)
-    icon_512.save(ROOT / "icons" / "icon-512.png", optimize=True)
+    # Regular PWA icons (purpose: any) — transparent for Windows/macOS/iOS
+    icon_512 = make_icon(source, 512, ANY_FILL, background=TRANSPARENT)
+    icon_512.save(PUBLIC / "icons" / "icon-512.png", optimize=True)
 
-    icon_192 = make_icon(source, 192, ANY_FILL)
-    icon_192.save(ROOT / "icons" / "icon-192.png", optimize=True)
+    icon_192 = make_icon(source, 192, ANY_FILL, background=TRANSPARENT)
+    icon_192.save(PUBLIC / "icons" / "icon-192.png", optimize=True)
 
-    # Maskable: opaque black, content in safe zone
-    maskable = make_icon(source, 512, MASKABLE_FILL, background=(0, 0, 0, 255))
-    # Ensure fully opaque RGB for Android maskable
-    maskable_rgb = Image.new("RGBA", (512, 512), (0, 0, 0, 255))
+    # Next.js app icons
+    icon_512.save(APP_DIR / "icon.png", optimize=True)
+    apple = make_icon(source, 180, ANY_FILL, background=TRANSPARENT)
+    apple.save(APP_DIR / "apple-icon.png", optimize=True)
+
+    # Maskable: opaque black, content in safe zone (Android adaptive)
+    maskable = make_icon(source, 512, MASKABLE_FILL, background=OPAQUE_BLACK)
+    maskable_rgb = Image.new("RGBA", (512, 512), OPAQUE_BLACK)
     maskable_rgb.paste(maskable, (0, 0), maskable)
-    maskable_rgb.save(ROOT / "icons" / "icon-512-maskable.png", optimize=True)
+    maskable_rgb.save(PUBLIC / "icons" / "icon-512-maskable.png", optimize=True)
 
-    # Apple touch icons (180)
-    apple = make_icon(source, 180, ANY_FILL)
-    apple.save(ROOT / "apple-touch-icon.png", optimize=True)
-    apple.save(ROOT / "apple-touch-icon-precomposed.png", optimize=True)
+    # Apple touch icons — transparent (no filled square)
+    apple.save(PUBLIC / "apple-touch-icon.png", optimize=True)
+    apple.save(PUBLIC / "apple-touch-icon-precomposed.png", optimize=True)
 
     print("\nAfter:")
     for rel in [
-        "images/brand/finatik-icon.png",
-        "icons/icon-512.png",
-        "icons/icon-192.png",
-        "icons/icon-512-maskable.png",
-        "apple-touch-icon.png",
-        "apple-touch-icon-precomposed.png",
+        PUBLIC / "images" / "brand" / "finatik-icon.png",
+        PUBLIC / "icons" / "icon-512.png",
+        PUBLIC / "icons" / "icon-192.png",
+        PUBLIC / "icons" / "icon-512-maskable.png",
+        PUBLIC / "apple-touch-icon.png",
+        PUBLIC / "apple-touch-icon-precomposed.png",
+        APP_DIR / "icon.png",
+        APP_DIR / "apple-icon.png",
     ]:
-        analyze(ROOT / rel)
+        analyze(rel)
 
 
 if __name__ == "__main__":

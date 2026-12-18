@@ -74,6 +74,7 @@ import {
   AI_ASSISTANT_CLOSED_PATH,
   AI_ASSISTANT_ICON_PATH,
   transactionTypeIconPath,
+  transferIconPath,
 } from "@/lib/image-paths";
 import { ACCENT, ACCENT_FILL_LIGHT_SOLID, ACTIVE_TEXT_DARK, BURGUNDY, GREEN, GREEN_TRANSACTION, MODAL_BG, ORANGE, ORANGE_FILL, OVERDUE_FILL, RED, TX_HEADER_EXPENSE_BG, TX_HEADER_INCOME_BG } from "@/lib/colors";
 import { cn } from "@/lib/utils";
@@ -1539,14 +1540,26 @@ function PlannedPaymentRowsList({
       {rows.map((row) => (
         <span key={row.id} className="flex items-center gap-3">
           <span className="grid size-7 shrink-0 place-items-center">
-            <CategoryIconImage
-              categoryId={row.categoryId}
-              categoryLookup={categoryLookup}
-              apiBase={API_BASE}
-              size={28}
-              className="size-7 rounded-[6px] object-contain"
-              fallbackIconColor={ACCENT}
-            />
+            {row.direction === "TRANSFER" ? (
+              <Image
+                src={transferIconPath("png")!}
+                alt=""
+                width={28}
+                height={28}
+                unoptimized
+                className="size-7 rounded-[6px] object-contain"
+                aria-hidden
+              />
+            ) : (
+              <CategoryIconImage
+                categoryId={row.categoryId}
+                categoryLookup={categoryLookup}
+                apiBase={API_BASE}
+                size={28}
+                className="size-7 rounded-[6px] object-contain"
+                fallbackIconColor={ACCENT}
+              />
+            )}
           </span>
           <span className="min-w-0 flex-1">
             {row.categoryName ? (
@@ -3775,7 +3788,7 @@ export default function DashboardPage() {
                         Итого
                       </span>
                     </span>
-                    <span className="flex w-[8.5rem] shrink-0 flex-col items-stretch gap-1">
+                    <span className="flex min-w-[8.5rem] shrink-0 flex-col items-stretch gap-1">
                       {budgetsProgressLoading ? (
                         <>
                           <MobileNumberSkeleton className="ml-auto h-[18px] w-28" />
@@ -3783,9 +3796,8 @@ export default function DashboardPage() {
                         </>
                       ) : (
                         <>
-                          <span className="text-right text-base font-medium leading-[18px] tabular-nums text-white/90">
-                            {formatRub(filteredBudgetsTotal.spent)} /{" "}
-                            {formatRub(filteredBudgetsTotal.planned)}
+                          <span className="whitespace-nowrap text-right text-base font-medium leading-[18px] tabular-nums text-white/90">
+                            {formatRub(filteredBudgetsTotal.spent)} / {formatRub(filteredBudgetsTotal.planned)}
                           </span>
                           <GoalProgressBar
                             progress={filteredBudgetsTotal.progress}

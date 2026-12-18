@@ -22,8 +22,8 @@ import {
   PLACEHOLDER_COLOR_DARK,
 } from "@/lib/colors";
 import {
-  diffFieldLabel,
-  formatDiffScalar,
+  changesNote,
+  summarizeGroupChanges,
 } from "@/lib/plan-snapshot-diff";
 
 function asEntity(raw: Record<string, unknown> | null | undefined) {
@@ -39,12 +39,18 @@ function toPlanInfo(entity: Record<string, unknown>, fallbackId: number): Snapsh
   };
 }
 
+function entityAmountMinor(entity: Record<string, unknown>): number {
+  const raw = entity.amount_minor ?? entity.amount_primary_minor ?? 0;
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.trunc(n) : 0;
+}
+
 function toPlanTx(entity: Record<string, unknown>): SnapshotPlanTx {
   return {
     id: Number(entity.id),
     plan_id: entity.plan_id == null ? null : Number(entity.plan_id),
     date: String(entity.date || ""),
-    amount_minor: Number(entity.amount_minor || 0),
+    amount_minor: entityAmountMinor(entity),
     currency: String(entity.currency || "RUB"),
     category_id: entity.category_id == null ? null : Number(entity.category_id),
     direction: String(entity.direction || ""),
@@ -71,20 +77,6 @@ function displayEntity(item: PlanSnapshotDiffItem): Record<string, unknown> {
   return asEntity(item.to_entity ?? item.from_entity);
 }
 
-function changesNote(
-  item: PlanSnapshotDiffItem,
-  context?: { currency?: string }
-): string | null {
-  if (item.kind !== "changed" || item.changes.length === 0) return null;
-  return item.changes
-    .map((change) => {
-      const from = formatDiffScalar(change.field, change.from_value, context);
-      const to = formatDiffScalar(change.field, change.to_value, context);
-      return `${diffFieldLabel(change.field)}: ${from} → ${to}`;
-    })
-    .join(" · ");
-}
-
 function addCurrency(
   bag: Record<string, number>,
   currency: string,
@@ -98,21 +90,21 @@ function txSignedDelta(item: PlanSnapshotDiffItem): {
   direction: string;
   currency: string;
   delta: number;
-} | null {
+} {
   const from = asEntity(item.from_entity);
   const to = asEntity(item.to_entity);
   if (item.kind === "added") {
     return {
       direction: String(to.direction || ""),
       currency: String(to.currency || "RUB").toUpperCase(),
-      delta: Number(to.amount_minor || 0),
+      delta: entityAmountMinor(to),
     };
   }
   if (item.kind === "removed") {
     return {
       direction: String(from.direction || ""),
       currency: String(from.currency || "RUB").toUpperCase(),
-      delta: -Number(from.amount_minor || 0),
+      delta: -entityAmountMinor(from),
     };
   }
   const currency = String(
@@ -121,7 +113,7 @@ function txSignedDelta(item: PlanSnapshotDiffItem): {
   return {
     direction: String(to.direction || from.direction || ""),
     currency,
-    delta: Number(to.amount_minor || 0) - Number(from.amount_minor || 0),
+    delta: entityAmountMinor(to) - entityAmountMinor(from),
   };
 }
 
@@ -179,13 +171,50 @@ export function PlanSnapshotDiffView({
 
   const planNameById = useMemo(() => {
     const map = new Map<number, SnapshotPlanInfo>();
+    // Сначала — справочник из обоих срезов (в т.ч. неизменённые планы).
+    for (const [rawId, ref] of Object.entries(diff.plans_by_id ?? {})) {
+      const id = Number(rawId);
+      if (!Number.isFinite(id)) continue;
+      if (String(ref.direction || "") === "TRANSFER") continue;
+      map.set(id, {
+        id,
+        name: ref.name || `План #${id}`,
+        direction: ref.direction || "EXPENSE",
+        comment: null,
+      });
+    }
+    // Дельта планов перекрывает (актуальное имя после изменения).
     for (const item of planItems) {
       const entity = displayEntity(item);
       if (String(entity.direction || "") === "TRANSFER") continue;
       map.set(item.id, toPlanInfo(entity, item.id));
     }
     return map;
-  }, [planItems]);
+  }, [diff.plans_by_id, planItems]);
+
+  const planLabelById = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const [id, info] of planNameById) {
+      map.set(id, info.name);
+    }
+    return map;
+  }, [planNameById]);
+
+  const categoryNameById = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const [id, path] of categoryLookup.idToPath) {
+      map.set(id, path.join(" / "));
+    }
+    return map;
+  }, [categoryLookup]);
+
+  const noteContext = useMemo(
+    () => ({
+      planNameById: planLabelById,
+      categoryNameById,
+    }),
+    [planLabelById, categoryNameById]
+  );
 
   const grouped = useMemo(() => {
     const byPlan = new Map<
@@ -195,13 +224,17 @@ export function PlanSnapshotDiffView({
         planDiff: PlanSnapshotDiffItem | null;
         txs: SnapshotPlanTx[];
         txHighlights: Record<number, PlanSnapshotTxHighlight>;
-        txNotes: string[];
+        txDiffs: PlanSnapshotDiffItem[];
       }
     >();
     const orphanIncome: SnapshotPlanTx[] = [];
     const orphanExpense: SnapshotPlanTx[] = [];
     const orphanHighlights: Record<number, PlanSnapshotTxHighlight> = {};
-    const orphanNotes: string[] = [];
+    const orphanDiffs: PlanSnapshotDiffItem[] = [];
+    const planIncome: Record<string, number> = {};
+    const planExpense: Record<string, number> = {};
+    const orphanIncomeTotals: Record<string, number> = {};
+    const orphanExpenseTotals: Record<string, number> = {};
 
     const ensurePlan = (planId: number, seed?: SnapshotPlanInfo) => {
       let entry = byPlan.get(planId);
@@ -221,10 +254,36 @@ export function PlanSnapshotDiffView({
         planDiff,
         txs: [],
         txHighlights: {},
-        txNotes: [],
+        txDiffs: [],
       };
       byPlan.set(planId, entry);
       return entry;
+    };
+
+    const accountPlanTx = (
+      item: PlanSnapshotDiffItem,
+      tx: SnapshotPlanTx,
+      planDirection: string
+    ) => {
+      const signed = txSignedDelta(item);
+      if (!signed.delta) return;
+      const currency = (tx.currency || signed.currency || "RUB").toUpperCase();
+      const isIncome =
+        planDirection === "INCOME" ||
+        tx.direction === "INCOME" ||
+        signed.direction === "INCOME";
+      addCurrency(isIncome ? planIncome : planExpense, currency, signed.delta);
+    };
+
+    const accountOrphanTx = (item: PlanSnapshotDiffItem, tx: SnapshotPlanTx) => {
+      const signed = txSignedDelta(item);
+      if (!signed.delta) return;
+      const currency = (tx.currency || signed.currency || "RUB").toUpperCase();
+      if (tx.direction === "INCOME" || signed.direction === "INCOME") {
+        addCurrency(orphanIncomeTotals, currency, signed.delta);
+      } else {
+        addCurrency(orphanExpenseTotals, currency, signed.delta);
+      }
     };
 
     for (const [planId, planDiff] of planDiffById) {
@@ -234,19 +293,18 @@ export function PlanSnapshotDiffView({
     for (const item of txItems) {
       const entity = displayEntity(item);
       const tx = toPlanTx(entity);
-      const note = changesNote(item, { currency: tx.currency });
       if (tx.plan_id == null) {
         if (tx.direction === "INCOME") orphanIncome.push(tx);
         else orphanExpense.push(tx);
         orphanHighlights[tx.id] = item.kind;
-        if (note) orphanNotes.push(note);
+        orphanDiffs.push(item);
+        accountOrphanTx(item, tx);
         continue;
       }
-      // Skip txs belonging to transfer plans that we filtered out and that aren't in map
+      const knownPlan = planNameById.get(tx.plan_id);
       const planDiff = planDiffById.get(tx.plan_id);
-      if (!planDiff && !planNameById.has(tx.plan_id)) {
-        // Still show under a synthetic plan card if plan entity didn't change
-        // but we don't know direction — infer from tx
+      if (!planDiff && !knownPlan) {
+        // Крайний случай: план не попал ни в дельту, ни в справочник срезов.
         const entry = ensurePlan(tx.plan_id, {
           id: tx.plan_id,
           name: `План #${tx.plan_id}`,
@@ -255,15 +313,17 @@ export function PlanSnapshotDiffView({
         });
         entry.txs.push(tx);
         entry.txHighlights[tx.id] = item.kind;
-        if (note) entry.txNotes.push(note);
+        entry.txDiffs.push(item);
+        accountPlanTx(item, tx, entry.plan.direction);
         continue;
       }
-      const entry = ensurePlan(tx.plan_id);
+      const entry = ensurePlan(tx.plan_id, knownPlan);
       // Don't attach transfer-plan txs
       if (entry.plan.direction === "TRANSFER") continue;
       entry.txs.push(tx);
       entry.txHighlights[tx.id] = item.kind;
-      if (note) entry.txNotes.push(note);
+      entry.txDiffs.push(item);
+      accountPlanTx(item, tx, entry.plan.direction);
     }
 
     const plans = Array.from(byPlan.values())
@@ -280,49 +340,23 @@ export function PlanSnapshotDiffView({
       orphanIncome,
       orphanExpense,
       orphanHighlights,
-      orphanNotes,
+      orphanDiffs,
+      planIncome,
+      planExpense,
+      orphanIncomeTotals,
+      orphanExpenseTotals,
     };
   }, [planDiffById, planNameById, txItems]);
 
-  const planSectionTotals = useMemo(() => {
-    const income: Record<string, number> = {};
-    const expense: Record<string, number> = {};
-    for (const item of txItems) {
-      const entity = displayEntity(item);
-      if (entity.plan_id == null) continue;
-      const plan = planDiffById.get(Number(entity.plan_id));
-      const planDir =
-        plan != null
-          ? String(displayEntity(plan).direction || "")
-          : String(entity.direction || "");
-      if (planDir === "TRANSFER") continue;
-      const delta = txSignedDelta(item);
-      if (!delta) continue;
-      if (delta.direction === "INCOME" || planDir === "INCOME") {
-        addCurrency(income, delta.currency, delta.delta);
-      } else {
-        addCurrency(expense, delta.currency, delta.delta);
-      }
-    }
-    return { income, expense };
-  }, [txItems, planDiffById]);
+  const planSectionTotals = {
+    income: grouped.planIncome,
+    expense: grouped.planExpense,
+  };
 
-  const orphanSectionTotals = useMemo(() => {
-    const income: Record<string, number> = {};
-    const expense: Record<string, number> = {};
-    for (const item of txItems) {
-      const entity = displayEntity(item);
-      if (entity.plan_id != null) continue;
-      const delta = txSignedDelta(item);
-      if (!delta) continue;
-      if (delta.direction === "INCOME") {
-        addCurrency(income, delta.currency, delta.delta);
-      } else {
-        addCurrency(expense, delta.currency, delta.delta);
-      }
-    }
-    return { income, expense };
-  }, [txItems]);
+  const orphanSectionTotals = {
+    income: grouped.orphanIncomeTotals,
+    expense: grouped.orphanExpenseTotals,
+  };
 
   const budgetSectionTotals = useMemo(() => {
     let income = 0;
@@ -377,10 +411,6 @@ export function PlanSnapshotDiffView({
                   : entry.txs.length > 0 || entry.planDiff
                     ? "changed"
                     : null);
-            const noteParts = [
-              entry.planDiff ? changesNote(entry.planDiff) : null,
-              ...entry.txNotes,
-            ].filter(Boolean);
             return (
               <PlanSnapshotPlanCard
                 key={entry.plan.id}
@@ -391,7 +421,11 @@ export function PlanSnapshotDiffView({
                 apiBase={apiBase}
                 txHighlights={entry.txHighlights}
                 highlight={planKind}
-                highlightNote={noteParts.length ? noteParts.join(" · ") : null}
+                highlightNotes={summarizeGroupChanges(
+                  entry.planDiff,
+                  entry.txDiffs,
+                  noteContext
+                )}
                 onOpenPlan={(plan) => {
                   if (plan.id > 0) router.push(`/financial-planning/${plan.id}`);
                 }}
@@ -427,11 +461,14 @@ export function PlanSnapshotDiffView({
               apiBase={apiBase}
               txHighlights={grouped.orphanHighlights}
               highlight="changed"
-              highlightNote={
-                grouped.orphanNotes.length
-                  ? grouped.orphanNotes.join(" · ")
-                  : null
-              }
+              highlightNotes={summarizeGroupChanges(
+                null,
+                grouped.orphanDiffs.filter((item) => {
+                  const entity = displayEntity(item);
+                  return String(entity.direction || "") === "INCOME";
+                }),
+                noteContext
+              )}
               onOpenTransaction={(tx) => {
                 if (tx.id > 0) router.push(`/transactions/${tx.id}`);
               }}
@@ -451,11 +488,14 @@ export function PlanSnapshotDiffView({
               apiBase={apiBase}
               txHighlights={grouped.orphanHighlights}
               highlight="changed"
-              highlightNote={
-                grouped.orphanNotes.length
-                  ? grouped.orphanNotes.join(" · ")
-                  : null
-              }
+              highlightNotes={summarizeGroupChanges(
+                null,
+                grouped.orphanDiffs.filter((item) => {
+                  const entity = displayEntity(item);
+                  return String(entity.direction || "") !== "INCOME";
+                }),
+                noteContext
+              )}
               onOpenTransaction={(tx) => {
                 if (tx.id > 0) router.push(`/transactions/${tx.id}`);
               }}
@@ -483,7 +523,7 @@ export function PlanSnapshotDiffView({
                 categoryLookup={categoryLookup}
                 apiBase={apiBase}
                 highlight={item.kind}
-                highlightNote={changesNote(item)}
+                highlightNotes={changesNote(item, noteContext)}
                 onOpen={(b) => {
                   if (b.id > 0) router.push(`/budgets/${b.id}`);
                 }}

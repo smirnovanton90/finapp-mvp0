@@ -10,18 +10,18 @@ import {
   PlanVisualIcon,
   type PlanMetricFilter,
 } from "@/components/plan-card";
+import {
+  DIFF_STATUS_STYLE,
+  PlanSnapshotDiffStatusChip,
+  type PlanSnapshotDiffStatus,
+} from "@/components/plan-snapshot-diff-status-chip";
 import type { CategoryLookup } from "@/lib/categories";
 import {
   ACCENT_FILL_LIGHT_SOLID,
   ACTIVE_TEXT_DARK,
-  GREEN,
-  GREEN_FILL,
   GREEN_TRANSACTION,
-  ORANGE,
-  ORANGE_FILL,
   PLACEHOLDER_COLOR_DARK,
   RED,
-  RED_FILL,
   TX_HEADER_EXPENSE_BG,
   TX_HEADER_INCOME_BG,
 } from "@/lib/colors";
@@ -31,16 +31,7 @@ import { cn } from "@/lib/utils";
 
 const MUTED = "rgba(255,255,255,0.55)";
 
-export type PlanSnapshotTxHighlight = "added" | "removed" | "changed";
-
-const TX_HIGHLIGHT_STYLE: Record<
-  PlanSnapshotTxHighlight,
-  { color: string; bg: string; label: string }
-> = {
-  added: { color: GREEN, bg: GREEN_FILL, label: "Добавлено" },
-  removed: { color: RED, bg: RED_FILL, label: "Удалено" },
-  changed: { color: ORANGE, bg: ORANGE_FILL, label: "Изменено" },
-};
+export type PlanSnapshotTxHighlight = PlanSnapshotDiffStatus;
 
 export type SnapshotPlanTx = {
   id: number;
@@ -146,7 +137,7 @@ export function PlanSnapshotPlanCard({
   onOpenTransaction,
   txHighlights,
   highlight = null,
-  highlightNote = null,
+  highlightNotes = null,
 }: {
   plan: SnapshotPlanInfo;
   transactions: SnapshotPlanTx[];
@@ -159,14 +150,14 @@ export function PlanSnapshotPlanCard({
   txHighlights?: Record<number, PlanSnapshotTxHighlight>;
   /** Подсветка всей карточки плана при сравнении срезов. */
   highlight?: PlanSnapshotTxHighlight | null;
-  highlightNote?: string | null;
+  /** Краткие строки сводки изменений (сравнение срезов). */
+  highlightNotes?: string[] | null;
 }) {
   const [expanded, setExpanded] = useState<PlanMetricFilter | null>(null);
   const isIncome = plan.direction === "INCOME";
   const headerBg = isIncome ? TX_HEADER_INCOME_BG : TX_HEADER_EXPENSE_BG;
   const currency = "RUB";
   const canOpenPlan = Boolean(onOpenPlan) && plan.id > 0;
-  const planHighlight = highlight ? TX_HIGHLIGHT_STYLE[highlight] : null;
 
   const { metrics, byStatus, firstDate, lastDate } = useMemo(
     () => buildMetrics(transactions, asOfDateKey),
@@ -233,24 +224,25 @@ export function PlanSnapshotPlanCard({
             {plan.name}
           </p>
         </div>
-        {planHighlight ? (
-          <span
-            className="inline-flex shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium leading-none"
-            style={{ color: planHighlight.color, backgroundColor: planHighlight.bg }}
-          >
-            {planHighlight.label}
-          </span>
-        ) : null}
+        {highlight ? <PlanSnapshotDiffStatusChip status={highlight} /> : null}
       </div>
 
       <div
         className="flex flex-col gap-3 px-4 py-3"
         style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
       >
-        {highlightNote ? (
-          <p className="text-xs font-medium leading-4" style={{ color: MUTED }}>
-            {highlightNote}
-          </p>
+        {highlightNotes && highlightNotes.length > 0 ? (
+          <ul className="flex flex-col gap-1">
+            {highlightNotes.map((note, index) => (
+              <li
+                key={`${index}-${note.slice(0, 24)}`}
+                className="text-xs font-medium leading-4"
+                style={{ color: MUTED }}
+              >
+                {note}
+              </li>
+            ))}
+          </ul>
         ) : null}
         <PlanMetricsList
           plan={metrics}
@@ -280,7 +272,7 @@ export function PlanSnapshotPlanCard({
                   const canOpenTx = Boolean(onOpenTransaction) && tx.id > 0;
                   const highlight = txHighlights?.[tx.id];
                   const highlightStyle = highlight
-                    ? TX_HIGHLIGHT_STYLE[highlight]
+                    ? DIFF_STATUS_STYLE[highlight]
                     : null;
                   return (
                     <div
@@ -344,15 +336,12 @@ export function PlanSnapshotPlanCard({
                             className="truncate text-xs leading-4"
                             style={{ color: PLACEHOLDER_COLOR_DARK }}
                           >
-                            {leaf}
-                            {highlightStyle ? (
-                              <span
-                                className="ml-2 font-medium"
-                                style={{ color: highlightStyle.color }}
-                              >
-                                {highlightStyle.label}
-                              </span>
-                            ) : null}
+                            <span className="inline-flex min-w-0 items-center gap-1.5">
+                              <span className="truncate">{leaf}</span>
+                              {highlight ? (
+                                <PlanSnapshotDiffStatusChip status={highlight} />
+                              ) : null}
+                            </span>
                           </p>
                         </div>
                       </div>

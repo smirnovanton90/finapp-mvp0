@@ -2,6 +2,11 @@
 
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { CurrencyChip } from "@/components/currency-chip";
+import {
+  DIFF_STATUS_STYLE,
+  PlanSnapshotDiffStatusChip,
+  type PlanSnapshotDiffStatus,
+} from "@/components/plan-snapshot-diff-status-chip";
 import { SelectionChip } from "@/components/selection-chip";
 import type { CategoryLookup } from "@/lib/categories";
 import {
@@ -9,12 +14,6 @@ import {
   ACCENT_FILL_LIGHT,
   ACCENT_FILL_LIGHT_SOLID,
   ACTIVE_TEXT_DARK,
-  GREEN,
-  GREEN_FILL,
-  ORANGE,
-  ORANGE_FILL,
-  RED,
-  RED_FILL,
   TX_HEADER_EXPENSE_BG,
   TX_HEADER_INCOME_BG,
 } from "@/lib/colors";
@@ -34,31 +33,7 @@ export type SnapshotBudgetInfo = {
   custom_end_date: string | null;
 };
 
-export type PlanSnapshotBudgetHighlight = "added" | "removed" | "changed";
-
-const BUDGET_HIGHLIGHT_STYLE: Record<
-  PlanSnapshotBudgetHighlight,
-  { color: string; bg: string; label: string; ring: string }
-> = {
-  added: {
-    color: GREEN,
-    bg: GREEN_FILL,
-    label: "Добавлено",
-    ring: "ring-2 ring-[rgba(52,211,153,0.55)]",
-  },
-  removed: {
-    color: RED,
-    bg: RED_FILL,
-    label: "Удалено",
-    ring: "ring-2 ring-[rgba(251,76,79,0.55)]",
-  },
-  changed: {
-    color: ORANGE,
-    bg: ORANGE_FILL,
-    label: "Изменено",
-    ring: "ring-2 ring-[rgba(255,141,40,0.55)]",
-  },
-};
+export type PlanSnapshotBudgetHighlight = PlanSnapshotDiffStatus;
 
 type PlanSnapshotBudgetCardProps = {
   budget: SnapshotBudgetInfo;
@@ -66,7 +41,7 @@ type PlanSnapshotBudgetCardProps = {
   apiBase: string;
   onOpen?: (budget: SnapshotBudgetInfo) => void;
   highlight?: PlanSnapshotBudgetHighlight | null;
-  highlightNote?: string | null;
+  highlightNotes?: string[] | null;
 };
 
 export function PlanSnapshotBudgetCard({
@@ -75,7 +50,7 @@ export function PlanSnapshotBudgetCard({
   apiBase,
   onOpen,
   highlight = null,
-  highlightNote = null,
+  highlightNotes = null,
 }: PlanSnapshotBudgetCardProps) {
   const path = categoryLookup.idToPath.get(budget.category_id) ?? [];
   const leaf = path.filter(Boolean).at(-1) ?? "";
@@ -87,7 +62,7 @@ export function PlanSnapshotBudgetCard({
     GOAL_PERIOD_LABELS[budget.period as keyof typeof GOAL_PERIOD_LABELS] ??
     budget.period;
   const canOpen = Boolean(onOpen) && budget.id > 0;
-  const highlightStyle = highlight ? BUDGET_HIGHLIGHT_STYLE[highlight] : null;
+  const highlightStyle = highlight ? DIFF_STATUS_STYLE[highlight] : null;
 
   return (
     <article
@@ -134,14 +109,7 @@ export function PlanSnapshotBudgetCard({
           ) : null}
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1.5">
-          {highlightStyle ? (
-            <span
-              className="inline-flex rounded-full px-2.5 py-1 text-[11px] font-medium leading-none"
-              style={{ color: highlightStyle.color, backgroundColor: highlightStyle.bg }}
-            >
-              {highlightStyle.label}
-            </span>
-          ) : null}
+          {highlight ? <PlanSnapshotDiffStatusChip status={highlight} /> : null}
           <SelectionChip
             label={periodLabel}
             style={{
@@ -165,10 +133,18 @@ export function PlanSnapshotBudgetCard({
           </span>
           <CurrencyChip code="RUB" tone={amountTone} />
         </div>
-        {highlightNote ? (
-          <p className="text-xs font-medium leading-4" style={{ color: MUTED }}>
-            {highlightNote}
-          </p>
+        {highlightNotes && highlightNotes.length > 0 ? (
+          <ul className="flex flex-col gap-1">
+            {highlightNotes.map((note, index) => (
+              <li
+                key={`${index}-${note.slice(0, 24)}`}
+                className="text-xs font-medium leading-4"
+                style={{ color: MUTED }}
+              >
+                {note}
+              </li>
+            ))}
+          </ul>
         ) : null}
       </div>
     </article>

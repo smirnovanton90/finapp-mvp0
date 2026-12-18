@@ -33,6 +33,7 @@ from schemas import (
     PlanSnapshotDiffFieldChange,
     PlanSnapshotDiffItem,
     PlanSnapshotDiffOut,
+    PlanSnapshotDiffPlanRef,
     PlanSnapshotDiffSection,
     PlanSnapshotDiffSummary,
     PlanSnapshotListItemOut,
@@ -1627,6 +1628,24 @@ def _currency_delta(
     return out
 
 
+def _plans_by_id_from_payloads(
+    *payloads: dict[str, Any],
+) -> dict[str, PlanSnapshotDiffPlanRef]:
+    """Имена планов из payload срезов — нужны, когда в дельте есть только plan_id."""
+    out: dict[str, PlanSnapshotDiffPlanRef] = {}
+    for payload in payloads:
+        for row in list((payload.get("sections") or {}).get("plans") or []):
+            raw_id = row.get("id")
+            if raw_id is None:
+                continue
+            key = str(int(raw_id))
+            name = str(row.get("name") or "").strip() or f"План #{key}"
+            direction = str(row.get("direction") or "EXPENSE")
+            # Более новый срез (последний payload) перекрывает имя при расхождении.
+            out[key] = PlanSnapshotDiffPlanRef(name=name, direction=direction)
+    return out
+
+
 def _build_snapshot_diff(
     from_snap: PlanSnapshot, to_snap: PlanSnapshot
 ) -> PlanSnapshotDiffOut:
@@ -1669,6 +1688,7 @@ def _build_snapshot_diff(
         identical=total_changes == 0,
         summary=summary,
         sections=sections_out,
+        plans_by_id=_plans_by_id_from_payloads(from_payload, to_payload),
     )
 
 

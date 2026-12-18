@@ -1552,6 +1552,13 @@ class PlanSnapshotDiffSummary(BaseModel):
     total_changes: int = 0
 
 
+class PlanSnapshotDiffPlanRef(BaseModel):
+    """Справочник плана из payload срезов — чтобы в дельте показывать имя, а не id."""
+
+    name: str
+    direction: str = "EXPENSE"
+
+
 class PlanSnapshotDiffOut(BaseModel):
     """Дельта между двумя срезами: только отличия (to − from)."""
 
@@ -1560,6 +1567,8 @@ class PlanSnapshotDiffOut(BaseModel):
     identical: bool = False
     summary: PlanSnapshotDiffSummary
     sections: dict[str, PlanSnapshotDiffSection] = Field(default_factory=dict)
+    # id плана → имя/направление из обоих срезов (в т.ч. для неизменённых планов).
+    plans_by_id: dict[str, PlanSnapshotDiffPlanRef] = Field(default_factory=dict)
 
 
 class PlanFactDirectionTotals(BaseModel):

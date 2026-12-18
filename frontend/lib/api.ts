@@ -3316,6 +3316,11 @@ export type PlanSnapshotDiffSummary = {
   total_changes: number;
 };
 
+export type PlanSnapshotDiffPlanRef = {
+  name: string;
+  direction: string;
+};
+
 export type PlanSnapshotDiffOut = {
   from_snapshot: PlanSnapshotListItem;
   to_snapshot: PlanSnapshotListItem;
@@ -3326,6 +3331,8 @@ export type PlanSnapshotDiffOut = {
     planned_transactions?: PlanSnapshotDiffSection;
     budgets?: PlanSnapshotDiffSection;
   };
+  /** id плана → имя/направление из обоих срезов (в т.ч. неизменённые планы). */
+  plans_by_id?: Record<string, PlanSnapshotDiffPlanRef>;
 };
 
 /** Дельта между двумя срезами (только отличия). */

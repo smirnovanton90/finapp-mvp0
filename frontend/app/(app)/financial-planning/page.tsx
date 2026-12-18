@@ -48,6 +48,7 @@ import {
   type CategoryNode,
 } from "@/lib/categories";
 import { parseRubToCents } from "@/lib/format-rub";
+import { matchesCreatorFilter } from "@/lib/entity-source";
 import {
   clearPageFilters,
   loadPageFilters,
@@ -80,6 +81,7 @@ type PersistedPlanningFilters = {
   onlyWithOverdue?: boolean;
   showActive?: boolean;
   showDeleted?: boolean;
+  creator?: string[];
 };
 
 const CATEGORY_PLACEHOLDER = "-";
@@ -128,6 +130,7 @@ export default function FinancialPlanningPage() {
   const [onlyWithOverdue, setOnlyWithOverdue] = useState(false);
   const [showActivePlans, setShowActivePlans] = useState(true);
   const [showDeletedPlans, setShowDeletedPlans] = useState(false);
+  const [creatorFilter, setCreatorFilter] = useState<Set<string>>(new Set());
   const [filtersHydrated, setFiltersHydrated] = useState(false);
 
   const load = useCallback(async (silent = false) => {
@@ -190,6 +193,7 @@ export default function FinancialPlanningPage() {
       setOnlyWithOverdue(Boolean(saved.onlyWithOverdue));
       setShowActivePlans(saved.showActive !== false);
       setShowDeletedPlans(Boolean(saved.showDeleted));
+      setCreatorFilter(new Set(saved.creator ?? []));
       if ((saved.name ?? "").trim()) setMobileSearchOpen(true);
     }
     setFiltersHydrated(true);
@@ -206,7 +210,8 @@ export default function FinancialPlanningPage() {
     Boolean(commentFilter.trim()) ||
     onlyWithOverdue ||
     !showActivePlans ||
-    showDeletedPlans;
+    showDeletedPlans ||
+    creatorFilter.size > 0;
 
   useEffect(() => {
     if (!filtersHydrated) return;
@@ -229,6 +234,7 @@ export default function FinancialPlanningPage() {
       onlyWithOverdue,
       showActive: showActivePlans,
       showDeleted: showDeletedPlans,
+      creator: Array.from(creatorFilter),
     };
     savePageFilters(PLANNING_FILTERS_KEY, payload);
   }, [
@@ -245,6 +251,7 @@ export default function FinancialPlanningPage() {
     onlyWithOverdue,
     showActivePlans,
     showDeletedPlans,
+    creatorFilter,
   ]);
 
   const resetAllFilters = useCallback(() => {
@@ -259,6 +266,7 @@ export default function FinancialPlanningPage() {
     setOnlyWithOverdue(false);
     setShowActivePlans(true);
     setShowDeletedPlans(false);
+    setCreatorFilter(new Set());
     setMobileSearchOpen(false);
     clearPageFilters(PLANNING_FILTERS_KEY);
   }, []);
@@ -393,6 +401,7 @@ export default function FinancialPlanningPage() {
         return false;
       }
       if (onlyWithOverdue && plan.overdue_count <= 0) return false;
+      if (!matchesCreatorFilter(plan.source, creatorFilter)) return false;
 
       if (selectedItemFilterIds.size > 0) {
         const itemIds = planMembership.itemIdsByPlan.get(plan.id);
@@ -437,6 +446,7 @@ export default function FinancialPlanningPage() {
     selectedCategoryFilterKeys,
     selectedCounterpartyFilterIds,
     planMembership,
+    creatorFilter,
   ]);
 
   const toggleQuickDirection = (value: PlanDirection) => {
@@ -487,6 +497,8 @@ export default function FinancialPlanningPage() {
                     setShowActivePlans={setShowActivePlans}
                     showDeletedPlans={showDeletedPlans}
                     setShowDeletedPlans={setShowDeletedPlans}
+                    creatorFilter={creatorFilter}
+                    setCreatorFilter={setCreatorFilter}
                   />
                 </div>,
                 el
@@ -530,6 +542,26 @@ export default function FinancialPlanningPage() {
             active={onlyWithOverdue}
             activeColor={RED}
             onClick={() => setOnlyWithOverdue((v) => !v)}
+          />
+          <QuickFilterChip
+            label="Мои"
+            active={creatorFilter.size === 1 && creatorFilter.has("mine")}
+            onClick={() =>
+              setCreatorFilter((prev) =>
+                prev.size === 1 && prev.has("mine") ? new Set() : new Set(["mine"])
+              )
+            }
+          />
+          <QuickFilterChip
+            label="Финатик"
+            active={creatorFilter.size === 1 && creatorFilter.has("finatik")}
+            onClick={() =>
+              setCreatorFilter((prev) =>
+                prev.size === 1 && prev.has("finatik")
+                  ? new Set()
+                  : new Set(["finatik"])
+              )
+            }
           />
         </SimpleMobileFilterBar>
 

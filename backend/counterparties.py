@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
 from fastapi.responses import Response
 from PIL import Image
 import httpx
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError, OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
 
@@ -348,10 +348,25 @@ def list_counterparties_page(
         stmt = stmt.where(Counterparty.deleted_at.is_(None))
     if source:
         source_set = set(s.upper() for s in source)
-        if source_set == {"ADDED"}:
-            stmt = stmt.where(Counterparty.owner_user_id == user.id)
-        elif source_set == {"DEFAULT"}:
-            stmt = stmt.where(Counterparty.owner_user_id.is_(None))
+        clauses = []
+        if "ADDED" in source_set:
+            clauses.append(
+                and_(
+                    Counterparty.owner_user_id == user.id,
+                    or_(Counterparty.source.is_(None), Counterparty.source != "AI"),
+                )
+            )
+        if "FINATIK" in source_set:
+            clauses.append(
+                and_(
+                    Counterparty.owner_user_id == user.id,
+                    Counterparty.source == "AI",
+                )
+            )
+        if "DEFAULT" in source_set:
+            clauses.append(Counterparty.owner_user_id.is_(None))
+        if clauses:
+            stmt = stmt.where(or_(*clauses))
     if status_active and not status_deleted:
         stmt = stmt.where(Counterparty.deleted_at.is_(None))
     elif status_deleted and not status_active:
@@ -841,10 +856,9 @@ def find_counterparty_logo(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """Find a logo via existing BYOK web_search and store it on the counterparty."""
+    """Find a logo via existing web_search (BYOK or platform keys)."""
+    from ai_chat.credentials import resolve_credentials
     from ai_chat.tool_bridge import _dispatch_web_tool, _pick_web_search_backend
-    from integration_token_crypto import decrypt_token
-    from models import AiProviderConnection
 
     counterparty = db.get(Counterparty, counterparty_id)
     if not counterparty or counterparty.owner_user_id != user.id:
@@ -854,31 +868,12 @@ def find_counterparty_logo(
     if counterparty.entity_type != "LEGAL":
         raise HTTPException(status_code=400, detail="Поиск логотипа доступен только для организаций.")
 
-    deepseek_key = None
-    deepseek_base = None
-    yandex_key = None
-    yandex_folder = None
-
-    rows = list(
-        db.execute(
-            select(AiProviderConnection).where(AiProviderConnection.user_id == user.id)
-        ).scalars()
-    )
-    for row in rows:
-        provider = (row.provider or "").strip().lower()
-        settings_json = row.settings_json if isinstance(row.settings_json, dict) else {}
-        if not row.api_key_ciphertext:
-            continue
-        try:
-            key = decrypt_token(row.api_key_ciphertext)
-        except Exception:
-            continue
-        if provider == "deepseek":
-            deepseek_key = key
-            deepseek_base = row.base_url or settings_json.get("base_url")
-        elif provider in ("yandex", "yandex_ai", "yandex-ai"):
-            yandex_key = key
-            yandex_folder = settings_json.get("folder_id")
+    ds_creds = resolve_credentials(db, user, "deepseek")
+    ya_creds = resolve_credentials(db, user, "yandex")
+    deepseek_key = ds_creds.api_key if ds_creds else None
+    deepseek_base = ds_creds.base_url if ds_creds else None
+    yandex_key = ya_creds.api_key if ya_creds else None
+    yandex_folder = ya_creds.folder_id if ya_creds else None
 
     backend = _pick_web_search_backend(
         None,

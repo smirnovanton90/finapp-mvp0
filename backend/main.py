@@ -40,6 +40,9 @@ from models import (
     BrokerImportedOperation,
     BrokerAccountLink,
     BrokerPositionLink,
+    AiChatThread,
+    AiChatAction,
+    AiUserMemory,
 )
 from config import settings
 from schemas import (
@@ -1080,24 +1083,48 @@ def get_me(
     return user
 
 
-@app.post("/users/me/accounting-start-date", response_model=UserMeOut)
-def set_accounting_start_date(
-    payload: AccountingStartDateUpdate,
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-):
-    if payload.accounting_start_date > date_type.today():
+def apply_accounting_start_date(
+    db: Session,
+    user: User,
+    new_date: date_type,
+    *,
+    align_open_dates: bool = False,
+) -> dict:
+    """Move accounting start earlier. Later dates are rejected."""
+    if new_date > date_type.today():
         raise HTTPException(
             status_code=400,
             detail="Accounting start date cannot be later than today.",
         )
-    if user.accounting_start_date is not None and payload.accounting_start_date > user.accounting_start_date:
+    previous = user.accounting_start_date
+    if previous is not None and new_date > previous:
         raise HTTPException(
             status_code=400,
             detail="Accounting start date cannot be later than the currently set date.",
         )
-    user.accounting_start_date = payload.accounting_start_date
+
+    aligned_ids: list[int] = []
+    if align_open_dates and previous is not None and new_date < previous:
+        # Счета, заведённые в день старта учёта, уже существовали раньше.
+        # Без сдвига open_date операции до этой даты всё равно отклоняются.
+        rows = (
+            db.query(Item)
+            .filter(
+                Item.user_id == user.id,
+                Item.archived_at.is_(None),
+                Item.closed_at.is_(None),
+                Item.open_date == previous,
+                Item.open_date > new_date,
+            )
+            .all()
+        )
+        for item in rows:
+            item.open_date = new_date
+            aligned_ids.append(item.id)
+
+    user.accounting_start_date = new_date
     db.add(user)
+    db.flush()
 
     db.execute(
         text(
@@ -1111,10 +1138,26 @@ def set_accounting_start_date(
              where user_id = :user_id
             """
         ),
-        {"start_date": payload.accounting_start_date, "user_id": user.id},
+        {"start_date": new_date, "user_id": user.id},
     )
 
     db.commit()
+    db.refresh(user)
+    return {
+        "ok": True,
+        "accounting_start_date": new_date.isoformat(),
+        "previous_accounting_start_date": previous.isoformat() if previous else None,
+        "aligned_item_ids": aligned_ids,
+    }
+
+
+@app.post("/users/me/accounting-start-date", response_model=UserMeOut)
+def set_accounting_start_date(
+    payload: AccountingStartDateUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    apply_accounting_start_date(db, user, payload.accounting_start_date)
     db.refresh(user)
     return user
 
@@ -1263,6 +1306,10 @@ def reset_all_user_data(
     )
     # 10. Telegram link codes
     db.query(TelegramLinkCode).filter(TelegramLinkCode.user_id == user.id).delete(synchronize_session=False)
+    # 10b. AI chat: после «Начать сначала» диалог тоже начинается заново.
+    db.query(AiChatAction).filter(AiChatAction.user_id == user.id).delete(synchronize_session=False)
+    db.query(AiUserMemory).filter(AiUserMemory.user_id == user.id).delete(synchronize_session=False)
+    db.query(AiChatThread).filter(AiChatThread.user_id == user.id).delete(synchronize_session=False)
     # 11. Onboarding: set to PENDING so onboarding shows again
     stmt = select(OnboardingState).where(
         OnboardingState.user_id == user.id,
@@ -1283,6 +1330,7 @@ def reset_all_user_data(
     user.telegram_notify_minute = None
     user.telegram_notify_enabled = True
     user.accounting_start_date = None
+    user.chat_onboarding_step = None
     db.add(user)
     db.commit()
     db.refresh(user)

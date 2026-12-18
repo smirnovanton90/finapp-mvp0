@@ -4,6 +4,8 @@ import Image from "next/image";
 import type { ReactNode } from "react";
 
 import { CardIcon } from "@/components/card-icon";
+import { FinatikMark } from "@/components/finatik-mark";
+import { isFinatikSource } from "@/lib/entity-source";
 import { CommentChip } from "@/components/comment-chip";
 import { CurrencyChip } from "@/components/currency-chip";
 import { GoalProgressBar } from "@/components/goal-progress-bar";
@@ -441,6 +443,7 @@ export function PlanCard({
               {plan.name}
             </p>
           </div>
+          {isFinatikSource(plan.source) ? <FinatikMark size={28} /> : null}
         </div>
 
         <div
@@ -518,6 +521,7 @@ export function PlanCard({
             {plan.name}
           </h2>
         </div>
+        {isFinatikSource(plan.source) ? <FinatikMark size={28} /> : null}
       </div>
 
       <div className="pb-4 pl-[19px] pr-4">

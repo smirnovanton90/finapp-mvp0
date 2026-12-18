@@ -15,6 +15,8 @@ export type CategoryNode = {
   photo_updated_at?: string | null;
   children?: CategoryNode[];
   synonyms?: string[];
+  /** MANUAL | AI | IMPORTED — происхождение записи. */
+  source?: "MANUAL" | "AI" | "IMPORTED";
 };
 
 export type CategoryMaps = {
@@ -24,8 +26,10 @@ export type CategoryMaps = {
 };
 
 const LEGACY_CATEGORY_STORAGE_KEY = "finapp.categories.v1";
-export const CATEGORY_STORAGE_KEY = "finapp.categories.v2";
-export const CATEGORY_ETAG_STORAGE_KEY = "finapp.categories.etag.v2";
+const PREVIOUS_CATEGORY_STORAGE_KEY = "finapp.categories.v2";
+const PREVIOUS_CATEGORY_ETAG_STORAGE_KEY = "finapp.categories.etag.v2";
+export const CATEGORY_STORAGE_KEY = "finapp.categories.v3";
+export const CATEGORY_ETAG_STORAGE_KEY = "finapp.categories.etag.v3";
 
 function createId() {
   return Math.floor(Math.random() * 1_000_000_000) + Date.now();
@@ -267,6 +271,7 @@ function coerceNodes(value: unknown): CategoryNode[] | null {
             ? item.photo_updated_at
             : undefined,
         children: Array.isArray(item.children) ? walk(item.children) : undefined,
+        source: typeof item.source === "string" ? item.source : undefined,
       }));
   return walk(value);
 }
@@ -277,6 +282,12 @@ export function readStoredCategories(): CategoryNode[] | null {
   if (!raw) {
     if (window.localStorage.getItem(LEGACY_CATEGORY_STORAGE_KEY)) {
       window.localStorage.removeItem(LEGACY_CATEGORY_STORAGE_KEY);
+    }
+    if (window.localStorage.getItem(PREVIOUS_CATEGORY_STORAGE_KEY)) {
+      window.localStorage.removeItem(PREVIOUS_CATEGORY_STORAGE_KEY);
+    }
+    if (window.localStorage.getItem(PREVIOUS_CATEGORY_ETAG_STORAGE_KEY)) {
+      window.localStorage.removeItem(PREVIOUS_CATEGORY_ETAG_STORAGE_KEY);
     }
     return null;
   }

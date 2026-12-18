@@ -24,6 +24,8 @@ import { useCounterpartyImage } from "@/hooks/use-counterparty-image";
 import { useCategoryImage } from "@/hooks/use-category-icon";
 import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CardIcon } from "@/components/card-icon";
+import { FinatikMark } from "@/components/finatik-mark";
+import { isFinatikSource } from "@/lib/entity-source";
 import { CurrencyChip, type CurrencyChipTone } from "@/components/currency-chip";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CommentChip } from "@/components/comment-chip";
@@ -873,6 +875,7 @@ export function TransactionMobileCard({
             <AmountWithChip text={signedAmount} color={amountColor} currency={primaryCode} tone={tone} />
           </span>
         ) : null}
+        {isFinatikSource(tx.source) ? <FinatikMark size={28} /> : null}
         <TypeMark type={tx.transaction_type === "PLANNED" ? "PLANNED" : "ACTUAL"} />
         <StatusMark
           confirmed={isConfirmed}

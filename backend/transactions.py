@@ -266,6 +266,7 @@ def _apply_transaction_list_filters(
     due_as_of: date | None = None,
     min_amount: int | None = None,
     max_amount: int | None = None,
+    source: list[str] | None = None,
     omit: frozenset[str] = frozenset(),
 ):
     """Общие фильтры списка транзакций. omit — разделы, чей собственный фильтр не применяется."""
@@ -404,6 +405,17 @@ def _apply_transaction_list_filters(
             stmt = stmt.where(abs_amount >= min_amount)
         if max_amount is not None:
             stmt = stmt.where(abs_amount <= max_amount)
+    if source and "source" not in omit:
+        wanted = {value.lower() for value in source}
+        clauses = []
+        if "mine" in wanted:
+            clauses.append(
+                or_(Transaction.source.is_(None), Transaction.source == "MANUAL")
+            )
+        if "finatik" in wanted:
+            clauses.append(Transaction.source == "AI_MCP_IMPORT")
+        if clauses:
+            stmt = stmt.where(or_(*clauses))
     return stmt
 
 
@@ -766,6 +778,7 @@ def list_transactions_page(
     due_as_of: date | None = None,
     min_amount: int | None = Query(default=None, ge=0),
     max_amount: int | None = Query(default=None, ge=0),
+    source: list[str] | None = Query(default=None),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -801,6 +814,7 @@ def list_transactions_page(
         due_as_of=due_as_of,
         min_amount=min_amount,
         max_amount=max_amount,
+        source=source,
     )
     if cursor:
         cursor_dt, cursor_created_at, cursor_id = _parse_cursor(cursor)
@@ -883,6 +897,7 @@ def list_transactions_counts(
     due_as_of: date | None = None,
     min_amount: int | None = Query(default=None, ge=0),
     max_amount: int | None = Query(default=None, ge=0),
+    source: list[str] | None = Query(default=None),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -917,6 +932,7 @@ def list_transactions_counts(
         due_as_of=due_as_of,
         min_amount=min_amount,
         max_amount=max_amount,
+        source=source,
     )
 
     stmt = stmt.group_by(Transaction.direction)
@@ -958,6 +974,7 @@ def list_transaction_filter_facets(
     due_as_of: date | None = None,
     min_amount: int | None = Query(default=None, ge=0),
     max_amount: int | None = Query(default=None, ge=0),
+    source: list[str] | None = Query(default=None),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -992,6 +1009,7 @@ def list_transaction_filter_facets(
             due_as_of=due_as_of,
             min_amount=min_amount,
             max_amount=max_amount,
+            source=source,
             omit=omit,
         )
 

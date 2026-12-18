@@ -17,6 +17,7 @@ import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
 import { buildCategoryLookup, type CategoryNode } from "@/lib/categories";
 import type { CounterpartyOut, GoalPeriod } from "@/lib/api";
 import { GOAL_PERIOD_LABELS } from "@/lib/goal-period";
+import { CreatorFilterSection } from "@/components/creator-filter-section";
 
 export type BudgetDirectionFilter = "INCOME" | "EXPENSE";
 
@@ -46,6 +47,8 @@ export type GoalsMobileFiltersFormProps = {
   filterStatus: Set<string>;
   setFilterStatus: (next: Set<string>) => void;
   apiBase: string;
+  creatorFilter: Set<string>;
+  setCreatorFilter: (next: Set<string>) => void;
 };
 
 export function GoalsMobileFiltersForm(props: GoalsMobileFiltersFormProps) {
@@ -292,6 +295,11 @@ export function GoalsMobileFiltersForm(props: GoalsMobileFiltersFormProps) {
           noTapScale
         />
       </FilterSectionTitle>
+
+      <CreatorFilterSection
+        value={props.creatorFilter}
+        onChange={props.setCreatorFilter}
+      />
 
       <FilterSectionTitle
         title="Статус"

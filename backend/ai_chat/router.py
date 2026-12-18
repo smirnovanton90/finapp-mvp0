@@ -11,6 +11,8 @@ from sqlalchemy.orm import Session
 from fastapi.responses import HTMLResponse
 
 from ai_chat import memory as ai_memory
+from ai_chat.credentials import platform_available, resolve_credentials
+from ai_chat.chat_onboarding import start_chat_onboarding
 from ai_chat.orchestrator import infer_provider, run_chat_turn
 from ai_chat.personas import list_personas_public
 from ai_chat.providers import deepseek as deepseek_provider
@@ -30,11 +32,18 @@ from ai_chat.schemas import (
     AiThreadCreate,
     AiThreadOut,
     AiThreadPatch,
+    AiTokenUsageOut,
+)
+from ai_chat.usage import (
+    SOURCE_DASHBOARD_BRIEF,
+    assert_platform_quota,
+    record_usage,
+    usage_summary,
 )
 from ai_chat.widgets import read_widget_html, widget_kinds
 from auth import get_current_user
 from db import get_db
-from integration_token_crypto import decrypt_token, encrypt_token
+from integration_token_crypto import encrypt_token
 from models import AiChatMessage, AiChatThread, AiProviderConnection, User
 
 router = APIRouter(prefix="/users/me/ai", tags=["ai-chat"])
@@ -76,11 +85,20 @@ def _folder_id_from_settings(settings_json: Any) -> str | None:
 
 
 def _connection_out(row: AiProviderConnection | None, provider: str) -> AiConnectionOut:
+    platform = platform_available(provider)
     if not row:
-        return AiConnectionOut(provider=provider, has_key=False)
+        return AiConnectionOut(
+            provider=provider,
+            has_key=False,
+            platform_available=platform,
+            chat_available=platform,
+        )
+    has_key = bool(row.api_key_ciphertext)
     return AiConnectionOut(
         provider=row.provider,
-        has_key=bool(row.api_key_ciphertext),
+        has_key=has_key,
+        platform_available=platform,
+        chat_available=has_key or platform,
         default_model=row.default_model,
         base_url=row.base_url,
         folder_id=_folder_id_from_settings(row.settings_json),
@@ -143,6 +161,17 @@ def _attachments_out(raw) -> list[AiAttachmentOut]:
     return out
 
 
+def _quick_replies_out(raw: Any) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    for item in raw:
+        text = str(item or "").strip()
+        if text:
+            out.append(text[:80])
+    return out[:6]
+
+
 def _message_out(m: AiChatMessage) -> AiMessageOut:
     cards = m.ui_cards_json if isinstance(m.ui_cards_json, list) else []
     return AiMessageOut(
@@ -153,6 +182,7 @@ def _message_out(m: AiChatMessage) -> AiMessageOut:
         name=m.name,
         tool_calls_json=m.tool_calls_json,
         ui_cards=cards,
+        quick_replies=_quick_replies_out(m.quick_replies_json),
         attachments=_attachments_out(m.attachments_json),
         persona_id=m.persona_id,
         created_at=m.created_at,
@@ -251,7 +281,9 @@ def delete_deepseek_connection(
         row.api_key_ciphertext = None
         db.add(row)
         db.commit()
-    return AiConnectionOut(provider=PROVIDER_DEEPSEEK, has_key=False)
+        db.refresh(row)
+        return _connection_out(row, PROVIDER_DEEPSEEK)
+    return _connection_out(None, PROVIDER_DEEPSEEK)
 
 
 @router.get("/connections/yandex", response_model=AiConnectionOut)
@@ -314,7 +346,15 @@ def delete_yandex_connection(
         db.add(row)
         db.commit()
         return _connection_out(row, PROVIDER_YANDEX)
-    return AiConnectionOut(provider=PROVIDER_YANDEX, has_key=False)
+    return _connection_out(None, PROVIDER_YANDEX)
+
+
+@router.get("/usage", response_model=AiTokenUsageOut)
+def get_ai_token_usage(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    return AiTokenUsageOut(**usage_summary(db, user))
 
 
 @router.get("/personas", response_model=list[AiPersonaOut])
@@ -332,6 +372,60 @@ def get_conversation(
 ):
     thread = ai_memory.get_or_create_primary_thread(db, user)
     return _conversation_out(thread)
+
+
+@router.post("/chat-onboarding/start")
+def start_conversation_onboarding(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    step = start_chat_onboarding(db, user)
+    return {"step": step}
+
+
+@router.get("/chat-onboarding")
+def get_conversation_onboarding(
+    user: User = Depends(get_current_user),
+):
+    return {"step": user.chat_onboarding_step}
+
+
+@router.post("/chat-onboarding/greet", response_model=AiMessageOut)
+def greet_conversation_onboarding(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    from ai_chat.chat_onboarding import GREETING_TEXT, is_active
+
+    start_chat_onboarding(db, user)
+    db.refresh(user)
+    thread = ai_memory.get_or_create_primary_thread(db, user)
+    existing = (
+        _public_messages_query(db, thread.id)
+        .order_by(AiChatMessage.created_at.asc(), AiChatMessage.id.asc())
+        .first()
+    )
+    if existing is not None:
+        last = (
+            _public_messages_query(db, thread.id)
+            .order_by(AiChatMessage.created_at.desc(), AiChatMessage.id.desc())
+            .first()
+        )
+        if last is not None and last.role == "assistant":
+            return _message_out(last)
+        raise HTTPException(status_code=409, detail="Диалог уже начат")
+    if not is_active(user.chat_onboarding_step):
+        raise HTTPException(status_code=409, detail="Онбординг в чате уже завершён")
+    row = AiChatMessage(
+        thread_id=thread.id,
+        role="assistant",
+        content=GREETING_TEXT,
+        persona_id="finatik",
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return _message_out(row)
 
 
 @router.get("/conversation/messages", response_model=AiMessagesPageOut)
@@ -385,6 +479,8 @@ def send_conversation_message(
     user: User = Depends(get_current_user),
 ):
     thread = ai_memory.get_or_create_primary_thread(db, user)
+    if "соберем, что у меня есть сейчас" in (payload.content or "").lower().replace("ё", "е"):
+        start_chat_onboarding(db, user)
     attachments_payload = [
         {
             "filename": a.filename,
@@ -817,26 +913,20 @@ def dashboard_brief(
     except Exception:
         user_digest, digest_tips = "", []
 
-    deepseek = _get_connection(db, user, PROVIDER_DEEPSEEK)
-    yandex = _get_connection(db, user, PROVIDER_YANDEX)
-    use_provider = (
-        PROVIDER_DEEPSEEK
-        if deepseek and deepseek.api_key_ciphertext
-        else PROVIDER_YANDEX
-        if yandex and yandex.api_key_ciphertext
-        else None
-    )
-    if not use_provider:
+    deepseek_creds = resolve_credentials(db, user, PROVIDER_DEEPSEEK)
+    yandex_creds = resolve_credentials(db, user, PROVIDER_YANDEX)
+    creds = deepseek_creds or yandex_creds
+    if not creds:
         return AiDashboardBriefOut(
             text=_fallback_dashboard_brief(payload, extra_tips=digest_tips),
             source="fallback",
         )
 
-    conn = deepseek if use_provider == PROVIDER_DEEPSEEK else yandex
-    assert conn is not None and conn.api_key_ciphertext
+    use_provider = creds.provider
+    api_key = creds.api_key
     try:
-        api_key = decrypt_token(conn.api_key_ciphertext)
-    except Exception:
+        assert_platform_quota(db, user, billed_to=creds.source)
+    except RuntimeError:
         return AiDashboardBriefOut(
             text=_fallback_dashboard_brief(payload, extra_tips=digest_tips),
             source="fallback",
@@ -887,32 +977,45 @@ def dashboard_brief(
 
     try:
         if use_provider == PROVIDER_YANDEX:
-            folder_id = _folder_id_from_settings(conn.settings_json)
+            folder_id = creds.folder_id
             if not folder_id:
                 return AiDashboardBriefOut(
                     text=_fallback_dashboard_brief(payload, extra_tips=digest_tips),
                     source="fallback",
                 )
-            model = (conn.default_model or "yandexgpt-lite/latest").strip()
+            model = (creds.default_model or "yandexgpt-lite/latest").strip()
             raw = yandex_provider.chat_completions(
                 api_key=api_key,
                 folder_id=folder_id,
                 model=model,
                 messages=messages,
                 tools=None,
-                base_url=conn.base_url,
+                base_url=creds.base_url,
                 timeout_s=25.0,
             )
         else:
-            model = (conn.default_model or "deepseek-chat").strip() or "deepseek-chat"
+            model = (creds.default_model or "deepseek-chat").strip() or "deepseek-chat"
             raw = deepseek_provider.chat_completions(
                 api_key=api_key,
                 model=model,
                 messages=messages,
                 tools=None,
-                base_url=conn.base_url,
+                base_url=creds.base_url,
                 timeout_s=25.0,
             )
+        try:
+            record_usage(
+                db,
+                user,
+                raw=raw,
+                provider=use_provider,
+                model=model,
+                billed_to=creds.source,
+                source=SOURCE_DASHBOARD_BRIEF,
+                messages=messages,
+            )
+        except Exception:
+            pass
         choice = (raw.get("choices") or [{}])[0]
         msg = choice.get("message") or {}
         text = str(msg.get("content") or "").strip().strip('"').strip("'")

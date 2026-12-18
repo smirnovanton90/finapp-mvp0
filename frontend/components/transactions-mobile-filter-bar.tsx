@@ -76,6 +76,8 @@ export function TransactionsMobileFilterBar({
   normalizeCategoryValue,
   itemTxCounts,
   categoryTxCounts,
+  creatorFilter,
+  onToggleCreator,
 }: {
   filtersActive: boolean;
   selectedDirections: Set<Direction>;
@@ -97,6 +99,8 @@ export function TransactionsMobileFilterBar({
   normalizeCategoryValue: (value: string) => string;
   itemTxCounts?: Map<number, number> | Record<number, number>;
   categoryTxCounts?: Map<string, number>;
+  creatorFilter?: Set<string>;
+  onToggleCreator?: (value: "mine" | "finatik") => void;
 }) {
   const [datesOpen, setDatesOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -214,6 +218,20 @@ export function TransactionsMobileFilterBar({
               }}
               ariaLabel="Фильтр по категории"
             />
+            {creatorFilter && onToggleCreator ? (
+              <>
+                <QuickFilterChip
+                  label="Мои"
+                  active={creatorFilter.size === 1 && creatorFilter.has("mine")}
+                  onClick={() => onToggleCreator("mine")}
+                />
+                <QuickFilterChip
+                  label="Финатик"
+                  active={creatorFilter.size === 1 && creatorFilter.has("finatik")}
+                  onClick={() => onToggleCreator("finatik")}
+                />
+              </>
+            ) : null}
           </div>
         </div>
       </div>

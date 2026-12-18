@@ -98,7 +98,7 @@ const MUTED = "rgba(255,255,255,0.55)";
 
 const PLAN_SOURCE_LABELS: Record<PlanSource, string> = {
   MANUAL: "создано вручную",
-  AI: "создано ИИ",
+  AI: "Финатик",
 };
 
 type PlanOpStatus = "realized" | "skipped" | "overdue" | "upcoming";

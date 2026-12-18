@@ -27,6 +27,7 @@ import type {
   ItemOut,
   TransactionDirection,
 } from "@/lib/api";
+import { CreatorFilterSection } from "@/components/creator-filter-section";
 
 function countFromMap(
   map: Map<number, number> | Record<number, number> | undefined,
@@ -73,6 +74,8 @@ export type PlanningMobileFiltersFormProps = {
   setShowActivePlans: (next: boolean) => void;
   showDeletedPlans: boolean;
   setShowDeletedPlans: (next: boolean) => void;
+  creatorFilter: Set<string>;
+  setCreatorFilter: (next: Set<string>) => void;
 };
 
 export function PlanningMobileFiltersForm(props: PlanningMobileFiltersFormProps) {
@@ -392,6 +395,11 @@ export function PlanningMobileFiltersForm(props: PlanningMobileFiltersFormProps)
           />
         </div>
       </section>
+
+      <CreatorFilterSection
+        value={props.creatorFilter}
+        onChange={props.setCreatorFilter}
+      />
 
       <FilterSectionTitle
         title="Статус"

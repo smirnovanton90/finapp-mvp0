@@ -5,7 +5,9 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import Image from "next/image";
 import { FileText, Image as ImageIcon } from "lucide-react";
 
+import { AiChatCreatedCards } from "@/components/ai-chat-created-cards";
 import { AiChatRevealMarkdown } from "@/components/ai-chat-reveal-markdown";
+import { MobileTapScale } from "@/components/mobile-tap-scale";
 import type { AiMessageOut, AiPersonaOut } from "@/lib/api";
 import { personaById } from "@/lib/ai-chat-personas";
 import {
@@ -114,7 +116,7 @@ function UserChatMessage({
       )}
     >
       {imageAtts.length > 0 ? (
-        <div className="flex max-w-[min(92%,20rem)] flex-wrap justify-end gap-[6px]">
+        <div className="flex w-full max-w-[min(92%,28rem)] flex-wrap justify-end gap-[6px]">
           {imageAtts.map((att, idx) => {
             const mime =
               att.mime && att.mime.startsWith("image/") ? att.mime : "image/jpeg";
@@ -123,8 +125,8 @@ function UserChatMessage({
               <img
                 key={`${message.id}-img-${att.filename}-${idx}`}
                 src={`data:${mime};base64,${att.data_base64}`}
-                alt={att.filename}
-                className="max-h-52 max-w-full rounded-[12px] object-cover shadow-sm"
+                alt=""
+                className="max-h-80 w-full rounded-[16px] object-contain shadow-sm"
                 style={{ backgroundColor: "rgba(0,0,0,0.2)" }}
               />
             );
@@ -144,15 +146,15 @@ function UserChatMessage({
               {chipAtts.map((att, idx) => (
                 <span
                   key={`${message.id}-file-${att.filename}-${idx}`}
-                  className="inline-flex max-w-full items-center gap-[6px] rounded-[8px] px-[8px] py-[4px] text-sm leading-relaxed"
+                  className="inline-flex size-14 items-center justify-center rounded-[12px]"
                   style={{ backgroundColor: "rgba(255, 255, 255, 0.18)" }}
+                  title={att.filename}
                 >
                   {att.kind === "image" || (att.mime || "").startsWith("image/") ? (
-                    <ImageIcon className="size-3.5 shrink-0" strokeWidth={1.5} />
+                    <ImageIcon className="size-7 shrink-0" strokeWidth={1.5} />
                   ) : (
-                    <FileText className="size-3.5 shrink-0" strokeWidth={1.5} />
+                    <FileText className="size-7 shrink-0" strokeWidth={1.5} />
                   )}
-                  <span className="truncate">{att.filename}</span>
                 </span>
               ))}
             </div>
@@ -175,16 +177,51 @@ function UserChatMessage({
   );
 }
 
+export function QuickReplyChips({
+  replies,
+  disabled,
+  onSelect,
+}: {
+  replies: string[];
+  disabled?: boolean;
+  onSelect: (reply: string) => void;
+}) {
+  if (!replies.length) return null;
+  return (
+    <div className="flex flex-wrap gap-2 pt-1">
+      {replies.map((reply) => (
+        <MobileTapScale key={reply} as="span" className="inline-flex">
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => onSelect(reply)}
+            className="min-h-10 rounded-[9px] border-0 px-3 py-2 text-left text-sm font-medium leading-snug text-white disabled:opacity-50"
+            style={{ backgroundColor: ACCENT }}
+          >
+            {reply}
+          </button>
+        </MobileTapScale>
+      ))}
+    </div>
+  );
+}
+
 function AssistantChatMessage({
   message,
   persona,
   animate,
   onAnimationDone,
+  quickReplies,
+  quickRepliesDisabled,
+  onQuickReply,
 }: {
   message: AiMessageOut;
   persona: AiPersonaOut;
   animate?: boolean;
   onAnimationDone?: () => void;
+  quickReplies?: string[];
+  quickRepliesDisabled?: boolean;
+  onQuickReply?: (reply: string) => void;
 }) {
   const time = formatMessageTime(message.created_at);
 
@@ -228,6 +265,14 @@ function AssistantChatMessage({
           content={message.content}
           animate={Boolean(animate)}
           onDone={onAnimationDone}
+        />
+      ) : null}
+      <AiChatCreatedCards cards={message.ui_cards} />
+      {quickReplies?.length && onQuickReply ? (
+        <QuickReplyChips
+          replies={quickReplies}
+          disabled={quickRepliesDisabled}
+          onSelect={onQuickReply}
         />
       ) : null}
     </div>

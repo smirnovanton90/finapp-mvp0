@@ -36,6 +36,7 @@ import {
   createPlan,
   fetchAiDeepseekConnection,
   fetchAiYandexConnection,
+  isAiConnectionReady,
   type AiConnectionOut,
   type PlanDirection,
   type PlanOut,
@@ -129,17 +130,17 @@ export function MobileAddPlanWizard({
   const modelOptions = useMemo(
     () =>
       availableAiModels({
-        deepseek: Boolean(connection?.has_key),
-        yandex: Boolean(yandexConnection?.has_key),
+        deepseek: isAiConnectionReady(connection),
+        yandex: isAiConnectionReady(yandexConnection),
       }),
-    [connection?.has_key, yandexConnection?.has_key]
+    [connection, yandexConnection]
   );
 
   const selectedProvider = useMemo(() => providerForModel(model), [model]);
   const selectedProviderReady =
     selectedProvider === "yandex"
-      ? Boolean(yandexConnection?.has_key)
-      : Boolean(connection?.has_key);
+      ? isAiConnectionReady(yandexConnection)
+      : isAiConnectionReady(connection);
   const hasAiInput = Boolean(aiDraft.trim() || pendingFiles.length > 0);
 
   useEffect(() => {
@@ -173,8 +174,9 @@ export function MobileAddPlanWizard({
         setConnection(conn);
         setYandexConnection(yandex);
         setModel((prev) => {
-          if (conn?.has_key && conn.default_model) return conn.default_model;
-          if (yandex?.has_key && yandex.default_model) return yandex.default_model;
+          if (isAiConnectionReady(conn) && conn.default_model) return conn.default_model;
+          if (isAiConnectionReady(yandex) && yandex.default_model)
+            return yandex.default_model;
           return prev;
         });
       } catch {
@@ -277,7 +279,7 @@ export function MobileAddPlanWizard({
       return;
     }
     if (!selectedProviderReady) {
-      setError("Сначала сохраните API-ключ ИИ в личном кабинете.");
+      setError("AI сейчас недоступен. Свой ключ можно сохранить в личном кабинете.");
       return;
     }
 
@@ -450,8 +452,8 @@ export function MobileAddPlanWizard({
                 className="text-center text-xs leading-4"
                 style={{ color: PLACEHOLDER_COLOR_DARK }}
               >
-                Чтобы отправить в ИИ, сохраните API-ключ в кабинете. Можно создать план платежей без
-                запроса.
+                AI сейчас недоступен. Можно создать план платежей без запроса. Свой ключ
+                сохраняется в кабинете.
               </p>
             ) : null}
           </div>

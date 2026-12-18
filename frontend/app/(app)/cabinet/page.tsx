@@ -1,10 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { useSession } from "next-auth/react";
+import { signOut, useSession } from "next-auth/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Bot, Camera, ChevronDown, Upload, CheckCircle2, CircleCheck } from "lucide-react";
+import { ArrowLeft, Bot, Camera, ChevronDown, LogOut, Upload, CheckCircle2, CircleCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { TextField, DateField, SelectField } from "@/components/ui/form-field";
@@ -31,8 +31,9 @@ import {
   fetchAiYandexConnection,
   putAiYandexConnection,
   deleteAiYandexConnection,
-  createPlanSnapshot,
+  fetchAiTokenUsage,
   type AiConnectionOut,
+  type AiTokenUsageOut,
   type UserIntegrationOut,
 } from "@/lib/api";
 import { DEEPSEEK_MODELS, YANDEX_MODELS } from "@/lib/ai-chat-providers";
@@ -69,12 +70,8 @@ function formatSize(bytes: number) {
   return `${Math.round(bytes / (1024 * 1024))} МБ`;
 }
 
-function formatShortDate(dateKey: string) {
-  const [year, month, day] = dateKey.split("-").map(Number);
-  if (!year || !month || !day) return dateKey;
-  const paddedDay = String(day).padStart(2, "0");
-  const paddedMonth = String(month).padStart(2, "0");
-  return `${paddedDay}.${paddedMonth}.${year}`;
+function formatTokenCount(value: number) {
+  return new Intl.NumberFormat("ru-RU").format(Math.max(0, Math.round(value)));
 }
 
 /** Карточка как виджет «Чистые активы»: фиолетовая шапка + светлая заливка тела. */
@@ -115,7 +112,7 @@ export default function CabinetPage() {
   const router = useRouter();
   const { isDesktop } = useSidebar();
   const { data: session } = useSession();
-  const { accountingStartDate, refresh: refreshAccountingStart, setDateSetupComplete } = useAccountingStart();
+  const { refresh: refreshAccountingStart, setDateSetupComplete } = useAccountingStart();
   const [profile, setProfile] = useState<UserMeOut | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -139,7 +136,6 @@ export default function CabinetPage() {
   const [restoreModalOpen, setRestoreModalOpen] = useState(false);
 
   const [exporting, setExporting] = useState(false);
-  const [freezingPlan, setFreezingPlan] = useState(false);
 
   const [telegramStatus, setTelegramStatus] = useState<{
     linked: boolean;
@@ -152,6 +148,7 @@ export default function CabinetPage() {
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [resetConfirmStep, setResetConfirmStep] = useState<1 | 2>(1);
   const [resetting, setResetting] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
 
   const [integrations, setIntegrations] = useState<UserIntegrationOut[] | null>(null);
   const [tbankOpening, setTbankOpening] = useState(false);
@@ -177,6 +174,8 @@ export default function CabinetPage() {
   });
   const aiHashExpandDoneRef = useRef(false);
   const [aiProvidersLoaded, setAiProvidersLoaded] = useState(false);
+  const [aiUsage, setAiUsage] = useState<AiTokenUsageOut | null>(null);
+  const [aiUsageError, setAiUsageError] = useState<string | null>(null);
 
   const toggleAiProvider = (id: "deepseek" | "yandex") => {
     setExpandedAiProviders((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -214,6 +213,19 @@ export default function CabinetPage() {
         })
         .catch(() => {
           if (!cancelled) setYandexConnection(null);
+        }),
+      fetchAiTokenUsage()
+        .then((usage) => {
+          if (cancelled) return;
+          setAiUsage(usage);
+          setAiUsageError(null);
+        })
+        .catch((e) => {
+          if (cancelled) return;
+          setAiUsage(null);
+          setAiUsageError(
+            e instanceof Error ? e.message : "Не удалось загрузить расход токенов"
+          );
         }),
     ]).finally(() => {
       if (!cancelled) setAiProvidersLoaded(true);
@@ -415,17 +427,16 @@ export default function CabinetPage() {
     }
   };
 
-  const handleFreezePlanVersion = async () => {
-    setFreezingPlan(true);
+  const handleSignOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
     setError(null);
     try {
-      await createPlanSnapshot();
-      setSuccess("Версия плана зафиксирована.");
-      setTimeout(() => setSuccess(null), 3000);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось зафиксировать версию.");
-    } finally {
-      setFreezingPlan(false);
+      await signOut({ redirect: false });
+      router.replace("/login");
+    } catch {
+      setSigningOut(false);
+      setError("Не удалось выйти из аккаунта.");
     }
   };
 
@@ -829,9 +840,83 @@ export default function CabinetPage() {
           }
         >
           <div id="ai-settings" className="scroll-mt-6 space-y-4">
+            <div
+              className="space-y-3 rounded-lg px-4 py-4"
+              style={{
+                backgroundColor: "#1B1A2E",
+                border: "1px solid rgba(108, 93, 215, 0.28)",
+              }}
+            >
+              <p className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                Расход токенов AI
+              </p>
+              {aiUsageError ? (
+                <p className="text-sm font-normal" style={{ color: "#FB4C4F" }}>
+                  {aiUsageError}
+                </p>
+              ) : !aiProvidersLoaded ? (
+                <p className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                  Загрузка…
+                </p>
+              ) : (
+                <>
+                  <p
+                    className="text-2xl font-semibold leading-tight tracking-tight md:text-3xl"
+                    style={{ color: ACTIVE_TEXT_DARK }}
+                  >
+                    {formatTokenCount(aiUsage?.used_tokens ?? 0)}
+                  </p>
+                  <p className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                    {aiUsage && aiUsage.quota_tokens > 0
+                      ? `По ключу приложения: ${formatTokenCount(aiUsage.platform_used_tokens)} из ${formatTokenCount(aiUsage.quota_tokens)}`
+                      : "Лимит ключа приложения не задан"}
+                    {aiUsage && aiUsage.byok_used_tokens > 0
+                      ? ` · своим ключом: ${formatTokenCount(aiUsage.byok_used_tokens)}`
+                      : ""}
+                  </p>
+                  {aiUsage && aiUsage.quota_tokens > 0 ? (
+                    <div
+                      className="h-2 overflow-hidden rounded-full"
+                      style={{ backgroundColor: "rgba(108, 93, 215, 0.22)" }}
+                      role="progressbar"
+                      aria-valuemin={0}
+                      aria-valuemax={aiUsage.quota_tokens}
+                      aria-valuenow={Math.min(
+                        aiUsage.platform_used_tokens,
+                        aiUsage.quota_tokens
+                      )}
+                      aria-label="Расход лимита токенов"
+                    >
+                      <div
+                        className="h-full rounded-full"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            (aiUsage.platform_used_tokens / aiUsage.quota_tokens) * 100
+                          )}%`,
+                          backgroundColor: aiUsage.quota_exhausted ? "#FB4C4F" : ACCENT,
+                        }}
+                      />
+                    </div>
+                  ) : null}
+                  {aiUsage?.quota_exhausted ? (
+                    <p className="text-sm font-normal" style={{ color: "#FB4C4F" }}>
+                      Лимит токенов ключа приложения исчерпан. Можно сохранить свой
+                      API-ключ ниже.
+                    </p>
+                  ) : aiUsage?.remaining_tokens != null ? (
+                    <p className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                      Осталось {formatTokenCount(aiUsage.remaining_tokens)} токенов
+                    </p>
+                  ) : null}
+                </>
+              )}
+            </div>
+
             <p className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-              Нажмите на провайдера, чтобы добавить или изменить ключ. Подключённые
-              плашки подсвечены.
+              {aiConnection?.platform_available || yandexConnection?.platform_available
+                ? "Чат работает на ключе приложения. Свой ключ DeepSeek или Яндекса можно сохранить ниже — тогда расход пойдёт с него и не будет списываться с лимита."
+                : "Ключ приложения пока не задан. Сохраните свой ключ DeepSeek или Яндекса ниже, чтобы пользоваться чатом."}
             </p>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-start">
@@ -841,10 +926,12 @@ export default function CabinetPage() {
                   type="button"
                   className={cn(
                     "flex w-full items-center gap-3 rounded-lg px-4 py-4 text-left transition-[background-color,border-color] duration-200",
-                    !aiConnection?.has_key && "border-2 border-solid"
+                    !aiConnection?.has_key &&
+                      !aiConnection?.platform_available &&
+                      "border-2 border-solid"
                   )}
                   style={
-                    aiConnection?.has_key
+                    aiConnection?.has_key || aiConnection?.platform_available
                       ? {
                           background:
                             "linear-gradient(135deg, #483BA6 0%, #6C5DD7 55%, #9487F3 100%)",
@@ -868,18 +955,23 @@ export default function CabinetPage() {
                     <p
                       className="text-2xl font-semibold leading-tight tracking-tight sm:text-3xl"
                       style={{
-                        color: aiConnection?.has_key ? "#FFFFFF" : ACTIVE_TEXT_DARK,
+                        color:
+                          aiConnection?.has_key || aiConnection?.platform_available
+                            ? "#FFFFFF"
+                            : ACTIVE_TEXT_DARK,
                       }}
                     >
                       DeepSeek
                     </p>
-                    {aiConnection?.has_key ? (
+                    {aiConnection?.has_key || aiConnection?.platform_available ? (
                       <div
                         className="mt-1 flex items-center gap-1.5 text-sm font-normal"
                         style={{ color: "rgba(255,255,255,0.9)" }}
                       >
                         <CircleCheck className="size-4 shrink-0" strokeWidth={2} aria-hidden />
-                        <span>Подключено</span>
+                        <span>
+                          {aiConnection?.has_key ? "Свой ключ" : "Ключ приложения"}
+                        </span>
                       </div>
                     ) : (
                       <p
@@ -897,9 +989,10 @@ export default function CabinetPage() {
                     )}
                     strokeWidth={1.5}
                     style={{
-                      color: aiConnection?.has_key
-                        ? "rgba(255,255,255,0.85)"
-                        : PLACEHOLDER_COLOR_DARK,
+                      color:
+                        aiConnection?.has_key || aiConnection?.platform_available
+                          ? "rgba(255,255,255,0.85)"
+                          : PLACEHOLDER_COLOR_DARK,
                     }}
                   />
                 </button>
@@ -981,10 +1074,12 @@ export default function CabinetPage() {
                   type="button"
                   className={cn(
                     "flex w-full items-center gap-3 rounded-lg px-4 py-4 text-left transition-[background-color,border-color] duration-200",
-                    !yandexConnection?.has_key && "border-2 border-solid"
+                    !yandexConnection?.has_key &&
+                      !yandexConnection?.platform_available &&
+                      "border-2 border-solid"
                   )}
                   style={
-                    yandexConnection?.has_key
+                    yandexConnection?.has_key || yandexConnection?.platform_available
                       ? {
                           background:
                             "linear-gradient(135deg, #483BA6 0%, #6C5DD7 55%, #9487F3 100%)",
@@ -1007,18 +1102,23 @@ export default function CabinetPage() {
                     <p
                       className="text-2xl font-semibold leading-tight tracking-tight sm:text-3xl"
                       style={{
-                        color: yandexConnection?.has_key ? "#FFFFFF" : ACTIVE_TEXT_DARK,
+                        color:
+                          yandexConnection?.has_key || yandexConnection?.platform_available
+                            ? "#FFFFFF"
+                            : ACTIVE_TEXT_DARK,
                       }}
                     >
                       Яндекс
                     </p>
-                    {yandexConnection?.has_key ? (
+                    {yandexConnection?.has_key || yandexConnection?.platform_available ? (
                       <div
                         className="mt-1 flex items-center gap-1.5 text-sm font-normal"
                         style={{ color: "rgba(255,255,255,0.9)" }}
                       >
                         <CircleCheck className="size-4 shrink-0" strokeWidth={2} aria-hidden />
-                        <span>Подключено</span>
+                        <span>
+                          {yandexConnection?.has_key ? "Свой ключ" : "Ключ приложения"}
+                        </span>
                       </div>
                     ) : (
                       <p
@@ -1036,9 +1136,10 @@ export default function CabinetPage() {
                     )}
                     strokeWidth={1.5}
                     style={{
-                      color: yandexConnection?.has_key
-                        ? "rgba(255,255,255,0.85)"
-                        : PLACEHOLDER_COLOR_DARK,
+                      color:
+                        yandexConnection?.has_key || yandexConnection?.platform_available
+                          ? "rgba(255,255,255,0.85)"
+                          : PLACEHOLDER_COLOR_DARK,
                     }}
                   />
                 </button>
@@ -1379,15 +1480,6 @@ export default function CabinetPage() {
                 Восстановление из резервной копии
               </Button>
               <Button
-                variant="outline"
-                className="w-full rounded-[9px] text-sm font-normal md:w-auto"
-                disabled={freezingPlan}
-                onClick={() => void handleFreezePlanVersion()}
-              >
-                <Camera className="mr-2 h-4 w-4" />
-                {freezingPlan ? "Фиксация…" : "Зафиксировать версию плана"}
-              </Button>
-              <Button
                 type="button"
                 variant="glass"
                 className="w-full rounded-lg border-0 md:ml-auto md:w-auto"
@@ -1499,25 +1591,29 @@ export default function CabinetPage() {
           }}
         />
 
-        {/* Информация */}
-        {accountingStartDate && (
-          <CabinetCard title="Информация">
-            <div>
-              <div
-                className="text-sm font-normal"
-                style={{ color: PLACEHOLDER_COLOR_DARK }}
-              >
-                Дата начала учета
-              </div>
-              <p
-                className="mt-2 text-lg font-normal"
-                style={{ color: ACTIVE_TEXT_DARK }}
-              >
-                {formatShortDate(accountingStartDate)}
-              </p>
-            </div>
-          </CabinetCard>
-        )}
+        <CabinetCard title="Аккаунт">
+          <div className="space-y-4">
+            <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+              Завершить сессию на этом устройстве.
+            </p>
+            <Button
+              type="button"
+              variant="glass"
+              className="w-full rounded-lg border-0 md:w-auto"
+              style={
+                {
+                  "--glass-bg": "rgba(215, 93, 172, 0.22)",
+                  "--glass-bg-hover": "rgba(215, 93, 172, 0.32)",
+                } as React.CSSProperties
+              }
+              disabled={signingOut}
+              onClick={() => void handleSignOut()}
+            >
+              <LogOut className="size-4" strokeWidth={1.5} />
+              {signingOut ? "Выход..." : "Выйти из аккаунта"}
+            </Button>
+          </div>
+        </CabinetCard>
       </div>
 
     </main>

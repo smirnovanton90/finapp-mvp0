@@ -166,7 +166,11 @@ export default function CategoryDetailPage() {
   const heroGradient = viewportIsDesktop
     ? headerGradientWithoutBlackBase(heroGradientRaw)
     : heroGradientRaw;
-  const sourceLabel = isGlobal ? "Системная" : "Добавлена вами";
+  const sourceLabel = isGlobal
+    ? "Системная"
+    : (category?.source || "").toUpperCase() === "AI"
+      ? "Финатик"
+      : "Добавлена вами";
 
   const backButton = (
     <IconButton variant="ghost" size="icon" asChild aria-label="К категориям">
@@ -518,7 +522,7 @@ export default function CategoryDetailPage() {
       style={{ color: PLACEHOLDER_COLOR_DARK }}
     >
       {path.length > 1 ? <div>{path.join(" / ")}</div> : null}
-      <div>Источник: {sourceLabel.toLocaleLowerCase("ru")}</div>
+      <div>Источник: {sourceLabel === "Финатик" ? "Финатик" : sourceLabel.toLocaleLowerCase("ru")}</div>
       {isDeleted ? <div>Категория скрыта или удалена</div> : null}
     </div>
   );

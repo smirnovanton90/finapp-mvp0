@@ -77,9 +77,15 @@ class Settings(BaseSettings):
     mcp_auth_disabled: bool = False
     mcp_dev_user_id: int = 1
 
-    # In-app AI chat (BYOK default hosts)
+    # In-app AI chat (platform keys + optional BYOK fallback)
     deepseek_default_base_url: str = "https://api.deepseek.com"
     yandex_ai_default_base_url: str = "https://ai.api.cloud.yandex.net"
+    # Platform (app-owned) keys. Never expose to the client.
+    deepseek_api_key: str | None = None
+    yandex_ai_api_key: str | None = None
+    yandex_ai_folder_id: str | None = None
+    # Lifetime token cap per user for platform-key usage. 0 = unlimited.
+    ai_platform_token_quota: int = 500_000
 
     @field_validator("mcp_auth_disabled", mode="before")
     @classmethod

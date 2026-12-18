@@ -19,7 +19,7 @@ import { ChevronDown } from "lucide-react";
 
 import { AppLoadingScreen } from "@/components/app-loading-screen";
 import { AiChatComposerInput } from "@/components/ai-chat-composer-input";
-import { AiChatMessageFeed } from "@/components/ai-chat-message-feed";
+import { AiChatMessageFeed, QuickReplyChips } from "@/components/ai-chat-message-feed";
 import { AiChatThinking } from "@/components/ai-chat-thinking";
 import { MobileProfileHeader } from "@/components/mobile-profile-header";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
@@ -33,11 +33,16 @@ import {
   AiConversationOut,
   AiMessageOut,
   AiPersonaOut,
+  AiTokenUsageOut,
+  fetchAiChatOnboarding,
+  greetAiChatOnboarding,
   fetchAiConversation,
   fetchAiConversationMessages,
   fetchAiDeepseekConnection,
   fetchAiPersonas,
+  fetchAiTokenUsage,
   fetchAiYandexConnection,
+  isAiConnectionReady,
   patchAiThread,
   sendAiConversationMessage,
 } from "@/lib/api";
@@ -420,6 +425,7 @@ function AssistantPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [connection, setConnection] = useState<AiConnectionOut | null>(null);
+  const [tokenUsage, setTokenUsage] = useState<AiTokenUsageOut | null>(null);
   const [yandexConnection, setYandexConnection] = useState<AiConnectionOut | null>(
     null
   );
@@ -464,6 +470,7 @@ function AssistantPageInner() {
     files: PendingAiChatFile[];
   } | null>(null);
   const autoSendAttemptedRef = useRef(false);
+  const onboardingResumeAttemptedRef = useRef(false);
 
   const anySending = sending;
   const showThinking = sending;
@@ -582,18 +589,19 @@ function AssistantPageInner() {
   const modelOptions = useMemo(
     () =>
       availableAiModels({
-        deepseek: Boolean(connection?.has_key),
-        yandex: Boolean(yandexConnection?.has_key),
+        deepseek: isAiConnectionReady(connection),
+        yandex: isAiConnectionReady(yandexConnection),
       }),
-    [connection?.has_key, yandexConnection?.has_key]
+    [connection, yandexConnection]
   );
 
   const selectedProvider = useMemo(() => providerForModel(model), [model]);
-  const hasAnyAiKey = Boolean(connection?.has_key || yandexConnection?.has_key);
+  const hasAnyAiKey =
+    isAiConnectionReady(connection) || isAiConnectionReady(yandexConnection);
   const selectedProviderReady =
     selectedProvider === "yandex"
-      ? Boolean(yandexConnection?.has_key)
-      : Boolean(connection?.has_key);
+      ? isAiConnectionReady(yandexConnection)
+      : isAiConnectionReady(connection);
 
   useEffect(() => {
     if (!modelOptions.length) return;
@@ -610,8 +618,8 @@ function AssistantPageInner() {
     setConnection(conn);
     setYandexConnection(yandex);
     setModel((prev) => {
-      if (conn?.has_key && conn.default_model) return conn.default_model;
-      if (yandex?.has_key && yandex.default_model) return yandex.default_model;
+      if (isAiConnectionReady(conn) && conn.default_model) return conn.default_model;
+      if (isAiConnectionReady(yandex) && yandex.default_model) return yandex.default_model;
       return prev;
     });
     return { conn, yandex };
@@ -681,6 +689,12 @@ function AssistantPageInner() {
       try {
         const connections = await loadConnection();
         if (cancelled) return;
+        try {
+          const usage = await fetchAiTokenUsage();
+          if (!cancelled) setTokenUsage(usage);
+        } catch {
+          if (!cancelled) setTokenUsage(null);
+        }
         const conv = await loadConversationPage();
         if (cancelled) return;
         if (!conv?.model) {
@@ -922,13 +936,13 @@ function AssistantPageInner() {
     const providerNow = providerForModel(model);
     const providerReady =
       providerNow === "yandex"
-        ? Boolean(yandexConnection?.has_key)
-        : Boolean(connection?.has_key);
+        ? isAiConnectionReady(yandexConnection)
+        : isAiConnectionReady(connection);
     if (!providerReady) {
       setError(
         providerNow === "yandex"
-          ? "Сначала сохраните ключ Яндекс AI Studio в личном кабинете"
-          : "Сначала сохраните API-ключ DeepSeek в личном кабинете"
+          ? "Яндекс AI Studio сейчас недоступен"
+          : "DeepSeek сейчас недоступен"
       );
       return;
     }
@@ -963,13 +977,7 @@ function AssistantPageInner() {
     const visionModel = visionModelForProvider(providerForSend);
     const modelForSend = hasImages ? visionModel : model;
 
-    const contentForApi =
-      text ||
-      (attachments.length
-        ? attachments.length === 1
-          ? `Прикрепляю «${attachments[0].filename}» — разбери и внеси операции.`
-          : `Прикрепляю файлы (${attachments.length}) — разбери и внеси операции.`
-        : "");
+    const contentForApi = text;
 
     setDraft("");
     setPendingFiles([]);
@@ -1057,6 +1065,9 @@ function AssistantPageInner() {
       setError(err instanceof Error ? err.message : "Ошибка отправки");
     } finally {
       setSending(false);
+      void fetchAiTokenUsage()
+        .then(setTokenUsage)
+        .catch(() => undefined);
     }
   };
 
@@ -1069,6 +1080,33 @@ function AssistantPageInner() {
     autoSendPayloadRef.current = null;
     void sendText(payload.text, payload.files);
   }, [loading, anySending, selectedProviderReady]);
+
+  useEffect(() => {
+    if (loading || anySending || onboardingResumeAttemptedRef.current) return;
+    if (messages.length > 0 || autoSendPayloadRef.current || promptHandledRef.current) return;
+    if (!selectedProviderReady) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const status = await fetchAiChatOnboarding();
+        if (cancelled || !status.step || status.step === "done") return;
+        onboardingResumeAttemptedRef.current = true;
+        const greeting = await greetAiChatOnboarding();
+        if (cancelled) return;
+        setMessages((prev) => (prev.length ? prev : [greeting]));
+        setAnimateReplyIds((prev) => {
+          const next = new Set(prev);
+          next.add(greeting.id);
+          return next;
+        });
+      } catch {
+        // Обычный пустой чат, если статус онбординга недоступен.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [loading, anySending, messages.length, selectedProviderReady]);
 
   const onPickFiles = (fileList: FileList | File[] | null) => {
     if (!fileList || !fileList.length) return;
@@ -1265,6 +1303,18 @@ function AssistantPageInner() {
           </div>
         ) : null}
         <div className={cn(CONTENT_WIDTH_CLASS, "px-1 pt-2 md:px-4 md:pb-0")}>
+          {!anySending &&
+          messages.length > 0 &&
+          messages[messages.length - 1]?.role === "assistant" &&
+          (messages[messages.length - 1]?.quick_replies?.length ?? 0) > 0 ? (
+            <div className="pb-2">
+              <QuickReplyChips
+                replies={messages[messages.length - 1]?.quick_replies ?? []}
+                disabled={anySending}
+                onSelect={(reply) => void sendText(reply)}
+              />
+            </div>
+          ) : null}
           <AiChatComposerInput
             value={draft}
             onChange={setDraft}
@@ -1295,6 +1345,7 @@ function AssistantPageInner() {
             onFilesSelected={onPickFiles}
             onSend={() => void sendText(draft)}
             onVoiceError={setError}
+            tokenUsage={tokenUsage}
           />
         </div>
       </div>
@@ -1323,8 +1374,8 @@ function AssistantPageInner() {
           )}
           style={{ color: PLACEHOLDER_COLOR_DARK, borderColor: "rgba(72,59,166,0.25)" }}
         >
-          Чтобы пользоваться AI-чатом, сохраните ключ DeepSeek или Яндекс AI Studio в
-          личном кабинете.
+          AI-чат сейчас недоступен. Если у вас есть свой ключ DeepSeek или Яндекс AI
+          Studio, его можно сохранить в личном кабинете.
           <div className="mt-[10px]">
             <Button
               asChild

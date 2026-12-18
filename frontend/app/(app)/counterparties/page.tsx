@@ -56,9 +56,9 @@ import {
 } from "@/lib/counterparty-form";
 
 const COUNTERPARTIES_FILTERS_KEY = "finatik.counterparties.filters";
-const COUNTERPARTIES_FILTERS_VERSION = 3;
-/** По умолчанию — и добавленные пользователем, и системные. */
-const DEFAULT_SOURCE_FILTER = ["added", "default"] as const;
+const COUNTERPARTIES_FILTERS_VERSION = 4;
+/** По умолчанию — свои, Финатик и системные. */
+const DEFAULT_SOURCE_FILTER = ["added", "finatik", "default"] as const;
 
 function isDefaultSourceFilter(source: Set<string>) {
   return (
@@ -152,7 +152,7 @@ export default function CounterpartiesPage() {
       deleted_only: !showActiveStatus && showDeletedStatus,
       source:
         sourceFilter.size > 0
-          ? (Array.from(sourceFilter) as ("added" | "default")[])
+          ? (Array.from(sourceFilter) as ("added" | "default" | "finatik")[])
           : undefined,
       entity_type: entityTypes.length === 2 || entityTypes.length === 0 ? undefined : entityTypes,
       status_active: showActiveStatus,
@@ -538,6 +538,8 @@ export default function CounterpartiesPage() {
   const onlyPersonActive = showPersonEntities && !showLegalEntities;
   const onlyMineActive =
     sourceFilter.size === 1 && sourceFilter.has("added");
+  const onlyFinatikActive =
+    sourceFilter.size === 1 && sourceFilter.has("finatik");
 
   // Быстрый чип: включает только выбранный тип; повторное нажатие возвращает оба типа
   const toggleOnlyEntityType = useCallback(
@@ -554,6 +556,12 @@ export default function CounterpartiesPage() {
       onlyMineActive ? new Set(DEFAULT_SOURCE_FILTER) : new Set(["added"])
     );
   }, [onlyMineActive]);
+
+  const toggleOnlyFinatik = useCallback(() => {
+    setSourceFilter(
+      onlyFinatikActive ? new Set(DEFAULT_SOURCE_FILTER) : new Set(["finatik"])
+    );
+  }, [onlyFinatikActive]);
 
   const canFindLogo = Boolean(editing && editing.owner_user_id && !editing.deleted_at);
 
@@ -729,6 +737,11 @@ export default function CounterpartiesPage() {
               label="Мои"
               active={onlyMineActive}
               onClick={toggleOnlyMine}
+            />
+            <QuickFilterChip
+              label="Финатик"
+              active={onlyFinatikActive}
+              onClick={toggleOnlyFinatik}
             />
           </SimpleMobileFilterBar>
           {filteredCounterparties.length === 0 && !loading ? (

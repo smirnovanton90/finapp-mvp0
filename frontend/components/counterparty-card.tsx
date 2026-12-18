@@ -26,7 +26,7 @@ import { useCounterpartyImage } from "@/hooks/use-counterparty-image";
 import { CardIcon } from "@/components/card-icon";
 import { SynonymChipsRow } from "@/components/synonym-chip";
 import { CounterpartyBankBadge } from "@/components/counterparty-bank-badge";
-import { UserAddedPortrait } from "@/components/user-added-portrait";
+import { CreatorMark } from "@/components/creator-mark";
 import { cn } from "@/lib/utils";
 
 export interface CounterpartyCardProps {
@@ -185,7 +185,10 @@ export function CounterpartyCard({
                   )}
                 </DropdownMenuContent>
               </DropdownMenu>
-              {isUser ? <UserAddedPortrait size={28} /> : null}
+              <CreatorMark
+                source={counterparty.source}
+                showMine={isUser && (counterparty.source || "").toUpperCase() !== "AI"}
+              />
             </div>
           )}
         </div>

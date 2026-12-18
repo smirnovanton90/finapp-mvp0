@@ -209,7 +209,7 @@ const surfaceClass = "relative rounded-lg overflow-hidden border-0 outline-none 
 
 const ITEM_SOURCE_LABELS: Record<EntitySource, string> = {
   MANUAL: "Вручную",
-  AI: "ИИ",
+  AI: "Финатик",
   IMPORTED: "Импорт",
 };
 

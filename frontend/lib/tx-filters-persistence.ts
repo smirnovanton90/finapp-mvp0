@@ -41,6 +41,7 @@ export type PersistedTxFilters = {
   showDeleted: boolean;
   showCheckpoints: boolean;
   transactionIdsFilter: number[];
+  creatorFilter?: string[];
 };
 
 export function txFiltersStorageKey(view: string) {

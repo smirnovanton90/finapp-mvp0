@@ -33,6 +33,8 @@ import { assetIconPath } from "@/lib/image-paths";
 import { TYPE_ICON_BY_CODE } from "@/lib/asset-icons";
 import { useCounterpartyImage } from "@/hooks/use-counterparty-image";
 import { CardIcon } from "@/components/card-icon";
+import { FinatikMark } from "@/components/finatik-mark";
+import { isFinatikSource } from "@/lib/entity-source";
 import { CurrencyChip } from "@/components/currency-chip";
 import { CHIP_SHELL_CLASS } from "@/components/selection-chip";
 import { SynonymChipsRow } from "@/components/synonym-chip";
@@ -638,6 +640,7 @@ export function AssetCard({
                   {item.name}
                 </span>
               </div>
+              {isFinatikSource(item.source) ? <FinatikMark size={28} /> : null}
               {dailyPrimaryValueRubCents != null &&
               dailyPrimaryValueRubCents.length > 1 ? (
                 <div className="flex w-[72px] shrink-0 items-center justify-end">
@@ -748,9 +751,12 @@ export function AssetCard({
                 {typeLabel}
               </span>
             </div>
-            <h3 className="text-2xl font-medium truncate" style={{ color: textColor }}>
-              {item.name}
-            </h3>
+            <div className="flex min-w-0 items-center gap-2">
+              <h3 className="min-w-0 truncate text-2xl font-medium" style={{ color: textColor }}>
+                {item.name}
+              </h3>
+              {isFinatikSource(item.source) ? <FinatikMark size={28} /> : null}
+            </div>
             <LinkedBrokerageAccountsMeta
               links={item.linked_brokerage_accounts}
               counterpartiesById={counterpartiesById}
@@ -957,12 +963,15 @@ export function AssetCard({
                 {typeLabel}
               </span>
             </div>
-            <h3
-              className="text-2xl font-medium mb-1 text-center break-words max-w-full"
-              style={{ color: textColor }}
-            >
-              {item.name}
-            </h3>
+            <div className="mb-1 flex max-w-full items-center justify-center gap-2">
+              <h3
+                className="text-2xl font-medium text-center break-words max-w-full"
+                style={{ color: textColor }}
+              >
+                {item.name}
+              </h3>
+              {isFinatikSource(item.source) ? <FinatikMark size={28} /> : null}
+            </div>
             <LinkedBrokerageAccountsMeta
               links={item.linked_brokerage_accounts}
               counterpartiesById={counterpartiesById}

@@ -1762,6 +1762,10 @@ function PlannedPaymentsWidget({
           </Link>
         </MobileCardPress>
       ) : null}
+
+      {!loading && todayTotal === 0 && overdueCount === 0 ? (
+        <p className="py-2 text-sm leading-4 text-white/55">Платежей пока нет</p>
+      ) : null}
     </section>
   );
 }

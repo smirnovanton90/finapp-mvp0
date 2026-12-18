@@ -15,6 +15,7 @@ from models import (
     Counterparty,
     Goal,
     Item,
+    ItemBalanceCheckpoint,
     ItemMarketValue,
     Plan,
     Transaction,
@@ -1555,8 +1556,34 @@ def get_user_context(db: Session, user: User) -> dict[str, Any]:
             "items is the full balance sheet — cash, property, other assets, loans, "
             "MOEX/crypto. Distinguish via role / is_instrument / type_code.",
             "create_transactions errors include error_code for machine retry (e.g. CATEGORY_SCOPE_MISMATCH).",
+            "Actual transactions cannot be earlier than user.accounting_start_date or the item open_date. "
+            "Changing only the account card does not allow earlier dates. "
+            "To import a statement that starts earlier, call set_accounting_start_date with the earliest operation date. "
+            "That moves the accounting start back and shifts open_date of accounts opened on the previous start day. "
+            "Do not archive or recreate existing accounts to work around the date limit. "
+            "After the shift, set opening balances so that after the imported operations today's balances stay the same.",
         ],
     }
+
+
+def set_accounting_start_date_mcp(
+    db: Session, user: User, accounting_start_date: str
+) -> dict[str, Any]:
+    from datetime import date as date_type
+
+    from main import apply_accounting_start_date
+
+    raw = (accounting_start_date or "").strip()
+    try:
+        new_date = date_type.fromisoformat(raw[:10])
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="accounting_start_date must be YYYY-MM-DD",
+        ) from exc
+    return apply_accounting_start_date(
+        db, user, new_date, align_open_dates=True
+    )
 
 
 _ERROR_CODE_HINTS: list[tuple[str, str]] = [
@@ -3462,19 +3489,163 @@ def delete_plan_snapshot_mcp(
     }
 
 
+_AI_TYPE_ALIASES = {
+    "card": "bank_card",
+    "debit_card": "bank_card",
+    "bank_card_debit": "bank_card",
+    "credit_card": "bank_card",
+    "bank_card_credit": "bank_card",
+    "credit_card_debt": "bank_card",
+    "account": "bank_account",
+    "checking": "bank_account",
+    "checking_account": "bank_account",
+    "savings": "savings_account",
+    "savings_account": "savings_account",
+    "deposit": "deposit",
+    "broker": "brokerage",
+    "broker_account": "brokerage",
+    "stock": "securities",
+    "stocks": "securities",
+    "share": "securities",
+    "shares": "securities",
+    "bond": "bonds",
+    "fund": "pif",
+    "auto": "car",
+    "vehicle": "car",
+    "loan": "consumer_loan",
+    "credit": "consumer_loan",
+    "auto_loan": "car_loan",
+    "mortgage_loan": "mortgage",
+}
+
+_AI_BANK_TYPES = {
+    "bank_account",
+    "bank_card",
+    "deposit",
+    "savings_account",
+    "brokerage",
+    "consumer_loan",
+    "mortgage",
+    "car_loan",
+    "education_loan",
+}
+
+
+def _normalize_ai_item_payload(db: Session, user: User, payload: dict[str, Any]) -> dict[str, Any]:
+    """Привести выдуманные моделью type_code к кодам, которые показывает вкладка «Активы»."""
+    body = dict(payload or {})
+    raw_type = str(body.get("type_code") or "").strip()
+    alias_key = raw_type.lower()
+    mapped = _AI_TYPE_ALIASES.get(alias_key, alias_key or raw_type)
+    name = str(body.get("name") or "").lower().replace("ё", "е")
+    if mapped == "consumer_loan" and ("авто" in name or "машин" in name):
+        mapped = "car_loan"
+    if mapped:
+        body["type_code"] = mapped
+
+    credit_hint = alias_key in {"credit_card", "bank_card_credit", "credit_card_debt"} or (
+        "кредит" in name and mapped == "bank_card"
+    )
+    if mapped == "bank_card":
+        body["kind"] = "ASSET"
+        if credit_hint or str(body.get("card_kind") or "").upper() == "CREDIT":
+            body["card_kind"] = "CREDIT"
+            if body.get("credit_limit") is None and body.get("credit_limit_minor") is not None:
+                body["credit_limit"] = body.get("credit_limit_minor")
+            if body.get("credit_limit") is None:
+                body["credit_limit"] = 0
+        else:
+            body.setdefault("card_kind", "DEBIT")
+            body.pop("credit_limit", None)
+
+    if mapped in _AI_BANK_TYPES and not body.get("counterparty_id"):
+        bank_name = str(body.get("institution_name") or body.get("bank_name") or "").strip() or "Банк"
+        body["counterparty_id"] = _ensure_ai_bank_counterparty(db, user, bank_name)
+    body.pop("institution_name", None)
+    body.pop("bank_name", None)
+    body.pop("credit_limit_minor", None)
+    body.pop("balance", None)
+    return body
+
+
+def _ensure_ai_bank_counterparty(db: Session, user: User, name: str) -> int:
+    from counterparties import create_counterparty
+
+    label = (name or "Банк").strip()[:300] or "Банк"
+    existing = (
+        db.query(Counterparty)
+        .filter(
+            Counterparty.is_bank.is_(True),
+            or_(Counterparty.owner_user_id.is_(None), Counterparty.owner_user_id == user.id),
+            func.lower(Counterparty.name) == label.lower(),
+        )
+        .first()
+    )
+    if existing:
+        return existing.id
+    created = create_counterparty(
+        CounterpartyCreate(entity_type="LEGAL", name=label, is_bank=True),
+        db,
+        user,
+    )
+    _mark_ai_source_by_id(db, Counterparty, int(created.id))
+    return int(created.id)
+
+
+def _ensure_ai_opening_checkpoint(
+    db: Session, user: User, item: Item, stated_balance_cents: int
+) -> dict[str, Any] | None:
+    """На счёте с известным остатком сразу ставим контрольную точку."""
+    primary = (getattr(item, "primary_value_kind", None) or "BALANCE").upper()
+    if primary != "BALANCE":
+        return None
+    existing = (
+        db.query(ItemBalanceCheckpoint)
+        .filter(
+            ItemBalanceCheckpoint.item_id == item.id,
+            ItemBalanceCheckpoint.user_id == user.id,
+        )
+        .first()
+    )
+    if existing:
+        return None
+    tz_name = (getattr(user, "timezone", None) or "Europe/Moscow").strip() or "Europe/Moscow"
+    try:
+        return create_balance_checkpoint_mcp(
+            db,
+            user,
+            item.id,
+            {
+                "checkpoint_at": datetime.now(timezone.utc).isoformat(),
+                "timezone": tz_name,
+                "stated_balance_cents": int(stated_balance_cents),
+            },
+        )
+    except HTTPException:
+        return None
+
+
 def create_item_mcp(db: Session, user: User, payload: dict[str, Any]) -> dict[str, Any]:
     # Lazy import: main mounts mcp_server at import time.
     from main import create_item
 
-    body = dict(payload or {})
+    body = _normalize_ai_item_payload(db, user, dict(payload or {}))
     _logo, photo_b64 = _pop_image_fields(body)
     data = ItemCreate.model_validate(body)
     item = create_item(data, db, user)
     item = _mark_row_ai_source(db, item)
+    checkpoint = _ensure_ai_opening_checkpoint(db, user, item, int(data.initial_balance_minor))
     if photo_b64:
-        return set_item_photo_mcp(db, user, item.id, photo_b64)
+        photo_result = set_item_photo_mcp(db, user, item.id, photo_b64)
+        if checkpoint:
+            photo_result["balance_checkpoint"] = checkpoint
+            photo_result["checkpoint_note"] = "Контрольная точка остатка сохранена"
+        return photo_result
     brief = _item_brief(item, db=db, as_of_date=date.today(), include_balance=True)
     brief["photo_url"] = getattr(item, "photo_url", None)
+    if checkpoint:
+        brief["balance_checkpoint"] = checkpoint
+        brief["checkpoint_note"] = "Контрольная точка остатка сохранена"
     return {"ok": True, **brief}
 
 
@@ -3489,6 +3660,8 @@ def update_item_mcp(
     from main import update_item
 
     body = dict(payload or {})
+    if body.get("type_code") or body.get("name"):
+        body = _normalize_ai_item_payload(db, user, body)
     _logo, photo_b64 = _pop_image_fields(body)
     result: dict[str, Any] | None = None
     if body:

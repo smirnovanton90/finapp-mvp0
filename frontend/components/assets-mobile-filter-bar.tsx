@@ -57,6 +57,8 @@ export function AssetsMobileFilterBar({
   onToggleCounterpartyId,
   counterpartyCounts,
   apiBase,
+  creatorFilter,
+  onToggleCreator,
 }: {
   filtersActive: boolean;
   filterType: Set<string>;
@@ -76,6 +78,8 @@ export function AssetsMobileFilterBar({
   onToggleCounterpartyId: (id: number) => void;
   counterpartyCounts?: Map<number, number> | Record<number, number>;
   apiBase: string;
+  creatorFilter: Set<string>;
+  onToggleCreator: (value: "mine" | "finatik") => void;
 }) {
   const [datesOpen, setDatesOpen] = useState(false);
   const [typeOpen, setTypeOpen] = useState(false);
@@ -185,6 +189,16 @@ export function AssetsMobileFilterBar({
                 flushSync(() => setCounterpartyOpen(true));
               }}
               ariaLabel="Фильтр по контрагенту"
+            />
+            <QuickFilterChip
+              label="Мои"
+              active={creatorFilter.size === 1 && creatorFilter.has("mine")}
+              onClick={() => onToggleCreator("mine")}
+            />
+            <QuickFilterChip
+              label="Финатик"
+              active={creatorFilter.size === 1 && creatorFilter.has("finatik")}
+              onClick={() => onToggleCreator("finatik")}
             />
           </div>
         </div>

@@ -10,6 +10,7 @@ export type PersistedAssetsFilters = {
   filterCounterpartyIds: number[];
   filterTypeCodes: string[];
   filterCurrencyCodes: string[];
+  filterCreator?: string[];
 };
 
 export function assetsFiltersStorageKey() {

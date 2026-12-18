@@ -73,6 +73,7 @@ import { ACCENT, ACCENT2, PLACEHOLDER_COLOR_DARK, ACTIVE_TEXT_DARK, SIDEBAR_TEXT
 import { PINK_GRADIENT } from "@/lib/gradients";
 import { cn } from "@/lib/utils";
 import { openAssistantWithPrompt } from "@/lib/assistant-prompt";
+import { matchesCreatorFilter } from "@/lib/entity-source";
 
 import {
   Select,
@@ -618,6 +619,7 @@ export default function Page() {
   );
   const [filterTypeCodes, setFilterTypeCodes] = useState<Set<string>>(new Set());
   const [filterCurrencyCodes, setFilterCurrencyCodes] = useState<Set<string>>(new Set());
+  const [filterCreator, setFilterCreator] = useState<Set<string>>(new Set());
   const [mounted, setMounted] = useState(false);
   const [filtersReady, setFiltersReady] = useState(false);
   const filtersStorageKey = assetsFiltersStorageKey();
@@ -662,6 +664,7 @@ export default function Page() {
       setFilterCounterpartyIds(new Set(savedFilters.filterCounterpartyIds ?? []));
       setFilterTypeCodes(new Set(savedFilters.filterTypeCodes ?? []));
       setFilterCurrencyCodes(new Set(savedFilters.filterCurrencyCodes ?? []));
+      setFilterCreator(new Set(savedFilters.filterCreator ?? []));
     }
     setFiltersReady(true);
   }, [filtersStorageKey]);
@@ -1289,7 +1292,8 @@ export default function Page() {
     | "date"
     | "counterparty"
     | "typeCode"
-    | "currency";
+    | "currency"
+    | "creator";
 
   const itemMatchesAssetFilters = useCallback(
     (item: ItemOut, omit: ReadonlySet<AssetFilterOmit> = new Set()) => {
@@ -1358,6 +1362,10 @@ export default function Page() {
         }
       }
 
+      if (!omit.has("creator") && !matchesCreatorFilter(item.source, filterCreator)) {
+        return false;
+      }
+
       return true;
     },
     [
@@ -1371,6 +1379,7 @@ export default function Page() {
       filterCounterpartyIds,
       filterTypeCodes,
       filterCurrencyCodes,
+      filterCreator,
       getItemDisplayBalanceCents,
       getEffectiveItemKind,
     ]
@@ -1426,6 +1435,7 @@ export default function Page() {
     if (filterCounterpartyIds.size > 0) return true;
     if (filterTypeCodes.size > 0) return true;
     if (filterCurrencyCodes.size > 0) return true;
+    if (filterCreator.size > 0) return true;
     return false;
   }, [
     filterType,
@@ -1438,6 +1448,7 @@ export default function Page() {
     filterCounterpartyIds,
     filterTypeCodes,
     filterCurrencyCodes,
+    filterCreator,
   ]);
 
   const resetAllFilters = useCallback(() => {
@@ -1451,6 +1462,7 @@ export default function Page() {
     setFilterCounterpartyIds(new Set());
     setFilterTypeCodes(new Set());
     setFilterCurrencyCodes(new Set());
+    setFilterCreator(new Set());
     clearAssetsFilters(filtersStorageKey);
   }, [filtersStorageKey]);
 
@@ -1468,6 +1480,7 @@ export default function Page() {
       filterCounterpartyIds: Array.from(filterCounterpartyIds),
       filterTypeCodes: Array.from(filterTypeCodes),
       filterCurrencyCodes: Array.from(filterCurrencyCodes),
+      filterCreator: Array.from(filterCreator),
     });
   }, [
     filtersReady,
@@ -1482,6 +1495,7 @@ export default function Page() {
     filterCounterpartyIds,
     filterTypeCodes,
     filterCurrencyCodes,
+    filterCreator,
   ]);
 
   const visibleItems = useMemo(
@@ -3203,6 +3217,12 @@ export default function Page() {
       onToggleCounterpartyId={toggleFilterCounterpartyId}
       counterpartyCounts={counterpartyFacetCounts}
       apiBase={API_BASE}
+      creatorFilter={filterCreator}
+      onToggleCreator={(value) => {
+        setFilterCreator((prev) =>
+          prev.size === 1 && prev.has(value) ? new Set() : new Set([value])
+        );
+      }}
     />
   );
 
@@ -3514,6 +3534,8 @@ export default function Page() {
                   setSelectedCounterpartyIds={setFilterCounterpartyIds}
                   counterpartyCounts={counterpartyFacetCounts}
                   apiBase={API_BASE}
+                  creatorFilter={filterCreator}
+                  setCreatorFilter={setFilterCreator}
                 />
               </div>,
               el

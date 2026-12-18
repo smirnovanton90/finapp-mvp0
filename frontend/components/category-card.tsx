@@ -8,11 +8,10 @@ import {
   Pencil,
   Plus,
   Trash2,
-  User,
 } from "lucide-react";
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { SynonymChipsRow } from "@/components/synonym-chip";
-import { UserAddedPortrait } from "@/components/user-added-portrait";
+import { CreatorMark } from "@/components/creator-mark";
 import { IconButton } from "@/components/ui/icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -101,6 +100,7 @@ export function CategoryCard({
 }: CategoryCardProps) {
   const isDeleted = isCategoryDeleted(node);
   const isUserAdded = node.owner_user_id != null;
+  const isFinatik = (node.source || "").toUpperCase() === "AI";
   const synonymCount = (node.synonyms ?? []).length;
   const showNestedChildren =
     hasChildren && (isFilterActive || isExpanded) && Boolean(node.children?.length);
@@ -158,7 +158,7 @@ export function CategoryCard({
               </p>
             ) : null}
           </div>
-          {isUserAdded ? <UserAddedPortrait size={28} /> : null}
+          <CreatorMark source={node.source} showMine={isUserAdded && !isFinatik} />
           {hasChildren && !isFilterActive && onToggleExpand ? (
             <button
               type="button"
@@ -309,15 +309,7 @@ export function CategoryCard({
           onClick={(event) => event.stopPropagation()}
           onKeyDown={(event) => event.stopPropagation()}
         >
-          {node.owner_user_id != null ? (
-            <IconButton
-              appearance="inactive"
-              aria-label="Добавлено пользователем"
-              disabled
-            >
-              <User className="h-4 w-4" />
-            </IconButton>
-          ) : null}
+          <CreatorMark source={node.source} showMine={node.owner_user_id != null && !isFinatik} />
           {depth < CATEGORY_MAX_DEPTH - 1 && !isDeleted && onAddChild ? (
             <IconButton
               aria-label="Добавить подкатегорию"

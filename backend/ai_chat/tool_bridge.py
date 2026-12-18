@@ -422,6 +422,23 @@ def openai_tool_definitions(*, include_web: bool = False) -> list[dict[str, Any]
             {},
         ),
         _tool(
+            "set_accounting_start_date",
+            "Move the accounting start date earlier so statement operations before today can be saved. "
+            "Pass accounting_start_date as YYYY-MM-DD, equal to the earliest operation being imported. "
+            "The date cannot be later than today or later than the current start. "
+            "Also moves open_date back for active accounts that were opened on the previous start day. "
+            "Call this before create_transactions when the statement is earlier than the current start. "
+            "Do not archive or recreate accounts to bypass the date limit. "
+            "After the move, opening balances must be set so current balances stay unchanged.",
+            {
+                "accounting_start_date": {
+                    "type": "string",
+                    "description": "New accounting start date, YYYY-MM-DD",
+                },
+            },
+            ["accounting_start_date"],
+        ),
+        _tool(
             "get_entity_image",
             "Return whether an entity has an image and a short metadata summary (no binary).",
             {
@@ -748,7 +765,10 @@ def openai_tool_definitions(*, include_web: bool = False) -> list[dict[str, Any]
         ),
         _tool(
             "create_goal",
-            "Create goal.",
+            "Create a budget (лимит по категории), NOT a payment plan. "
+            "payload: name, period=MONTHLY|WEEKLY|YEARLY|CUSTOM, category_id, "
+            "amount_rub in kopecks (30000 RUB = 3000000). "
+            "Do not use create_plan for budgets.",
             {"payload": {"type": "object", "additionalProperties": True}},
             ["payload"],
         ),
@@ -769,13 +789,22 @@ def openai_tool_definitions(*, include_web: bool = False) -> list[dict[str, Any]
         ),
         _tool(
             "create_item",
-            "Create account/asset/liability.",
+            "Create account/asset/liability. type_code must be a catalog code: "
+            "bank_card, bank_account, savings_account, deposit, brokerage, cash, car, "
+            "real_estate, consumer_loan, car_loan, mortgage, securities, bonds, etf, bpif, pif, iis, crypto. "
+            "MOEX items need instrument_id and position_lots. Crypto needs instrument_id and quantity_units. "
+            "If the user only named a total value of stocks or bonds, record it on brokerage. "
+            "bank_card kind is ASSET; credit card needs card_kind=CREDIT and credit_limit in kopecks. "
+            "A debit card can set card_account_id to a bank_account of the same bank and currency. "
+            "Several cards may share one account. Do not set card_account_id on a credit card. "
+            "A known opening balance is saved as a balance checkpoint automatically. Tell the user about it.",
             {"payload": {"type": "object", "additionalProperties": True}},
             ["payload"],
         ),
         _tool(
             "update_item",
-            "Update account/asset/liability.",
+            "Update account/asset/liability. "
+            "To link a debit card to an account, set card_account_id. Several cards may share one account.",
             {
                 "item_id": {"type": "integer"},
                 "payload": {"type": "object", "additionalProperties": True},
@@ -862,7 +891,9 @@ def openai_tool_definitions(*, include_web: bool = False) -> list[dict[str, Any]
         ),
         _tool(
             "create_balance_checkpoint",
-            "Create balance checkpoint: checkpoint_at + stated_balance_cents (minor units).",
+            "Create balance checkpoint on an existing account: checkpoint_at ISO datetime "
+            "and stated_balance_cents in minor units. Use when the user or a statement "
+            "states the balance. Then tell the user the checkpoint was saved.",
             {
                 "item_id": {"type": "integer"},
                 "payload": {"type": "object", "additionalProperties": True},
@@ -1028,8 +1059,8 @@ def _dispatch_web_tool(
         return {
             "ok": False,
             "error": (
-                "Веб-поиск недоступен: сохраните ключ DeepSeek и/или "
-                "ключ + Folder ID Яндекса (с доступом к Search API)"
+                "Веб-поиск недоступен: нет ключа DeepSeek и/или "
+                "ключа + Folder ID Яндекса (с доступом к Search API)"
             ),
             "error_code": "NO_SEARCH_KEY",
         }
@@ -1302,6 +1333,11 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
 
     def get_user_context(db: Session, user: User, a: dict[str, Any]) -> Any:
         return services.get_user_context(db, user)
+
+    def set_accounting_start_date(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.set_accounting_start_date_mcp(
+            db, user, str(a.get("accounting_start_date") or "")
+        )
 
     def get_entity_image(db: Session, user: User, a: dict[str, Any]) -> Any:
         raw, _fmt, mime = services.get_entity_image_bytes(
@@ -1602,6 +1638,7 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
         "search_transactions": search_transactions,
         "get_transaction_stats": get_transaction_stats,
         "get_user_context": get_user_context,
+        "set_accounting_start_date": set_accounting_start_date,
         "get_entity_image": get_entity_image,
         "create_transactions": create_transactions,
         "split_transaction": split_transaction,

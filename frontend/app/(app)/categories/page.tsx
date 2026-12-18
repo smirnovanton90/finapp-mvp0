@@ -124,8 +124,10 @@ function filterTreeByFilters(
   const matchSource = (node: CategoryNode) => {
     if (filters.sourceFilter.size === 0) return true;
     const isDefault = node.owner_user_id == null;
+    const isFinatik = (node.source || "").toUpperCase() === "AI";
     if (filters.sourceFilter.has("default") && isDefault) return true;
-    if (filters.sourceFilter.has("added") && !isDefault) return true;
+    if (filters.sourceFilter.has("added") && !isDefault && !isFinatik) return true;
+    if (filters.sourceFilter.has("finatik") && isFinatik) return true;
     return false;
   };
   const matchStatus = (node: CategoryNode) => {
@@ -554,10 +556,16 @@ export default function CategoriesPage() {
 
   const onlyMineActive =
     sourceFilter.size === 1 && sourceFilter.has("added");
+  const onlyFinatikActive =
+    sourceFilter.size === 1 && sourceFilter.has("finatik");
 
   const toggleOnlyMine = useCallback(() => {
     setSourceFilter(onlyMineActive ? new Set() : new Set(["added"]));
   }, [onlyMineActive]);
+
+  const toggleOnlyFinatik = useCallback(() => {
+    setSourceFilter(onlyFinatikActive ? new Set() : new Set(["finatik"]));
+  }, [onlyFinatikActive]);
 
   const parentScopeForWizard =
     addParentId != null
@@ -852,6 +860,11 @@ export default function CategoriesPage() {
               label="Мои"
               active={onlyMineActive}
               onClick={toggleOnlyMine}
+            />
+            <QuickFilterChip
+              label="Финатик"
+              active={onlyFinatikActive}
+              onClick={toggleOnlyFinatik}
             />
           </SimpleMobileFilterBar>
           {error && (

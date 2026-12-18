@@ -86,6 +86,7 @@ export function CategoriesMobileFiltersForm(props: CategoriesMobileFiltersFormPr
           options={[
             { value: "default", label: "Системные" },
             { value: "added", label: "Мои" },
+            { value: "finatik", label: "Финатик" },
           ]}
           value={props.sourceFilter}
           onChange={(next) =>

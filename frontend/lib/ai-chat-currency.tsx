@@ -30,11 +30,24 @@ const EXPENSE_MINUS = new Set(["-", "−"]);
 const SEPARATOR_DASH = new Set(["—", "–"]);
 const TRANSFER_MARK = new Set(["↔", "⇄", "~"]);
 
-function pushChip(parts: React.ReactNode[], code: string, key: string) {
+function chipTone(color: string | null): "income" | "expense" | "transfer" | undefined {
+  if (color === GREEN) return "income";
+  if (color === RED) return "expense";
+  if (color === ACCENT2) return "transfer";
+  return undefined;
+}
+
+function pushChip(
+  parts: React.ReactNode[],
+  code: string,
+  key: string,
+  tone?: "income" | "expense" | "transfer"
+) {
   parts.push(
     <CurrencyChip
       key={key}
       code={code.toUpperCase()}
+      tone={tone}
       className="ml-1 align-middle relative -top-px"
     />
   );
@@ -87,6 +100,15 @@ function displayMarker(marker: string, markerSpaces: string): string {
   if (marker === "−") return "-";
   if (marker === "~") return "↔";
   return marker;
+}
+
+/** Пробел перед суммой, если предыдущий символ не пробел и не открывающая скобка. */
+function needsSpaceBeforeAmount(prev: string): boolean {
+  if (!prev) return false;
+  const last = prev[prev.length - 1] ?? "";
+  if (!last || /\s/u.test(last)) return false;
+  // Запятая и точка бывают десятичным разделителем: 3 021,62
+  return !/[(\[{«"'/,.]/.test(last);
 }
 
 function hrefFromElement(element: React.ReactElement<{ href?: string }>): string | null {
@@ -217,12 +239,22 @@ export function textWithCurrencyChips(
   AMOUNT_THEN_CURRENCY.lastIndex = 0;
   for (const match of text.matchAll(AMOUNT_THEN_CURRENCY)) {
     const idx = match.index ?? 0;
-    const preceding = `${contextPrefix}${text.slice(0, idx)}`;
-    if (idx > last) {
-      chunks.push(...bareCurrencyToChips(text.slice(last, idx), `${keyPrefix}-pre-${n}`));
-    }
     const marker = match[1] ?? "";
     const markerSpaces = match[2] ?? "";
+    // Регулярка забирает пробелы перед суммой в match[2]. Без маркера их нужно
+    // вернуть в текст, иначе «денег: 96» превращается в «денег:96».
+    const plainEnd = !marker && markerSpaces ? idx + markerSpaces.length : idx;
+    const preceding = `${contextPrefix}${text.slice(0, idx)}`;
+    if (plainEnd > last) {
+      let before = text.slice(last, plainEnd);
+      if (plainEnd === idx && needsSpaceBeforeAmount(before)) before += " ";
+      chunks.push(...bareCurrencyToChips(before, `${keyPrefix}-pre-${n}`));
+    } else if (
+      idx === last &&
+      needsSpaceBeforeAmount(`${contextPrefix}${text.slice(0, idx)}`)
+    ) {
+      chunks.push(" ");
+    }
     const amount = match[3];
     const code = match[4];
     const color = resolveAmountColor(marker, markerSpaces, preceding);
@@ -237,9 +269,13 @@ export function textWithCurrencyChips(
     } else {
       chunks.push(label);
     }
-    pushChip(chunks, code, `${keyPrefix}-chip-${n}`);
+    pushChip(chunks, code, `${keyPrefix}-chip-${n}`, chipTone(color));
     last = idx + match[0].length;
     n += 1;
+    const nextChar = text.charAt(last);
+    if (nextChar && /[\p{L}\p{N}]/u.test(nextChar)) {
+      chunks.push(" ");
+    }
   }
   if (last < text.length) {
     chunks.push(...bareCurrencyToChips(text.slice(last), `${keyPrefix}-tail`));

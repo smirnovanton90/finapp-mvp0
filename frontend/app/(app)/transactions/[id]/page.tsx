@@ -122,7 +122,7 @@ const SOURCE_LABELS: Record<TransactionSource, string> = {
   AUTO_ITEM_COMMISSION: "Авто: комиссия",
   MANUAL: "Вручную",
   TBANK_IMPORT: "Импорт Т-Банк",
-  AI_MCP_IMPORT: "Импорт AI/MCP",
+  AI_MCP_IMPORT: "Финатик",
 };
 
 /** Дата: без «в», год только если не текущий. Время 00:00 не показываем. */

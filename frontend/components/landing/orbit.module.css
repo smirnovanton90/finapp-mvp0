@@ -24,7 +24,7 @@
 .page em { font-style: normal; color: var(--lilac); }
 .header, .heroInner, .content, .footer { width: var(--measure); margin-inline: auto; }
 .header, .footer, .navigation, .navigation nav, .brand, .login, .footer > a, .menu,
-.actions, .primary, .secondary, .modes, .modes button, .ask strong {
+.actions, .primary, .secondary, .modes, .modes button {
   display: flex;
   align-items: center;
 }
@@ -40,7 +40,7 @@
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  gap: clamp(22px, 2.45vw, 46px);
+  gap: clamp(16px, 1.8vw, 30px);
   font-size: 16px;
   color: #ddd8f4;
 }
@@ -90,7 +90,7 @@
   padding-block: 134px 108px;
 }
 .headline { width: 52%; position: relative; z-index: 1; }
-.headline h1, .page h2 {
+.headline h1, .copy > h2, .faq > h2, .end > h2 {
   font-weight: 600;
   letter-spacing: -.012em;
   text-wrap: balance;
@@ -171,13 +171,13 @@
 .dotThree { top: 82%; left: 39%; width: 3.7%; }
 @keyframes float { 50% { transform: translateY(-3%) rotate(-2deg); } }
 
-.page h2 { font-size: clamp(42px, 4vw, 66px); line-height: 1.065; }
+.copy > h2, .faq > h2, .end > h2 { font-size: clamp(42px, 4vw, 66px); line-height: 1.065; }
 .split, .faq {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: center;
   gap: clamp(48px, 7vw, 136px);
-  padding-block: clamp(76px, 8.5vw, 150px);
+  padding-block: clamp(64px, 6.5vw, 100px);
   border-bottom: 1px solid var(--edge);
 }
 .split:first-child { padding-top: clamp(65px, 6vw, 100px); }
@@ -195,45 +195,50 @@
 }
 .modes button:hover { background: #32294f; }
 .modes button[aria-pressed="true"] { background: #6045ca; border-color: #947aff; }
-.chat, .calculator, .balance, .report {
-  --pad: clamp(25px, 2.55vw, 40px);
-  padding: var(--pad);
-  border-radius: 32px;
-  background: linear-gradient(135deg, #282445, #19172c);
+.panel {
+  width: min(100%, 496px);
+  justify-self: center;
+  padding: clamp(22px, 2.25vw, 36px);
+  border-radius: 30px;
+  background: linear-gradient(145deg, #211d40, #121024 75%);
   border: 1px solid var(--edge);
   box-shadow: 0 24px 48px #02010c38;
-  font-size: clamp(17px, 1.25vw, 20px);
+  line-height: 1.125;
+  container-type: inline-size;
 }
-.caption, .result > p, .scale, .balance dl > div, .balance dt, .faq summary {
+.capitalPanel { min-height: 490px; }
+.caption, .calculator label, .scale, .faq summary, .replay {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
 }
-.caption { font-weight: 600; font-size: 1.14em; }
-.caption small, .scale, .columns { color: #c4bcdc; font-size: 15px; font-weight: 400; }
-.chat { background: linear-gradient(140deg, #433488, #211c3e 85%); }
-.messages { display: grid; align-content: center; gap: 20px; min-height: 325px; animation: show .35s ease-out; }
-@keyframes show { from { opacity: .4; transform: translateY(5px); } }
-.ask, .reply p { padding: 17px 22px; }
-.ask { margin: 24px 0 0 auto; max-width: 82%; border-radius: 20px 20px 5px 20px; background: #6d50d7; }
-.ask strong { gap: 6px; margin-bottom: 6px; font-size: .9em; font-weight: 500; }
-.reply, .advice { display: flex; align-items: flex-start; gap: 12px; }
-.reply p { background: #312d51; border-radius: 20px 20px 20px 5px; }
-.reply img, .advice img { flex: none; width: 52px; }
-.balance strong, .calculator output {
-  display: block;
-  margin: 5px 0 14px;
-  font-size: clamp(38px, 3.6vw, 60px);
-  font-weight: 600;
-  line-height: 1.25;
-  letter-spacing: -.035em;
+.caption, .scale { color: #c4bcdc; font-size: 15px; }
+.caption { margin-bottom: 20px; min-height: 32px; border-bottom: 1px solid var(--edge); padding-bottom: 15px; }
+.replay { font-size: 14px; padding: 10px 0 10px 6px; margin-block: -8px; color: var(--lilac); }
+.replay:hover { color: white; }
+.panel :global(.text-white\/55) { color: #c8c0de; }
+.panel :global(.tabular-nums) { white-space: nowrap; }
+.panel :global(.asset-plan-nav-shimmer), .panel :global(.asset-overdue-nav-shimmer) { animation-iteration-count: 1; }
+.panel :global(.items-end) > div { background-color: #6341cb !important; }
+.panel :global(.text-xs) > span { color: #bda8ff !important; }
+.panel article :global(.truncate) { white-space: normal; overflow-wrap: anywhere; }
+.panel article li { min-height: 32px; height: auto; }
+@container (max-width: 395px) {
+  .panel article :global(.px-6) { padding-inline: 12px; }
+  .panel article :global(.gap-3) { gap: 7px; }
+  .panel article :global(.px-4) { padding-inline: 10px; }
 }
-.balance strong { color: #6be4b7; }
-.balance dl > div { padding-block: 12px; border-top: 1px solid var(--edge); }
-.balance dl > div:last-child { padding-bottom: 0; }
-.balance dd, .result b { font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.debt { color: #ff9398; }
+@container (max-width: 324px) {
+  .panel article :global(.items-stretch) { flex-direction: column; }
+  .panel article :global(.items-stretch) > div:first-child { align-self: flex-start; }
+  .panel :global(.truncate) { white-space: normal; }
+  .panel :global(.h-8) { height: auto; min-height: 32px; }
+  .panel :global(.text-xl) { font-size: 17px; }
+}
+.calculator { margin-top: 30px; max-width: 480px; }
+.calculator label { font-size: 18px; font-weight: 500; }
+.calculator output { font-size: clamp(23px, 2.1vw, 32px); color: var(--lilac); font-weight: 600; }
 .calculator input {
   display: block;
   appearance: none;
@@ -252,15 +257,6 @@
   box-shadow: 0 4px 10px #08032060;
 }
 .calculator input::-moz-range-thumb { width: 18px; height: 18px; border: 4px solid #fff; background: #9574ff; border-radius: 50%; }
-.scale { margin-bottom: 24px; }
-.result > p { padding-block: 13px; border-top: 1px solid var(--edge); }
-.result b { color: #c8b3ff; font-size: 1.17em; }
-.advice { margin-top: 18px; color: #e3dcff; font-size: .96em; }
-.columns { display: flex; align-items: flex-end; justify-content: space-evenly; padding: 32px 0; border-bottom: 1px solid var(--edge); }
-.columns > div { width: 31%; display: grid; justify-items: center; gap: 9px; }
-.columns span { width: min(75%, 82px); background: linear-gradient(#ac98ff, #6752cb); border-radius: 12px 12px 3px 3px; }
-.columns > div:last-child span { background: linear-gradient(#ff9b93, #d35271); }
-.columns b { font-weight: 500; color: var(--ink); font-size: 1.1em; }
 .faq { align-items: start; border-bottom: 0; grid-template-columns: 2fr 3fr; }
 .faq details { border-bottom: 1px solid var(--edge); }
 .faq summary { list-style: none; padding: 24px 0; font-size: clamp(19px, 1.65vw, 26px); font-weight: 500; }
@@ -284,7 +280,7 @@
   .page { --measure: 90vw; }
   .brand { font-size: 26px; }
   .brand img { width: 52px; }
-  .navigation nav { gap: 20px; font-size: 15px; }
+  .navigation nav { gap: 14px; font-size: 14px; }
   .split { gap: 5vw; }
   .modes button { font-size: 15px; padding: 12px; }
 }
@@ -312,13 +308,11 @@
   .actions { gap: 20px; }
   .secondary { font-size: 16px; }
   .split, .faq { gap: 30px; }
-  .page h2 { font-size: 39px; }
+  .copy > h2, .faq > h2, .end > h2 { font-size: 39px; }
   .copy p, .faq p { font-size: 17px; }
-  .balance, .calculator, .chat, .report { padding: 22px; font-size: 16px; border-radius: 23px; }
-  .balance dt { gap: 8px; }
-  .balance img { width: 30px; }
-  .caption small, .scale, .columns { font-size: 14px; }
-  .reply img, .advice img { width: 41px; }
+  .capitalPanel { min-height: 456px; }
+  .panel { padding: 18px; border-radius: 22px; }
+  .caption, .scale { font-size: 14px; }
   .modes button { padding: 12px 9px; gap: 5px; }
 }
 @media (max-width: 760px) {
@@ -346,14 +340,10 @@
   .hero .robot { width: 62%; }
   .split, .faq { grid-template-columns: minmax(0, 1fr); gap: 32px; padding-block: 62px; }
   .split:nth-child(even) .copy { order: 0; }
-  .page h2 { font-size: clamp(32px, 8.6vw, 46px); }
+  .copy > h2, .faq > h2, .end > h2 { font-size: clamp(32px, 8.6vw, 46px); }
   .copy p, .copy p + p { margin-top: 16px; }
   .modes { margin-top: 24px; gap: 8px; }
   .modes button { flex: auto; justify-content: center; }
-  .messages { min-height: 300px; }
-  .ask, .reply p { padding: 14px; }
-  .reply, .advice { gap: 8px; }
-  .balance strong, .calculator output { font-size: 38px; }
   .faq { gap: 24px; }
   .faq summary { padding: 20px 0; }
   .end { padding-block: 12px 75px; background-size: 150% 100%; background-position: center; }
@@ -367,9 +357,8 @@
   .secondary { gap: 5px; font-size: 15px; }
   .navigation { gap: 7px; }
   .modes button { font-size: 14px; padding-inline: 7px; }
-  .balance, .calculator, .chat, .report { padding: 18px; font-size: 15px; }
-  .caption small, .columns { font-size: 13px; }
-  .caption { gap: 5px; }
+  .panel { padding: 14px; }
+  .caption, .replay { font-size: 13px; }
 }
 @media (max-width: 359px) {
   .actions { gap: 12px; }
@@ -379,8 +368,6 @@
   .brand { font-size: 21px; }
   .brand img { width: 41px; }
   .headline h1 { font-size: 11vw; }
-  .balance dt img { width: 23px; }
-  .balance dl > div { gap: 4px; }
 }
 @media (display-mode: standalone), (display-mode: fullscreen) {
   .page { height: 100dvh; overflow-y: auto; }
@@ -388,4 +375,5 @@
 @media (prefers-reduced-motion: reduce) {
   .page *, .page *::before { animation: none !important; transition: none !important; }
   .space { transform: none; }
+  .replay { display: none; }
 }

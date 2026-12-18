@@ -62,6 +62,7 @@ import { formatRubInput, normalizeRubOnBlur, parseRubToCents, formatCentsForInpu
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import { ACTIVE_TEXT_DARK } from "@/lib/colors";
 import { cn } from "@/lib/utils";
+import { matchesCreatorFilter } from "@/lib/entity-source";
 
 const CATEGORY_PLACEHOLDER = "-";
 const GOALS_FILTERS_STORAGE_KEY = "finatik.goals.filters";
@@ -78,6 +79,7 @@ type PersistedGoalsFilters = {
   counterpartyIds: number[];
   comment: string;
   status: string[];
+  creator?: string[];
 };
 const CATEGORY_PATH_SEPARATOR = " / ";
 
@@ -199,6 +201,7 @@ export default function BudgetsPage() {
   const [filterCounterpartyIds, setFilterCounterpartyIds] = useState<number[]>([]);
   const [filterComment, setFilterComment] = useState("");
   const [filterStatus, setFilterStatus] = useState<Set<string>>(new Set(["active"]));
+  const [creatorFilter, setCreatorFilter] = useState<Set<string>>(new Set());
 
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -276,6 +279,7 @@ export default function BudgetsPage() {
       const isDeleted = Boolean(goal.deleted_at);
       if (isDeleted && !showDeleted) return false;
       if (!isDeleted && !showActive) return false;
+      if (!matchesCreatorFilter(goal.source, creatorFilter)) return false;
 
       if (filterCounterpartyIds.length > 0) {
         const categoryIds = categoryDescendants.get(goal.category_id) ?? new Set([goal.category_id]);
@@ -304,6 +308,7 @@ export default function BudgetsPage() {
     filterCategoryIds,
     filterCounterpartyIds,
     filterStatus,
+    creatorFilter,
     categoryDescendants,
     categoryLookup.idToScope,
     txs,
@@ -601,6 +606,7 @@ export default function BudgetsPage() {
       setFilterCounterpartyIds(saved.counterpartyIds ?? []);
       setFilterComment(saved.comment ?? "");
       setFilterStatus(new Set(saved.status?.length ? saved.status : ["active"]));
+      setCreatorFilter(new Set(saved.creator ?? []));
     }
     setFiltersHydrated(true);
   }, []);
@@ -618,6 +624,7 @@ export default function BudgetsPage() {
       counterpartyIds: filterCounterpartyIds,
       comment: filterComment,
       status: Array.from(filterStatus),
+      creator: Array.from(creatorFilter),
     };
     savePageFilters(GOALS_FILTERS_STORAGE_KEY, payload);
   }, [
@@ -631,6 +638,7 @@ export default function BudgetsPage() {
     filterCounterpartyIds,
     filterComment,
     filterStatus,
+    creatorFilter,
   ]);
 
   const hasAnyGoalsFilter =
@@ -642,7 +650,8 @@ export default function BudgetsPage() {
     filterCategoryIds.length > 0 ||
     filterCounterpartyIds.length > 0 ||
     Boolean(filterComment.trim()) ||
-    !(filterStatus.size === 1 && filterStatus.has("active"));
+    !(filterStatus.size === 1 && filterStatus.has("active")) ||
+    creatorFilter.size > 0;
 
   const resetAllGoalsFilters = useCallback(() => {
     setFilterName("");
@@ -654,6 +663,7 @@ export default function BudgetsPage() {
     setFilterCounterpartyIds([]);
     setFilterComment("");
     setFilterStatus(new Set(["active"]));
+    setCreatorFilter(new Set());
   }, []);
 
   usePageFiltersReset(hasAnyGoalsFilter ? resetAllGoalsFilters : null);
@@ -846,6 +856,8 @@ export default function BudgetsPage() {
               filterStatus={filterStatus}
               setFilterStatus={setFilterStatus}
               apiBase={API_BASE}
+              creatorFilter={creatorFilter}
+              setCreatorFilter={setCreatorFilter}
             />
           </div>,
           el
@@ -895,6 +907,24 @@ export default function BudgetsPage() {
               ariaLabel="Ежегодный"
               active={filterPeriod.has("YEARLY")}
               onClick={() => toggleQuickPeriod("YEARLY")}
+            />
+            <QuickFilterChip
+              label="Мои"
+              active={creatorFilter.size === 1 && creatorFilter.has("mine")}
+              onClick={() =>
+                setCreatorFilter((prev) =>
+                  prev.size === 1 && prev.has("mine") ? new Set() : new Set(["mine"])
+                )
+              }
+            />
+            <QuickFilterChip
+              label="Финатик"
+              active={creatorFilter.size === 1 && creatorFilter.has("finatik")}
+              onClick={() =>
+                setCreatorFilter((prev) =>
+                  prev.size === 1 && prev.has("finatik") ? new Set() : new Set(["finatik"])
+                )
+              }
             />
           </SimpleMobileFilterBar>
           {error && (

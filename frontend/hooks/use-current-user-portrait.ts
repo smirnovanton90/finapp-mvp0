@@ -16,14 +16,32 @@ const EMPTY: CurrentUserPortrait = {
   displayName: "",
 };
 
-/** Один запрос профиля/фото на сессию — шапка и бейджи «добавлено вами» делят кэш. */
+/** Один запрос профиля/фото на текущего пользователя — шапка и бейджи «добавлено вами» делят кэш. */
 let shared: CurrentUserPortrait | null = null;
 let sharedPromise: Promise<CurrentUserPortrait> | null = null;
+let sharedKey = "";
+let loadGeneration = 0;
 const listeners = new Set<(value: CurrentUserPortrait) => void>();
 
 function notify(value: CurrentUserPortrait) {
   shared = value;
   listeners.forEach((listener) => listener(value));
+}
+
+function resetShared() {
+  loadGeneration += 1;
+  shared = null;
+  sharedPromise = null;
+  sharedKey = "";
+}
+
+function sessionCacheKey(
+  session: { user?: { id?: string | null; name?: string | null } | null } | null | undefined
+): string {
+  const id = session?.user?.id?.trim();
+  if (id) return `id:${id}`;
+  const name = session?.user?.name?.trim();
+  return name ? `name:${name}` : "";
 }
 
 function firstNameFromSession(
@@ -52,19 +70,26 @@ async function loadPortrait(sessionFallbackName: string): Promise<CurrentUserPor
 }
 
 export function useCurrentUserPortrait(): CurrentUserPortrait {
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const sessionName = firstNameFromSession(session);
+  const cacheKey = sessionCacheKey(
+    session as { user?: { id?: string | null; name?: string | null } | null } | null
+  );
   const [portrait, setPortrait] = useState<CurrentUserPortrait>(
     () =>
-      shared ?? {
-        photoUrl: null,
-        initial: sessionName.slice(0, 1).toUpperCase(),
-        displayName: sessionName,
-      }
+      shared && sharedKey === cacheKey
+        ? shared
+        : {
+            photoUrl: null,
+            initial: sessionName.slice(0, 1).toUpperCase(),
+            displayName: sessionName,
+          }
   );
 
   useEffect(() => {
-    if (!session) {
+    if (status === "loading") return;
+    if (status === "unauthenticated" || !session || !cacheKey) {
+      resetShared();
       setPortrait(EMPTY);
       return;
     }
@@ -75,13 +100,27 @@ export function useCurrentUserPortrait(): CurrentUserPortrait {
     };
     listeners.add(onUpdate);
 
-    if (shared) {
+    if (shared && sharedKey === cacheKey) {
       setPortrait(shared);
-    } else if (sharedPromise) {
+    } else if (sharedPromise && sharedKey === cacheKey) {
+      setPortrait({
+        photoUrl: null,
+        initial: sessionName.slice(0, 1).toUpperCase(),
+        displayName: sessionName,
+      });
       void sharedPromise.then(onUpdate);
     } else {
+      resetShared();
+      sharedKey = cacheKey;
+      const generation = loadGeneration;
+      setPortrait({
+        photoUrl: null,
+        initial: sessionName.slice(0, 1).toUpperCase(),
+        displayName: sessionName,
+      });
       sharedPromise = loadPortrait(sessionName)
         .then((value) => {
+          if (generation !== loadGeneration || sharedKey !== cacheKey) return value;
           notify(value);
           return value;
         })
@@ -91,11 +130,13 @@ export function useCurrentUserPortrait(): CurrentUserPortrait {
             initial: sessionName.slice(0, 1).toUpperCase(),
             displayName: sessionName,
           };
-          notify(fallback);
+          if (generation === loadGeneration && sharedKey === cacheKey) {
+            notify(fallback);
+          }
           return fallback;
         })
         .finally(() => {
-          sharedPromise = null;
+          if (generation === loadGeneration) sharedPromise = null;
         });
       void sharedPromise.then(onUpdate);
     }
@@ -104,7 +145,7 @@ export function useCurrentUserPortrait(): CurrentUserPortrait {
       active = false;
       listeners.delete(onUpdate);
     };
-  }, [session, sessionName]);
+  }, [session, sessionName, cacheKey, status]);
 
   return portrait;
 }

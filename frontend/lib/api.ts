@@ -169,7 +169,7 @@ export type CheckpointSource = "MANUAL" | "IMPORTED" | "AI";
 export function checkpointSourceLabel(source: CheckpointSource | string | null | undefined): string {
   const s = (source || "MANUAL").toUpperCase();
   if (s === "IMPORTED") return "Импортированная";
-  if (s === "AI") return "ИИ";
+  if (s === "AI") return "Финатик";
   return "Ручная";
 }
 
@@ -536,6 +536,8 @@ export type FetchTransactionsPageParams = {
   due_state?: "overdue" | "not_overdue";
   /** Сегодня пользователя (YYYY-MM-DD) для due_state. */
   due_as_of?: string;
+  /** mine — вручную, finatik — создано Финатиком. */
+  source?: ("mine" | "finatik")[];
   min_amount?: number;
   max_amount?: number;
 };
@@ -1151,7 +1153,7 @@ export type FetchCounterpartiesPageParams = {
   cursor?: string | null;
   include_deleted?: boolean;
   deleted_only?: boolean;
-  source?: ("added" | "default")[];
+  source?: ("added" | "default" | "finatik")[];
   entity_type?: ("LEGAL" | "PERSON")[];
   status_active?: boolean;
   status_deleted?: boolean;
@@ -2263,6 +2265,7 @@ function appendTransactionListFilters(
   if (options.realize_link_present) params.set("realize_link_present", "true");
   if (options.due_state) params.set("due_state", options.due_state);
   if (options.due_as_of) params.set("due_as_of", options.due_as_of);
+  options.source?.forEach((value) => params.append("source", value));
 }
 
 /**
@@ -2835,11 +2838,30 @@ export const updateGoalDeletedAt = updateBudgetDeletedAt;
 export type AiConnectionOut = {
   provider: string;
   has_key: boolean;
+  platform_available?: boolean;
+  chat_available?: boolean;
   default_model?: string | null;
   base_url?: string | null;
   folder_id?: string | null;
   updated_at?: string | null;
 };
+
+export type AiTokenUsageOut = {
+  used_tokens: number;
+  platform_used_tokens: number;
+  byok_used_tokens: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  quota_tokens: number;
+  remaining_tokens: number | null;
+  quota_exhausted: boolean;
+};
+
+export function isAiConnectionReady(conn?: AiConnectionOut | null): boolean {
+  if (!conn) return false;
+  if (typeof conn.chat_available === "boolean") return conn.chat_available;
+  return Boolean(conn.has_key || conn.platform_available);
+}
 
 export type AiThreadOut = {
   id: number;
@@ -2895,6 +2917,7 @@ export type AiMessageOut = {
   name?: string | null;
   tool_calls_json?: unknown;
   ui_cards?: AiEntityCard[];
+  quick_replies?: string[];
   attachments?: AiAttachmentOut[];
   persona_id?: string | null;
   created_at: string;
@@ -2924,6 +2947,12 @@ export type AiMessageSendResponse = {
   thread: AiThreadOut;
   conversation?: AiConversationOut | null;
 };
+
+export async function fetchAiTokenUsage(): Promise<AiTokenUsageOut> {
+  const res = await authFetch(`${API_BASE}/users/me/ai/usage`);
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
 
 export async function fetchAiDeepseekConnection(): Promise<AiConnectionOut> {
   const res = await authFetch(`${API_BASE}/users/me/ai/connections/deepseek`);
@@ -3005,6 +3034,28 @@ export async function fetchAiConversationMessages(params?: {
   const res = await authFetch(
     `${API_BASE}/users/me/ai/conversation/messages${suffix}`
   );
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
+
+export async function startAiChatOnboarding(): Promise<{ step: string | null }> {
+  const res = await authFetch(`${API_BASE}/users/me/ai/chat-onboarding/start`, {
+    method: "POST",
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
+
+export async function fetchAiChatOnboarding(): Promise<{ step: string | null }> {
+  const res = await authFetch(`${API_BASE}/users/me/ai/chat-onboarding`);
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
+
+export async function greetAiChatOnboarding(): Promise<AiMessageOut> {
+  const res = await authFetch(`${API_BASE}/users/me/ai/chat-onboarding/greet`, {
+    method: "POST",
+  });
   if (!res.ok) throw new Error(await readError(res));
   return res.json();
 }

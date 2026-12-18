@@ -36,11 +36,14 @@ export function ensureAiChatAmountSpacing(content: string): string {
   text = text.replace(/(?<![\p{L}\p{N}_])=(?=\d)/gu, "= ");
   text = text.replace(/([—–])(?=\d)/g, "$1 ");
 
-  // буква/скобка/кавычка + цифра
-  text = text.replace(/(\p{L}|[\)\]»“”"'])(?=\d)/gu, "$1 ");
+  // буква/скобка/кавычка + цифра, в том числе после markdown-разметки
+  text = text.replace(/(\p{L}|[\)\]»“”"']|\*{1,2}|_{1,2})(?=\d)/gu, "$1 ");
+  text = text.replace(/(\d)(?=\*{1,2}|_{1,2})/gu, "$1 ");
 
   // цифра + буква / валютный код
   text = text.replace(/(\d)(?=\p{L})/gu, "$1 ");
+  // буква сразу после суммы с валютой уже закрыта правилом выше; отдельно страхуем «RUBСлово»
+  text = text.replace(new RegExp(`\\b(${CURRENCY_CODES})(?=\\p{L})`, "giu"), "$1 ");
   text = text.replace(new RegExp(`(\\d)(?=${CURRENCY_CODES})\\b`, "gi"), "$1 ");
 
   text = text.replace(/[^\S\n]{2,}/g, " ");

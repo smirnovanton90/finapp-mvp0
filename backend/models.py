@@ -41,6 +41,7 @@ class User(Base):
     photo_mime: Mapped[str | None] = mapped_column(String(50), nullable=True)
     photo_data: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     accounting_start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    chat_onboarding_step: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
     telegram_chat_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     telegram_notify_hour: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -98,6 +99,12 @@ class User(Base):
     )
     ai_user_memories: Mapped[list["AiUserMemory"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
+    )
+    ai_token_usage_events: Mapped[list["AiTokenUsageEvent"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    ai_token_balance: Mapped["AiUserTokenBalance | None"] = relationship(
+        back_populates="user", cascade="all, delete-orphan", uselist=False
     )
 
 
@@ -192,6 +199,7 @@ class AiChatMessage(Base):
     # DeepSeek thinking mode: must be replayed on later turns when tools are sent.
     reasoning_content: Mapped[str | None] = mapped_column(Text, nullable=True)
     ui_cards_json: Mapped[list | dict | None] = mapped_column(JSONB, nullable=True)
+    quick_replies_json: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     attachments_json: Mapped[list | dict | None] = mapped_column(JSONB, nullable=True)
     persona_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -233,6 +241,59 @@ class AiUserMemory(Base):
     __table_args__ = (
         UniqueConstraint("user_id", "key", name="ux_ai_user_memories_user_key"),
         Index("ix_ai_user_memories_user_id", "user_id"),
+    )
+
+
+class AiUserTokenBalance(Base):
+    """Aggregated AI token usage for quota checks and cabinet display."""
+
+    __tablename__ = "ai_user_token_balances"
+
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    used_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    platform_used_tokens: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default="0"
+    )
+    prompt_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    completion_tokens: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default="0"
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    user: Mapped["User"] = relationship(back_populates="ai_token_balance")
+
+
+class AiTokenUsageEvent(Base):
+    """Per-call AI token ledger."""
+
+    __tablename__ = "ai_token_usage_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    provider: Mapped[str] = mapped_column(String(40), nullable=False)
+    model: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    source: Mapped[str] = mapped_column(String(40), nullable=False, server_default="chat")
+    billed_to: Mapped[str] = mapped_column(String(20), nullable=False, server_default="platform")
+    prompt_tokens: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    completion_tokens: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    total_tokens: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    user: Mapped["User"] = relationship(back_populates="ai_token_usage_events")
+
+    __table_args__ = (
+        Index("ix_ai_token_usage_events_user_created", "user_id", "created_at", "id"),
     )
 
 

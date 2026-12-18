@@ -41,9 +41,10 @@ export function CounterpartiesMobileFiltersForm(
   }, [props.showLegalEntities, props.showPersonEntities]);
 
   const sourceIsDefault =
-    props.sourceFilter.size === 2 &&
+    props.sourceFilter.size === 3 &&
     props.sourceFilter.has("added") &&
-    props.sourceFilter.has("default");
+    props.sourceFilter.has("default") &&
+    props.sourceFilter.has("finatik");
 
   const bankValue = useMemo(
     () => new Set(props.onlyBanks ? ["BANK"] : []),
@@ -72,12 +73,13 @@ export function CounterpartiesMobileFiltersForm(
         title="Источник"
         iconSrc="/images/ui/edit.png"
         showReset={!sourceIsDefault}
-        onReset={() => props.setSourceFilter(new Set(["added", "default"]))}
+        onReset={() => props.setSourceFilter(new Set(["added", "default", "finatik"]))}
       >
         <MobileFilterChips
           multiple
           options={[
             { value: "added", label: "Мои" },
+            { value: "finatik", label: "Финатик" },
             { value: "default", label: "Системные" },
           ]}
           value={props.sourceFilter}

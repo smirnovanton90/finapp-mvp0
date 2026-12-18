@@ -12,6 +12,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { CategoryIconImage } from "@/components/category-icon-image";
+import { FinatikMark } from "@/components/finatik-mark";
+import { isFinatikSource } from "@/lib/entity-source";
 import { CurrencyChip } from "@/components/currency-chip";
 import { GoalProgressBar } from "@/components/goal-progress-bar";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -415,6 +417,7 @@ export function GoalCard({
               </p>
             ) : null}
           </div>
+          {isFinatikSource(goal.source) ? <FinatikMark size={28} /> : null}
           <SelectionChip
             label={periodLabel}
             style={{
@@ -512,11 +515,14 @@ export function GoalCard({
             >
               {categoryPathLabel}
             </div>
-            <div
-              className="mb-1 max-w-full break-words text-center text-2xl font-medium"
-              style={{ color: ACTIVE_TEXT_DARK }}
-            >
-              {goal.name}
+            <div className="mb-1 flex max-w-full items-center justify-center gap-2">
+              <div
+                className="max-w-full break-words text-center text-2xl font-medium"
+                style={{ color: ACTIVE_TEXT_DARK }}
+              >
+                {goal.name}
+              </div>
+              {isFinatikSource(goal.source) ? <FinatikMark size={28} /> : null}
             </div>
             <div
               className="text-center text-sm font-normal"

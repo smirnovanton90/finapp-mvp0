@@ -3,7 +3,7 @@
 import { Building2, User } from "lucide-react";
 import { CardIcon } from "@/components/card-icon";
 import { SynonymChipsRow } from "@/components/synonym-chip";
-import { UserAddedPortrait } from "@/components/user-added-portrait";
+import { CreatorMark } from "@/components/creator-mark";
 import { useCounterpartyImage } from "@/hooks/use-counterparty-image";
 import { API_BASE, type CounterpartyOut } from "@/lib/api";
 import {
@@ -91,7 +91,10 @@ export function CounterpartyMobileCard({
             {title}
           </p>
         </div>
-        {isUserAdded ? <UserAddedPortrait size={28} /> : null}
+        <CreatorMark
+          source={counterparty.source}
+          showMine={isUserAdded && (counterparty.source || "").toUpperCase() !== "AI"}
+        />
       </div>
 
       {hasBody ? (

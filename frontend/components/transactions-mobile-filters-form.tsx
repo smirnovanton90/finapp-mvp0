@@ -36,6 +36,7 @@ import type {
   TransactionOut,
 } from "@/lib/api";
 import type { PlannedDueFilter } from "@/lib/planned-due";
+import { CreatorFilterSection } from "@/components/creator-filter-section";
 
 function getWeekRangeKeys(todayKey: string) {
   const end = parseDateKey(todayKey);
@@ -230,6 +231,8 @@ export type TransactionsMobileFiltersFormProps = {
   normalizeCategoryValue: (value: string) => string;
   /** Какие разделы сейчас пересчитываются и должны показать скелетон. */
   facetLoading: FilterFacetLoading;
+  creatorFilter?: Set<string>;
+  setCreatorFilter?: (next: Set<string>) => void;
 };
 
 function toggleIdInSet(prev: Set<number>, id: number) {
@@ -976,6 +979,13 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
           />
         </div>
       </FilterSectionTitle>
+
+      {props.creatorFilter && props.setCreatorFilter ? (
+        <CreatorFilterSection
+          value={props.creatorFilter}
+          onChange={props.setCreatorFilter}
+        />
+      ) : null}
 
       <FilterSectionTitle
         title="Статус"

@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRef, useState, type PointerEvent } from "react";
-import { ArrowUpRight, FileText, Menu, MessageCircle, Mic, X } from "lucide-react";
+import { ArrowUpRight, Menu, X } from "lucide-react";
 import { AI_ASSISTANT_ICON_PATH } from "@/lib/image-paths";
 import s from "./orbit.module.css";
 
@@ -25,10 +25,12 @@ export function HeaderMenu() {
         {open ? <X /> : <Menu />}
       </button>
       <nav id="landing-nav" aria-label="На странице" data-open={open} onClick={() => setOpen(false)}>
-        <a href="#demo">Ассистент</a>
         <a href="#capital">Капитал</a>
-        <a href="#plan">Планирование</a>
+        <a href="#demo">Учёт</a>
         <a href="#insights">Аналитика</a>
+        <a href="#payments">Платежи</a>
+        <a href="#plan">Планы</a>
+        <a href="#advice">Советы</a>
         <a href="#faq">Вопросы</a>
       </nav>
     </div>
@@ -100,83 +102,5 @@ export function Orbit() {
         <i className={s.dotOne} /><i className={s.dotTwo} /><i className={s.dotThree} />
       </div>
     </div>
-  );
-}
-
-const examples = [
-  { title: "Сообщение", Icon: MessageCircle, prompt: "Купил продукты на 2 450 ₽, оплатил с карты.", reply: "Записал расход в «Продукты питания». На продукты в этом месяце осталось 7 550 ₽ из 20 000 ₽." },
-  { title: "Голос", Icon: Mic, prompt: "Квартира сейчас стоит восемь с половиной миллионов. По ипотеке осталось три миллиона шестьсот тысяч.", reply: "Обновил стоимость квартиры и остаток ипотеки. За вычетом долга квартира добавляет к вашему капиталу 4 900 000 ₽." },
-  { title: "Файл", Icon: FileText, prompt: "Разбери выписку за ноябрь и покажи расходы на кафе.", file: "Выписка за ноябрь.xlsx", reply: "Нашёл 12 оплат в кафе и ресторанах на 18 000 ₽. Это на 8 000 ₽ больше, чем в октябре. Показать самые крупные покупки?" },
-];
-
-export function AssistantDemo() {
-  const [index, setIndex] = useState(0);
-  const example = examples[index];
-  return (
-    <section className={s.split} id="demo">
-      <div className={s.copy}>
-        <h2>Вы говорите.<br /><em>Финатик ведёт учёт.</em></h2>
-        <p>Напишите о покупке, надиктуйте остаток по ипотеке или отправьте выписку. Ассистент разберёт данные, внесёт операции и ответит на вопросы о ваших деньгах.</p>
-        <div className={s.modes} role="group" aria-label="Выберите пример диалога">
-          {examples.map(({ title, Icon }, i) => (
-            <button type="button" key={title} aria-pressed={i === index} onClick={() => setIndex(i)}>
-              <Icon size={18} /> {title}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className={s.chat}>
-        <div className={s.caption}>Финатик <small>Пример диалога</small></div>
-        <div aria-live="polite" aria-atomic="true">
-          <div className={s.messages} key={index}>
-            <div className={s.ask}>
-              {example.file && <strong><FileText size={18} />{example.file}</strong>}
-              {example.Icon === Mic && <strong><Mic size={18} />Расшифровка</strong>}
-              {example.prompt}
-            </div>
-            <div className={s.reply}>
-              <Image src={AI_ASSISTANT_ICON_PATH} width={56} height={56} alt="Финатик" />
-              <p>{example.reply}</p>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-const rubles = new Intl.NumberFormat("ru-RU");
-const money = (value: number) => rubles.format(value) + "\u00a0₽";
-
-export function PurchaseDemo() {
-  const [price, setPrice] = useState(60000);
-  const balance = 160000 - 40000 - price;
-  const months = Math.ceil((180000 - balance) / 20000);
-  const delay = months - 3;
-  return (
-    <section className={s.split} id="plan">
-      <div className={s.copy}>
-        <h2>Купить ноутбук сейчас <em>или после отпуска?</em></h2>
-        <p>Задайте цель и запланируйте доходы и платежи. Сравните варианты плана, чтобы увидеть, как одна покупка изменит сроки.</p>
-        <p>Допустим, у вас 160 000 ₽. До конца месяца нужно заплатить 40 000 ₽. На поездку нужно 180 000 ₽, а со следующего месяца вы сможете откладывать по 20 000 ₽.</p>
-      </div>
-      <div className={s.calculator}>
-        <div className={s.caption}>Цена ноутбука <small>Пример расчёта</small></div>
-        <output htmlFor="price">{money(price)}</output>
-        <input id="price" aria-label="Цена ноутбука" aria-valuetext={money(price)}
-          type="range" min={0} max={120000} step={10000} value={price}
-          onChange={(e) => setPrice(e.target.valueAsNumber)}
-          style={{ backgroundSize: `${price / 1200}% 5px, 100% 5px` }} />
-        <div className={s.scale}><span>Без покупки</span><span>120 000 ₽</span></div>
-        <div className={s.result} aria-live="polite" aria-atomic="true">
-          <p>В конце месяца останется <b>{money(balance)}</b></p>
-          <p>На поездку накопите через <b>{months} мес.</b></p>
-          <div className={s.advice}>
-            <Image src="/images/categories/Путешествия.png" width={56} height={56} alt="" />
-            <p>{delay ? `Покупка отложит поездку на ${delay} мес. Без неё вы накопите нужную сумму за 3 месяца.` : "Без покупки вы отложите на поездку 120 000 ₽ уже в этом месяце. Останется накопить 60 000 ₽."}</p>
-          </div>
-        </div>
-      </div>
-    </section>
   );
 }

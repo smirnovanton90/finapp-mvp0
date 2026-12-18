@@ -9,10 +9,23 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 class AiConnectionOut(BaseModel):
     provider: str
     has_key: bool
+    platform_available: bool = False
+    chat_available: bool = False
     default_model: str | None = None
     base_url: str | None = None
     folder_id: str | None = None
     updated_at: datetime | None = None
+
+
+class AiTokenUsageOut(BaseModel):
+    used_tokens: int = 0
+    platform_used_tokens: int = 0
+    byok_used_tokens: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    quota_tokens: int = 0
+    remaining_tokens: int | None = None
+    quota_exhausted: bool = False
 
 
 class AiConnectionPut(BaseModel):
@@ -157,6 +170,7 @@ class AiMessageOut(BaseModel):
     name: str | None = None
     tool_calls_json: Any | None = None
     ui_cards: list[dict[str, Any]] = Field(default_factory=list)
+    quick_replies: list[str] = Field(default_factory=list)
     attachments: list[AiAttachmentOut] = Field(default_factory=list)
     persona_id: str | None = None
     created_at: datetime

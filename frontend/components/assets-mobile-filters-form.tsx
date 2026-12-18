@@ -26,6 +26,7 @@ import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
 import { ITEM_TYPE_LABELS } from "@/lib/item-types";
 import { assetIconPath } from "@/lib/image-paths";
 import type { CounterpartyOut } from "@/lib/api";
+import { CreatorFilterSection } from "@/components/creator-filter-section";
 
 function getWeekRangeKeys(todayKey: string) {
   const end = parseDateKey(todayKey);
@@ -105,6 +106,8 @@ export type AssetsMobileFiltersFormProps = {
   setSelectedCounterpartyIds: (next: Set<number>) => void;
   counterpartyCounts?: Map<number, number> | Record<number, number>;
   apiBase: string;
+  creatorFilter: Set<string>;
+  setCreatorFilter: (next: Set<string>) => void;
 };
 
 export function AssetsMobileFiltersForm(props: AssetsMobileFiltersFormProps) {
@@ -466,6 +469,11 @@ export function AssetsMobileFiltersForm(props: AssetsMobileFiltersFormProps) {
           )}
         />
       </FilterSectionTitle>
+
+      <CreatorFilterSection
+        value={props.creatorFilter}
+        onChange={props.setCreatorFilter}
+      />
 
       <FilterSectionTitle
         title="Валюта"

@@ -73,7 +73,7 @@ const MUTED = "rgba(255,255,255,0.55)";
 
 const GOAL_SOURCE_LABELS: Record<EntitySource, string> = {
   MANUAL: "создано вручную",
-  AI: "создано ИИ",
+  AI: "Финатик",
   IMPORTED: "импортировано",
 };
 

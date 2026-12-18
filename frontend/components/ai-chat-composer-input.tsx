@@ -9,6 +9,7 @@ import {
   Plus,
 } from "lucide-react";
 
+import { AiChatTokenRemainder } from "@/components/ai-chat-token-remainder";
 import { MobileSearchSelectOverlay } from "@/components/mobile-search-select-overlay";
 import { getMobileSearchFieldStyle } from "@/components/mobile-search-field";
 import { useTheme } from "@/components/theme-provider";
@@ -24,6 +25,7 @@ import {
   providerForModel,
   type AiChatProviderId,
 } from "@/lib/ai-chat-providers";
+import type { AiTokenUsageOut } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 /** Высота textarea в одну строку. */
@@ -155,6 +157,8 @@ type AiChatComposerInputProps = {
   onFilesSelected?: (files: FileList | File[]) => void;
   onSend?: () => void;
   onVoiceError?: (message: string) => void;
+  /** Лимит AI: после выбора модели, внутри поля. */
+  tokenUsage?: AiTokenUsageOut | null;
   className?: string;
 };
 
@@ -236,6 +240,7 @@ export function AiChatComposerInput({
   onFilesSelected,
   onSend,
   onVoiceError,
+  tokenUsage = null,
   className,
 }: AiChatComposerInputProps) {
   const { theme } = useTheme();
@@ -697,30 +702,32 @@ export function AiChatComposerInput({
           />
 
           {pendingFiles.length > 0 ? (
-            <div className="flex max-h-24 flex-wrap gap-[6px] overflow-y-auto md:max-h-none">
+            <div className="flex max-h-40 flex-wrap gap-[6px] overflow-y-auto md:max-h-none">
               {pendingFiles.map((p) => (
                 <span
                   key={p.id}
-                  className="inline-flex max-w-full items-center gap-[6px] rounded-[8px] px-[8px] py-[5px] text-sm"
+                  className="relative inline-flex items-center justify-center overflow-hidden rounded-[12px]"
                   style={{
                     backgroundColor: "rgba(108, 93, 215, 0.22)",
                     color: ACTIVE_TEXT_DARK,
                   }}
+                  title={p.name}
                 >
                   {p.isImage && p.previewUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={p.previewUrl}
                       alt=""
-                      className="size-7 shrink-0 rounded-[4px] object-cover"
+                      className="h-24 w-24 object-cover"
                     />
                   ) : (
-                    <FileText className="size-3.5 shrink-0" strokeWidth={1.5} />
+                    <span className="inline-flex size-14 items-center justify-center">
+                      <FileText className="size-7 shrink-0" strokeWidth={1.5} />
+                    </span>
                   )}
-                  <span className="truncate">{p.name}</span>
                   <button
                     type="button"
-                    className="shrink-0 rounded-[4px] p-[2px] opacity-70 transition-opacity hover:opacity-100"
+                    className="absolute right-1 top-1 rounded-[4px] bg-black/45 p-[2px] opacity-90 transition-opacity hover:opacity-100"
                     aria-label={`Убрать ${p.name}`}
                     disabled={locked}
                     onClick={(e) => {
@@ -804,11 +811,16 @@ export function AiChatComposerInput({
                 e.preventDefault();
                 return;
               }
-              // Enter = новая строка. Отправка только кнопкой «Отправить».
-              // Cmd/Ctrl+Enter — быстрая отправка с десктопной клавиатуры.
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                e.preventDefault();
-                handleSend();
+              // iPhone: Enter переносит строку, отправка кнопкой.
+              // Компьютер: Enter отправляет, Shift+Enter переносит строку.
+              if (e.key === "Enter") {
+                const ios =
+                  /iP(hone|ad|od)/.test(navigator.userAgent) ||
+                  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+                if (!ios && !e.shiftKey) {
+                  e.preventDefault();
+                  handleSend();
+                }
               }
             }}
           />
@@ -974,7 +986,11 @@ export function AiChatComposerInput({
                     </button>
                   )}
                 />
-                <div className="min-w-0 flex-1" />
+                {tokenUsage && tokenUsage.quota_tokens > 0 ? (
+                  <AiChatTokenRemainder usage={tokenUsage} />
+                ) : (
+                  <div className="min-w-0 flex-1" />
+                )}
               </>
             )}
 

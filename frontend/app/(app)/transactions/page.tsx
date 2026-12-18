@@ -448,6 +448,7 @@ function stableTransactionFilterKey(
     due_as_of: params.due_as_of ?? "",
     min_amount: params.min_amount ?? null,
     max_amount: params.max_amount ?? null,
+    source: texts(params.source),
   });
 }
 
@@ -3011,6 +3012,7 @@ function TransactionsView({
   const [showConfirmed, setShowConfirmed] = useState(true);
   const [showUnconfirmed, setShowUnconfirmed] = useState(true);
   const [showCheckpoints, setShowCheckpoints] = useState(false);
+  const [creatorFilter, setCreatorFilter] = useState<Set<string>>(new Set());
   const [formTransactionType, setFormTransactionType] = useState<
     TransactionOut["transaction_type"]
   >(() => initialFormTransactionType);
@@ -5197,6 +5199,10 @@ function TransactionsView({
         transfer_destination_item_ids: transferDestinationItemFilterIds,
         min_amount: minAmount ?? undefined,
         max_amount: maxAmount ?? undefined,
+        source:
+          creatorFilter.size > 0
+            ? (Array.from(creatorFilter) as ("mine" | "finatik")[])
+            : undefined,
       },
     };
   }, [
@@ -5227,6 +5233,7 @@ function TransactionsView({
     showDeleted,
     statusFilter,
     transactionTypeFilter,
+    creatorFilter,
   ]);
 
   const hasAnyFilter = useMemo(() => {
@@ -5265,6 +5272,7 @@ function TransactionsView({
     if (planMissing) return true;
     if (realizeLinkFilter != null) return true;
     if (dueFilter != null) return true;
+    if (creatorFilter.size > 0) return true;
     return false;
   }, [
     dateFrom,
@@ -5303,6 +5311,7 @@ function TransactionsView({
     planMissing,
     realizeLinkFilter,
     dueFilter,
+    creatorFilter,
   ]);
 
   const loadItems = useCallback(async () => {
@@ -6251,6 +6260,7 @@ function TransactionsView({
         setShowActive(saved.showActive);
         setShowDeleted(saved.showDeleted);
         setShowCheckpoints(saved.showCheckpoints);
+        setCreatorFilter(new Set(saved.creatorFilter ?? []));
       }
     }
     setFiltersReady(true);
@@ -6337,6 +6347,7 @@ function TransactionsView({
       showDeleted,
       showCheckpoints,
       transactionIdsFilter,
+      creatorFilter: Array.from(creatorFilter),
     };
     saveTxFilters(filtersStorageKey, payload);
   }, [
@@ -6370,6 +6381,7 @@ function TransactionsView({
     showDeleted,
     showCheckpoints,
     transactionIdsFilter,
+    creatorFilter,
   ]);
 
   const resetAllFilters = useCallback(() => {
@@ -6403,6 +6415,7 @@ function TransactionsView({
     setShowActive(true);
     setShowDeleted(false);
     setShowCheckpoints(false);
+    setCreatorFilter(new Set());
     setShowAllFiltered(false);
     setMobileTxSearch("");
     setMobileTxSearchOpen(false);
@@ -6690,6 +6703,8 @@ function TransactionsView({
                   showCheckpoints={showCheckpoints}
                   setShowCheckpoints={setShowCheckpoints}
                   normalizeCategoryValue={normalizeCategoryValue}
+                  creatorFilter={creatorFilter}
+                  setCreatorFilter={setCreatorFilter}
                 />
               </div>,
               el
@@ -8817,6 +8832,12 @@ function TransactionsView({
               normalizeCategoryValue={normalizeCategoryValue}
               itemTxCounts={effectiveFilterFacets.items}
               categoryTxCounts={categoryTxCounts}
+              creatorFilter={creatorFilter}
+              onToggleCreator={(value) => {
+                setCreatorFilter((prev) =>
+                  prev.size === 1 && prev.has(value) ? new Set() : new Set([value])
+                );
+              }}
             />
             <div className="space-y-4 pt-6">
             {!isDesktop && isInitialLoading ? (

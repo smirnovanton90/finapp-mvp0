@@ -127,7 +127,7 @@ function BudgetExample() {
 }
 
 function PurchaseExample() {
-  const [price, setPrice] = useState(100_000);
+  const [price, setPrice] = useState(80_000);
   const amount = price.toLocaleString("ru-RU") + " ₽";
   return (
     <Feature id="advice" step={copy.advice} emphasis="с Финатиком" preview={
@@ -151,8 +151,8 @@ function PurchaseExample() {
 export function OnboardingExamples() {
   return (
     <>
-      <CapitalExample />
       <AccountingExample />
+      <CapitalExample />
       <Feature id="insights" step={copy.analytics} emphasis="на ладони" preview={
         <Example label="Пример отчёта">
           {playback => <AnalyticsStage playback={playback} />}

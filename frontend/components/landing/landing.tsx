@@ -1,8 +1,9 @@
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowDown, ArrowRight, ArrowUpRight, Plus } from "lucide-react";
-import { APP_ICON_PATH, AI_ASSISTANT_ICON_PATH } from "@/lib/image-paths";
-import { HeaderMenu, Orbit } from "./interactive";
+import { ArrowRight, ArrowUpRight, Plus } from "lucide-react";
+import { APP_ICON_PATH } from "@/lib/image-paths";
+import { HeaderMenu } from "./interactive";
+import { Flight } from "./flight";
 import { OnboardingExamples } from "./examples";
 import s from "./orbit.module.css";
 
@@ -30,24 +31,13 @@ function Start() {
 export function Landing() {
   return (
     <div className={s.page} id="top">
-      <header className={s.header}>
-        <Brand />
-        <HeaderMenu />
-      </header>
       <main>
-        <section className={s.hero}>
-          <div className={s.heroInner}>
-            <div className={s.headline}>
-              <h1>Ваш личный<br /><em>ИИ-ассистент</em><br />по финансам</h1>
-              <p>Финатик ведёт учёт за вас — от покупки кофе до ипотеки. Узнайте свой реальный капитал и посмотрите, как покупка сегодня повлияет на ваши планы.</p>
-              <div className={s.actions}>
-                <Start />
-                <a className={s.secondary} href="#capital">Как это работает <ArrowDown size={18} /></a>
-              </div>
-            </div>
-            <Orbit />
-          </div>
-        </section>
+        <Flight>
+          <header className={s.header}>
+            <Brand />
+            <HeaderMenu />
+          </header>
+        </Flight>
         <div className={s.content}>
           <OnboardingExamples />
           <section className={s.faq} id="faq">
@@ -63,7 +53,7 @@ export function Landing() {
           </section>
         </div>
         <section className={s.end}>
-          <Image src={AI_ASSISTANT_ICON_PATH} width={144} height={144} alt="" />
+          <Image src="/flight/start.webp" width={144} height={144} alt="" />
           <h2>Соберём картину на сегодня?</h2>
           <p>Начните со счетов. Напишите Финатику названия и остатки или пришлите скриншот из банка.</p>
           <Start />

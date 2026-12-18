@@ -2857,7 +2857,9 @@ export type AiTokenUsageOut = {
   quota_exhausted: boolean;
 };
 
-export function isAiConnectionReady(conn?: AiConnectionOut | null): boolean {
+export function isAiConnectionReady(
+  conn?: AiConnectionOut | null
+): conn is AiConnectionOut {
   if (!conn) return false;
   if (typeof conn.chat_available === "boolean") return conn.chat_available;
   return Boolean(conn.has_key || conn.platform_available);

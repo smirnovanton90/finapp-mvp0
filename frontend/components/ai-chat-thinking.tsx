@@ -51,24 +51,30 @@ function lineForElapsed(elapsedMs: number, tick: number): string {
 
 type AiChatThinkingProps = {
   className?: string;
+  /** Если задано — только эти статусы, без стандартных фаз. */
+  lines?: readonly string[];
 };
 
 /** Индикатор ожидания ответа: shimmer + сменяющиеся статусы. */
-export function AiChatThinking({ className }: AiChatThinkingProps) {
+export function AiChatThinking({ className, lines }: AiChatThinkingProps) {
   const [startedAt] = useState(() => Date.now());
   const [elapsedMs, setElapsedMs] = useState(0);
   const [tick, setTick] = useState(0);
   const [visible, setVisible] = useState(true);
-  const [line, setLine] = useState(() => lineForElapsed(0, 0));
+  const [line, setLine] = useState(() =>
+    lines?.length ? lines[0] : lineForElapsed(0, 0)
+  );
 
   useEffect(() => {
+    if (lines?.length) return;
     const elapsedTimer = window.setInterval(() => {
       setElapsedMs(Date.now() - startedAt);
     }, 400);
     return () => window.clearInterval(elapsedTimer);
-  }, [startedAt]);
+  }, [lines, startedAt]);
 
   useEffect(() => {
+    if (lines?.length === 1) return;
     let fadeTimer: number | null = null;
     const rotateTimer = window.setInterval(() => {
       setVisible(false);
@@ -83,11 +89,15 @@ export function AiChatThinking({ className }: AiChatThinkingProps) {
       window.clearInterval(rotateTimer);
       if (fadeTimer != null) window.clearTimeout(fadeTimer);
     };
-  }, []);
+  }, [lines]);
 
   useEffect(() => {
+    if (lines?.length) {
+      setLine(lines[tick % lines.length]);
+      return;
+    }
     setLine(lineForElapsed(elapsedMs, tick));
-  }, [elapsedMs, tick]);
+  }, [elapsedMs, lines, tick]);
 
   return (
     <div

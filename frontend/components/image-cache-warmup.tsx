@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { usePathname } from "next/navigation";
 import {
   readStaticWarmFlag,
   warmAllKnownMedia,
@@ -12,7 +13,9 @@ import {
  * в Cache Storage через SW. Работает и без установки PWA.
  */
 export function ImageCacheWarmup() {
+  const isLanding = usePathname() === "/";
   useEffect(() => {
+    if (isLanding) return;
     if (typeof window === "undefined") return;
     if (!("serviceWorker" in navigator)) return;
     if (readStaticWarmFlag()) {
@@ -35,7 +38,7 @@ export function ImageCacheWarmup() {
       cancelled = true;
       cancelIdle();
     };
-  }, []);
+  }, [isLanding]);
 
   return null;
 }

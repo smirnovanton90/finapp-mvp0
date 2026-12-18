@@ -22,18 +22,27 @@ const GLASS_BUTTON_STYLE = {
 
 const MUTED = "rgba(255,255,255,0.55)";
 
+function formatSignedAmount(value: number): string {
+  const abs = formatAmount(Math.abs(value));
+  if (value > 0) return `+${abs}`;
+  if (value < 0) return `−${abs}`;
+  return abs;
+}
+
 function AmountRow({
   label,
   byCurrency,
   tone,
+  signed = false,
 }: {
   label: string;
   byCurrency: Record<string, number>;
   tone: "income" | "expense";
+  signed?: boolean;
 }) {
   const entries = Object.entries(byCurrency).sort(([a], [b]) => a.localeCompare(b));
   const list = entries.length > 0 ? entries : ([["RUB", 0]] as [string, number][]);
-  const color = tone === "income" ? GREEN_TRANSACTION : RED;
+  const toneColor = tone === "income" ? GREEN_TRANSACTION : RED;
 
   return (
     <div className="flex items-start justify-between gap-3">
@@ -41,17 +50,28 @@ function AmountRow({
         {label}
       </span>
       <div className="flex min-w-0 flex-col items-end gap-1">
-        {list.map(([currency, amount]) => (
-          <div key={currency} className="flex shrink-0 items-center gap-1.5">
-            <span
-              className="text-base font-medium tabular-nums"
-              style={{ color: amount > 0 ? color : MUTED }}
-            >
-              {formatAmount(amount)}
-            </span>
-            <CurrencyChip code={currency} tone={tone} />
-          </div>
-        ))}
+        {list.map(([currency, amount]) => {
+          const color = signed
+            ? amount > 0
+              ? GREEN_TRANSACTION
+              : amount < 0
+                ? RED
+                : MUTED
+            : amount > 0
+              ? toneColor
+              : MUTED;
+          return (
+            <div key={currency} className="flex shrink-0 items-center gap-1.5">
+              <span
+                className="text-base font-medium tabular-nums"
+                style={{ color }}
+              >
+                {signed ? formatSignedAmount(amount) : formatAmount(amount)}
+              </span>
+              <CurrencyChip code={currency} tone={tone} />
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -64,6 +84,8 @@ type PlanSnapshotCollapsibleSectionProps = {
   expanded: boolean;
   onExpandedChange: (next: boolean) => void;
   children: ReactNode;
+  /** Показывать суммы со знаком (для дельты сравнения). */
+  signedAmounts?: boolean;
 };
 
 /** Раздел среза: заголовок + итоги + раскрытие детализированных карточек. */
@@ -74,6 +96,7 @@ export function PlanSnapshotCollapsibleSection({
   expanded,
   onExpandedChange,
   children,
+  signedAmounts = false,
 }: PlanSnapshotCollapsibleSectionProps) {
   return (
     <section className="flex flex-col gap-3">
@@ -106,8 +129,18 @@ export function PlanSnapshotCollapsibleSection({
               />
             </Button>
           </div>
-          <AmountRow label="Доходы" byCurrency={incomeByCurrency} tone="income" />
-          <AmountRow label="Расходы" byCurrency={expenseByCurrency} tone="expense" />
+          <AmountRow
+            label="Доходы"
+            byCurrency={incomeByCurrency}
+            tone="income"
+            signed={signedAmounts}
+          />
+          <AmountRow
+            label="Расходы"
+            byCurrency={expenseByCurrency}
+            tone="expense"
+            signed={signedAmounts}
+          />
         </div>
       </div>
 

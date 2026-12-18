@@ -14,9 +14,14 @@ import type { CategoryLookup } from "@/lib/categories";
 import {
   ACCENT_FILL_LIGHT_SOLID,
   ACTIVE_TEXT_DARK,
+  GREEN,
+  GREEN_FILL,
   GREEN_TRANSACTION,
+  ORANGE,
+  ORANGE_FILL,
   PLACEHOLDER_COLOR_DARK,
   RED,
+  RED_FILL,
   TX_HEADER_EXPENSE_BG,
   TX_HEADER_INCOME_BG,
 } from "@/lib/colors";
@@ -25,6 +30,17 @@ import { formatAmount } from "@/lib/item-utils";
 import { cn } from "@/lib/utils";
 
 const MUTED = "rgba(255,255,255,0.55)";
+
+export type PlanSnapshotTxHighlight = "added" | "removed" | "changed";
+
+const TX_HIGHLIGHT_STYLE: Record<
+  PlanSnapshotTxHighlight,
+  { color: string; bg: string; label: string }
+> = {
+  added: { color: GREEN, bg: GREEN_FILL, label: "Добавлено" },
+  removed: { color: RED, bg: RED_FILL, label: "Удалено" },
+  changed: { color: ORANGE, bg: ORANGE_FILL, label: "Изменено" },
+};
 
 export type SnapshotPlanTx = {
   id: number;
@@ -128,6 +144,9 @@ export function PlanSnapshotPlanCard({
   apiBase,
   onOpenPlan,
   onOpenTransaction,
+  txHighlights,
+  highlight = null,
+  highlightNote = null,
 }: {
   plan: SnapshotPlanInfo;
   transactions: SnapshotPlanTx[];
@@ -136,12 +155,18 @@ export function PlanSnapshotPlanCard({
   apiBase: string;
   onOpenPlan?: (plan: SnapshotPlanInfo) => void;
   onOpenTransaction?: (tx: SnapshotPlanTx) => void;
+  /** Подсветка операций при сравнении срезов. */
+  txHighlights?: Record<number, PlanSnapshotTxHighlight>;
+  /** Подсветка всей карточки плана при сравнении срезов. */
+  highlight?: PlanSnapshotTxHighlight | null;
+  highlightNote?: string | null;
 }) {
   const [expanded, setExpanded] = useState<PlanMetricFilter | null>(null);
   const isIncome = plan.direction === "INCOME";
   const headerBg = isIncome ? TX_HEADER_INCOME_BG : TX_HEADER_EXPENSE_BG;
   const currency = "RUB";
   const canOpenPlan = Boolean(onOpenPlan) && plan.id > 0;
+  const planHighlight = highlight ? TX_HIGHLIGHT_STYLE[highlight] : null;
 
   const { metrics, byStatus, firstDate, lastDate } = useMemo(
     () => buildMetrics(transactions, asOfDateKey),
@@ -160,7 +185,14 @@ export function PlanSnapshotPlanCard({
   };
 
   return (
-    <article className="flex w-full flex-col overflow-hidden rounded-[10px] text-left">
+    <article
+      className={cn(
+        "flex w-full flex-col overflow-hidden rounded-[10px] text-left",
+        highlight === "added" && "ring-2 ring-[rgba(52,211,153,0.55)]",
+        highlight === "removed" && "ring-2 ring-[rgba(251,76,79,0.55)] opacity-75",
+        highlight === "changed" && "ring-2 ring-[rgba(255,141,40,0.55)]"
+      )}
+    >
       <div
         role={canOpenPlan ? "button" : undefined}
         tabIndex={canOpenPlan ? 0 : undefined}
@@ -201,12 +233,25 @@ export function PlanSnapshotPlanCard({
             {plan.name}
           </p>
         </div>
+        {planHighlight ? (
+          <span
+            className="inline-flex shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium leading-none"
+            style={{ color: planHighlight.color, backgroundColor: planHighlight.bg }}
+          >
+            {planHighlight.label}
+          </span>
+        ) : null}
       </div>
 
       <div
         className="flex flex-col gap-3 px-4 py-3"
         style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
       >
+        {highlightNote ? (
+          <p className="text-xs font-medium leading-4" style={{ color: MUTED }}>
+            {highlightNote}
+          </p>
+        ) : null}
         <PlanMetricsList
           plan={metrics}
           currency={currency}
@@ -233,6 +278,10 @@ export function PlanSnapshotPlanCard({
                     : "—";
                   const status = classifyOp(tx, asOfDateKey);
                   const canOpenTx = Boolean(onOpenTransaction) && tx.id > 0;
+                  const highlight = txHighlights?.[tx.id];
+                  const highlightStyle = highlight
+                    ? TX_HIGHLIGHT_STYLE[highlight]
+                    : null;
                   return (
                     <div
                       key={tx.id}
@@ -259,8 +308,14 @@ export function PlanSnapshotPlanCard({
                       }
                       className={cn(
                         "flex w-full items-center justify-between gap-3 rounded-md px-2 py-2",
-                        canOpenTx && "cursor-pointer active:bg-white/5"
+                        canOpenTx && "cursor-pointer active:bg-white/5",
+                        highlight === "removed" && "opacity-70"
                       )}
+                      style={
+                        highlightStyle
+                          ? { backgroundColor: highlightStyle.bg }
+                          : undefined
+                      }
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-2">
                         {tx.category_id != null ? (
@@ -290,6 +345,14 @@ export function PlanSnapshotPlanCard({
                             style={{ color: PLACEHOLDER_COLOR_DARK }}
                           >
                             {leaf}
+                            {highlightStyle ? (
+                              <span
+                                className="ml-2 font-medium"
+                                style={{ color: highlightStyle.color }}
+                              >
+                                {highlightStyle.label}
+                              </span>
+                            ) : null}
                           </p>
                         </div>
                       </div>
@@ -298,11 +361,12 @@ export function PlanSnapshotPlanCard({
                           className="text-sm font-medium tabular-nums leading-4"
                           style={{
                             color:
-                              status === "realized"
+                              highlightStyle?.color ??
+                              (status === "realized"
                                 ? GREEN_TRANSACTION
                                 : status === "overdue"
                                   ? RED
-                                  : ACTIVE_TEXT_DARK,
+                                  : ACTIVE_TEXT_DARK),
                           }}
                         >
                           {formatAmount(tx.amount_minor)}

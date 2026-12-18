@@ -1519,6 +1519,49 @@ class PlanSnapshotCompareOut(BaseModel):
     sections: dict[str, Any]
 
 
+PlanSnapshotDiffChangeKind = Literal["added", "removed", "changed"]
+
+
+class PlanSnapshotDiffFieldChange(BaseModel):
+    field: str
+    from_value: Any = None
+    to_value: Any = None
+
+
+class PlanSnapshotDiffItem(BaseModel):
+    kind: PlanSnapshotDiffChangeKind
+    id: int
+    from_entity: dict[str, Any] | None = None
+    to_entity: dict[str, Any] | None = None
+    changes: list[PlanSnapshotDiffFieldChange] = Field(default_factory=list)
+
+
+class PlanSnapshotDiffSection(BaseModel):
+    added_count: int = 0
+    removed_count: int = 0
+    changed_count: int = 0
+    items: list[PlanSnapshotDiffItem] = Field(default_factory=list)
+
+
+class PlanSnapshotDiffSummary(BaseModel):
+    plans_count_delta: int = 0
+    planned_count_delta: int = 0
+    planned_amount_delta_by_currency: dict[str, int] = Field(default_factory=dict)
+    budgets_count_delta: int = 0
+    budgets_target_rub_delta: int = 0
+    total_changes: int = 0
+
+
+class PlanSnapshotDiffOut(BaseModel):
+    """Дельта между двумя срезами: только отличия (to − from)."""
+
+    from_snapshot: PlanSnapshotListItemOut
+    to_snapshot: PlanSnapshotListItemOut
+    identical: bool = False
+    summary: PlanSnapshotDiffSummary
+    sections: dict[str, PlanSnapshotDiffSection] = Field(default_factory=dict)
+
+
 class PlanFactDirectionTotals(BaseModel):
     planned_rub: int = 0
     actual_rub: int = 0

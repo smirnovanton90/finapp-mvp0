@@ -1,10 +1,13 @@
 "use client";
 
+import { Check } from "lucide-react";
+
 import { CalendarIcon } from "@/components/calendar-icon";
 import { CommentChip } from "@/components/comment-chip";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { PlanSnapshotListItem } from "@/lib/api";
 import {
+  ACCENT,
   ACCENT_FILL_LIGHT_SOLID,
   ACTIVE_TEXT_DARK,
   TX_HEADER_PLANNED_BG,
@@ -20,38 +23,90 @@ const MUTED = "rgba(255,255,255,0.55)";
 type PlanSnapshotCardProps = {
   snapshot: PlanSnapshotListItem;
   onOpen?: (snapshot: PlanSnapshotListItem) => void;
+  /** Режим выбора для сравнения двух срезов. */
+  selectable?: boolean;
+  selected?: boolean;
+  selectionOrder?: 1 | 2 | null;
+  selectionDisabled?: boolean;
+  onToggleSelect?: (snapshot: PlanSnapshotListItem) => void;
 };
 
-export function PlanSnapshotCard({ snapshot, onOpen }: PlanSnapshotCardProps) {
+export function PlanSnapshotCard({
+  snapshot,
+  onOpen,
+  selectable = false,
+  selected = false,
+  selectionOrder = null,
+  selectionDisabled = false,
+  onToggleSelect,
+}: PlanSnapshotCardProps) {
   const title = formatSnapshotCardTitle(snapshot);
   const when = formatSnapshotAsOf(snapshot.as_of);
   const comment = snapshot.comment?.trim() || "";
+  const interactive = selectable ? Boolean(onToggleSelect) : Boolean(onOpen);
+  const canActivate = selectable
+    ? Boolean(onToggleSelect) && (selected || !selectionDisabled)
+    : Boolean(onOpen);
+
+  const activate = () => {
+    if (selectable) {
+      if (!onToggleSelect || (!selected && selectionDisabled)) return;
+      onToggleSelect(snapshot);
+      return;
+    }
+    onOpen?.(snapshot);
+  };
 
   return (
     <article
-      role={onOpen ? "button" : undefined}
-      tabIndex={onOpen ? 0 : undefined}
-      onClick={onOpen ? () => onOpen(snapshot) : undefined}
+      role={interactive ? "button" : undefined}
+      tabIndex={interactive ? 0 : undefined}
+      aria-pressed={selectable ? selected : undefined}
+      aria-disabled={selectable && selectionDisabled && !selected ? true : undefined}
+      onClick={canActivate ? activate : undefined}
       onKeyDown={
-        onOpen
+        canActivate
           ? (event) => {
               if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
-                onOpen(snapshot);
+                activate();
               }
             }
           : undefined
       }
       className={cn(
-        "flex w-full flex-col overflow-hidden rounded-[10px] text-left",
-        onOpen && "cursor-pointer active:scale-[0.99] transition-transform"
+        "flex w-full flex-col overflow-hidden rounded-[10px] text-left transition-[transform,opacity,box-shadow]",
+        interactive && canActivate && "cursor-pointer active:scale-[0.99]",
+        selectable && selectionDisabled && !selected && "opacity-45",
+        selected && "ring-2 ring-[rgba(127,92,255,0.85)]"
       )}
     >
       <div
         className="flex items-center gap-3 px-4 py-3"
         style={{ backgroundColor: TX_HEADER_PLANNED_BG }}
       >
-        <CalendarIcon size={36} className="size-9" />
+        {selectable ? (
+          <span
+            className={cn(
+              "grid size-9 shrink-0 place-items-center rounded-full border-2",
+              selected ? "border-transparent text-white" : "border-white/35"
+            )}
+            style={{ backgroundColor: selected ? ACCENT : "transparent" }}
+            aria-hidden
+          >
+            {selected ? (
+              selectionOrder != null ? (
+                <span className="text-sm font-semibold leading-none">
+                  {selectionOrder}
+                </span>
+              ) : (
+                <Check className="size-4" strokeWidth={2.5} />
+              )
+            ) : null}
+          </span>
+        ) : (
+          <CalendarIcon size={36} className="size-9" />
+        )}
         <div className="min-w-0 flex-1">
           <p className="truncate text-[11px] font-normal leading-4" style={{ color: MUTED }}>
             {when}

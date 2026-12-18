@@ -21,6 +21,7 @@ export function MobileProfileHeader({
   showSearch = true,
   onAdd,
   addAriaLabel = "Добавить",
+  beforeAdd,
   trailing,
   below,
   className,
@@ -36,6 +37,8 @@ export function MobileProfileHeader({
   /** Кнопка добавления сущности справа (фиолетовая, 3D-плюс). */
   onAdd?: () => void;
   addAriaLabel?: string;
+  /** Действия сразу слева от кнопки «+» (после поиска). */
+  beforeAdd?: ReactNode;
   /** Доп. действия справа (после поиска/добавления) — например закрытие шита. */
   trailing?: ReactNode;
   /** Контент под строкой профиля (внутри sticky-шапки). */
@@ -113,6 +116,7 @@ export function MobileProfileHeader({
             <SearchIcon size={20} />
           </button>
         ) : null}
+        {beforeAdd}
         {onAdd ? (
           <button
             type="button"

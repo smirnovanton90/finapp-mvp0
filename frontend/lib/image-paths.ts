@@ -104,6 +104,11 @@ export function calendarIconPath(): string {
   return `${IMAGES_BASE}/ui/calendar.png`;
 }
 
+/** 3D-иконка сравнения срезов планов. */
+export function compareIconPath(): string {
+  return `${IMAGES_BASE}/ui/compare.png`;
+}
+
 /** 3D-иконка комментария. */
 export function commentIconPath(): string {
   return `${IMAGES_BASE}/ui/comment.png`;

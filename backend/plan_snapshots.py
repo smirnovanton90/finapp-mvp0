@@ -30,6 +30,11 @@ from schemas import (
     PlanSnapshotCompareOut,
     PlanSnapshotComparePlansSection,
     PlanSnapshotCreate,
+    PlanSnapshotDiffFieldChange,
+    PlanSnapshotDiffItem,
+    PlanSnapshotDiffOut,
+    PlanSnapshotDiffSection,
+    PlanSnapshotDiffSummary,
     PlanSnapshotListItemOut,
     PlanSnapshotOut,
     PlanSnapshotPeriodType,
@@ -1503,6 +1508,198 @@ def _build_plan_fact_table(
             fact_rub=tot_fact,
         ),
     )
+
+
+# ---------------------------------------------------------------------------
+# Snapshot ↔ snapshot diff
+# ---------------------------------------------------------------------------
+
+_DIFF_FIELDS: dict[str, tuple[str, ...]] = {
+    "plans": ("name", "direction", "comment"),
+    "planned_transactions": (
+        "plan_id",
+        "date",
+        "amount_minor",
+        "currency",
+        "category_id",
+        "direction",
+        "status",
+        "comment",
+        "parent_id",
+        "is_split_parent",
+    ),
+    "budgets": (
+        "name",
+        "period",
+        "category_id",
+        "amount_rub",
+        "custom_start_date",
+        "custom_end_date",
+    ),
+}
+
+
+def _normalize_diff_value(value: Any) -> Any:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        stripped = value.strip()
+        return stripped if stripped else None
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value
+    return value
+
+
+def _entity_map(rows: Iterable[dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    out: dict[int, dict[str, Any]] = {}
+    for row in rows:
+        raw_id = row.get("id")
+        if raw_id is None:
+            continue
+        out[int(raw_id)] = row
+    return out
+
+
+def _diff_section_rows(
+    section: str,
+    from_rows: list[dict[str, Any]],
+    to_rows: list[dict[str, Any]],
+) -> PlanSnapshotDiffSection:
+    fields = _DIFF_FIELDS[section]
+    from_map = _entity_map(from_rows)
+    to_map = _entity_map(to_rows)
+    items: list[PlanSnapshotDiffItem] = []
+
+    for entity_id in sorted(set(from_map) | set(to_map)):
+        left = from_map.get(entity_id)
+        right = to_map.get(entity_id)
+        if left is None and right is not None:
+            items.append(
+                PlanSnapshotDiffItem(kind="added", id=entity_id, to_entity=right)
+            )
+            continue
+        if left is not None and right is None:
+            items.append(
+                PlanSnapshotDiffItem(kind="removed", id=entity_id, from_entity=left)
+            )
+            continue
+        assert left is not None and right is not None
+        changes: list[PlanSnapshotDiffFieldChange] = []
+        for field in fields:
+            a = _normalize_diff_value(left.get(field))
+            b = _normalize_diff_value(right.get(field))
+            if a != b:
+                changes.append(
+                    PlanSnapshotDiffFieldChange(
+                        field=field, from_value=a, to_value=b
+                    )
+                )
+        if changes:
+            items.append(
+                PlanSnapshotDiffItem(
+                    kind="changed",
+                    id=entity_id,
+                    from_entity=left,
+                    to_entity=right,
+                    changes=changes,
+                )
+            )
+
+    return PlanSnapshotDiffSection(
+        added_count=sum(1 for i in items if i.kind == "added"),
+        removed_count=sum(1 for i in items if i.kind == "removed"),
+        changed_count=sum(1 for i in items if i.kind == "changed"),
+        items=items,
+    )
+
+
+def _currency_delta(
+    from_amounts: dict[str, int], to_amounts: dict[str, int]
+) -> dict[str, int]:
+    keys = sorted(set(from_amounts) | set(to_amounts))
+    out: dict[str, int] = {}
+    for key in keys:
+        delta = int(to_amounts.get(key, 0)) - int(from_amounts.get(key, 0))
+        if delta:
+            out[key] = delta
+    return out
+
+
+def _build_snapshot_diff(
+    from_snap: PlanSnapshot, to_snap: PlanSnapshot
+) -> PlanSnapshotDiffOut:
+    from_payload = from_snap.payload or {}
+    to_payload = to_snap.payload or {}
+    from_sections = from_payload.get("sections") or {}
+    to_sections = to_payload.get("sections") or {}
+    from_summary = _summary_from_payload(from_payload)
+    to_summary = _summary_from_payload(to_payload)
+
+    sections_out: dict[str, PlanSnapshotDiffSection] = {}
+    total_changes = 0
+    for section in SECTION_NAMES:
+        diff = _diff_section_rows(
+            section,
+            list(from_sections.get(section) or []),
+            list(to_sections.get(section) or []),
+        )
+        if diff.items:
+            sections_out[section] = diff
+            total_changes += len(diff.items)
+
+    summary = PlanSnapshotDiffSummary(
+        plans_count_delta=to_summary.plans_count - from_summary.plans_count,
+        planned_count_delta=to_summary.planned_count - from_summary.planned_count,
+        planned_amount_delta_by_currency=_currency_delta(
+            from_summary.planned_amount_by_currency,
+            to_summary.planned_amount_by_currency,
+        ),
+        budgets_count_delta=to_summary.budgets_count - from_summary.budgets_count,
+        budgets_target_rub_delta=(
+            to_summary.budgets_target_rub - from_summary.budgets_target_rub
+        ),
+        total_changes=total_changes,
+    )
+
+    return PlanSnapshotDiffOut(
+        from_snapshot=_to_list_item(from_snap),
+        to_snapshot=_to_list_item(to_snap),
+        identical=total_changes == 0,
+        summary=summary,
+        sections=sections_out,
+    )
+
+
+@router.get("/diff", response_model=PlanSnapshotDiffOut)
+def diff_plan_snapshots(
+    from_id: int = Query(..., description="Базовый срез (от)"),
+    to_id: int = Query(..., description="Сравниваемый срез (к)"),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Дельта между двумя срезами: только добавленные / удалённые / изменённые сущности."""
+    if from_id == to_id:
+        raise HTTPException(
+            status_code=400, detail="Выберите два разных среза для сравнения"
+        )
+
+    rows = (
+        db.query(PlanSnapshot)
+        .filter(
+            PlanSnapshot.user_id == user.id,
+            PlanSnapshot.id.in_([from_id, to_id]),
+        )
+        .all()
+    )
+    by_id = {snap.id: snap for snap in rows}
+    from_snap = by_id.get(from_id)
+    to_snap = by_id.get(to_id)
+    if from_snap is None or to_snap is None:
+        raise HTTPException(status_code=404, detail="Snapshot not found")
+
+    return _build_snapshot_diff(from_snap, to_snap)
 
 
 @router.get("/plan-fact-table", response_model=PlanFactTableOut)

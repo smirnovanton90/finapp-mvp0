@@ -3284,6 +3284,63 @@ export async function comparePlanSnapshot(
   return res.json() as Promise<PlanSnapshotCompareOut>;
 }
 
+export type PlanSnapshotDiffChangeKind = "added" | "removed" | "changed";
+
+export type PlanSnapshotDiffFieldChange = {
+  field: string;
+  from_value: unknown;
+  to_value: unknown;
+};
+
+export type PlanSnapshotDiffItem = {
+  kind: PlanSnapshotDiffChangeKind;
+  id: number;
+  from_entity: Record<string, unknown> | null;
+  to_entity: Record<string, unknown> | null;
+  changes: PlanSnapshotDiffFieldChange[];
+};
+
+export type PlanSnapshotDiffSection = {
+  added_count: number;
+  removed_count: number;
+  changed_count: number;
+  items: PlanSnapshotDiffItem[];
+};
+
+export type PlanSnapshotDiffSummary = {
+  plans_count_delta: number;
+  planned_count_delta: number;
+  planned_amount_delta_by_currency: Record<string, number>;
+  budgets_count_delta: number;
+  budgets_target_rub_delta: number;
+  total_changes: number;
+};
+
+export type PlanSnapshotDiffOut = {
+  from_snapshot: PlanSnapshotListItem;
+  to_snapshot: PlanSnapshotListItem;
+  identical: boolean;
+  summary: PlanSnapshotDiffSummary;
+  sections: {
+    plans?: PlanSnapshotDiffSection;
+    planned_transactions?: PlanSnapshotDiffSection;
+    budgets?: PlanSnapshotDiffSection;
+  };
+};
+
+/** Дельта между двумя срезами (только отличия). */
+export async function diffPlanSnapshots(
+  fromId: number,
+  toId: number
+): Promise<PlanSnapshotDiffOut> {
+  const qs = new URLSearchParams();
+  qs.set("from_id", String(fromId));
+  qs.set("to_id", String(toId));
+  const res = await authFetch(`${API_BASE}/plan-snapshots/diff?${qs}`);
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json() as Promise<PlanSnapshotDiffOut>;
+}
+
 export type PlanFactDirectionTotals = {
   planned_rub: number;
   actual_rub: number;

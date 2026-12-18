@@ -265,13 +265,15 @@ export function TransactionsMobileFilterBar({
         emptyMessage="Нет категорий"
         renderOption={(opt) => (
           <>
-            <CategoryIconImage
-              categoryId={opt.id}
-              categoryLookup={categoryLookup}
-              apiBase={apiBase}
-              size={32}
-              fallbackIconColor={ACTIVE_TEXT_DARK}
-            />
+            {opt.id != null ? (
+              <CategoryIconImage
+                categoryId={opt.id}
+                categoryLookup={categoryLookup}
+                apiBase={apiBase}
+                size={32}
+                fallbackIconColor={ACTIVE_TEXT_DARK}
+              />
+            ) : null}
             <span className="min-w-0 flex-1 break-words text-base">{opt.label}</span>
           </>
         )}

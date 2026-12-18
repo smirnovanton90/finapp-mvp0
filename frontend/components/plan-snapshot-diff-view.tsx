@@ -14,6 +14,7 @@ import {
 import type {
   PlanSnapshotDiffItem,
   PlanSnapshotDiffOut,
+  PlanSnapshotPeriodType,
 } from "@/lib/api";
 import type { CategoryLookup } from "@/lib/categories";
 import {
@@ -25,6 +26,10 @@ import {
   changesNote,
   summarizeGroupChanges,
 } from "@/lib/plan-snapshot-diff";
+import {
+  budgetAmountForViewPeriod,
+  isDateInPeriod,
+} from "@/lib/plan-snapshot-summary";
 
 function asEntity(raw: Record<string, unknown> | null | undefined) {
   return (raw ?? {}) as Record<string, unknown>;
@@ -117,12 +122,62 @@ function txSignedDelta(item: PlanSnapshotDiffItem): {
   };
 }
 
-function budgetSignedDelta(item: PlanSnapshotDiffItem): number {
-  const from = Number(asEntity(item.from_entity).amount_rub || 0);
-  const to = Number(asEntity(item.to_entity).amount_rub || 0);
-  if (item.kind === "added") return to;
-  if (item.kind === "removed") return -from;
-  return to - from;
+function budgetSignedDelta(
+  item: PlanSnapshotDiffItem,
+  periodType: PlanSnapshotPeriodType,
+  periodKey: string
+): number {
+  const fromEntity = asEntity(item.from_entity);
+  const toEntity = asEntity(item.to_entity);
+  const fromAmt =
+    item.from_entity != null
+      ? budgetAmountForViewPeriod(
+          {
+            period: String(fromEntity.period || "MONTHLY"),
+            amount_rub: Number(fromEntity.amount_rub || 0),
+          },
+          periodType,
+          periodKey
+        )
+      : null;
+  const toAmt =
+    item.to_entity != null
+      ? budgetAmountForViewPeriod(
+          {
+            period: String(toEntity.period || "MONTHLY"),
+            amount_rub: Number(toEntity.amount_rub || 0),
+          },
+          periodType,
+          periodKey
+        )
+      : null;
+  if (item.kind === "added") return toAmt ?? 0;
+  if (item.kind === "removed") return -(fromAmt ?? 0);
+  return (toAmt ?? 0) - (fromAmt ?? 0);
+}
+
+function budgetAppliesToPeriod(
+  item: PlanSnapshotDiffItem,
+  periodType: PlanSnapshotPeriodType,
+  periodKey: string
+): boolean {
+  const check = (raw: Record<string, unknown> | null | undefined) => {
+    if (!raw) return false;
+    const entity = asEntity(raw);
+    return (
+      budgetAmountForViewPeriod(
+        {
+          period: String(entity.period || "MONTHLY"),
+          amount_rub: Number(entity.amount_rub || 0),
+        },
+        periodType,
+        periodKey
+      ) != null
+    );
+  };
+  if (item.kind === "added") return check(item.to_entity);
+  if (item.kind === "removed") return check(item.from_entity);
+  return check(item.from_entity) || check(item.to_entity);
 }
 
 function isParentPlannedTx(item: PlanSnapshotDiffItem): boolean {
@@ -132,16 +187,48 @@ function isParentPlannedTx(item: PlanSnapshotDiffItem): boolean {
   return direction === "INCOME" || direction === "EXPENSE";
 }
 
+function txTouchesPeriod(
+  item: PlanSnapshotDiffItem,
+  periodType: PlanSnapshotPeriodType,
+  periodKey: string
+): boolean {
+  const fromDate = asEntity(item.from_entity).date;
+  const toDate = asEntity(item.to_entity).date;
+  if (item.kind === "added") {
+    return isDateInPeriod(String(toDate || ""), periodType, periodKey);
+  }
+  if (item.kind === "removed") {
+    return isDateInPeriod(String(fromDate || ""), periodType, periodKey);
+  }
+  return (
+    isDateInPeriod(String(fromDate || ""), periodType, periodKey) ||
+    isDateInPeriod(String(toDate || ""), periodType, periodKey)
+  );
+}
+
+function groupHighlightKind(
+  highlights: PlanSnapshotTxHighlight[]
+): PlanSnapshotTxHighlight | null {
+  if (highlights.length === 0) return null;
+  if (highlights.every((k) => k === "added")) return "added";
+  if (highlights.every((k) => k === "removed")) return "removed";
+  return "changed";
+}
+
 type PlanSnapshotDiffViewProps = {
   diff: PlanSnapshotDiffOut;
   categoryLookup: CategoryLookup;
   apiBase: string;
+  periodType: PlanSnapshotPeriodType;
+  periodKey: string;
 };
 
 export function PlanSnapshotDiffView({
   diff,
   categoryLookup,
   apiBase,
+  periodType,
+  periodKey,
 }: PlanSnapshotDiffViewProps) {
   const router = useRouter();
   const [plansExpanded, setPlansExpanded] = useState(true);
@@ -151,10 +238,20 @@ export function PlanSnapshotDiffView({
   const asOfDateKey = (diff.to_snapshot.as_of || "").slice(0, 10);
 
   const planItems = diff.sections.plans?.items ?? [];
-  const txItems = (diff.sections.planned_transactions?.items ?? []).filter(
-    isParentPlannedTx
+  const txItems = useMemo(
+    () =>
+      (diff.sections.planned_transactions?.items ?? [])
+        .filter(isParentPlannedTx)
+        .filter((item) => txTouchesPeriod(item, periodType, periodKey)),
+    [diff.sections.planned_transactions?.items, periodType, periodKey]
   );
-  const budgetItems = diff.sections.budgets?.items ?? [];
+  const budgetItems = useMemo(
+    () =>
+      (diff.sections.budgets?.items ?? []).filter((item) =>
+        budgetAppliesToPeriod(item, periodType, periodKey)
+      ),
+    [diff.sections.budgets?.items, periodType, periodKey]
+  );
 
   const planDiffById = useMemo(() => {
     const map = new Map<number, PlanSnapshotDiffItem>();
@@ -286,10 +383,7 @@ export function PlanSnapshotDiffView({
       }
     };
 
-    for (const [planId, planDiff] of planDiffById) {
-      ensurePlan(planId, toPlanInfo(displayEntity(planDiff), planId));
-    }
-
+    // Планы без операций в выбранном периоде не показываем (как на деталке среза).
     for (const item of txItems) {
       const entity = displayEntity(item);
       const tx = toPlanTx(entity);
@@ -328,11 +422,7 @@ export function PlanSnapshotDiffView({
 
     const plans = Array.from(byPlan.values())
       .filter((entry) => entry.plan.direction !== "TRANSFER")
-      .filter(
-        (entry) =>
-          entry.planDiff != null ||
-          entry.txs.length > 0
-      )
+      .filter((entry) => entry.txs.length > 0)
       .sort((a, b) => a.plan.name.localeCompare(b.plan.name, "ru"));
 
     return {
@@ -359,20 +449,17 @@ export function PlanSnapshotDiffView({
   };
 
   const budgetSectionTotals = useMemo(() => {
-    let income = 0;
-    let expense = 0;
+    const income: Record<string, number> = {};
+    const expense: Record<string, number> = {};
     for (const item of budgetItems) {
       const entity = displayEntity(item);
       const scope = categoryLookup.idToScope.get(Number(entity.category_id || 0));
-      const delta = budgetSignedDelta(item);
-      if (scope === "INCOME") income += delta;
-      else expense += delta;
+      const delta = budgetSignedDelta(item, periodType, periodKey);
+      if (!delta) continue;
+      addCurrency(scope === "INCOME" ? income : expense, "RUB", delta);
     }
-    return {
-      income: { RUB: income },
-      expense: { RUB: expense },
-    };
-  }, [budgetItems, categoryLookup]);
+    return { income, expense };
+  }, [budgetItems, categoryLookup, periodType, periodKey]);
 
   if (diff.identical) {
     return (
@@ -460,7 +547,9 @@ export function PlanSnapshotDiffView({
               categoryLookup={categoryLookup}
               apiBase={apiBase}
               txHighlights={grouped.orphanHighlights}
-              highlight="changed"
+              highlight={groupHighlightKind(
+                grouped.orphanIncome.map((tx) => grouped.orphanHighlights[tx.id])
+              )}
               highlightNotes={summarizeGroupChanges(
                 null,
                 grouped.orphanDiffs.filter((item) => {
@@ -487,7 +576,9 @@ export function PlanSnapshotDiffView({
               categoryLookup={categoryLookup}
               apiBase={apiBase}
               txHighlights={grouped.orphanHighlights}
-              highlight="changed"
+              highlight={groupHighlightKind(
+                grouped.orphanExpense.map((tx) => grouped.orphanHighlights[tx.id])
+              )}
               highlightNotes={summarizeGroupChanges(
                 null,
                 grouped.orphanDiffs.filter((item) => {
@@ -516,10 +607,18 @@ export function PlanSnapshotDiffView({
           {budgetItems.map((item) => {
             const entity = displayEntity(item);
             const budget = toBudget(entity);
+            const periodAmount = budgetAmountForViewPeriod(
+              budget,
+              periodType,
+              periodKey
+            );
             return (
               <PlanSnapshotBudgetCard
                 key={item.id}
-                budget={budget}
+                budget={{
+                  ...budget,
+                  amount_rub: periodAmount ?? budget.amount_rub,
+                }}
                 categoryLookup={categoryLookup}
                 apiBase={apiBase}
                 highlight={item.kind}
@@ -538,14 +637,17 @@ export function PlanSnapshotDiffView({
           className="rounded-lg px-4 py-6 text-center text-sm font-medium"
           style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID, color: PLACEHOLDER_COLOR_DARK }}
         >
-          Нет отличий в планах, операциях и бюджетах.
+          Нет отличий в выбранном периоде.
         </div>
       ) : (
         <p
           className="px-1 text-center text-sm"
           style={{ color: PLACEHOLDER_COLOR_DARK }}
         >
-          Изменений: {diff.summary.total_changes}
+          Изменений в периоде:{" "}
+          {grouped.plans.reduce((n, e) => n + e.txDiffs.length, 0) +
+            grouped.orphanDiffs.length +
+            budgetItems.length}
         </p>
       )}
     </div>

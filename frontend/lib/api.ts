@@ -3267,6 +3267,13 @@ export async function updatePlanSnapshot(
   return res.json() as Promise<PlanSnapshotOut>;
 }
 
+export async function deletePlanSnapshot(id: number): Promise<void> {
+  const res = await authFetch(`${API_BASE}/plan-snapshots/${id}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw new Error(await readError(res));
+}
+
 export async function comparePlanSnapshot(
   id: number,
   periodType: PlanSnapshotPeriodType,

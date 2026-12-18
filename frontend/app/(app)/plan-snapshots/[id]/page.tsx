@@ -23,6 +23,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import {
   API_BASE,
+  deletePlanSnapshot,
   fetchCategories,
   fetchPlanSnapshot,
   type PlanSnapshotOut,
@@ -49,7 +50,7 @@ import {
   headerGradientWithoutBlackBase,
   TX_DETAIL_HEADER_GRADIENT_PLANNED,
 } from "@/lib/gradients";
-import { commentIconPath, editIconPath } from "@/lib/image-paths";
+import { commentIconPath, deleteIconPath, editIconPath } from "@/lib/image-paths";
 import {
   formatSnapshotHeroDate,
   formatSnapshotCardTitle,
@@ -76,6 +77,8 @@ export default function PlanSnapshotDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [editOpen, setEditOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
   const [editingField, setEditingField] = useState<PlanSnapshotFieldId | null>(
     null
   );
@@ -137,6 +140,7 @@ export default function PlanSnapshotDetailPage() {
 
   const openEdit = () => {
     if (!snapshot) return;
+    setDeleteOpen(false);
     setEditingField(null);
     setEditOpen(true);
   };
@@ -145,6 +149,18 @@ export default function PlanSnapshotDetailPage() {
     if (!snapshot) return;
     setEditOpen(false);
     setEditingField(field);
+  };
+
+  const confirmDelete = async () => {
+    if (!snapshot || actionBusy) return;
+    setActionBusy(true);
+    try {
+      await deletePlanSnapshot(snapshot.id);
+      setDeleteOpen(false);
+      router.push("/plan-snapshots");
+    } finally {
+      setActionBusy(false);
+    }
   };
 
   const backButton = (
@@ -223,11 +239,20 @@ export default function PlanSnapshotDetailPage() {
           iconPx: 30,
           onClick: openEdit,
         },
+        {
+          key: "delete",
+          label: "Удалить",
+          ariaLabel: deleteOpen ? "Скрыть подтверждение удаления" : "Удалить срез",
+          iconSrc: deleteIconPath(),
+          disabled: actionBusy,
+          onClick: () => setDeleteOpen((open) => !open),
+        },
       ]}
-      confirmOpen={false}
-      onConfirmOpenChange={() => {}}
-      confirmMessage=""
-      onConfirm={() => {}}
+      confirmOpen={deleteOpen}
+      onConfirmOpenChange={setDeleteOpen}
+      confirmMessage="Срез плана будет удалён. Сравнение и отчёты по нему станут недоступны."
+      onConfirm={() => void confirmDelete()}
+      confirmBusy={actionBusy}
     />
   );
 
@@ -445,7 +470,6 @@ export default function PlanSnapshotDetailPage() {
           {actionsBar}
           {commentCard}
           <PlanSnapshotSummaryCard
-            snapshot={snapshot}
             periodType={periodType}
             periodKey={periodKey}
             onPeriodTypeChange={setPeriodType}

@@ -1689,6 +1689,80 @@ def register_tools(mcp: FastMCP) -> None:
             db.close()
 
     @mcp.tool(
+        name="get_plan_snapshots",
+        description=(
+            "List plan snapshots (immutable slices of plans/PLANNED/budgets). "
+            "Use before delete_plan_snapshot. Optional reason filter: "
+            "period_start | on_change | manual."
+        ),
+    )
+    def get_plan_snapshots(
+        reason: str | None = None,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:read")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return {
+                    "snapshots": services.get_plan_snapshots(
+                        db, user, reason=reason, limit=limit
+                    )
+                }
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="get_plan_snapshot",
+        description=(
+            "Get one plan snapshot by id (label, comment, as_of, summary counts). "
+            "Not a Plan — use get_plan for payment plans."
+        ),
+    )
+    def get_plan_snapshot(snapshot_id: int) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:read")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.get_plan_snapshot_mcp(db, user, snapshot_id)
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="delete_plan_snapshot",
+        description=(
+            "Soft-delete a plan snapshot by id. "
+            "List ids with get_plan_snapshots first. Irreversible from the app UI."
+        ),
+    )
+    def delete_plan_snapshot(snapshot_id: int) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.delete_plan_snapshot_mcp(db, user, snapshot_id)
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
         name="update_item",
         description=(
             "Update an account/asset/liability. Payload same shape as create_item "

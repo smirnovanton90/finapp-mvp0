@@ -109,7 +109,19 @@ export function PopularFilterChips<T>({
         searchPlaceholder={searchPlaceholder}
         emptyMessage={emptyMessage}
         noResultsMessage={noResultsMessage}
-        renderOption={renderSearchOption}
+        renderOption={
+          renderSearchOption ??
+          (renderChipIcon
+            ? (option) => (
+                <>
+                  {renderChipIcon(option)}
+                  <span className="min-w-0 flex-1 break-words text-base">
+                    {getOptionLabel(option)}
+                  </span>
+                </>
+              )
+            : undefined)
+        }
       />
     </>
   );

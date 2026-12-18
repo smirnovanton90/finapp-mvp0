@@ -3394,6 +3394,74 @@ def delete_goal_mcp(db: Session, user: User, goal_id: int) -> dict[str, Any]:
     return {"ok": True, "id": goal_id, **(out if isinstance(out, dict) else {})}
 
 
+def get_plan_snapshots(
+    db: Session,
+    user: User,
+    *,
+    reason: str | None = None,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    from plan_snapshots import list_plan_snapshots
+
+    rows = list_plan_snapshots(
+        reason=reason,
+        period_type=None,
+        period_key=None,
+        ensure_baselines=False,
+        limit=limit,
+        db=db,
+        user=user,
+    )
+    return [
+        {
+            "id": row.id,
+            "as_of": row.as_of.isoformat() if row.as_of else None,
+            "reason": row.reason,
+            "period_type": row.period_type,
+            "period_key": row.period_key,
+            "label": row.label,
+            "comment": row.comment,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+            "plans_count": row.summary.plans_count,
+            "planned_count": row.summary.planned_count,
+            "budgets_count": row.summary.budgets_count,
+        }
+        for row in rows
+    ]
+
+
+def get_plan_snapshot_mcp(
+    db: Session, user: User, snapshot_id: int
+) -> dict[str, Any]:
+    from plan_snapshots import get_plan_snapshot
+
+    snap = get_plan_snapshot(snapshot_id, sections=None, db=db, user=user)
+    return {
+        "id": snap.id,
+        "as_of": snap.as_of.isoformat() if snap.as_of else None,
+        "reason": snap.reason,
+        "period_type": snap.period_type,
+        "period_key": snap.period_key,
+        "label": snap.label,
+        "comment": snap.comment,
+        "created_at": snap.created_at.isoformat() if snap.created_at else None,
+        "summary": snap.summary.model_dump(),
+    }
+
+
+def delete_plan_snapshot_mcp(
+    db: Session, user: User, snapshot_id: int
+) -> dict[str, Any]:
+    from plan_snapshots import delete_plan_snapshot
+
+    out = delete_plan_snapshot(snapshot_id, db, user)
+    return {
+        "ok": True,
+        "id": snapshot_id,
+        **(out if isinstance(out, dict) else {}),
+    }
+
+
 def create_item_mcp(db: Session, user: User, payload: dict[str, Any]) -> dict[str, Any]:
     # Lazy import: main mounts mcp_server at import time.
     from main import create_item

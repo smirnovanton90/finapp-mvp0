@@ -79,6 +79,8 @@ SYSTEM_PROMPT = (
     "attach_transactions_to_plan (доход/расход — по direction плана, переводы — к любому плану; "
     "части разбиения, в т.ч. перевод основного долга, крепятся вместе с родителем); "
     "фото плана: set_plan_photo / upload_entity_image(entity_type=plan). "
+    "Срезы планов (снимки планов/бюджетов на дату): get_plan_snapshots / get_plan_snapshot; "
+    "удаление среза — delete_plan_snapshot(snapshot_id); сначала уточни у пользователя какой срез. "
     "Удалённые операции: search_transactions с deleted_only=true или include_deleted=true; "
     "get_transaction работает и для удалённых; восстановить — restore_transaction / restore_transactions. "
     "Создание операций: create_transactions. Обязательные поля: "

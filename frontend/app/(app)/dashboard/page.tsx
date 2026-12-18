@@ -1796,7 +1796,7 @@ export default function DashboardPage() {
     DEFAULT_DASHBOARD_LAYERS
   );
   const [budgetPeriodFilter, setBudgetPeriodFilter] = useState<Set<BudgetPeriodFilter>>(
-    () => new Set(ALL_BUDGET_PERIOD_FILTERS)
+    () => new Set<BudgetPeriodFilter>(["MONTHLY"])
   );
   /** Проекцию dailyRows всегда считаем с плановыми — нужна для слоя planned. */
   const showPlan = true;
@@ -2096,6 +2096,34 @@ export default function DashboardPage() {
     });
     return map;
   }, [activeBudgets, budgetProgress]);
+
+  const filteredBudgetsTotal = useMemo(() => {
+    let spent = 0;
+    let planned = 0;
+    let incomeCount = 0;
+    let expenseCount = 0;
+    for (const budget of filteredBudgets) {
+      spent += budgetSummaryById.get(budget.id)?.amount ?? 0;
+      planned += budget.amount;
+      if (categoryLookup.idToScope?.get(budget.category_id) === "INCOME") {
+        incomeCount += 1;
+      } else {
+        expenseCount += 1;
+      }
+    }
+    const progress =
+      planned > 0
+        ? spent / planned
+        : spent > 0
+          ? Number.POSITIVE_INFINITY
+          : 0;
+    return {
+      spent,
+      planned,
+      progress,
+      isIncome: expenseCount === 0 && incomeCount > 0,
+    };
+  }, [filteredBudgets, budgetSummaryById, categoryLookup.idToScope]);
 
   const budgetLayerInputs = useMemo((): BudgetLayerInput[] => {
     const progressById = new Map(budgetProgress.map((row) => [row.goal_id, row.rub_cents]));
@@ -3728,6 +3756,58 @@ export default function DashboardPage() {
                       </Link>
                     );
                   })}
+                {budgetPeriodFilter.size === 1 ? (
+                  <div
+                    className="flex items-center gap-2.5 rounded-[9px] px-2.5 py-2"
+                    style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+                  >
+                    <Image
+                      src="/images/dashboard-widgets/goals.png"
+                      width={28}
+                      height={28}
+                      className="size-7 shrink-0 rounded-[6px] object-contain"
+                      alt=""
+                      draggable={false}
+                      unoptimized
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm leading-4 text-white/85">
+                        Итого
+                      </span>
+                    </span>
+                    <span className="flex w-[8.5rem] shrink-0 flex-col items-stretch gap-1">
+                      {budgetsProgressLoading ? (
+                        <>
+                          <MobileNumberSkeleton className="ml-auto h-[18px] w-28" />
+                          <MobileNumberSkeleton className="h-1.5 w-full" />
+                        </>
+                      ) : (
+                        <>
+                          <span className="text-right text-base font-medium leading-[18px] tabular-nums text-white/90">
+                            {formatRub(filteredBudgetsTotal.spent)} /{" "}
+                            {formatRub(filteredBudgetsTotal.planned)}
+                          </span>
+                          <GoalProgressBar
+                            progress={filteredBudgetsTotal.progress}
+                            color={getGoalProgressColor(
+                              Number.isFinite(filteredBudgetsTotal.progress)
+                                ? filteredBudgetsTotal.progress
+                                : 1,
+                              filteredBudgetsTotal.isIncome
+                            )}
+                            showPercent={false}
+                            overageColor={
+                              filteredBudgetsTotal.isIncome
+                                ? GREEN_TRANSACTION
+                                : BURGUNDY
+                            }
+                            trackClassName="h-1.5"
+                          />
+                        </>
+                      )}
+                    </span>
+                  </div>
+                ) : null}
               </div>
             )}
           </section>

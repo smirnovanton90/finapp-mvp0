@@ -13,6 +13,7 @@ import { CircleX } from "lucide-react";
 import type { PlanOut } from "@/lib/api";
 import { DROPDOWN_BG, SIDEBAR_TEXT_ACTIVE, SIDEBAR_TEXT_INACTIVE } from "@/lib/colors";
 import { AuthInput } from "@/components/ui/auth-input";
+import { PlanVisualIcon } from "@/components/plan-card";
 
 type PlanSelectorProps = {
   plans: PlanOut[];
@@ -72,6 +73,12 @@ export function PlanSelector({
         value={query}
         disabled={disabled}
         placeholder={placeholder}
+        prefixPlClass="pl-12"
+        prefix={
+          selected && query === selected.name ? (
+            <PlanVisualIcon plan={selected} size={24} className="h-6 w-6 shrink-0" />
+          ) : undefined
+        }
         onFocus={() => setOpen(true)}
         onChange={(e) => {
           setQuery(e.target.value);
@@ -121,7 +128,7 @@ export function PlanSelector({
                 key={plan.id}
                 type="button"
                 role="option"
-                className="flex w-full px-3 py-2 text-left text-sm hover:opacity-80"
+                className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm hover:opacity-80"
                 style={{
                   color:
                     plan.id === selectedPlanId
@@ -134,7 +141,8 @@ export function PlanSelector({
                   setOpen(false);
                 }}
               >
-                {plan.name}
+                <PlanVisualIcon plan={plan} size={24} className="h-6 w-6 shrink-0" />
+                <span className="min-w-0 flex-1 break-words">{plan.name}</span>
               </button>
             ))
           )}

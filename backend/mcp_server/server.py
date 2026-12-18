@@ -128,6 +128,8 @@ def create_mcp() -> FastMCP:
             "Plans: get_plans / get_plan; create_plan (empty) or create_plan_with_transactions; "
             "update_plan; delete_plan(soft_delete_planned=true by default); "
             "attach_transactions_to_plan; set_plan_photo / upload_entity_image(entity_type=plan).\n"
+            "Plan snapshots (immutable slices of plans/PLANNED/budgets): "
+            "get_plan_snapshots / get_plan_snapshot; delete_plan_snapshot.\n"
             "Plan↔fact link (1:1): link_actual_to_planned(actual_id, planned_id) marks "
             "the planned REALIZED; unlink_actual_from_planned to remove. "
             "On create_transactions an ACTUAL may set realizes_planned_id to a PLANNED id. "

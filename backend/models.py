@@ -1268,6 +1268,9 @@ class PlanSnapshot(Base):
     payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
     label: Mapped[str | None] = mapped_column(String(200), nullable=True)
     comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -1294,6 +1297,8 @@ class PlanSnapshot(Base):
             "period_type",
             "period_key",
             unique=True,
-            postgresql_where=text("reason = 'period_start'"),
+            postgresql_where=text(
+                "reason = 'period_start' AND deleted_at IS NULL"
+            ),
         ),
     )

@@ -295,6 +295,30 @@ def openai_tool_definitions(*, include_web: bool = False) -> list[dict[str, Any]
             },
         ),
         _tool(
+            "get_plan_snapshots",
+            "List plan snapshots (immutable slices of plans/PLANNED/budgets at a moment). "
+            "NOT Plans — use get_plans for payment plans. Use before delete_plan_snapshot.",
+            {
+                "reason": {
+                    "type": "string",
+                    "description": "Optional: period_start | on_change | manual",
+                },
+                "limit": {"type": "integer"},
+            },
+        ),
+        _tool(
+            "get_plan_snapshot",
+            "Get one plan snapshot by id (label, as_of, summary). Not a Plan.",
+            {"snapshot_id": {"type": "integer"}},
+            ["snapshot_id"],
+        ),
+        _tool(
+            "delete_plan_snapshot",
+            "Soft-delete a plan snapshot by id. Confirm with the user first; list via get_plan_snapshots.",
+            {"snapshot_id": {"type": "integer"}},
+            ["snapshot_id"],
+        ),
+        _tool(
             "get_plan",
             "Get one Plan by id (NOT a goal — do not call get_goal for plan_id). "
             "When message contains plan_id=N the plan already exists — use this tool, "
@@ -1117,6 +1141,23 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
             )
         }
 
+    def get_plan_snapshots(db: Session, user: User, a: dict[str, Any]) -> Any:
+        limit = a.get("limit")
+        return {
+            "snapshots": services.get_plan_snapshots(
+                db,
+                user,
+                reason=a.get("reason"),
+                limit=int(limit) if limit is not None else 50,
+            )
+        }
+
+    def get_plan_snapshot(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.get_plan_snapshot_mcp(db, user, int(a["snapshot_id"]))
+
+    def delete_plan_snapshot(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.delete_plan_snapshot_mcp(db, user, int(a["snapshot_id"]))
+
     def get_plan(db: Session, user: User, a: dict[str, Any]) -> Any:
         return {"ok": True, "plan": services.get_plan(db, user, int(a["plan_id"]))}
 
@@ -1548,6 +1589,9 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
         "get_goals": get_goals,
         "get_goal": get_goal,
         "get_plans": get_plans,
+        "get_plan_snapshots": get_plan_snapshots,
+        "get_plan_snapshot": get_plan_snapshot,
+        "delete_plan_snapshot": delete_plan_snapshot,
         "get_plan": get_plan,
         "create_plan_with_transactions": create_plan_with_transactions,
         "create_plan": create_plan,

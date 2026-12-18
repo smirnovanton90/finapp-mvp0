@@ -45,6 +45,7 @@ WRITE_TOOLS = frozenset(
         "create_plan",
         "update_plan",
         "delete_plan",
+        "delete_plan_snapshot",
         "attach_transactions_to_plan",
         "create_transactions",
         "split_transaction",
@@ -97,6 +98,7 @@ TOOL_LABELS: dict[str, str] = {
     "create_plan": "Создание плана",
     "update_plan": "Правка плана",
     "delete_plan": "Удаление плана",
+    "delete_plan_snapshot": "Удаление среза плана",
     "attach_transactions_to_plan": "Привязка операций к плану",
     "create_transactions": "Создание операций",
     "split_transaction": "Разделение операции",
@@ -1244,6 +1246,7 @@ def _entity_ids_generic(result: dict[str, Any], args: dict[str, Any]) -> list[in
         "id",
         "tx_id",
         "plan_id",
+        "snapshot_id",
         "goal_id",
         "item_id",
         "category_id",
@@ -1266,6 +1269,8 @@ def _entity_ids_generic(result: dict[str, Any], args: dict[str, Any]) -> list[in
 def _entity_type(name: str) -> str | None:
     if "transaction" in name or name in _TX_CREATE_TOOLS or name.startswith("link_") or name.startswith("unlink_"):
         return "transaction"
+    if "snapshot" in name:
+        return "plan_snapshot"
     if "plan" in name:
         return "plan"
     if "categor" in name:

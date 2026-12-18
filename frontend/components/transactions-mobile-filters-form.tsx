@@ -13,6 +13,7 @@ import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { CounterpartyIconImage } from "@/components/counterparty-icon-image";
 import { MobileAssetSearchOption } from "@/components/mobile-search-option-card";
+import { PlanVisualIcon } from "@/components/plan-card";
 import { buildCategoryPaths } from "@/components/category-selector";
 import { FilterSectionTitle } from "@/components/filter-section-title";
 import { MobileSearchField } from "@/components/mobile-search-field";
@@ -134,6 +135,7 @@ type PlanFilterOption = {
   id: number;
   name: string;
   count: number;
+  plan: PlanOut;
 };
 
 export type TransactionsMobileFiltersFormProps = {
@@ -303,6 +305,7 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
         id: plan.id,
         name: plan.name.trim() || `План #${plan.id}`,
         count,
+        plan,
       });
     });
     return list.sort((a, b) => {
@@ -714,6 +717,15 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
             otherLabel="Другие планы"
             searchPlaceholder="Поиск плана"
             emptyMessage="Нет планов"
+            renderChipIcon={(opt) => (
+              <PlanVisualIcon plan={opt.plan} size={16} className="size-4 shrink-0" />
+            )}
+            renderSearchOption={(opt) => (
+              <>
+                <PlanVisualIcon plan={opt.plan} size={32} className="size-8 shrink-0" />
+                <span className="min-w-0 flex-1 break-words text-base">{opt.name}</span>
+              </>
+            )}
           />
           </FacetChipSlot>
         </div>

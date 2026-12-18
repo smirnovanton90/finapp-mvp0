@@ -8,6 +8,7 @@ import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { AppLoadingScreen } from "@/components/app-loading-screen";
 import { PlanSnapshotCard } from "@/components/plan-snapshot-card";
 import { PlanSnapshotDiffView } from "@/components/plan-snapshot-diff-view";
+import { PlanSnapshotPeriodFilter } from "@/components/plan-snapshot-period-filter";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { IconButton } from "@/components/ui/icon-button";
 import { useSidebar } from "@/components/ui/sidebar-context";
@@ -16,6 +17,7 @@ import {
   diffPlanSnapshots,
   fetchCategories,
   type PlanSnapshotDiffOut,
+  type PlanSnapshotPeriodType,
 } from "@/lib/api";
 import { buildCategoryLookup, type CategoryNode } from "@/lib/categories";
 import {
@@ -38,6 +40,7 @@ import {
   TX_DETAIL_HEADER_GRADIENT_PLANNED,
 } from "@/lib/gradients";
 import { compareIconPath } from "@/lib/image-paths";
+import { periodKeyFromDate } from "@/lib/plan-snapshot-summary";
 
 function PlanSnapshotsComparePageInner() {
   const router = useRouter();
@@ -50,6 +53,11 @@ function PlanSnapshotsComparePageInner() {
   const [categoryNodes, setCategoryNodes] = useState<CategoryNode[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [periodType, setPeriodType] =
+    useState<PlanSnapshotPeriodType>("MONTHLY");
+  const [periodKey, setPeriodKey] = useState(() =>
+    periodKeyFromDate(new Date(), "MONTHLY")
+  );
 
   const idsValid =
     Number.isFinite(fromId) &&
@@ -89,6 +97,17 @@ function PlanSnapshotsComparePageInner() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const toAsOf = diff?.to_snapshot.as_of;
+  const toSnapshotId = diff?.to_snapshot.id;
+  useEffect(() => {
+    if (toSnapshotId == null || !toAsOf) return;
+    const raw = toAsOf.slice(0, 10);
+    const parsed = new Date(`${raw}T12:00:00`);
+    const seed = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+    setPeriodType("MONTHLY");
+    setPeriodKey(periodKeyFromDate(seed, "MONTHLY"));
+  }, [toSnapshotId, toAsOf]);
 
   usePullToRefresh(() => load(true));
 
@@ -206,10 +225,19 @@ function PlanSnapshotsComparePageInner() {
             />
           </div>
 
+          <PlanSnapshotPeriodFilter
+            periodType={periodType}
+            periodKey={periodKey}
+            onPeriodTypeChange={setPeriodType}
+            onPeriodKeyChange={setPeriodKey}
+          />
+
           <PlanSnapshotDiffView
             diff={diff}
             categoryLookup={categoryLookup}
             apiBase={API_BASE}
+            periodType={periodType}
+            periodKey={periodKey}
           />
         </div>
       </div>

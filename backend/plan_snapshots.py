@@ -319,8 +319,25 @@ def _filter_payload_sections(
 def _last_snapshot(db: Session, user_id: int) -> PlanSnapshot | None:
     return (
         db.query(PlanSnapshot)
-        .filter(PlanSnapshot.user_id == user_id)
+        .filter(
+            PlanSnapshot.user_id == user_id,
+            PlanSnapshot.deleted_at.is_(None),
+        )
         .order_by(PlanSnapshot.as_of.desc(), PlanSnapshot.id.desc())
+        .first()
+    )
+
+
+def _get_active_snapshot(
+    db: Session, user_id: int, snapshot_id: int
+) -> PlanSnapshot | None:
+    return (
+        db.query(PlanSnapshot)
+        .filter(
+            PlanSnapshot.id == snapshot_id,
+            PlanSnapshot.user_id == user_id,
+            PlanSnapshot.deleted_at.is_(None),
+        )
         .first()
     )
 
@@ -439,6 +456,7 @@ def ensure_period_baseline(
             PlanSnapshot.reason == "period_start",
             PlanSnapshot.period_type == period_type,
             PlanSnapshot.period_key == key,
+            PlanSnapshot.deleted_at.is_(None),
         )
         .first()
     )
@@ -478,6 +496,7 @@ def ensure_period_baseline(
                 PlanSnapshot.reason == "period_start",
                 PlanSnapshot.period_type == period_type,
                 PlanSnapshot.period_key == key,
+                PlanSnapshot.deleted_at.is_(None),
             )
             .first()
         )
@@ -1298,11 +1317,7 @@ def _build_plan_fact_table(
     snap: PlanSnapshot | None = None
     snapshot_payload: dict[str, Any] | None = None
     if snapshot_id is not None:
-        snap = (
-            db.query(PlanSnapshot)
-            .filter(PlanSnapshot.id == snapshot_id, PlanSnapshot.user_id == user.id)
-            .first()
-        )
+        snap = _get_active_snapshot(db, user.id, snapshot_id)
         if not snap:
             raise HTTPException(status_code=404, detail="Snapshot not found")
         snapshot_payload = snap.payload or {}
@@ -1709,6 +1724,7 @@ def diff_plan_snapshots(
         db.query(PlanSnapshot)
         .filter(
             PlanSnapshot.user_id == user.id,
+            PlanSnapshot.deleted_at.is_(None),
             PlanSnapshot.id.in_([from_id, to_id]),
         )
         .all()
@@ -1765,11 +1781,7 @@ def live_plan_fact_compare(
     snap: PlanSnapshot | None = None
     payload: dict[str, Any] | None = None
     if snapshot_id is not None:
-        snap = (
-            db.query(PlanSnapshot)
-            .filter(PlanSnapshot.id == snapshot_id, PlanSnapshot.user_id == user.id)
-            .first()
-        )
+        snap = _get_active_snapshot(db, user.id, snapshot_id)
         if not snap:
             raise HTTPException(status_code=404, detail="Snapshot not found")
         payload = snap.payload or {}
@@ -1803,7 +1815,10 @@ def list_plan_snapshots(
     if ensure_baselines:
         ensure_baselines_for_user(db, user)
 
-    stmt = select(PlanSnapshot).where(PlanSnapshot.user_id == user.id)
+    stmt = select(PlanSnapshot).where(
+        PlanSnapshot.user_id == user.id,
+        PlanSnapshot.deleted_at.is_(None),
+    )
     if reason:
         stmt = stmt.where(PlanSnapshot.reason == reason)
     if period_type:
@@ -1822,11 +1837,7 @@ def get_plan_snapshot(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    snap = (
-        db.query(PlanSnapshot)
-        .filter(PlanSnapshot.id == snapshot_id, PlanSnapshot.user_id == user.id)
-        .first()
-    )
+    snap = _get_active_snapshot(db, user.id, snapshot_id)
     if not snap:
         raise HTTPException(status_code=404, detail="Snapshot not found")
     wanted = _parse_sections_param(sections)
@@ -1857,11 +1868,7 @@ def update_plan_snapshot(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    snap = (
-        db.query(PlanSnapshot)
-        .filter(PlanSnapshot.id == snapshot_id, PlanSnapshot.user_id == user.id)
-        .first()
-    )
+    snap = _get_active_snapshot(db, user.id, snapshot_id)
     if not snap:
         raise HTTPException(status_code=404, detail="Snapshot not found")
     fields = data.model_fields_set
@@ -1875,6 +1882,28 @@ def update_plan_snapshot(
     return PlanSnapshotOut(**item.model_dump(), payload=snap.payload or {})
 
 
+@router.delete("/{snapshot_id}")
+def delete_plan_snapshot(
+    snapshot_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Soft-delete среза плана. Идемпотентно, если уже удалён."""
+    snap = (
+        db.query(PlanSnapshot)
+        .filter(PlanSnapshot.id == snapshot_id, PlanSnapshot.user_id == user.id)
+        .first()
+    )
+    if not snap:
+        raise HTTPException(status_code=404, detail="Snapshot not found")
+    if snap.deleted_at is not None:
+        return {"ok": True}
+
+    snap.deleted_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"ok": True}
+
+
 @router.get("/{snapshot_id}/compare", response_model=PlanSnapshotCompareOut)
 def compare_plan_snapshot(
     snapshot_id: int,
@@ -1884,11 +1913,7 @@ def compare_plan_snapshot(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    snap = (
-        db.query(PlanSnapshot)
-        .filter(PlanSnapshot.id == snapshot_id, PlanSnapshot.user_id == user.id)
-        .first()
-    )
+    snap = _get_active_snapshot(db, user.id, snapshot_id)
     if not snap:
         raise HTTPException(status_code=404, detail="Snapshot not found")
 

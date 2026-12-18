@@ -1112,7 +1112,7 @@ export function MobileAddTransactionWizard({
       </header>
 
       <div
-        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain"
+        className="scrollbar-dropdown flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain"
         style={{
           WebkitOverflowScrolling: "touch",
           touchAction: "pan-y",

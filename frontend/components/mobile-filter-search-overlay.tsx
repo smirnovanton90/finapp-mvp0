@@ -121,7 +121,7 @@ export function MobileFilterSearchOverlay<T>({
       </header>
 
       <div
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3"
+        className="scrollbar-dropdown min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3"
         style={{ WebkitOverflowScrolling: "touch" }}
       >
         {filteredOptions.length === 0 ? (

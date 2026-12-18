@@ -22,7 +22,6 @@ import {
   Plus,
   MessageSquare,
   ExternalLink,
-  Target,
   Calendar,
   CalendarCheck,
 } from "lucide-react";
@@ -45,9 +44,6 @@ import {
   fetchItemMarketValues,
   fetchItemCostHistory,
   fetchItemBalanceCheckpoints,
-  fetchItemBalanceAt,
-  createBalanceCheckpoint,
-  updateBalanceCheckpoint,
   deleteBalanceCheckpoint,
   fetchAllTransactionsPaged,
   fetchTransactionsPage,
@@ -69,8 +65,6 @@ import {
   ItemMarketValueOut,
   ItemCostHistoryOut,
   BalanceCheckpointOut,
-  BalanceCheckpointCreate,
-  BalanceCheckpointUpdate,
   checkpointSourceLabel,
   CounterpartyOut,
   PrimaryValueKind,
@@ -121,9 +115,8 @@ import { SynonymChipsRow } from "@/components/synonym-chip";
 import { LinkedBrokerageAccountsMeta } from "@/components/linked-brokerage-accounts-meta";
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { buildCategoryLookup, type CategoryNode } from "@/lib/categories";
-import { dateKeyInTimezone, formatInstantDateTimeFriendly, formatInstantDateTimeLabel, formatTransactionDateLabel, formatTransactionTimeLabel, instantWallClock, nowInTimezone, timeInTimezone, todayDateKey, zonedWallTimeToUtc } from "@/lib/timezone";
+import { dateKeyInTimezone, formatInstantDateTimeFriendly, formatInstantDateTimeLabel, formatTransactionDateLabel, formatTransactionTimeLabel, timeInTimezone, todayDateKey } from "@/lib/timezone";
 import { useDisplayTimezone } from "@/components/timezone-context";
-import { TimezoneSelector } from "@/components/timezone-selector";
 import { SegmentedSelector } from "@/components/ui/segmented-selector";
 import { BuySellAssetModal } from "@/components/buy-sell-asset-modal";
 import { EditMarketValueModal } from "@/components/edit-market-value-modal";
@@ -135,19 +128,10 @@ import { MobileAssetEditScreen } from "@/components/mobile-asset-edit-screen";
 import { TappableField } from "@/components/mobile-tappable-field";
 import { MobileBottomSheet } from "@/components/mobile-bottom-sheet";
 import { MobileAddCheckpointWizard } from "@/components/mobile-add-checkpoint-wizard";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { FormModal } from "@/components/form-modal";
 import { Label } from "@/components/ui/label";
 import { AuthInput } from "@/components/ui/auth-input";
-import { TimeInput } from "@/components/ui/time-input";
-import { DateInput } from "@/components/ui/date-input";
-import { FormField, TextField, DateField } from "@/components/ui/form-field";
-import { formatRubInput, normalizeRubOnBlur, parseRubToCents, formatCentsForInput } from "@/lib/format-rub";
+import { DateField } from "@/components/ui/form-field";
 import { CardIcon } from "@/components/card-icon";
 import { Tooltip } from "@/components/ui/tooltip";
 import { downsamplePoints } from "@/lib/downsample";
@@ -552,18 +536,9 @@ export default function AssetDetailPage() {
   }>({ income: false, expense: false });
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
-  const [checkpointModalOpen, setCheckpointModalOpen] = useState(false);
   const [checkpointWizardOpen, setCheckpointWizardOpen] = useState(false);
   const [checkpointEditId, setCheckpointEditId] = useState<number | null>(null);
   const { timezone: displayTimezone } = useDisplayTimezone();
-  const [checkpointDateStr, setCheckpointDateStr] = useState("");
-  const [checkpointTimeStr, setCheckpointTimeStr] = useState("");
-  const [checkpointTimezone, setCheckpointTimezone] = useState(displayTimezone);
-  const [checkpointAmountStr, setCheckpointAmountStr] = useState("");
-  const [checkpointComputedCents, setCheckpointComputedCents] = useState<number | null>(null);
-  const [checkpointBalanceAtLoading, setCheckpointBalanceAtLoading] = useState(false);
-  const [checkpointSaving, setCheckpointSaving] = useState(false);
-  const [checkpointModalError, setCheckpointModalError] = useState<string | null>(null);
   const [closeDialogOpen, setCloseDialogOpen] = useState(false);
   const [closeDate, setCloseDate] = useState(() => getTodayDateKey());
   const [closeDialogError, setCloseDialogError] = useState<string | null>(null);
@@ -709,13 +684,6 @@ export default function AssetDetailPage() {
     await Promise.all([load(true), loadItemsAndCounterparties(), refetchCostHistory(true)]);
   });
 
-  /** Местные цифры контрольной точки. Пояс задаётся отдельно и не сдвигает часы. */
-  const buildCheckpointWall = useCallback((dateStr: string, timeStr: string) => {
-    const t = timeStr && /^\d{1,2}:\d{2}$/.test(timeStr.trim()) ? timeStr.trim() : "00:00";
-    const [h = "0", m = "0"] = t.split(":");
-    return `${dateStr}T${h.padStart(2, "0")}:${m.padStart(2, "0")}:00`;
-  }, []);
-
   const toLocalDateKey = useCallback((d: Date) => {
     const y = d.getFullYear();
     const m = String(d.getMonth() + 1).padStart(2, "0");
@@ -753,87 +721,8 @@ export default function AssetDetailPage() {
 
   const openCheckpointModal = useCallback((editId: number | null) => {
     setCheckpointEditId(editId);
-    setCheckpointModalError(null);
-    if (!isDesktop) {
-      setCheckpointWizardOpen(true);
-      return;
-    }
-    if (editId != null) {
-      const cp = checkpoints.find((c) => c.id === editId);
-      if (cp) {
-        const wall = instantWallClock(cp.checkpoint_at, cp.timezone || displayTimezone);
-        setCheckpointDateStr(wall.dateKey);
-        setCheckpointTimeStr(wall.time);
-        setCheckpointTimezone(cp.timezone || displayTimezone);
-        setCheckpointAmountStr(formatCentsForInput(cp.stated_balance_cents));
-        setCheckpointComputedCents(cp.computed_balance_cents);
-      }
-    } else {
-      const now = nowInTimezone(displayTimezone);
-      setCheckpointDateStr(now.dateKey);
-      setCheckpointTimeStr(now.time);
-      setCheckpointTimezone(displayTimezone);
-      setCheckpointAmountStr("");
-      setCheckpointComputedCents(null);
-    }
-    setCheckpointModalOpen(true);
-  }, [checkpoints, displayTimezone, isDesktop]);
-
-  useEffect(() => {
-    if (!checkpointModalOpen || !item?.id || !checkpointDateStr) return;
-    const at = zonedWallTimeToUtc(buildCheckpointWall(checkpointDateStr, checkpointTimeStr), checkpointTimezone).toISOString();
-    let cancelled = false;
-    setCheckpointBalanceAtLoading(true);
-    fetchItemBalanceAt(item.id, at)
-      .then((r) => {
-        if (!cancelled) setCheckpointComputedCents(r.computed_balance_cents);
-      })
-      .catch(() => {
-        if (!cancelled) setCheckpointComputedCents(null);
-      })
-      .finally(() => {
-        if (!cancelled) setCheckpointBalanceAtLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [checkpointModalOpen, item?.id, checkpointDateStr, checkpointTimeStr, checkpointTimezone, buildCheckpointWall]);
-
-  const saveCheckpoint = useCallback(async () => {
-    if (!item?.id || !checkpointDateStr) return;
-    setCheckpointModalError(null);
-    const at = buildCheckpointWall(checkpointDateStr, checkpointTimeStr);
-    const cents = parseRubToCents(checkpointAmountStr);
-    if (!Number.isFinite(cents)) {
-      setCheckpointModalError("Введите корректную сумму.");
-      return;
-    }
-    setCheckpointSaving(true);
-    try {
-      if (checkpointEditId != null) {
-        await updateBalanceCheckpoint(item.id, checkpointEditId, {
-          checkpoint_at: at,
-          timezone: checkpointTimezone,
-          stated_balance_cents: cents,
-          source: "MANUAL",
-        });
-      } else {
-        await createBalanceCheckpoint(item.id, {
-          checkpoint_at: at,
-          timezone: checkpointTimezone,
-          stated_balance_cents: cents,
-        });
-      }
-      const list = await fetchItemBalanceCheckpoints(item.id);
-      setCheckpoints(list);
-      refetchCostHistory();
-      setCheckpointModalOpen(false);
-    } catch (e) {
-      setCheckpointModalError((e as Error)?.message ?? "Ошибка сохранения");
-    } finally {
-      setCheckpointSaving(false);
-    }
-  }, [item?.id, checkpointDateStr, checkpointTimeStr, checkpointTimezone, checkpointAmountStr, checkpointEditId, buildCheckpointWall, refetchCostHistory]);
+    setCheckpointWizardOpen(true);
+  }, []);
 
   const deleteCheckpoint = useCallback(async (checkpointId: number) => {
     if (!item?.id) return;
@@ -4929,7 +4818,7 @@ export default function AssetDetailPage() {
           />
         ) : null}
 
-        {!isDesktop && item?.id ? (
+        {item?.id ? (
           <MobileAddCheckpointWizard
             open={checkpointWizardOpen}
             onClose={() => {
@@ -4952,125 +4841,6 @@ export default function AssetDetailPage() {
             }}
           />
         ) : null}
-
-        <Dialog
-          open={isDesktop && checkpointModalOpen}
-          onOpenChange={setCheckpointModalOpen}
-        >
-          <DialogContent className="sm:max-w-md" style={{ backgroundColor: MODAL_BG }}>
-            <DialogHeader>
-              <DialogTitle
-                className="flex items-center gap-3 text-[32px] font-medium"
-                style={{ color: ACTIVE_TEXT_DARK }}
-              >
-                <Target className="w-8 h-8 shrink-0" />
-                {checkpointEditId != null ? "Редактировать контрольную точку" : "Добавить контрольную точку"}
-              </DialogTitle>
-            </DialogHeader>
-            <div className="grid gap-4 py-4">
-              <FormField label="Дата и время" required>
-                <div className="relative flex items-center gap-2 flex-wrap [&_input]:text-sm [&_input]:font-normal [&_div.relative.flex.items-center]:h-10 [&_div.relative.flex.items-center]:min-h-[40px]">
-                  <div className="relative flex items-center min-h-[40px] shrink-0">
-                    <DateInput value={checkpointDateStr} onChange={setCheckpointDateStr} />
-                  </div>
-                  <div className="relative flex items-center min-h-[40px] shrink-0">
-                    <TimeInput value={checkpointTimeStr} onChange={setCheckpointTimeStr} />
-                  </div>
-                  <div className="relative min-h-[40px] min-w-[12rem] flex-1">
-                    <TimezoneSelector value={checkpointTimezone} onChange={setCheckpointTimezone} />
-                  </div>
-                </div>
-              </FormField>
-              <TextField
-                label="Сумма"
-                currencyCode={item?.currency_code ?? "RUB"}
-                value={checkpointAmountStr}
-                onChange={(e) => setCheckpointAmountStr(formatRubInput(e.target.value))}
-                onBlur={(e) => setCheckpointAmountStr(e.target.value.trim() ? normalizeRubOnBlur(e.target.value) : e.target.value)}
-                placeholder="0,00"
-                required
-              />
-              {checkpointBalanceAtLoading ? (
-                <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>Загрузка…</p>
-              ) : checkpointComputedCents != null && checkpointAmountStr.trim() !== "" ? (
-                (() => {
-                  const statedCents = parseRubToCents(normalizeRubOnBlur(checkpointAmountStr));
-                  if (statedCents === null) return null;
-                  const matches = statedCents === checkpointComputedCents;
-                  return matches ? (
-                    <div
-                      className="text-sm rounded-md border p-3"
-                      style={{
-                        color: "#34D399",
-                        backgroundColor: "rgba(52, 211, 153, 0.08)",
-                        borderColor: "rgba(52, 211, 153, 0.3)",
-                      }}
-                    >
-                      Совпадает с расчетной суммой
-                    </div>
-                  ) : (
-                    <div
-                      className="text-sm rounded-md border p-3 flex flex-wrap items-center gap-2"
-                      style={{
-                        color: "#FB4C4F",
-                        backgroundColor: "rgba(251, 76, 79, 0.08)",
-                        borderColor: "rgba(251, 76, 79, 0.3)",
-                      }}
-                    >
-                      <span>Не совпадает с расчетной суммой —</span>
-                      <AmountWithCurrency valueCents={checkpointComputedCents} currencyCode={item?.currency_code ?? "RUB"} />
-                    </div>
-                  );
-                })()
-              ) : null}
-              {checkpointModalError && (
-                <div
-                  className="text-sm rounded-md border p-3"
-                  style={{
-                    color: "#FB4C4F",
-                    backgroundColor: "rgba(251, 76, 79, 0.08)",
-                    borderColor: "rgba(251, 76, 79, 0.3)",
-                  }}
-                >
-                  {checkpointModalError}
-                </div>
-              )}
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <Button
-                type="button"
-                variant="glass"
-                className="rounded-lg border-0"
-                style={
-                  {
-                    "--glass-bg": "rgba(108, 93, 215, 0.22)",
-                    "--glass-bg-hover": "rgba(108, 93, 215, 0.4)",
-                  } as React.CSSProperties
-                }
-                onClick={() => setCheckpointModalOpen(false)}
-              >
-                Отмена
-              </Button>
-              <Button
-                type="button"
-                variant="authPrimary"
-                className="rounded-lg border-0"
-                style={
-                  {
-                    "--auth-primary-bg":
-                      "linear-gradient(135deg, #483BA6 0%, #6C5DD7 57%, #6C5DD7 79%, #9487F3 100%)",
-                    "--auth-primary-bg-hover":
-                      "linear-gradient(315deg, #9487F3 0%, #6C5DD7 57%, #6C5DD7 79%, #483BA6 100%)",
-                  } as React.CSSProperties
-                }
-                onClick={saveCheckpoint}
-                disabled={checkpointSaving || !checkpointDateStr}
-              >
-                {checkpointSaving ? "Сохранение…" : checkpointEditId != null ? "Сохранить" : "Добавить"}
-              </Button>
-            </div>
-          </DialogContent>
-        </Dialog>
       </div>
       </div>
 

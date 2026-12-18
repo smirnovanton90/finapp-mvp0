@@ -1149,7 +1149,7 @@ export function MobileTransactionPickerScreen({
 
         <div
           ref={listScrollRef}
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4"
+          className="scrollbar-dropdown min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4"
         >
           {loading || refsLoading ? (
             <p className="py-10 text-center text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>

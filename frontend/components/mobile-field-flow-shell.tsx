@@ -192,7 +192,7 @@ export function MobileFieldFlowShell({
       </header>
 
       <div
-        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
+        className="scrollbar-dropdown min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
         style={{ WebkitOverflowScrolling: "touch", touchAction: "pan-y" }}
       >
         <div

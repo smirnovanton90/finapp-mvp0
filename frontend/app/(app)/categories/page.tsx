@@ -12,7 +12,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { FormModal } from "@/components/form-modal";
-import { TextField } from "@/components/ui/form-field";
 import { Label } from "@/components/ui/label";
 import { SegmentedSelector } from "@/components/ui/segmented-selector";
 import { FilterResetButton } from "@/components/filter-reset-button";
@@ -34,7 +33,6 @@ import { CategoryIconImage } from "@/components/category-icon-image";
 import {
   CategoryNode,
   CategoryScope,
-  CATEGORY_MAX_DEPTH,
   buildCategoryLookup,
   findCategoryNode,
   getCategoryPhotoUrl,
@@ -43,7 +41,6 @@ import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import { cn } from "@/lib/utils";
 import {
   API_BASE,
-  createCategory,
   deleteCategory,
   deleteCategoryPhoto,
   fetchCategories,
@@ -175,15 +172,7 @@ export default function CategoriesPage() {
   const [addParentName, setAddParentName] = useState<string | null>(null);
   const [addParentDepth, setAddParentDepth] = useState(0);
   const [newName, setNewName] = useState("");
-  const [newScope, setNewScope] = useState<CategoryScope>("BOTH");
-  const [newSynonyms, setNewSynonyms] = useState<string[]>([]);
   const [newIcon, setNewIcon] = useState("");
-  const [newIconImage, setNewIconImage] = useState<File | null>(null);
-  const [newIconImagePreview, setNewIconImagePreview] = useState<string | null>(null);
-  const [newIconImageError, setNewIconImageError] = useState<string | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
-  const addIconInputRef = useRef<HTMLInputElement>(null);
-  const addIconPreviewUrlRef = useRef<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [deleteCascade, setDeleteCascade] = useState(true);
   const [editTarget, setEditTarget] = useState<EditTarget | null>(null);
@@ -343,50 +332,17 @@ export default function CategoriesPage() {
       parentId: number | null,
       parentName: string | null,
       parentDepth: number,
-      parentScope?: CategoryScope | null
+      _parentScope?: CategoryScope | null
     ) => {
       setAddParentId(parentId);
       setAddParentName(parentName);
       setAddParentDepth(parentDepth);
       setNewName("");
-      setNewScope(parentScope ?? "BOTH");
       setNewIcon("");
-      setNewIconImage(null);
-      setNewIconImagePreview(null);
-      setNewIconImageError(null);
-      setFormError(null);
       setIsAddOpen(true);
     },
     []
   );
-
-  const handleAddIconImageChange = useCallback((file: File | null) => {
-    setNewIconImageError(null);
-    if (addIconPreviewUrlRef.current) {
-      URL.revokeObjectURL(addIconPreviewUrlRef.current);
-      addIconPreviewUrlRef.current = null;
-    }
-    if (!file) {
-      setNewIconImage(null);
-      setNewIconImagePreview(null);
-      return;
-    }
-    if (!ALLOWED_ICON_TYPES.includes(file.type)) {
-      setNewIconImageError("Формат: PNG, JPEG или WebP.");
-      setNewIconImage(null);
-      return;
-    }
-    if (file.size > MAX_ICON_BYTES) {
-      setNewIconImageError("Размер файла не более 2 МБ.");
-      setNewIconImage(null);
-      return;
-    }
-    const url = URL.createObjectURL(file);
-    addIconPreviewUrlRef.current = url;
-    setNewIconImage(file);
-    setNewIconImagePreview(url);
-    setNewIcon("");
-  }, []);
 
   const handleEditIconImageChange = useCallback((file: File | null) => {
     setEditIconImageError(null);
@@ -490,48 +446,6 @@ export default function CategoriesPage() {
     categoryLookup,
     router,
   ]);
-
-  const handleAddSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const trimmed = newName.trim();
-    if (!trimmed) {
-      setFormError("Введите название категории.");
-      return;
-    }
-    if (addParentDepth >= CATEGORY_MAX_DEPTH) {
-      setFormError("Нельзя добавить подкатегорию глубже 3 уровней.");
-      return;
-    }
-    setFormError(null);
-    setSyncing(true);
-    try {
-      const synonymsList = newSynonyms.map((s) => s.trim()).filter((s) => s.length > 0);
-      const created = await createCategory({
-        name: trimmed,
-        parent_id: addParentId,
-        scope: newScope,
-        icon_name: newIcon ? newIcon : null,
-        synonyms: synonymsList.length > 0 ? synonymsList : undefined,
-      });
-      if (newIconImage) {
-        try {
-          await uploadCategoryPhoto(created.id, newIconImage);
-        } catch (photoErr) {
-          console.warn("Failed to upload category photo:", photoErr);
-        }
-      }
-      setIsAddOpen(false);
-      await loadCategories(true);
-    } catch (e: unknown) {
-      const message =
-        e && typeof e === "object" && "message" in e
-          ? String((e as { message: unknown }).message)
-          : "Не удалось добавить категорию.";
-      setFormError(message);
-    } finally {
-      setSyncing(false);
-    }
-  };
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
@@ -653,7 +567,7 @@ export default function CategoriesPage() {
   return (
     <main className="min-h-0 pb-2 md:min-h-screen md:pb-8">
       <MobileAddCategoryWizard
-        open={isAddOpen && !isDesktop}
+        open={isAddOpen}
         onClose={() => setIsAddOpen(false)}
         parentId={addParentId}
         parentName={addParentName}
@@ -666,130 +580,6 @@ export default function CategoriesPage() {
           router.push(`/categories/${created.id}`);
         }}
       />
-
-      <FormModal
-        open={isAddOpen && isDesktop}
-        onOpenChange={(open) => {
-          setIsAddOpen(open);
-          if (!open) {
-            setFormError(null);
-            setNewName("");
-            setNewScope("BOTH");
-            setNewSynonyms([]);
-            setNewIcon("");
-            if (addIconPreviewUrlRef.current) {
-              URL.revokeObjectURL(addIconPreviewUrlRef.current);
-              addIconPreviewUrlRef.current = null;
-            }
-            setNewIconImage(null);
-            setNewIconImagePreview(null);
-            setNewIconImageError(null);
-          }
-        }}
-        title="Добавить категорию"
-        icon={<Folder className="w-8 h-8" style={{ color: ACTIVE_TEXT_DARK }} />}
-        formError={formError}
-        onSubmit={handleAddSubmit}
-        onCancel={() => {
-          setIsAddOpen(false);
-          if (addIconPreviewUrlRef.current) {
-            URL.revokeObjectURL(addIconPreviewUrlRef.current);
-            addIconPreviewUrlRef.current = null;
-          }
-          setNewIconImage(null);
-          setNewIconImagePreview(null);
-        }}
-        submitLabel={syncing ? "Добавляем..." : "Добавить"}
-        loading={syncing}
-        size="medium"
-      >
-        <div className="grid gap-4">
-          <div className="grid grid-cols-1 md:grid-cols-[200px_1fr] gap-4 items-start">
-            <div className="relative">
-              <div
-                className="relative w-[200px] h-[200px] rounded-lg overflow-hidden cursor-pointer transition-all group"
-                onClick={() => addIconInputRef.current?.click()}
-              >
-                {newIconImagePreview ? (
-                  <img
-                    src={newIconImagePreview}
-                    alt=""
-                    className="w-full h-full object-cover"
-                  />
-                ) : newIcon && categoryIconPath(newIcon, "png") ? (
-                  <img
-                    src={categoryIconPath(newIcon, "png")!}
-                    alt=""
-                    className="h-full w-full object-contain p-6"
-                    draggable={false}
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center bg-[rgba(93,95,215,0.22)]">
-                    <Camera className="w-12 h-12" style={{ color: PLACEHOLDER_COLOR_DARK }} />
-                  </div>
-                )}
-                <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
-                  <Upload className="w-8 h-8 text-white" />
-                </div>
-              </div>
-              <input
-                ref={addIconInputRef}
-                type="file"
-                accept={ALLOWED_ICON_TYPES.join(",")}
-                className="hidden"
-                onChange={(e) => handleAddIconImageChange(e.target.files?.[0] ?? null)}
-              />
-              {newIconImageError && (
-                <p className="text-xs mt-1" style={{ color: "#FB4C4F" }}>
-                  {newIconImageError}
-                </p>
-              )}
-            </div>
-            <div className="grid content-start gap-4 min-w-0">
-              <div className="grid gap-2" role="group" aria-label="Тип">
-                <Label style={{ color: ACTIVE_TEXT_DARK }}>Тип</Label>
-                <SegmentedSelector
-                  options={[
-                    { value: "INCOME", label: "Доход", colorScheme: "green" },
-                    { value: "EXPENSE", label: "Расход", colorScheme: "red" },
-                    { value: "BOTH", label: "Доходы и расходы", colorScheme: "purple" },
-                  ]}
-                  value={newScope}
-                  onChange={(value) => setNewScope(value as CategoryScope)}
-                />
-              </div>
-              <Category3dIconSelect
-                value={newIcon}
-                onChange={(value) => {
-                  setNewIcon(value);
-                  if (value) handleAddIconImageChange(null);
-                }}
-              />
-            </div>
-          </div>
-          <TextField
-            label="Название"
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            placeholder="Например, Продукты"
-            required
-          />
-          {addParentName && (
-            <div className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-              Родитель: <span style={{ color: ACTIVE_TEXT_DARK }}>{addParentName}</span>
-            </div>
-          )}
-          <ChipsInput
-            label="Синонимы"
-            labelHint="Добавьте альтернативные названия категории. При импорте транзакций из банков категория будет подбираться не только по основному названию, но и по указанным в этом поле синонимам."
-            value={newSynonyms}
-            onChange={setNewSynonyms}
-            placeholder="Введите синоним и нажмите Enter"
-            maxItems={50}
-            maxLengthPerItem={300}
-          />
-        </div>
-      </FormModal>
 
       <FormModal
         open={Boolean(editTarget) && isDesktop}

@@ -14,7 +14,6 @@ import { ChipsInput } from "@/components/ui/chips-input";
 import {
   API_BASE,
   CounterpartyOut,
-  createCounterparty,
   deleteCounterparty,
   fetchCounterparties,
   fetchCounterpartiesPage,
@@ -333,6 +332,7 @@ export default function CounterpartiesPage() {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!editing) return;
     setFormError(null);
 
     const validationError = validateCounterpartyForm(formState);
@@ -344,9 +344,7 @@ export default function CounterpartiesPage() {
 
     setIsSubmitting(true);
     try {
-      const saved = editing
-        ? await updateCounterparty(editing.id, payload)
-        : await createCounterparty(payload);
+      const saved = await updateCounterparty(editing.id, payload);
 
       let imageFailed = false;
       if (formState.entityType === "LEGAL" && logo.file) {
@@ -564,7 +562,7 @@ export default function CounterpartiesPage() {
       {error && <div className="mb-4 text-sm text-red-600">{error}</div>}
 
       <MobileAddCounterpartyWizard
-        open={isDialogOpen && !isDesktop && !editing}
+        open={isDialogOpen && !editing}
         onClose={() => {
           setIsDialogOpen(false);
           setFormError(null);
@@ -592,18 +590,15 @@ export default function CounterpartiesPage() {
       />
 
       <FormModal
-        open={isDialogOpen && (isDesktop || Boolean(editing))}
+        open={isDialogOpen && Boolean(editing)}
         onOpenChange={(open) => {
           setIsDialogOpen(open);
           if (!open) {
             setEditing(null);
             setFormError(null);
-            if (searchParams.get("create") === "1" && searchParams.get("inn")) {
-              router.replace("/counterparties", { scroll: false });
-            }
           }
         }}
-        title={editing ? "Изменить контрагента" : "Добавить контрагента"}
+        title="Изменить контрагента"
         icon={<Users className="w-8 h-8" style={{ color: ACTIVE_TEXT_DARK }} />}
         formError={formError}
         onSubmit={handleSubmit}
@@ -612,15 +607,7 @@ export default function CounterpartiesPage() {
           setEditing(null);
           setFormError(null);
         }}
-        submitLabel={
-          isSubmitting
-            ? editing
-              ? "Сохраняем..."
-              : "Добавляем..."
-            : editing
-              ? "Сохранить"
-              : "Добавить"
-        }
+        submitLabel={isSubmitting ? "Сохраняем..." : "Сохранить"}
         loading={isSubmitting}
         size="medium"
       >

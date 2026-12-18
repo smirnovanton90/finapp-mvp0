@@ -255,7 +255,7 @@ export function MobileSearchSelectOverlay<T>({
         </header>
 
         <div
-          className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-3"
+          className="scrollbar-dropdown flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-3"
           style={{ WebkitOverflowScrolling: "touch" }}
         >
           {filteredOptions.length === 0 && !listHeaderAction ? (

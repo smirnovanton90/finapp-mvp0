@@ -462,19 +462,7 @@ export default function BudgetsPage() {
     onboardingAppliedRef.current = "limits";
     setEditingGoal(null);
     setIsDialogOpen(true);
-    if (isDesktop) {
-      setGoalName("Бюджет на расходы");
-      setPeriod("MONTHLY");
-      setAmountStr("10 000");
-      const l1 = categoryMaps.l1[0];
-      const l2 = (categoryMaps.l2[l1] ?? [CATEGORY_PLACEHOLDER])[0];
-      const l3 =
-        l2 && l2 !== CATEGORY_PLACEHOLDER
-          ? (categoryMaps.l3[l2] ?? [CATEGORY_PLACEHOLDER])[0]
-          : CATEGORY_PLACEHOLDER;
-      applyCategorySelection(l1, l2 ?? CATEGORY_PLACEHOLDER, l3 ?? CATEGORY_PLACEHOLDER);
-    }
-  }, [activeStep?.key, categoryMaps, isWizardOpen, isDesktop]);
+  }, [activeStep?.key, categoryMaps, isWizardOpen]);
 
   const openCreateDialog = () => {
     setEditingGoal(null);
@@ -687,7 +675,7 @@ export default function BudgetsPage() {
   return (
     <main className={cn("min-h-0 pb-2 md:min-h-screen md:pb-8", isCollapsed ? "pl-0" : "pl-0")}>
       <MobileAddGoalWizard
-        open={isDialogOpen && !isDesktop && editingGoal === null}
+        open={isDialogOpen && editingGoal === null}
         onClose={() => {
           setIsDialogOpen(false);
           setFormError(null);
@@ -704,7 +692,7 @@ export default function BudgetsPage() {
       />
 
       <FormModal
-        open={isDialogOpen && (isDesktop || editingGoal !== null)}
+        open={isDialogOpen && editingGoal !== null}
         onOpenChange={(open) => {
           setIsDialogOpen(open);
           if (!open) {
@@ -712,7 +700,7 @@ export default function BudgetsPage() {
             setFormError(null);
           }
         }}
-        title={editingGoal ? "Изменить бюджет" : "Добавить бюджет"}
+        title="Изменить бюджет"
         icon={<Gauge className="w-8 h-8" style={{ color: ACTIVE_TEXT_DARK }} />}
         formError={formError}
         onSubmit={handleSubmit}
@@ -721,15 +709,7 @@ export default function BudgetsPage() {
           setEditingGoal(null);
           setFormError(null);
         }}
-        submitLabel={
-          isSubmitting
-            ? editingGoal
-              ? "Сохраняем..."
-              : "Добавляем..."
-            : editingGoal
-              ? "Сохранить"
-              : "Добавить"
-        }
+        submitLabel={isSubmitting ? "Сохраняем..." : "Сохранить"}
         loading={isSubmitting}
         size="medium"
       >

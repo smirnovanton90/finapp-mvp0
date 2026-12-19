@@ -27,6 +27,10 @@ import { Button } from "@/components/ui/button";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { useChatUnread } from "@/components/chat-unread-context";
 import { useKeyboardOverlap } from "@/hooks/use-keyboard-overlap";
+import {
+  MOBILE_COMPOSER_NAV_GAP_PX,
+  useMobileBottomNavClearance,
+} from "@/hooks/use-mobile-bottom-nav-clearance";
 import { useMobileKeyboardOpen } from "@/hooks/use-mobile-keyboard-open";
 import { useStableSafeAreaBottom } from "@/hooks/use-stable-safe-area-bottom";
 import {
@@ -425,6 +429,7 @@ function AssistantPageInner() {
   const safeBottom = useStableSafeAreaBottom();
   const safeBottomCss =
     safeBottom == null ? "env(safe-area-inset-bottom, 0px)" : `${safeBottom}px`;
+  const bottomNavClearance = useMobileBottomNavClearance(!isDesktop);
   const router = useRouter();
   const searchParams = useSearchParams();
   const [connection, setConnection] = useState<AiConnectionOut | null>(null);
@@ -1328,7 +1333,9 @@ function AssistantPageInner() {
                 marginBottom: keyboardLift ? keyboardOverlap : 0,
                 paddingBottom: keyboardLift
                   ? "12px"
-                  : `calc(5.5rem + ${safeBottomCss})`,
+                  : bottomNavClearance != null
+                    ? `${bottomNavClearance + MOBILE_COMPOSER_NAV_GAP_PX}px`
+                    : `calc(4.75rem + ${safeBottomCss})`,
                 backgroundColor: keyboardLift || keyboardOpen ? "#000000" : undefined,
               }
             : undefined

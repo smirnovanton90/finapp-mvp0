@@ -163,6 +163,7 @@ export function MobileFloatingBar() {
         />
       ) : null}
       <nav
+        data-mobile-bottom-nav=""
         className={cn(
           "absolute bottom-0 z-30 flex min-h-16 flex-col justify-center px-3 pt-1",
           "left-[calc(0.75rem+env(safe-area-inset-left,0px))]",

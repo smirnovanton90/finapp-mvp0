@@ -673,8 +673,7 @@ export default function CabinetPage() {
       {!isDesktop ? (
         <header
           data-screen-header
-          className="sticky top-0 z-30 -mx-4 flex items-center gap-3 bg-black px-4 pb-2"
-          style={{ paddingTop: "calc(env(safe-area-inset-top, 0px) + 16px)" }}
+          className="sticky top-0 z-30 -mx-4 flex items-center gap-3 bg-black px-4 pb-2 pt-4"
         >
           <IconButton
             type="button"

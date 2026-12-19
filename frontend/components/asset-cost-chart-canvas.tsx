@@ -555,13 +555,32 @@ export const AssetCostChartCanvas = React.memo(function AssetCostChartCanvas({
               <stop offset="100%" stopColor={RED} stopOpacity={0.28} />
             </linearGradient>
           </defs>
-          {geometry.points.map((point, idx) => (
-            <circle
-              key={`point-${idx}`}
-              cx={point.x}
-              cy={point.y}
-              r={isMobileOverlay ? 2 : 2.5}
-              fill={point.value >= 0 ? chartColor : RED}
+          {geometry.areaPathNegativeSegments.map((d, idx) => (
+            <path key={`neg-area-${idx}`} d={d} fill={`url(#${areaNegId})`} />
+          ))}
+          {geometry.areaPathPositiveSegments.map((d, idx) => (
+            <path key={`pos-area-${idx}`} d={d} fill={`url(#${areaId})`} />
+          ))}
+          {geometry.linePathNegativeSegments.map((d, idx) => (
+            <path
+              key={`neg-line-${idx}`}
+              d={d}
+              fill="none"
+              stroke={RED}
+              strokeWidth={isMobileOverlay ? 1.75 : 2.5}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          ))}
+          {geometry.linePathPositiveSegments.map((d, idx) => (
+            <path
+              key={`pos-line-${idx}`}
+              d={d}
+              fill="none"
+              stroke={chartColor}
+              strokeWidth={isMobileOverlay ? 1.75 : 2.5}
+              strokeLinecap="round"
+              strokeLinejoin="round"
             />
           ))}
           {rowKey === "balance" &&

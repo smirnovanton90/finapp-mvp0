@@ -109,6 +109,42 @@ export const CASH_TYPES = ["cash", "bank_account", "bank_card_debit", "bank_card
 export const INVESTMENT_TYPES = ["deposit", "savings_account", "brokerage", "securities", "bonds", "crypto", "precious_metals"];
 /** Типы счетов, с которых допускается погашение кредитов/займов */
 export const REPAYMENT_ACCOUNT_TYPE_CODES = ["cash", "bank_account", "bank_card_debit", "bank_card_credit", "e_wallet", "savings_account", "brokerage"];
+/** Денежные счета для операции «Долги». API отдаёт карты как type_code=bank_card. */
+export const DEBT_MONEY_TYPE_CODES = [
+  "cash",
+  "bank_account",
+  "bank_card",
+  "bank_card_debit",
+  "bank_card_credit",
+  "e_wallet",
+  "savings_account",
+  "deposit",
+  "brokerage",
+] as const;
+
+export function isDebtMoneyItem(item: {
+  type_code?: string | null;
+  instrument_id?: string | null;
+  archived_at?: string | null;
+  closed_at?: string | null;
+}): boolean {
+  if (item.archived_at || item.closed_at) return false;
+  if (item.instrument_id) return false;
+  return (DEBT_MONEY_TYPE_CODES as readonly string[]).includes(item.type_code ?? "");
+}
+
+export function counterpartyHasSettlements(
+  items: { type_code?: string | null; counterparty_id?: number | null; archived_at?: string | null }[],
+  counterpartyId: number | null,
+): boolean {
+  if (counterpartyId == null) return false;
+  return items.some(
+    (item) =>
+      item.type_code === "counterparty_settlements" &&
+      item.counterparty_id === counterpartyId &&
+      item.archived_at == null,
+  );
+}
 const THIRD_PARTY_DEBT_TYPES = ["loan_to_third_party", "counterparty_settlements"];
 const REAL_ESTATE_TYPES = ["real_estate", "townhouse", "land_plot", "garage", "commercial_real_estate", "real_estate_share"];
 const TRANSPORT_TYPES = ["car", "motorcycle", "boat", "trailer", "special_vehicle"];

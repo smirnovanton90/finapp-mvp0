@@ -19,7 +19,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from db import Base
-from datetime import datetime, date
+from datetime import datetime, date, timezone
 from typing import Optional
 
 
@@ -1070,7 +1070,10 @@ class Item(Base):
         String(16), nullable=False, server_default="MONTHLY", default="MONTHLY"
     )
     last_actualized_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), nullable=False
+        DateTime(timezone=True),
+        server_default=func.now(),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
     )
 
     market_values: Mapped[list["ItemMarketValue"]] = relationship(

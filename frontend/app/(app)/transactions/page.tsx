@@ -237,6 +237,7 @@ import {
 import { getEffectiveItemKind, formatAmount, getItemPrimaryValueCents } from "@/lib/item-utils";
 import { minorToRubCents } from "@/lib/amount-rub";
 import { getItemTypeLabel } from "@/lib/item-types";
+import { counterpartyHasSettlements, isDebtMoneyItem } from "@/lib/asset-item-form-constants";
 import {
   buildCategoryLookup,
   buildCategoryMaps,
@@ -3615,12 +3616,16 @@ function TransactionsView({
       ),
     [itemsForSelector]
   );
+  const debtMoneyItems = useMemo(
+    () => itemsForSelector.filter(isDebtMoneyItem),
+    [itemsForSelector]
+  );
   const primarySelectItems = isLoanRepayment
     ? assetItems
     : isDebts
       ? debtDirection === "DEBT_OFFSET"
         ? settlementItemsAsset
-        : itemsForSelector
+        : debtMoneyItems
       : itemsForSelector;
   const counterpartySelectItems =
     isLoanRepayment
@@ -3652,11 +3657,12 @@ function TransactionsView({
     setCreateCounterpartyOpen(true);
   }, []);
   const onDebtPayForCounterpartyChange = useCallback((ids: number[]) => {
-    setDebtPayForCounterpartyId(ids[0] ?? null);
-    setDebtSettlementMode("existing");
+    const nextId = ids[0] ?? null;
+    setDebtPayForCounterpartyId(nextId);
+    setDebtSettlementMode(counterpartyHasSettlements(itemsForSelector, nextId) ? "existing" : "new");
     setDebtSettlementItemId(null);
     setDebtSettlementNewName("");
-  }, []);
+  }, [itemsForSelector]);
   const onAddCounterpartyDebtPayFor = useCallback((draft: string) => {
     setCreateCounterpartyTarget("debtPayFor");
     setCreateCounterpartyDraftName(draft);
@@ -3672,19 +3678,20 @@ function TransactionsView({
   }, []);
   const onCounterpartyChangeWithDebtReset = useCallback(
     (ids: number[]) => {
-      setCounterpartyId(ids[0] ?? null);
+      const nextId = ids[0] ?? null;
+      setCounterpartyId(nextId);
       if (
         formMode === "DEBTS" &&
         (debtDirection === "I_PAID" ||
           debtDirection === "THEY_PAID" ||
           debtDirection === "THEY_PAID_FOR_ME")
       ) {
-        setDebtSettlementMode("existing");
+        setDebtSettlementMode(counterpartyHasSettlements(itemsForSelector, nextId) ? "existing" : "new");
         setDebtSettlementItemId(null);
         setDebtSettlementNewName("");
       }
     },
-    [formMode, debtDirection]
+    [formMode, debtDirection, itemsForSelector]
   );
 
   const primaryCurrencyCode = primaryItemId
@@ -7021,7 +7028,7 @@ function TransactionsView({
 
                     if (isDebts && debtDirection === "I_PAID_FOR_SOMEONE") {
                       if (!primaryItemId) {
-                        setFormError("Выберите актив (откуда заплатили).");
+                        setFormError("Выберите счёт, откуда заплатили.");
                         return;
                       }
                       if (!counterpartyId) {
@@ -7181,7 +7188,7 @@ function TransactionsView({
                         return;
                       }
                       if (!primaryItemId) {
-                        setFormError("Выберите актив или обязательство.");
+                        setFormError("Выберите счёт.");
                         return;
                       }
                       const hasExisting = debtSettlementMode === "existing" && debtSettlementItemId != null;
@@ -7578,7 +7585,15 @@ function TransactionsView({
                           value={formMode}
                           onChange={(v) => {
                             setFormMode(v as TransactionFormMode);
-                            if (v === "DEBTS") setDebtDirection("I_PAID");
+                            if (v === "DEBTS") {
+                              setDebtDirection("I_PAID");
+                              setDirection("EXPENSE");
+                              setRelatedItemId(null);
+                              setAssetLinkType(null);
+                              setCounterpartyItemId(null);
+                              const primary = primaryItemId != null ? itemsById.get(primaryItemId) : null;
+                              if (primary && !isDebtMoneyItem(primary)) setPrimaryItemId(null);
+                            }
                             if (v === "STANDARD") {
                               if (isEditMode && editingTx) {
                                 setDirection(editingTx.direction);
@@ -7605,12 +7620,20 @@ function TransactionsView({
                         label="Направление"
                         value={debtDirection}
                         onValueChange={(v) => {
-                          setDebtDirection(v as DebtDirection);
-                          if (v === "DEBT_OFFSET") {
+                          const next = v as DebtDirection;
+                          setDebtDirection(next);
+                          setRelatedItemId(null);
+                          setAssetLinkType(null);
+                          if (next === "DEBT_OFFSET") {
                             setDirection("TRANSFER");
                             setPrimaryItemId(null);
                             setCounterpartyItemId(null);
                             setCounterpartyId(null);
+                          } else {
+                            setDirection("EXPENSE");
+                            const primary = primaryItemId != null ? itemsById.get(primaryItemId) : null;
+                            if (primary && !isDebtMoneyItem(primary)) setPrimaryItemId(null);
+                            setCounterpartyItemId(null);
                           }
                         }}
                         placeholder="Выберите направление"
@@ -7772,7 +7795,7 @@ function TransactionsView({
                               ? "Откуда заплатили"
                               : debtDirection === "THEY_PAID"
                                 ? "Куда заплатили"
-                                : "Актив / обязательство"
+                                : "Счёт"
                             : "Актив / обязательство"
                       }
                       inlineLabel
@@ -7783,7 +7806,7 @@ function TransactionsView({
                         selectedIds={primaryItemId ? [primaryItemId] : []}
                         onChange={(ids) => setPrimaryItemId(ids[0] ?? null)}
                         selectionMode="single"
-                        placeholder={(isLoanRepayment ? "Актив, с которого производится погашение" : isDebts ? (debtDirection === "I_PAID" || debtDirection === "I_PAID_FOR_SOMEONE" ? "Откуда заплатили" : debtDirection === "THEY_PAID" ? "Куда заплатили" : "Актив / обязательство") : "Актив / обязательство")}
+                        placeholder={(isLoanRepayment ? "Актив, с которого производится погашение" : isDebts ? (debtDirection === "I_PAID" || debtDirection === "I_PAID_FOR_SOMEONE" ? "Откуда заплатили" : debtDirection === "THEY_PAID" ? "Куда заплатили" : "Счёт") : "Актив / обязательство")}
                         getItemTypeLabel={getItemTypeLabel}
                         getItemKind={resolveItemEffectiveKind}
                         getCounterpartyForItemId={getCounterpartyForItemId}
@@ -7934,7 +7957,7 @@ function TransactionsView({
                             apiBase={API_BASE}
                             onAddCounterparty={onAddCounterpartyMain}
                           />
-                          {receiptMessage && (
+                          {receiptMessage && !isDebts && (
                             <div className="flex flex-wrap items-center gap-2">
                               {receiptMessage.type === "success" && (
                                 <span className="text-sm" style={{ color: GREEN }}>
@@ -8178,6 +8201,7 @@ function TransactionsView({
                     )}
                     {!isBulkEdit &&
                       !isLoanRepayment &&
+                      !isDebts &&
                       (primaryIsMoex ||
                         primaryIsCrypto ||
                         (isTransfer && (counterpartyIsMoex || counterpartyIsCrypto))) && (
@@ -8246,7 +8270,7 @@ function TransactionsView({
                       </FormField>
                     ) : null}
 
-                    {!(direction === "TRANSFER" || (isDebts && debtDirection === "DEBT_OFFSET")) && (
+                    {!isTransfer && !isDebts && !isLoanRepayment && (
                     <FormField
                       label="Связанный актив"
                       inlineLabel
@@ -8276,7 +8300,7 @@ function TransactionsView({
                     </FormField>
                     )}
 
-                    {direction !== "TRANSFER" && relatedItemId != null && (
+                    {direction !== "TRANSFER" && !isDebts && !isLoanRepayment && relatedItemId != null && (
                       <FormField
                         label="Тип привязки к активу"
                         inlineLabel
@@ -8322,7 +8346,7 @@ function TransactionsView({
                       </div>
                     </FormField>
 
-                    {(!isBulkEdit && formMode === "STANDARD" && !isDebts && !isLoanRepayment && !addChildParentTx) || (!isDesktop && !isBulkEdit && !addChildParentTx) ? (
+                    {!isBulkEdit && formMode === "STANDARD" && !isDebts && !isLoanRepayment && !addChildParentTx ? (
                       <div>
                         {(() => {
                           const isSplitParent = editingTx?.is_split_parent === true;

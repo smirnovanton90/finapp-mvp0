@@ -72,6 +72,7 @@ import type { CategoryNode } from "@/lib/categories";
 import { getItemTypeLabel } from "@/lib/item-types";
 import { getEffectiveItemKind, getItemPrimaryValueCents } from "@/lib/item-utils";
 import { buildOrderedItemsLikeAssetsPage } from "@/lib/order-items-like-assets";
+import { counterpartyHasSettlements } from "@/lib/asset-item-form-constants";
 import { formatCentsForInput, formatRubInput, normalizeRubOnBlur, parseRubToCents } from "@/lib/format-rub";
 import { MobileSpecialTransactionStep } from "@/components/mobile-special-transaction-step";
 import {
@@ -1189,8 +1190,20 @@ export function MobileAddTransactionWizard({
             counterpartyId={counterpartyId}
             debtPayForCounterpartyId={debtPayForCounterpartyId}
             wherePaidCounterpartyId={wherePaidCounterpartyId}
-            onCounterparty={setCounterpartyId}
-            onPayFor={setDebtPayForCounterpartyId}
+            onCounterparty={(id) => {
+              setCounterpartyId(id);
+              if (debtDirection === "I_PAID" || debtDirection === "THEY_PAID" || debtDirection === "THEY_PAID_FOR_ME") {
+                setDebtSettlementMode(counterpartyHasSettlements(itemsForSelector, id) ? "existing" : "new");
+                setDebtSettlementItemId(null);
+                setDebtSettlementNewName("");
+              }
+            }}
+            onPayFor={(id) => {
+              setDebtPayForCounterpartyId(id);
+              setDebtSettlementMode(counterpartyHasSettlements(itemsForSelector, id) ? "existing" : "new");
+              setDebtSettlementItemId(null);
+              setDebtSettlementNewName("");
+            }}
             onWherePaid={setWherePaidCounterpartyId}
             counterpartyName={buildCounterpartyName}
             debtSettlementMode={debtSettlementMode}

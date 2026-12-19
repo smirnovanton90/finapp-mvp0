@@ -24,6 +24,7 @@ import { formatAmount } from "@/lib/item-utils";
 import { normalizeRubOnBlur, parseRubToCents } from "@/lib/format-rub";
 import { DEBT_DIRECTION_OPTIONS, type SpecialFlow } from "@/lib/special-transaction-wizard";
 import { API_BASE, type CounterpartyOut, type DebtDirection, type ItemOut, type TransactionOut } from "@/lib/api";
+import { isDebtMoneyItem } from "@/lib/asset-item-form-constants";
 import type { CategoryLookup } from "@/lib/categories";
 import { cn } from "@/lib/utils";
 
@@ -307,10 +308,10 @@ export function MobileSpecialTransactionStep(props: SpecialStepProps) {
         </Question>
         {itemPicker(
           props.primaryItemId,
-          props.flow === "LOAN_REPAYMENT" ? props.assetItems : props.items,
+          props.flow === "LOAN_REPAYMENT" ? props.assetItems : props.items.filter(isDebtMoneyItem),
           props.onPrimaryItem,
           props.flow === "LOAN_REPAYMENT" ? "Откуда платите" : "Откуда заплатили",
-          "Нет активов",
+          "Нет счетов",
           "payFrom",
           props.flow === "LOAN_REPAYMENT" ? "Откуда платите" : "Откуда заплатили",
         )}
@@ -320,7 +321,7 @@ export function MobileSpecialTransactionStep(props: SpecialStepProps) {
     body = (
       <>
         <Question icon={<Wallet className="h-5 w-5 shrink-0" strokeWidth={1.5} />}>Куда заплатили?</Question>
-        {itemPicker(props.primaryItemId, props.items, props.onPrimaryItem, "Куда заплатили", "Нет активов", "payTo", "Куда заплатили")}
+        {itemPicker(props.primaryItemId, props.items.filter(isDebtMoneyItem), props.onPrimaryItem, "Куда заплатили", "Нет счетов", "payTo", "Куда заплатили")}
       </>
     );
   } else if (stepId === "liability") {

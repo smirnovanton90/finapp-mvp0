@@ -52,6 +52,7 @@ def ensure_counterparty_settlements_item(
         current_value_rub=0,
         start_date=accounting_start_date,
         history_status="NEW",
+        last_actualized_at=datetime.now(timezone.utc),
     )
     db.add(item)
     db.flush()
@@ -88,6 +89,7 @@ def create_counterparty_settlements_item(
         current_value_rub=0,
         start_date=accounting_start_date,
         history_status="NEW",
+        last_actualized_at=datetime.now(timezone.utc),
     )
     db.add(item)
     db.flush()

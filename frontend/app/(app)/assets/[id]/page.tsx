@@ -3643,168 +3643,6 @@ export default function AssetDetailPage() {
                 </section>
               ) : null}
 
-              {txsForAssetBalance.length > 0 ? (
-                <MobileAssetNavLink
-                  href={`/transactions?item_id=${item.id}&openFilters=1`}
-                  shimmerClass="asset-tx-nav-shimmer"
-                  iconSrc={transactionsNavIconPath()}
-                  label="Транзакции"
-                />
-              ) : null}
-
-              {showPlannedNavCard ? (
-                <MobileAssetNavLink
-                  href={`/transactions?item_id=${item.id}&preset=planned&openFilters=1`}
-                  shimmerClass="asset-plan-nav-shimmer"
-                  iconSrc={transactionTypeIconPath("PLANNED")}
-                  label="Плановые операции"
-                />
-              ) : null}
-
-              {costs ? (
-                <>
-                  <MobileAssetNavLink
-                    href={`/transactions?preset=asset-flow&asset_id=${item.id}&flow=income&openFilters=1`}
-                    background={ASSET_INCOME_PLATE_GRADIENT}
-                    iconSrc={transactionKindIconPath("income")}
-                    label={`Доходы, связанные с ${isLiability ? "пассивом" : "активом"}`}
-                    meta={
-                      <AmountWithCurrency
-                        valueCents={costs.income_rub ?? 0}
-                        currencyCode="RUB"
-                        amountStyle={{ color: GREEN, fontSize: "0.875rem", fontWeight: 500 }}
-                      />
-                    }
-                  />
-                  <MobileAssetNavLink
-                    href={`/transactions?preset=asset-flow&asset_id=${item.id}&flow=expense&openFilters=1`}
-                    background={ASSET_EXPENSE_PLATE_GRADIENT}
-                    iconSrc={transactionKindIconPath("expense")}
-                    label={`Расходы, связанные с ${isLiability ? "пассивом" : "активом"}`}
-                    meta={
-                      <AmountWithCurrency
-                        valueCents={-(costs.expense_rub ?? 0)}
-                        currencyCode="RUB"
-                        amountStyle={{ color: RED, fontSize: "0.875rem", fontWeight: 500 }}
-                      />
-                    }
-                  />
-                </>
-              ) : null}
-
-              {hasInvestment && (
-                <MobileAssetNavLink
-                  href={`/transactions?preset=asset-flow&asset_id=${item.id}&flow=investment&openFilters=1`}
-                  iconSrc={assetSectionIconPath("investment_assets")}
-                  label={`Вложения в ${isLiability ? "пассив" : "актив"}`}
-                  meta={
-                    <AmountWithCurrency
-                      valueCents={investmentAmount}
-                      currencyCode={item.currency_code ?? "RUB"}
-                      amountStyle={{ color: ACTIVE_TEXT_DARK, fontSize: "0.875rem", fontWeight: 500 }}
-                    />
-                  }
-                />
-              )}
-
-              <MobileAssetDetailCards item={item} yields={profitability} />
-
-              {(isMoexItem(item) || isCryptoItem(item)) ? (() => {
-                const isCrypto = item.type_code === "crypto";
-                const currentQty = isCrypto ? (item.quantity_units ?? 0) : (item.position_lots ?? 0);
-                const qtyLabel = isCrypto
-                  ? new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 0, maximumFractionDigits: 10 }).format(currentQty)
-                  : `${new Intl.NumberFormat("ru-RU").format(currentQty)} л.`;
-                return (
-                  <section className="flex flex-col gap-3">
-                    <h2 className="px-1 text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-                      История покупок/продаж
-                    </h2>
-                    <div className="overflow-hidden rounded-[10px]">
-                      <div
-                        className="flex items-center gap-3 px-6 py-[18px]"
-                        style={{ backgroundColor: TX_HEADER_TRANSFER_BG }}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setQuantityBlockOpen((open) => !open)}
-                          className="flex min-w-0 flex-1 items-center text-left"
-                          aria-expanded={quantityBlockOpen}
-                        >
-                          <span
-                            className="min-w-0 flex-1 truncate text-[28px] font-semibold leading-7 tabular-nums"
-                            style={{ color: ACTIVE_TEXT_DARK }}
-                          >
-                            {qtyLabel}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setQuantityBlockOpen((open) => !open)}
-                          aria-label={quantityBlockOpen ? "Свернуть историю покупок и продаж" : "Показать историю покупок и продаж"}
-                          className="grid size-9 shrink-0 place-items-center text-white/85"
-                        >
-                          {quantityBlockOpen ? (
-                            <ChevronUp className="size-5" strokeWidth={2} />
-                          ) : (
-                            <ChevronDown className="size-5" strokeWidth={2} />
-                          )}
-                        </button>
-                      </div>
-                      {quantityBlockOpen ? (
-                        <div className="px-6 py-[18px]" style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
-                          {renderMobileQuantityDetails()}
-                        </div>
-                      ) : null}
-                    </div>
-                  </section>
-                );
-              })() : null}
-
-              {linkedCards.length > 0 ? (
-                <section
-                  className={cn(surfaceClass, "flex flex-col gap-3 px-4 py-4")}
-                  style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
-                >
-                  <h2 className="text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-                    Привязанные карты
-                  </h2>
-                  <div className="flex flex-col gap-2">
-                    {linkedCards.map((card) => {
-                      const cardIconSrc = assetIconPath(card.type_code, "png", card.card_kind);
-                      return (
-                        <Link
-                          key={card.id}
-                          href={`/assets/${card.id}`}
-                          className="flex min-h-[60px] items-center gap-3 active:opacity-90"
-                        >
-                          <div className="grid size-9 shrink-0 place-items-center overflow-hidden">
-                            {cardIconSrc ? (
-                              <img
-                                src={cardIconSrc}
-                                alt=""
-                                className="size-9 object-contain"
-                              />
-                            ) : null}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="text-xs" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                              {getItemTypeLabel(card)}
-                            </div>
-                            <div
-                              className="truncate text-base font-medium"
-                              style={{ color: ACTIVE_TEXT_DARK }}
-                            >
-                              {card.name}
-                            </div>
-                          </div>
-                        </Link>
-                      );
-                    })}
-                  </div>
-                </section>
-              ) : null}
-
               {isBalancePrimary && (
                 <div className={cn(surfaceClass, "px-4 py-4")} style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
                   <div className="mb-3 flex items-center justify-between gap-2">
@@ -3994,6 +3832,168 @@ export default function AssetDetailPage() {
                   )}
                 </div>
               )}
+
+              {txsForAssetBalance.length > 0 ? (
+                <MobileAssetNavLink
+                  href={`/transactions?item_id=${item.id}&openFilters=1`}
+                  shimmerClass="asset-tx-nav-shimmer"
+                  iconSrc={transactionsNavIconPath()}
+                  label="Транзакции"
+                />
+              ) : null}
+
+              {showPlannedNavCard ? (
+                <MobileAssetNavLink
+                  href={`/transactions?item_id=${item.id}&preset=planned&openFilters=1`}
+                  shimmerClass="asset-plan-nav-shimmer"
+                  iconSrc={transactionTypeIconPath("PLANNED")}
+                  label="Плановые операции"
+                />
+              ) : null}
+
+              {costs ? (
+                <>
+                  <MobileAssetNavLink
+                    href={`/transactions?preset=asset-flow&asset_id=${item.id}&flow=income&openFilters=1`}
+                    background={ASSET_INCOME_PLATE_GRADIENT}
+                    iconSrc={transactionKindIconPath("income")}
+                    label={`Доходы, связанные с ${isLiability ? "пассивом" : "активом"}`}
+                    meta={
+                      <AmountWithCurrency
+                        valueCents={costs.income_rub ?? 0}
+                        currencyCode="RUB"
+                        amountStyle={{ color: GREEN, fontSize: "0.875rem", fontWeight: 500 }}
+                      />
+                    }
+                  />
+                  <MobileAssetNavLink
+                    href={`/transactions?preset=asset-flow&asset_id=${item.id}&flow=expense&openFilters=1`}
+                    background={ASSET_EXPENSE_PLATE_GRADIENT}
+                    iconSrc={transactionKindIconPath("expense")}
+                    label={`Расходы, связанные с ${isLiability ? "пассивом" : "активом"}`}
+                    meta={
+                      <AmountWithCurrency
+                        valueCents={-(costs.expense_rub ?? 0)}
+                        currencyCode="RUB"
+                        amountStyle={{ color: RED, fontSize: "0.875rem", fontWeight: 500 }}
+                      />
+                    }
+                  />
+                </>
+              ) : null}
+
+              {hasInvestment && (
+                <MobileAssetNavLink
+                  href={`/transactions?preset=asset-flow&asset_id=${item.id}&flow=investment&openFilters=1`}
+                  iconSrc={assetSectionIconPath("investment_assets")}
+                  label={`Вложения в ${isLiability ? "пассив" : "актив"}`}
+                  meta={
+                    <AmountWithCurrency
+                      valueCents={investmentAmount}
+                      currencyCode={item.currency_code ?? "RUB"}
+                      amountStyle={{ color: ACTIVE_TEXT_DARK, fontSize: "0.875rem", fontWeight: 500 }}
+                    />
+                  }
+                />
+              )}
+
+              <MobileAssetDetailCards item={item} yields={profitability} />
+
+              {(isMoexItem(item) || isCryptoItem(item)) ? (() => {
+                const isCrypto = item.type_code === "crypto";
+                const currentQty = isCrypto ? (item.quantity_units ?? 0) : (item.position_lots ?? 0);
+                const qtyLabel = isCrypto
+                  ? new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 0, maximumFractionDigits: 10 }).format(currentQty)
+                  : `${new Intl.NumberFormat("ru-RU").format(currentQty)} л.`;
+                return (
+                  <section className="flex flex-col gap-3">
+                    <h2 className="px-1 text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+                      История покупок/продаж
+                    </h2>
+                    <div className="overflow-hidden rounded-[10px]">
+                      <div
+                        className="flex items-center gap-3 px-6 py-[18px]"
+                        style={{ backgroundColor: TX_HEADER_TRANSFER_BG }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setQuantityBlockOpen((open) => !open)}
+                          className="flex min-w-0 flex-1 items-center text-left"
+                          aria-expanded={quantityBlockOpen}
+                        >
+                          <span
+                            className="min-w-0 flex-1 truncate text-[28px] font-semibold leading-7 tabular-nums"
+                            style={{ color: ACTIVE_TEXT_DARK }}
+                          >
+                            {qtyLabel}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setQuantityBlockOpen((open) => !open)}
+                          aria-label={quantityBlockOpen ? "Свернуть историю покупок и продаж" : "Показать историю покупок и продаж"}
+                          className="grid size-9 shrink-0 place-items-center text-white/85"
+                        >
+                          {quantityBlockOpen ? (
+                            <ChevronUp className="size-5" strokeWidth={2} />
+                          ) : (
+                            <ChevronDown className="size-5" strokeWidth={2} />
+                          )}
+                        </button>
+                      </div>
+                      {quantityBlockOpen ? (
+                        <div className="px-6 py-[18px]" style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
+                          {renderMobileQuantityDetails()}
+                        </div>
+                      ) : null}
+                    </div>
+                  </section>
+                );
+              })() : null}
+
+              {linkedCards.length > 0 ? (
+                <section
+                  className={cn(surfaceClass, "flex flex-col gap-3 px-4 py-4")}
+                  style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+                >
+                  <h2 className="text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+                    Привязанные карты
+                  </h2>
+                  <div className="flex flex-col gap-2">
+                    {linkedCards.map((card) => {
+                      const cardIconSrc = assetIconPath(card.type_code, "png", card.card_kind);
+                      return (
+                        <Link
+                          key={card.id}
+                          href={`/assets/${card.id}`}
+                          className="flex min-h-[60px] items-center gap-3 active:opacity-90"
+                        >
+                          <div className="grid size-9 shrink-0 place-items-center overflow-hidden">
+                            {cardIconSrc ? (
+                              <img
+                                src={cardIconSrc}
+                                alt=""
+                                className="size-9 object-contain"
+                              />
+                            ) : null}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                              {getItemTypeLabel(card)}
+                            </div>
+                            <div
+                              className="truncate text-base font-medium"
+                              style={{ color: ACTIVE_TEXT_DARK }}
+                            >
+                              {card.name}
+                            </div>
+                          </div>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </section>
+              ) : null}
 
               {!isBalancePrimary && (
                 <div className={cn(surfaceClass, "px-4 py-4")} style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>

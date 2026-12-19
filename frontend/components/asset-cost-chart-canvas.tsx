@@ -7,9 +7,7 @@
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ACCENT, ACTIVE_TEXT_DARK, GREEN, MODAL_BG, PLACEHOLDER_COLOR_DARK, RED } from "@/lib/colors";
-import Image from "next/image";
 import { CurrencyChip, getCurrencyChartColor } from "@/components/currency-chip";
-import { checkpointIconPath } from "@/lib/image-paths";
 import { formatAmount } from "@/lib/item-utils";
 
 function AmountWithCurrency({
@@ -557,40 +555,19 @@ export const AssetCostChartCanvas = React.memo(function AssetCostChartCanvas({
               <stop offset="100%" stopColor={RED} stopOpacity={0.28} />
             </linearGradient>
           </defs>
-          {geometry.areaPathNegativeSegments.map((d, idx) => (
-            <path key={`neg-area-${idx}`} d={d} fill={`url(#${areaNegId})`} />
-          ))}
-          {geometry.areaPathPositiveSegments.map((d, idx) => (
-            <path key={`pos-area-${idx}`} d={d} fill={`url(#${areaId})`} />
-          ))}
-          {geometry.linePathNegativeSegments.map((d, idx) => (
-            <path
-              key={`neg-line-${idx}`}
-              d={d}
-              fill="none"
-              stroke={RED}
-              strokeWidth={isMobileOverlay ? 1.75 : 2.5}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          ))}
-          {geometry.linePathPositiveSegments.map((d, idx) => (
-            <path
-              key={`pos-line-${idx}`}
-              d={d}
-              fill="none"
-              stroke={chartColor}
-              strokeWidth={isMobileOverlay ? 1.75 : 2.5}
-              strokeLinecap="round"
-              strokeLinejoin="round"
+          {geometry.points.map((point, idx) => (
+            <circle
+              key={`point-${idx}`}
+              cx={point.x}
+              cy={point.y}
+              r={isMobileOverlay ? 2 : 2.5}
+              fill={point.value >= 0 ? chartColor : RED}
             />
           ))}
           {rowKey === "balance" &&
             checkpointLines.map(({ dateKey, x, checkpoints: cps }) => {
               const hasMismatch = cps.some((c) => c.status === "MISMATCH");
               const strokeColor = hasMismatch ? RED : GREEN;
-              const iconSize = 24;
-              const iconY = Math.max(0, geometry.padding.top - iconSize);
               const pointY =
                 geometry.points[
                   displaySeries.findIndex((p) => p.date === dateKey)
@@ -610,33 +587,21 @@ export const AssetCostChartCanvas = React.memo(function AssetCostChartCanvas({
                     r={3.5}
                     fill={strokeColor}
                   />
-                  <foreignObject
-                    x={x - iconSize / 2}
-                    y={iconY}
-                    width={iconSize}
-                    height={iconSize}
-                    style={{ overflow: "visible" }}
-                  >
-                    <div
-                      {...({ xmlns: "http://www.w3.org/1999/xhtml" } as Record<
-                        string,
-                        unknown
-                      >)}
-                      className="flex items-center justify-center"
-                      style={{ width: iconSize, height: iconSize }}
-                    >
-                      <Image
-                        src={checkpointIconPath(hasMismatch ? "MISMATCH" : "OK")}
-                        alt=""
-                        width={iconSize}
-                        height={iconSize}
-                        unoptimized
-                      />
-                    </div>
-                  </foreignObject>
                 </g>
               );
             })}
+          {inspectIndex != null && selectedPoint && (
+            <line
+              x1={selectedPoint.x}
+              x2={selectedPoint.x}
+              y1={geometry.padding.top}
+              y2={geometry.baselineY}
+              stroke={PLACEHOLDER_COLOR_DARK}
+              strokeWidth={1}
+              strokeDasharray="3 3"
+              pointerEvents="none"
+            />
+          )}
           {selectedPoint && (
             <circle
               cx={selectedPoint.x}

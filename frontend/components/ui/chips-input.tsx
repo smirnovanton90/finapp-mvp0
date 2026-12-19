@@ -7,9 +7,6 @@ import {
   MOBILE_FIELD_CONTROL_MIN_HEIGHT_CLASS,
 } from "@/components/mobile-search-field";
 import {
-  ACCENT2,
-  ACCENT_FILL_LIGHT,
-  ACCENT_FILL_MEDIUM,
   ACTIVE_TEXT_DARK,
   PLACEHOLDER_COLOR_DARK,
 } from "@/lib/colors";
@@ -49,14 +46,10 @@ export function ChipsInput({
   const inputRef = React.useRef<HTMLInputElement>(null);
   const isMobile = variant === "mobile";
 
-  const desktopBackground =
-    isFocused || isHovered ? ACCENT_FILL_MEDIUM : ACCENT_FILL_LIGHT;
-  const borderColor = isFocused ? ACCENT2 : ACCENT_FILL_MEDIUM;
-  const insetBottom = `inset 0 -2px 0 0 ${borderColor}`;
-  const desktopBoxShadow = isFocused
-    ? `${insetBottom}, 0 8px 25px -8px ${ACCENT2}`
-    : insetBottom;
-  const mobileStyle = getMobileSearchFieldStyle(isFocused, value.length > 0);
+  const fieldStyle = getMobileSearchFieldStyle(
+    isFocused || isHovered,
+    value.length > 0 || inputValue.length > 0
+  );
 
   const addChip = React.useCallback(
     (text: string) => {
@@ -103,17 +96,9 @@ export function ChipsInput({
           "relative box-border flex flex-wrap items-center gap-2 px-3 py-2 transition-all duration-200",
           isMobile
             ? cn(MOBILE_FIELD_CONTROL_MIN_HEIGHT_CLASS, "rounded-[9px]")
-            : "min-h-10 rounded-lg"
+            : "min-h-10 rounded-[9px]"
         )}
-        style={
-          isMobile
-            ? { ...mobileStyle, borderRadius: 9 }
-            : {
-                backgroundColor: desktopBackground,
-                borderRadius: "8px",
-                boxShadow: desktopBoxShadow,
-              }
-        }
+        style={fieldStyle}
       >
         {value.map((chip, i) => (
           <SynonymChip

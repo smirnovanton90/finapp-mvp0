@@ -5,6 +5,7 @@ import { Info } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import { Tooltip } from "@/components/ui/tooltip";
 import { AuthInput } from "@/components/ui/auth-input";
+import { getMobileSearchFieldStyle } from "@/components/mobile-search-field";
 import { 
   Select,
   SelectContent,
@@ -13,9 +14,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { 
-  ACCENT_FILL_LIGHT,
-  ACCENT_FILL_MEDIUM,
-  ACCENT2,
   ACTIVE_TEXT_DARK,
   PLACEHOLDER_COLOR_DARK,
 } from "@/lib/colors";
@@ -211,17 +209,10 @@ export function SelectField({
   const [isOpen, setIsOpen] = React.useState(false);
   const triggerRef = React.useRef<HTMLButtonElement>(null);
 
-  // Background color based on state
-  const backgroundColor = isFocused || isHovered || isOpen ? ACCENT_FILL_MEDIUM : ACCENT_FILL_LIGHT;
-  
-  // Border color based on state (focus: ACCENT2)
-  const borderColor = isFocused || isOpen ? ACCENT2 : ACCENT_FILL_MEDIUM;
-  
-  // Bottom stroke as inset (inside); drop shadow when focused (ACCENT2)
-  const insetBottom = `inset 0 -2px 0 0 ${borderColor}`;
-  const boxShadow = isFocused || isOpen
-    ? `${insetBottom}, 0 8px 25px -8px ${ACCENT2}`
-    : insetBottom;
+  const fieldStyle = getMobileSearchFieldStyle(
+    isFocused || isHovered || isOpen,
+    Boolean(value)
+  );
 
   return (
     <FormField label={label} required={required} error={error}>
@@ -230,14 +221,12 @@ export function SelectField({
         onMouseEnter={() => setIsHovered(true)}
         onMouseLeave={() => setIsHovered(false)}
       >
-        {/* Container with background, border and shadow - matching AuthInput style */}
         <div 
-          className="relative rounded-lg transition-all duration-200 box-border"
-          style={{
-            backgroundColor,
-            borderRadius: "8px",
-            boxShadow,
-          }}
+          className={cn(
+            "relative rounded-[9px] transition-[background-color,box-shadow] duration-200 box-border",
+            disabled && "opacity-60"
+          )}
+          style={fieldStyle}
         >
           {/* Inner container: h-10 to match TextField/AuthInput height; whole area opens select */}
           <div

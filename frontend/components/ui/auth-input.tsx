@@ -2,9 +2,9 @@
 
 import * as React from "react";
 import { cn } from "@/lib/utils";
-import { Input } from "./input";
+import { getMobileSearchFieldStyle } from "@/components/mobile-search-field";
 import { useTheme } from "@/components/theme-provider";
-import { ACCENT2, ACCENT_FILL_LIGHT, ACCENT_FILL_MEDIUM, PLACEHOLDER_COLOR_DARK, PLACEHOLDER_COLOR_LIGHT, ACTIVE_TEXT_DARK } from "@/lib/colors";
+import { PLACEHOLDER_COLOR_DARK, PLACEHOLDER_COLOR_LIGHT, ACTIVE_TEXT_DARK } from "@/lib/colors";
 
 interface AuthInputProps extends Omit<React.ComponentProps<"input">, "prefix"> {
   icon?: "user" | "lock";
@@ -67,17 +67,7 @@ function AuthInput({
     }
   }, [props.value]);
 
-  // Background color based on state
-  const backgroundColor = isFocused || isHovered ? ACCENT_FILL_MEDIUM : ACCENT_FILL_LIGHT;
-  
-  // Border color based on state (focus: ACCENT2)
-  const borderColor = isFocused ? ACCENT2 : ACCENT_FILL_MEDIUM;
-  
-  // Bottom stroke as inset (inside); drop shadow when focused (ACCENT2)
-  const insetBottom = `inset 0 -2px 0 0 ${borderColor}`;
-  const boxShadow = isFocused 
-    ? `${insetBottom}, 0 8px 25px -8px ${ACCENT2}`
-    : insetBottom;
+  const fieldStyle = getMobileSearchFieldStyle(isFocused || isHovered, hasValue);
 
   const UserIcon = () => (
     <svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" className="shrink-0">
@@ -138,19 +128,16 @@ function AuthInput({
       onMouseLeave={() => setIsHovered(false)}
       onClick={() => inputRef.current?.focus()}
     >
-      {/* Container with background, border and shadow */}
       <div 
-        className="relative rounded-lg transition-all duration-200 box-border"
-        style={{
-          backgroundColor,
-          borderRadius: "8px",
-          boxShadow,
-        }}
+        className={cn(
+          "relative rounded-[9px] transition-[background-color,box-shadow] duration-200 box-border",
+          props.disabled && "opacity-60"
+        )}
+        style={fieldStyle}
       >
-        {/* Inner container */}
         <div
           className={cn(
-            "relative flex items-center rounded-lg px-4 z-10",
+            "relative flex items-center rounded-[9px] px-4 z-10",
             controlClassName ?? "h-10",
             prefix && prefixPlClass,
             suffix && suffixPrClass

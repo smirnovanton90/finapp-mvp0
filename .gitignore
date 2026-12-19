@@ -68,6 +68,8 @@ cover/
 /frontend/build
 
 # misc
+/ios/.simulator-data/
+/ios/**/xcuserdata/
 .DS_Store
 *.pem
 

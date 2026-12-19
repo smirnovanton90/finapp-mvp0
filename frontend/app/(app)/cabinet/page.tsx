@@ -547,7 +547,7 @@ export default function CabinetPage() {
       return;
     }
     const objectUrl = URL.createObjectURL(file);
-    const image = new Image();
+    const image = new window.Image();
     image.onload = () => {
       if (image.width > MAX_PHOTO_DIM || image.height > MAX_PHOTO_DIM) {
         setPhotoError(`Разрешение не больше ${MAX_PHOTO_DIM}px.`);

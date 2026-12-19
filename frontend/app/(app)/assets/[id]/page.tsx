@@ -3851,36 +3851,37 @@ export default function AssetDetailPage() {
                 />
               ) : null}
 
-              {costs ? (
-                <>
-                  <MobileAssetNavLink
-                    href={`/transactions?preset=asset-flow&asset_id=${item.id}&flow=income&openFilters=1`}
-                    background={ASSET_INCOME_PLATE_GRADIENT}
-                    iconSrc={transactionKindIconPath("income")}
-                    label={`Доходы, связанные с ${isLiability ? "пассивом" : "активом"}`}
-                    meta={
-                      <AmountWithCurrency
-                        valueCents={costs.income_rub ?? 0}
-                        currencyCode="RUB"
-                        amountStyle={{ color: GREEN, fontSize: "0.875rem", fontWeight: 500 }}
-                      />
-                    }
-                  />
-                  <MobileAssetNavLink
-                    href={`/transactions?preset=asset-flow&asset_id=${item.id}&flow=expense&openFilters=1`}
-                    background={ASSET_EXPENSE_PLATE_GRADIENT}
-                    iconSrc={transactionKindIconPath("expense")}
-                    label={`Расходы, связанные с ${isLiability ? "пассивом" : "активом"}`}
-                    meta={
-                      <AmountWithCurrency
-                        valueCents={-(costs.expense_rub ?? 0)}
-                        currencyCode="RUB"
-                        amountStyle={{ color: RED, fontSize: "0.875rem", fontWeight: 500 }}
-                      />
-                    }
-                  />
-                </>
-              ) : null}
+              {costs && incomeTxsForAsset.length > 0 && (
+                <MobileAssetNavLink
+                  href={`/transactions?preset=asset-flow&asset_id=${item.id}&flow=income&openFilters=1`}
+                  background={ASSET_INCOME_PLATE_GRADIENT}
+                  iconSrc={transactionKindIconPath("income")}
+                  label={`Доходы, связанные с ${isLiability ? "пассивом" : "активом"}`}
+                  meta={
+                    <AmountWithCurrency
+                      valueCents={costs.income_rub ?? 0}
+                      currencyCode="RUB"
+                      amountStyle={{ color: GREEN, fontSize: "0.875rem", fontWeight: 500 }}
+                    />
+                  }
+                />
+              )}
+
+              {costs && expenseTxsForAsset.length > 0 && (
+                <MobileAssetNavLink
+                  href={`/transactions?preset=asset-flow&asset_id=${item.id}&flow=expense&openFilters=1`}
+                  background={ASSET_EXPENSE_PLATE_GRADIENT}
+                  iconSrc={transactionKindIconPath("expense")}
+                  label={`Расходы, связанные с ${isLiability ? "пассивом" : "активом"}`}
+                  meta={
+                    <AmountWithCurrency
+                      valueCents={-(costs.expense_rub ?? 0)}
+                      currencyCode="RUB"
+                      amountStyle={{ color: RED, fontSize: "0.875rem", fontWeight: 500 }}
+                    />
+                  }
+                />
+              )}
 
               {hasInvestment && (
                 <MobileAssetNavLink
@@ -4588,7 +4589,7 @@ export default function AssetDetailPage() {
           </div>
         ))}
 
-        {isDesktop && costs && (
+        {isDesktop && costs && (incomeTxsForAsset.length > 0 || expenseTxsForAsset.length > 0) && (
           <div className="relative rounded-lg overflow-hidden border-0 outline-none mt-6" style={{ backgroundColor: MODAL_BG }}>
             <div className="p-6">
               <h3 className="text-2xl font-medium mb-4" style={{ color: ACTIVE_TEXT_DARK }}>Доходы и расходы</h3>
@@ -4603,6 +4604,7 @@ export default function AssetDetailPage() {
                   const assetTotalCents =
                     isCurrencyAsset && rate != null && rate > 0 ? Math.round(rubTotalCents / rate) : null;
                   const txs = key === "income" ? incomeTxsForAsset : expenseTxsForAsset;
+                  if (txs.length === 0) return null;
                   const amountColor = key === "income" ? GREEN : RED;
                   return (
                     <div key={key} className="w-full">
@@ -4653,10 +4655,6 @@ export default function AssetDetailPage() {
                               ) : (
                                 <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>Загрузка...</p>
                               )
-                            ) : txs.length === 0 ? (
-                              <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                                {key === "income" ? "Нет доходов по активу." : "Нет расходов по активу."}
-                              </p>
                             ) : (
                               <table className="w-full text-left border-collapse text-sm" style={{ color: ACTIVE_TEXT_DARK }}>
                                 <tbody>

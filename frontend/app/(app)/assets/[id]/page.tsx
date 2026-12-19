@@ -1185,29 +1185,12 @@ export default function AssetDetailPage() {
     () => [...checkpoints].sort((a, b) => b.checkpoint_at.localeCompare(a.checkpoint_at)),
     [checkpoints]
   );
-  const purchaseTxsForAsset = useMemo(() => {
-    if (!item?.id) return [];
-    return dynamicsTxsActive
-      .filter(
-        (tx) =>
-          !tx.is_split_parent &&
-          ((tx.related_item_id === item.id && tx.asset_link_type === "ASSET_PURCHASE") ||
-            (tx.direction === "TRANSFER" &&
-              (tx.counterparty_item_id === item.id || tx.counterparty_card_item_id === item.id)))
-      )
-      .sort((a, b) => (toTxDateKey(b.transaction_date)).localeCompare(toTxDateKey(a.transaction_date)));
-  }, [item?.id, dynamicsTxsActive]);
-  const investmentTxsForAsset = useMemo(() => {
-    if (!item?.id) return [];
-    return dynamicsTxsActive
-      .filter((tx) => tx.related_item_id === item.id && tx.asset_link_type === "ASSET_INVESTMENT")
-      .sort((a, b) => (toTxDateKey(b.transaction_date)).localeCompare(toTxDateKey(a.transaction_date)));
-  }, [item?.id, dynamicsTxsActive]);
-  /** Транзакции для блока «Стоимость вложенных средств»: все «Приобретение актива» + «Вложение в актив» (для нового актива; для исторического — та же логика). */
-  const investedTxsForAsset = useMemo(() => {
-    const merged = [...purchaseTxsForAsset, ...investmentTxsForAsset];
-    return merged.sort((a, b) => (toTxDateKey(b.transaction_date, b.timezone)).localeCompare(toTxDateKey(a.transaction_date, a.timezone)));
-  }, [purchaseTxsForAsset, investmentTxsForAsset]);
+  // Only traded instruments include purchases in the investment drill-down.
+  const includePurchases = item?.instrument_id != null && (isMoexItem(item) || isCryptoItem(item));
+  const investmentAmount = costs ? costs.invested_rub - (includePurchases ? 0 : costs.acquisition_rub) : 0;
+  const hasInvestment = investmentAmount !== 0 || dynamicsTxsActive.some(
+    (tx) => !!item && !tx.is_split_parent && tx.related_item_id === item.id && tx.asset_link_type === "ASSET_INVESTMENT"
+  );
 
   /** Дата и время транзакции в текущем поясе. Полночь без отдельного времени. */
   function formatTxDateCell(transactionDate: string | null | undefined, txTimezone?: string | null) {
@@ -3709,14 +3692,14 @@ export default function AssetDetailPage() {
                 </>
               ) : null}
 
-              {(investedTxsForAsset.length > 0 || (costs?.invested_rub ?? 0) !== 0) && (
+              {hasInvestment && (
                 <MobileAssetNavLink
                   href={`/transactions?preset=asset-flow&asset_id=${item.id}&flow=investment&openFilters=1`}
                   iconSrc={assetSectionIconPath("investment_assets")}
                   label={`Вложения в ${isLiability ? "пассив" : "актив"}`}
                   meta={
                     <AmountWithCurrency
-                      valueCents={costs?.invested_rub ?? 0}
+                      valueCents={investmentAmount}
                       currencyCode={item.currency_code ?? "RUB"}
                       amountStyle={{ color: ACTIVE_TEXT_DARK, fontSize: "0.875rem", fontWeight: 500 }}
                     />

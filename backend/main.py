@@ -80,6 +80,7 @@ from auth import get_current_user, create_access_token, hash_password, verify_pa
 
 from item_balance_cache import ensure_user_balances_reconciled, signed_item_delta
 from transactions import (
+    acquisition_filter,
     router as transactions_router,
     purge_card_transactions as purge_card_transactions_fn,
     apply_due_transaction_balances,
@@ -3071,17 +3072,7 @@ def _compute_acquisition_cost_basis(
                 Transaction.transaction_type == "ACTUAL",
                 Transaction.deleted_at.is_(None),
                 Transaction.is_split_parent.is_(False),
-                or_(
-                    and_(
-                        Transaction.related_item_id == item_id,
-                        Transaction.asset_link_type == "ASSET_PURCHASE",
-                        Transaction.direction == "EXPENSE",
-                    ),
-                    and_(
-                        Transaction.direction == "TRANSFER",
-                        Transaction.counterparty_item_id == item_id,
-                    ),
-                ),
+                acquisition_filter(item),
             )
         )
         if up_to_date is not None:
@@ -3120,17 +3111,7 @@ def _compute_acquisition_cost_basis(
                 Transaction.transaction_type == "ACTUAL",
                 Transaction.deleted_at.is_(None),
                 Transaction.is_split_parent.is_(False),
-                or_(
-                    and_(
-                        Transaction.related_item_id == item_id,
-                        Transaction.asset_link_type == "ASSET_PURCHASE",
-                        Transaction.direction == "EXPENSE",
-                    ),
-                    and_(
-                        Transaction.direction == "TRANSFER",
-                        Transaction.counterparty_item_id == item_id,
-                    ),
-                ),
+                acquisition_filter(item),
             )
         )
         if up_to_date is not None:

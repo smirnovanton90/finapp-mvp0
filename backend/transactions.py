@@ -239,6 +239,20 @@ def _apply_search_query(stmt, *, user_id: int, search_query: str | None):
     return stmt.where(or_(*clauses))
 
 
+def acquisition_filter(item: Item):
+    purchase = and_(
+        Transaction.related_item_id == item.id,
+        Transaction.asset_link_type == "ASSET_PURCHASE",
+        Transaction.direction == "EXPENSE",
+    )
+    if not (is_moex_item(item) or is_crypto_item(item)):
+        return purchase
+    return or_(
+        purchase,
+        and_(Transaction.direction == "TRANSFER", Transaction.counterparty_item_id == item.id),
+    )
+
+
 def _apply_transaction_list_filters(
     stmt,
     *,
@@ -424,22 +438,17 @@ def _apply_transaction_list_filters(
                 Transaction.asset_link_type == "ASSET_EXPENSE",
             )
         elif asset_flow == "investment":
+            asset = _load_item(db, user, asset_flow_item_id, False, "asset_flow")
+            investment = and_(
+                Transaction.related_item_id == asset.id,
+                Transaction.asset_link_type == "ASSET_INVESTMENT",
+            )
+            if is_moex_item(asset) or is_crypto_item(asset):
+                investment = or_(investment, acquisition_filter(asset))
             stmt = stmt.where(
-                or_(
-                    and_(
-                        Transaction.related_item_id == asset_flow_item_id,
-                        Transaction.asset_link_type.in_(
-                            ("ASSET_PURCHASE", "ASSET_INVESTMENT")
-                        ),
-                    ),
-                    and_(
-                        Transaction.direction == "TRANSFER",
-                        or_(
-                            Transaction.counterparty_item_id == asset_flow_item_id,
-                            Transaction.counterparty_card_item_id == asset_flow_item_id,
-                        ),
-                    ),
-                )
+                investment,
+                Transaction.transaction_type == "ACTUAL",
+                Transaction.is_split_parent.is_(False),
             )
     if min_amount is not None or max_amount is not None:
         abs_amount = func.abs(Transaction.amount_primary_minor)

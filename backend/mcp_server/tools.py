@@ -156,6 +156,18 @@ def _mcp_error(exc: Exception) -> dict[str, Any]:
 
 
 def _access() -> AccessToken:
+    from mcp_server.invoke import current_acting_user_id
+
+    acting_user_id = current_acting_user_id()
+    if acting_user_id is not None:
+        return AccessToken(
+            token="mcp-internal-chat",
+            client_id="finatic-chat",
+            scopes=["mcp:read", "mcp:write"],
+            expires_at=None,
+            subject=str(acting_user_id),
+            claims={"internal_chat": True},
+        )
     token = get_access_token()
     if token is not None and token.subject:
         return token
@@ -709,6 +721,34 @@ def register_tools(mcp: FastMCP) -> None:
             if not user:
                 raise PermissionError("Unauthorized: user not found")
             return services.get_user_context(db, user)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="set_accounting_start_date",
+        description=(
+            "Move the accounting start date earlier. "
+            "Pass accounting_start_date as YYYY-MM-DD. "
+            "The date cannot be later than today or later than the current start. "
+            "Also moves open_date back for active accounts opened on the previous start day. "
+            "Creating a transaction earlier than the current start already moves this date; "
+            "call this tool only when you need the start moved without creating an operation."
+        ),
+    )
+    def set_accounting_start_date(accounting_start_date: str) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.set_accounting_start_date_mcp(
+                    db, user, accounting_start_date
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
         finally:
             db.close()
 

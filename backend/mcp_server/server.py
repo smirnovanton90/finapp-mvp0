@@ -149,7 +149,8 @@ def create_mcp() -> FastMCP:
             "MOEX/crypto) — distinguish via role / is_instrument / type_code; use query to "
             "search by name; answer lists in text/tables; call get_item only for 1–3 "
             "specific UI cards, never loop cards over the whole catalog; "
-            "on failures read error_code and correct the payload."
+            "on failures read error_code and correct the payload; "
+            "a transaction earlier than the accounting start moves that start back automatically."
         ),
         website_url=website_url,
         streamable_http_path="/",

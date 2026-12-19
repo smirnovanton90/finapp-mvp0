@@ -1562,12 +1562,11 @@ def get_user_context(db: Session, user: User) -> dict[str, Any]:
             "items is the full balance sheet — cash, property, other assets, loans, "
             "MOEX/crypto. Distinguish via role / is_instrument / type_code.",
             "create_transactions errors include error_code for machine retry (e.g. CATEGORY_SCOPE_MISMATCH).",
-            "Actual transactions cannot be earlier than user.accounting_start_date or the item open_date. "
-            "Changing only the account card does not allow earlier dates. "
-            "To import a statement that starts earlier, call set_accounting_start_date with the earliest operation date. "
-            "That moves the accounting start back and shifts open_date of accounts opened on the previous start day. "
-            "Do not archive or recreate existing accounts to work around the date limit. "
-            "After the shift, set opening balances so that after the imported operations today's balances stay the same.",
+            "Creating an actual transaction earlier than user.accounting_start_date or the item open_date "
+            "moves the accounting start back to that operation date and shifts the involved account open dates. "
+            "Do not ask the user to change dates, and do not archive or recreate accounts to work around dates. "
+            "set_accounting_start_date is only needed when the start must move without creating an operation. "
+            "After importing earlier operations, set opening balances so that after those operations today's balances stay the same.",
         ],
     }
 
@@ -1577,7 +1576,7 @@ def set_accounting_start_date_mcp(
 ) -> dict[str, Any]:
     from datetime import date as date_type
 
-    from main import apply_accounting_start_date
+    from accounting_start import apply_accounting_start_date
 
     raw = (accounting_start_date or "").strip()
     try:

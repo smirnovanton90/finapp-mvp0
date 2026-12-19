@@ -78,6 +78,12 @@ class ResolvedSide:
     start_date: date
 
 
+def _cover_transaction_date(db: Session, user: User, tx_date: date, *items: Item | None) -> None:
+    from accounting_start import ensure_accounting_covers_date
+
+    ensure_accounting_covers_date(db, user, tx_date, [item for item in items if item is not None])
+
+
 def _resolve_min_date(user: User, item: Item, account: Item | None = None) -> date:
     if not user.accounting_start_date:
         raise HTTPException(status_code=400, detail="Accounting start date is not set.")
@@ -1081,11 +1087,6 @@ def create_debts_transaction(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    if not user.accounting_start_date:
-        raise HTTPException(
-            status_code=400,
-            detail="Дата начала учёта не задана.",
-        )
     resolve_counterparty(db, user, data.counterparty_id)
 
     primary_item = _load_item(db, user, data.primary_item_id, True, "primary")
@@ -1114,6 +1115,7 @@ def create_debts_transaction(
         )
 
     tx_date = data.transaction_date.date()
+    _cover_transaction_date(db, user, tx_date, primary_item)
     accounting_start = user.accounting_start_date
     open_date = max(accounting_start, tx_date) if accounting_start else tx_date
 
@@ -1178,11 +1180,6 @@ def create_they_paid_for_me_transaction(
     user: User = Depends(get_current_user),
 ):
     """«Кто-то заплатил за меня» — expense from Взаиморасчёты (who paid) with counterparty (where paid)."""
-    if not user.accounting_start_date:
-        raise HTTPException(
-            status_code=400,
-            detail="Дата начала учёта не задана.",
-        )
     if data.who_paid_counterparty_id == data.where_paid_counterparty_id:
         raise HTTPException(
             status_code=400,
@@ -1204,7 +1201,6 @@ def create_they_paid_for_me_transaction(
             detail="Укажите существующий долг по контрагенту «Кто платит» или создайте новый (название).",
         )
 
-    accounting_start = user.accounting_start_date
     try:
         tz_name = resolve_timezone_name(data.timezone, user)
     except ValueError as exc:
@@ -1213,7 +1209,9 @@ def create_they_paid_for_me_transaction(
         tx_date = as_wall_clock(data.transaction_date).date()
     else:
         tx_date = today_in_timezone(tz_name).date()
-    open_date = max(accounting_start, tx_date)
+    _cover_transaction_date(db, user, tx_date)
+    accounting_start = user.accounting_start_date
+    open_date = max(accounting_start, tx_date) if accounting_start else tx_date
 
     if has_item_id:
         settlements_item = _load_item(db, user, data.counterparty_settlements_item_id, True, "counterparty_settlements")
@@ -1315,7 +1313,26 @@ def _create_transaction_impl(
     primary_is_moex = is_moex_item(primary)
 
     tx_date = data.transaction_date.date()
-    if tx_date < primary_side.start_date:
+    related_item = (
+        _load_item(db, user, data.related_item_id, True, "related_item")
+        if data.related_item_id is not None
+        else None
+    )
+    _cover_transaction_date(
+        db,
+        user,
+        tx_date,
+        primary_side.selected_item,
+        primary_side.effective_item,
+        primary_side.card_item,
+        related_item,
+    )
+    primary_start = _resolve_min_date(
+        user,
+        primary_side.selected_item,
+        primary_side.effective_item if primary_side.card_item else None,
+    )
+    if tx_date < primary_start:
         if primary_side.selected_item.type_code == COUNTERPARTY_SETTLEMENTS_TYPE:
             primary_side.selected_item.open_date = tx_date
         else:
@@ -1325,12 +1342,6 @@ def _create_transaction_impl(
             )
 
     resolve_counterparty(db, user, data.counterparty_id)
-
-    related_item = (
-        _load_item(db, user, data.related_item_id, True, "related_item")
-        if data.related_item_id is not None
-        else None
-    )
     related_is_moex = is_moex_item(related_item) if related_item else False
     primary_is_crypto = is_crypto_item(primary)
     related_is_crypto = is_crypto_item(related_item) if related_item else False
@@ -1427,7 +1438,20 @@ def _create_transaction_impl(
         if counter.id == primary.id:
             raise HTTPException(status_code=400, detail="Transfer items must be different")
 
-        if tx_date < counter_side.start_date:
+        _cover_transaction_date(
+            db,
+            user,
+            tx_date,
+            counter_side.selected_item,
+            counter_side.effective_item,
+            counter_side.card_item,
+        )
+        counter_start = _resolve_min_date(
+            user,
+            counter_side.selected_item,
+            counter_side.effective_item if counter_side.card_item else None,
+        )
+        if tx_date < counter_start:
             if counter_side.selected_item.type_code == COUNTERPARTY_SETTLEMENTS_TYPE:
                 counter_side.selected_item.open_date = tx_date
             else:
@@ -2307,7 +2331,21 @@ def _update_transaction_impl(
         )
 
     new_tx_date = data.transaction_date.date()
-    if new_tx_date < new_primary_side.start_date:
+    _cover_transaction_date(
+        db,
+        user,
+        new_tx_date,
+        new_primary_side.selected_item,
+        new_primary_side.effective_item,
+        new_primary_side.card_item,
+        new_related_item,
+    )
+    new_primary_start = _resolve_min_date(
+        user,
+        new_primary_side.selected_item,
+        new_primary_side.effective_item if new_primary_side.card_item else None,
+    )
+    if new_tx_date < new_primary_start:
         if new_primary_side.selected_item.type_code == COUNTERPARTY_SETTLEMENTS_TYPE:
             new_primary_side.selected_item.open_date = new_tx_date
         else:
@@ -2387,7 +2425,20 @@ def _update_transaction_impl(
             if new_counter.id == new_primary.id:
                 raise HTTPException(status_code=400, detail="Transfer items must be different")
 
-            if new_tx_date < new_counter_side.start_date:
+            _cover_transaction_date(
+                db,
+                user,
+                new_tx_date,
+                new_counter_side.selected_item,
+                new_counter_side.effective_item,
+                new_counter_side.card_item,
+            )
+            new_counter_start = _resolve_min_date(
+                user,
+                new_counter_side.selected_item,
+                new_counter_side.effective_item if new_counter_side.card_item else None,
+            )
+            if new_tx_date < new_counter_start:
                 if new_counter_side.selected_item.type_code == COUNTERPARTY_SETTLEMENTS_TYPE:
                     new_counter_side.selected_item.open_date = new_tx_date
                 else:

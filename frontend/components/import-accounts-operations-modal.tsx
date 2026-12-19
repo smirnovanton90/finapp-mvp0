@@ -2215,7 +2215,7 @@ export function ImportAccountsOperationsModal({
                           }}
                         >
                           <p className="text-base">
-                            В выписке есть операции раньше установленной даты начала учета ({formatShortDateDisplay(accountingStartDate)}). Будут импортированы только транзакции начиная с {formatShortDateDisplay(accountingStartDate)}. Дата начала действия импортируемых счетов будет установлена на {formatShortDateDisplay(accountingStartDate)}.
+                            В выписке есть операции раньше установленной даты начала учета ({formatShortDateDisplay(accountingStartDate)}). При импорте дата начала учета сдвинется на {formatShortDateDisplay(earliest)}.
                           </p>
                         </div>
                       );

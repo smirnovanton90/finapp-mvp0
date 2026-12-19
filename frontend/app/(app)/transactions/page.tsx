@@ -2789,7 +2789,7 @@ function TransactionsView({
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const { accountingStartDate } = useAccountingStart();
+  const { accountingStartDate, refresh: refreshAccountingStart } = useAccountingStart();
   const { timezone: displayTimezone } = useDisplayTimezone();
   const zoneChoices = useMemo(() => timezoneOptions(), []);
   const { activeStep, isWizardOpen } = useOnboarding();
@@ -3542,21 +3542,14 @@ function TransactionsView({
     const selected = itemsById.get(itemId);
     if (!selected) return null;
     let effective = selected;
-    let minDate = accountingStartDate ?? selected.open_date ?? "";
-    if (selected.open_date && selected.open_date > minDate) {
-      minDate = selected.open_date;
-    }
     if (selected.type_code === "bank_card" && selected.card_account_id) {
       const account = itemsById.get(selected.card_account_id);
       if (account) {
         effective = account;
-        if (account.open_date && account.open_date > minDate) {
-          minDate = account.open_date;
-        }
       }
     }
     const currencyCode = effective.currency_code || selected.currency_code || "";
-    return { selected, effective, minDate, currencyCode, typeCode: selected.type_code };
+    return { selected, effective, minDate: "", currencyCode, typeCode: selected.type_code };
   };
   const counterpartyLabel = (id: number | null | undefined) => {
     if (!id) return "";
@@ -5443,7 +5436,8 @@ function TransactionsView({
     await loadItems();
     await loadTransactions({ cursor: null, append: false });
     await loadItemTransactionCounts();
-  }, [loadItems, loadTransactions, loadItemTransactionCounts]);
+    await refreshAccountingStart();
+  }, [loadItems, loadTransactions, loadItemTransactionCounts, refreshAccountingStart]);
 
   usePullToRefresh(async () => {
     const ids = itemFilterIds.length > 0 ? itemFilterIds : undefined;

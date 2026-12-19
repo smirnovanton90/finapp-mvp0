@@ -198,18 +198,13 @@ export async function executeImportDzen(
         if (!earliestDate || accEarliest < earliestDate) earliestDate = accEarliest;
       }
     }
-    // Если у пользователя уже задана дата начала учёта и она позже самой ранней транзакции в выписке —
-    // импортируем только с даты начала учёта, не меняем её и ставим open_date счетов на неё.
-    const effectiveImportStartDate: string | null =
-      me.accounting_start_date && earliestDate && me.accounting_start_date > earliestDate
-        ? me.accounting_start_date
-        : null;
-    if (earliestDate && !effectiveImportStartDate) {
-      if (!me.accounting_start_date) {
-        await setAccountingStartDate({
-          accounting_start_date: earliestDate,
-        });
-      }
+    // Операции раньше текущей даты начала учёта сдвигают эту дату при создании.
+    // Импортируем всю выписку, включая более ранние строки.
+    const effectiveImportStartDate: string | null = null;
+    if (earliestDate && (!me.accounting_start_date || me.accounting_start_date > earliestDate)) {
+      await setAccountingStartDate({
+        accounting_start_date: earliestDate,
+      });
     }
 
     // 1. Создать категории (новые) — сначала без родителя, затем с родителем

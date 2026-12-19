@@ -4,7 +4,9 @@ MCP-сервер встроен в FastAPI backend и доступен по пу
 
 ## Что уже есть
 
-- Read-tools: `get_items` (все активы/пассивы), `get_categories`, `get_counterparties`, `get_counterparty`, `get_item`, `get_category`, `get_goal`, `get_plans`, `get_plan`, `get_transaction` (карточки + MCP Apps UI widgets), `get_entity_image` (`counterparty|category|item|plan`), `get_goals`, `search_transactions`, `get_transaction_stats`, `get_user_context`
+Внутренний ИИ-чат вызывает те же зарегистрированные MCP-инструменты, что и внешние агенты. Отдельно у чата остаются только инструменты диалога: память, журнал действий и веб-поиск.
+
+- Read-tools: `get_items` (все активы/пассивы), `get_categories`, `get_counterparties`, `get_counterparty`, `get_item`, `get_category`, `get_goal`, `get_plans`, `get_plan`, `get_transaction` (карточки + MCP Apps UI widgets), `get_entity_image` (`counterparty|category|item|plan`), `get_goals`, `search_transactions`, `get_transaction_stats`, `get_user_context`, `set_accounting_start_date`
 - MCP Apps UI (`text/html+skybridge`, `openai/outputTemplate` + `openai/widgetAccessible`): HTML-виджеты в дизайне карточек приложения
   - `get_counterparty` → `ui://finatic/counterparty-card.v4.html`
   - `get_item` → `ui://finatic/item-card.v1.html` (актив / счёт / обязательство)

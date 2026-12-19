@@ -936,10 +936,9 @@ def _ensure_accounting_start_date(user: User) -> date_type:
 
 
 def _resolve_history_status(open_date: date_type, accounting_start_date: date_type) -> str:
-    # Элементы, созданные в день начала учета или раньше, считаются историческими,
-    # так как они уже существовали на момент начала учета.
-    # Только элементы, созданные после дня начала учета, считаются новыми.
-    return "NEW" if open_date > accounting_start_date else "HISTORICAL"
+    from accounting_start import resolve_history_status
+
+    return resolve_history_status(open_date, accounting_start_date)
 
 
 def _resolve_opening_counterparty(
@@ -1077,66 +1076,17 @@ def apply_accounting_start_date(
     new_date: date_type,
     *,
     align_open_dates: bool = False,
+    commit: bool = True,
 ) -> dict:
-    """Move accounting start earlier. Later dates are rejected."""
-    if new_date > date_type.today():
-        raise HTTPException(
-            status_code=400,
-            detail="Accounting start date cannot be later than today.",
-        )
-    previous = user.accounting_start_date
-    if previous is not None and new_date > previous:
-        raise HTTPException(
-            status_code=400,
-            detail="Accounting start date cannot be later than the currently set date.",
-        )
+    from accounting_start import apply_accounting_start_date as _apply
 
-    aligned_ids: list[int] = []
-    if align_open_dates and previous is not None and new_date < previous:
-        # Счета, заведённые в день старта учёта, уже существовали раньше.
-        # Без сдвига open_date операции до этой даты всё равно отклоняются.
-        rows = (
-            db.query(Item)
-            .filter(
-                Item.user_id == user.id,
-                Item.archived_at.is_(None),
-                Item.closed_at.is_(None),
-                Item.open_date == previous,
-                Item.open_date > new_date,
-            )
-            .all()
-        )
-        for item in rows:
-            item.open_date = new_date
-            aligned_ids.append(item.id)
-
-    user.accounting_start_date = new_date
-    db.add(user)
-    db.flush()
-
-    db.execute(
-        text(
-            """
-            update items
-               set start_date = :start_date,
-                   history_status = case
-                       when open_date >= :start_date then 'NEW'
-                       else 'HISTORICAL'
-                   end
-             where user_id = :user_id
-            """
-        ),
-        {"start_date": new_date, "user_id": user.id},
+    return _apply(
+        db,
+        user,
+        new_date,
+        align_open_dates=align_open_dates,
+        commit=commit,
     )
-
-    db.commit()
-    db.refresh(user)
-    return {
-        "ok": True,
-        "accounting_start_date": new_date.isoformat(),
-        "previous_accounting_start_date": previous.isoformat() if previous else None,
-        "aligned_item_ids": aligned_ids,
-    }
 
 
 @app.post("/users/me/accounting-start-date", response_model=UserMeOut)
@@ -1145,7 +1095,9 @@ def set_accounting_start_date(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    apply_accounting_start_date(db, user, payload.accounting_start_date)
+    apply_accounting_start_date(
+        db, user, payload.accounting_start_date, align_open_dates=True
+    )
     db.refresh(user)
     return user
 

@@ -330,19 +330,16 @@ export function MobileAddTransactionWizard({
       const selected = itemsById.get(itemId);
       if (!selected) return null;
       let effective = selected;
-      let minDate = accountingStartDate ?? selected.open_date ?? "";
-      if (selected.open_date && selected.open_date > minDate) minDate = selected.open_date;
       if (selected.type_code === "bank_card" && selected.card_account_id) {
         const account = itemsById.get(selected.card_account_id);
         if (account) {
           effective = account;
-          if (account.open_date && account.open_date > minDate) minDate = account.open_date;
         }
       }
       const currencyCode = effective.currency_code || selected.currency_code || "";
-      return { selected, effective, minDate, currencyCode, typeCode: selected.type_code };
+      return { selected, effective, minDate: "", currencyCode, typeCode: selected.type_code };
     },
-    [itemsById, accountingStartDate]
+    [itemsById]
   );
 
   const resolveItemEffectiveKind = useCallback((item: ItemOut) => getEffectiveItemKind(item, item.current_value_rub), []);

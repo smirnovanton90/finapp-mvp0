@@ -19,6 +19,51 @@ MAX_TOOL_RESULT_CHARS = 24_000
 WEB_TOOL_NAMES = frozenset({"web_search", "web_fetch"})
 
 
+_PAYLOAD_TOOLS = frozenset(
+    {
+        "create_plan",
+        "create_counterparty",
+        "create_category",
+        "create_goal",
+        "create_item",
+        "create_debt_transaction",
+        "create_they_paid_for_me",
+    }
+)
+
+
+def _adapt_mcp_args(name: str, args: dict[str, Any]) -> dict[str, Any]:
+    """Keep chat aliases, then call the registered MCP tool with its own argument names."""
+    adapted = dict(args or {})
+    if name in {"create_transactions", "create_plan_with_transactions"}:
+        raw_txs = adapted.get("transactions") or []
+        if isinstance(raw_txs, list):
+            adapted["transactions"] = [_normalize_tx_payload(item) for item in raw_txs]
+    if name in _PAYLOAD_TOOLS and "payload" not in adapted:
+        adapted = {"payload": adapted}
+    if name == "create_loan_repayment" and isinstance(adapted.get("payload"), dict):
+        adapted = dict(adapted["payload"])
+    if name == "update_plan" and "payload" not in adapted:
+        plan_id = adapted.pop("plan_id", None)
+        adapted = {"plan_id": plan_id, "payload": adapted}
+    id_payload = {
+        "update_counterparty": ("counterparty_id",),
+        "update_goal": ("goal_id",),
+        "update_item": ("item_id",),
+        "close_item": ("item_id",),
+        "create_item_market_value": ("item_id",),
+        "update_item_market_value": ("item_id", "market_value_id"),
+        "create_balance_checkpoint": ("item_id",),
+        "update_balance_checkpoint": ("item_id", "checkpoint_id"),
+    }
+    keys = id_payload.get(name)
+    if keys and "payload" not in adapted:
+        payload = {k: v for k, v in adapted.items() if k not in keys}
+        adapted = {k: adapted.get(k) for k in keys}
+        adapted["payload"] = payload
+    return adapted
+
+
 def _normalize_tx_payload(raw: Any) -> dict[str, Any]:
     """Accept common LLM field aliases before TransactionCreate validation."""
     if not isinstance(raw, dict):
@@ -104,7 +149,51 @@ def _tool(name: str, description: str, properties: dict[str, Any], required: lis
     }
 
 
+CHAT_ONLY_TOOL_NAMES = frozenset(
+    {
+        "web_search",
+        "web_fetch",
+        "get_conversation_summary",
+        "get_user_memory",
+        "update_user_memory",
+        "list_chat_actions",
+        "rollback_chat_actions",
+    }
+)
+
+
+def _mcp_openai_tools() -> list[dict[str, Any]]:
+    """Finance tools come from the same MCP registry external agents call."""
+    from mcp_server.invoke import registered_mcp_tools
+
+    tools: list[dict[str, Any]] = []
+    for tool in registered_mcp_tools():
+        parameters = dict(tool.parameters or {"type": "object", "properties": {}})
+        parameters.pop("title", None)
+        tools.append(
+            {
+                "type": "function",
+                "function": {
+                    "name": tool.name,
+                    "description": tool.description or tool.name,
+                    "parameters": parameters,
+                },
+            }
+        )
+    return tools
+
+
 def openai_tool_definitions(*, include_web: bool = False) -> list[dict[str, Any]]:
+    """Chat-only tools plus the shared MCP finance tool catalog."""
+    chat_tools = [
+        tool
+        for tool in _legacy_openai_tool_definitions(include_web=include_web)
+        if tool["function"]["name"] in CHAT_ONLY_TOOL_NAMES
+    ]
+    return [*chat_tools, *_mcp_openai_tools()]
+
+
+def _legacy_openai_tool_definitions(*, include_web: bool = False) -> list[dict[str, Any]]:
     """Subset schemas covering full MCP capability surface for DeepSeek/OpenAI tools."""
     filt = {
         "comment_query": {"type": "string"},
@@ -1126,8 +1215,15 @@ def dispatch_tool(
                 yandex_api_key=yandex_api_key,
                 yandex_folder_id=yandex_folder_id,
             )
-        else:
+        elif name in CHAT_ONLY_TOOL_NAMES:
             result = _DISPATCH[name](db, user, args)
+        else:
+            from mcp_server.invoke import invoke_registered_tool, registered_mcp_tool_names
+
+            if name not in registered_mcp_tool_names():
+                raise KeyError(name)
+            result = invoke_registered_tool(user.id, name, _adapt_mcp_args(name, args))
+            db.expire_all()
         if isinstance(result, dict) and result.get("ok") is False:
             return result
         full = result if isinstance(result, dict) else {"result": result}

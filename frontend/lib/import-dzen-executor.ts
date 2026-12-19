@@ -200,7 +200,6 @@ export async function executeImportDzen(
     }
     // Операции раньше текущей даты начала учёта сдвигают эту дату при создании.
     // Импортируем всю выписку, включая более ранние строки.
-    const effectiveImportStartDate: string | null = null;
     if (earliestDate && (!me.accounting_start_date || me.accounting_start_date > earliestDate)) {
       await setAccountingStartDate({
         accounting_start_date: earliestDate,
@@ -325,7 +324,7 @@ export async function executeImportDzen(
 
     // 3. Создать счета (новые). Счёт «Долги» не импортируется.
     // Дата появления: если на дату начала учёта по выписке сальдо ненулевое — open_date = дата начала учёта; иначе — дата самой ранней транзакции по счёту.
-    const statementAccountingStartDate = effectiveImportStartDate ?? earliestDate;
+    const statementAccountingStartDate = earliestDate;
     for (const acc of parsedData.accounts ?? []) {
       if (isDzenDebtsAccount(acc)) continue;
       const key = `${acc.name}|${acc.currency}`;
@@ -420,7 +419,6 @@ export async function executeImportDzen(
       return getTransactionDateTimeSortKey(a).localeCompare(getTransactionDateTimeSortKey(b));
     });
     for (const tx of sortedTransactions) {
-      if (effectiveImportStartDate && tx.date < effectiveImportStartDate) continue;
       const outcomeIsDebts = isDzenDebtsAccount({ name: tx.outcomeAccountName });
       const incomeIsDebts = isDzenDebtsAccount({ name: tx.incomeAccountName });
 

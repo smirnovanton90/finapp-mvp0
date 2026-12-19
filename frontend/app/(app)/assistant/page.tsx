@@ -473,6 +473,12 @@ function AssistantPageInner() {
   const sharedHandledRef = useRef(false);
   const promptHandledRef = useRef(false);
   const loadingOlderRef = useRef(false);
+  /** Якорь ленты при подгрузке истории: высота/scrollTop до вставки сверху. */
+  const prependAnchorRef = useRef<{ height: number; top: number } | null>(null);
+  const restoredPrependRef = useRef(false);
+  /** Пока палец/колесо двигает ленту — не возвращаем её к низу. */
+  const userGesturingRef = useRef(false);
+  const userGestureEndTimerRef = useRef<number | null>(null);
   const autoSendPayloadRef = useRef<{
     text: string;
     files: PendingAiChatFile[];
@@ -491,6 +497,16 @@ function AssistantPageInner() {
     }
     scrollSettleTimersRef.current = [];
   }, []);
+
+  /** Жест пользователя важнее программного snap к низу. */
+  const releaseProgrammaticScroll = useCallback(() => {
+    clearScrollSettleTimers();
+    programmaticScrollRef.current = false;
+    if (programmaticScrollTimerRef.current != null) {
+      window.clearTimeout(programmaticScrollTimerRef.current);
+      programmaticScrollTimerRef.current = null;
+    }
+  }, [clearScrollSettleTimers]);
 
   const markProgrammaticScroll = useCallback((settleMs: number) => {
     programmaticScrollRef.current = true;
@@ -524,6 +540,8 @@ function AssistantPageInner() {
       for (const ms of delaysMs) {
         const id = window.setTimeout(() => {
           if (!stickToBottomRef.current) return;
+          if (!programmaticScrollRef.current) return;
+          if (userGesturingRef.current) return;
           snapChatToBottom();
           if (ms === last) {
             programmaticScrollRef.current = false;
@@ -578,6 +596,35 @@ function AssistantPageInner() {
     stickToBottomRef.current = nearBottom;
     setShowJumpToBottom(!nearBottom && (messages.length > 0 || showThinking));
   }, [messages.length, showThinking]);
+
+  const beginUserScrollGesture = useCallback(() => {
+    userGesturingRef.current = true;
+    stickToBottomRef.current = false;
+    releaseProgrammaticScroll();
+    if (userGestureEndTimerRef.current != null) {
+      window.clearTimeout(userGestureEndTimerRef.current);
+      userGestureEndTimerRef.current = null;
+    }
+  }, [releaseProgrammaticScroll]);
+
+  const finishUserScrollGesture = useCallback(() => {
+    userGestureEndTimerRef.current = null;
+    userGesturingRef.current = false;
+    updateJumpToBottomVisibility();
+  }, [updateJumpToBottomVisibility]);
+
+  /** iOS-инерция продолжается после touchend — держим жест, пока лента едет. */
+  const armUserScrollGestureEnd = useCallback(() => {
+    if (userGestureEndTimerRef.current != null) {
+      window.clearTimeout(userGestureEndTimerRef.current);
+    }
+    userGestureEndTimerRef.current = window.setTimeout(finishUserScrollGesture, 420);
+  }, [finishUserScrollGesture]);
+
+  const noteUserWheelGesture = useCallback(() => {
+    beginUserScrollGesture();
+    armUserScrollGestureEnd();
+  }, [armUserScrollGestureEnd, beginUserScrollGesture]);
 
   /** Прокрутить к началу последнего ответа ассистента — без уезда в самый низ. */
   const scrollChatToLatestAssistant = useCallback(() => {
@@ -663,8 +710,6 @@ function AssistantPageInner() {
     if (beforeId == null) return;
     loadingOlderRef.current = true;
     setLoadingOlder(true);
-    const prevHeight = el?.scrollHeight ?? 0;
-    const prevTop = el?.scrollTop ?? 0;
     try {
       const page = await fetchAiConversationMessages({
         beforeId,
@@ -673,15 +718,14 @@ function AssistantPageInner() {
       const older = Array.isArray(page.items) ? page.items : [];
       setHasMoreOlder(Boolean(page.has_more));
       if (older.length) {
+        prependAnchorRef.current = {
+          height: el?.scrollHeight ?? 0,
+          top: el?.scrollTop ?? 0,
+        };
         setMessages((prev) => {
           const seen = new Set(prev.map((m) => m.id));
           const merged = older.filter((m) => !seen.has(m.id));
           return [...merged, ...prev];
-        });
-        requestAnimationFrame(() => {
-          if (!el) return;
-          const delta = el.scrollHeight - prevHeight;
-          el.scrollTop = prevTop + delta;
         });
       }
     } catch (e) {
@@ -760,7 +804,13 @@ function AssistantPageInner() {
         });
         await markAiConversationRead();
         clearUnread();
-        stickToBottomRef.current = true;
+        const el = messagesScrollRef.current;
+        if (el) {
+          const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+          if (gap < CHAT_BOTTOM_SPACER_PX + 8) {
+            stickToBottomRef.current = true;
+          }
+        }
       } catch {
         void refreshUnread();
       }
@@ -780,6 +830,21 @@ function AssistantPageInner() {
   }, [status, loading, clearUnread, refreshUnread]);
 
   useLayoutEffect(() => {
+    const anchor = prependAnchorRef.current;
+    if (!anchor) return;
+    prependAnchorRef.current = null;
+    const el = messagesScrollRef.current;
+    if (!el) return;
+    const delta = el.scrollHeight - anchor.height;
+    el.scrollTop = anchor.top + delta;
+    restoredPrependRef.current = true;
+  }, [messages]);
+
+  useLayoutEffect(() => {
+    if (restoredPrependRef.current) {
+      restoredPrependRef.current = false;
+      return;
+    }
     if (revealAssistantOnNextLayoutRef.current) {
       revealAssistantOnNextLayoutRef.current = false;
       stickToBottomRef.current = false;
@@ -827,12 +892,14 @@ function AssistantPageInner() {
     let raf = 0;
     const ro = new ResizeObserver(() => {
       if (!stickToBottomRef.current) return;
+      if (userGesturingRef.current) return;
       // Прямой snap без markProgrammatic — иначе settle блокирует RO и высота
       // виртуализатора «убегает» от низа во время анимации.
       if (raf) return;
       raf = window.requestAnimationFrame(() => {
         raf = 0;
         if (!stickToBottomRef.current) return;
+        if (userGesturingRef.current) return;
         snapChatToBottom();
       });
     });
@@ -849,6 +916,10 @@ function AssistantPageInner() {
       if (programmaticScrollTimerRef.current != null) {
         window.clearTimeout(programmaticScrollTimerRef.current);
         programmaticScrollTimerRef.current = null;
+      }
+      if (userGestureEndTimerRef.current != null) {
+        window.clearTimeout(userGestureEndTimerRef.current);
+        userGestureEndTimerRef.current = null;
       }
     };
   }, [clearScrollSettleTimers]);
@@ -1209,19 +1280,34 @@ function AssistantPageInner() {
         <div
           ref={messagesScrollRef}
           onScroll={() => {
-            if (programmaticScrollRef.current) return;
-            updateJumpToBottomVisibility();
+            if (userGesturingRef.current) {
+              armUserScrollGestureEnd();
+            } else if (!programmaticScrollRef.current) {
+              updateJumpToBottomVisibility();
+            }
             const el = messagesScrollRef.current;
             if (el && el.scrollTop < 80) {
               void loadOlderMessages();
             }
           }}
+          onTouchStart={beginUserScrollGesture}
+          onTouchEnd={armUserScrollGestureEnd}
+          onTouchCancel={armUserScrollGestureEnd}
+          onPointerDown={beginUserScrollGesture}
+          onPointerUp={armUserScrollGestureEnd}
+          onPointerCancel={armUserScrollGestureEnd}
+          onWheel={noteUserWheelGesture}
           className="scrollbar-app absolute inset-0 min-h-0 overflow-y-auto overscroll-y-none"
           data-app-scroll-container
           style={{
             overflowAnchor: "none",
-            WebkitMaskImage: `linear-gradient(to bottom, #000 0%, #000 calc(100% - ${CHAT_BOTTOM_FADE_PX}px), transparent 100%)`,
-            maskImage: `linear-gradient(to bottom, #000 0%, #000 calc(100% - ${CHAT_BOTTOM_FADE_PX}px), transparent 100%)`,
+            WebkitOverflowScrolling: "touch",
+            ...(isDesktop
+              ? {
+                  WebkitMaskImage: `linear-gradient(to bottom, #000 0%, #000 calc(100% - ${CHAT_BOTTOM_FADE_PX}px), transparent 100%)`,
+                  maskImage: `linear-gradient(to bottom, #000 0%, #000 calc(100% - ${CHAT_BOTTOM_FADE_PX}px), transparent 100%)`,
+                }
+              : null),
           }}
         >
           <div
@@ -1286,7 +1372,7 @@ function AssistantPageInner() {
                 header={
                   loadingOlder || hasMoreOlder ? (
                     <div
-                      className="py-2 text-center text-sm"
+                      className="flex h-9 items-center justify-center text-center text-sm"
                       style={{ color: PLACEHOLDER_COLOR_DARK }}
                     >
                       {loadingOlder ? "Загрузка…" : hasMoreOlder ? "Прокрутите вверх для истории" : null}

@@ -17,8 +17,6 @@ logger = logging.getLogger(__name__)
 FREQUENCIES = ("DAILY", "WEEKLY", "MONTHLY", "SEMIANNUAL", "YEARLY", "NEVER")
 SETTLEMENT_TYPE = "counterparty_settlements"
 REMINDER_HOUR = 8
-# Временно для теста: слать сводку каждые 3 минуты. Потом вернуть None.
-REMINDER_TEST_INTERVAL = timedelta(minutes=3)
 ROBOT_PERSONA_ID = "robot"
 
 FREQUENCY_LABELS = {
@@ -271,13 +269,6 @@ def post_assistant_message(
 
 
 def _reminder_due_to_send(user: User, now_local: datetime) -> bool:
-    if REMINDER_TEST_INTERVAL is not None:
-        last = user.actualization_reminder_sent_at
-        if last is None:
-            return True
-        if last.tzinfo is None:
-            last = last.replace(tzinfo=timezone.utc)
-        return datetime.now(timezone.utc) - last >= REMINDER_TEST_INTERVAL
     return user.actualization_reminder_sent_on != now_local.date()
 
 

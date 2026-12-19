@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useVirtualizer } from "@tanstack/react-virtual";
 import Image from "next/image";
 import { FileText, Image as ImageIcon } from "lucide-react";
 
@@ -34,8 +33,6 @@ import {
 } from "@/lib/colors";
 import { chatPersonaAvatarPath } from "@/lib/image-paths";
 import { cn } from "@/lib/utils";
-
-const VIRTUALIZE_AFTER = 48;
 
 function isAiChatImageAttachment(att: {
   kind?: string | null;
@@ -383,23 +380,10 @@ export function AiChatMessageFeed({
   const listRef = useRef<HTMLDivElement | null>(null);
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
-  const useVirtual = messages.length >= VIRTUALIZE_AFTER;
   const [scrollDay, setScrollDay] = useState<string | null>(null);
   const [scrollDayVisible, setScrollDayVisible] = useState(false);
-
-  const virtualizer = useVirtualizer({
-    count: useVirtual ? messages.length : 0,
-    getScrollElement: () => scrollParentRef.current,
-    // Завышенный estimate: заниженный даёт «открытие посередине» и недоезд кнопки вниз
-    // (реальные ответы с таблицами сильно выше 140px).
-    estimateSize: () => 280,
-    overscan: 16,
-    measureElement:
-      typeof window !== "undefined" &&
-      typeof window.ResizeObserver !== "undefined"
-        ? (el) => el.getBoundingClientRect().height
-        : undefined,
-  });
+  const scrollDayRef = useRef<string | null>(null);
+  const scrollDayVisibleRef = useRef(false);
 
   useEffect(() => {
     const scroller = scrollParentRef.current;
@@ -442,17 +426,30 @@ export function AiChatMessageFeed({
       const index = visible ? Number(visible.dataset.chatMsg) : -1;
       const message = index >= 0 ? messagesRef.current[index] : null;
       if (!message) {
-        setScrollDayVisible(false);
+        if (scrollDayVisibleRef.current) {
+          scrollDayVisibleRef.current = false;
+          setScrollDayVisible(false);
+        }
         return;
       }
-      setScrollDay(formatMessageDayLabel(message.created_at));
-      setScrollDayVisible(true);
+      const nextDay = formatMessageDayLabel(message.created_at);
+      if (scrollDayRef.current !== nextDay) {
+        scrollDayRef.current = nextDay;
+        setScrollDay(nextDay);
+      }
+      if (!scrollDayVisibleRef.current) {
+        scrollDayVisibleRef.current = true;
+        setScrollDayVisible(true);
+      }
     };
     const onScroll = () => {
       if (performance.now() > userScrollUntil) return;
       if (!frame) frame = requestAnimationFrame(update);
       window.clearTimeout(hideTimer);
-      hideTimer = window.setTimeout(() => setScrollDayVisible(false), 1000);
+      hideTimer = window.setTimeout(() => {
+        scrollDayVisibleRef.current = false;
+        setScrollDayVisible(false);
+      }, 1000);
     };
     scroller.addEventListener("wheel", markUserScroll, { passive: true });
     scroller.addEventListener("touchmove", markUserScroll, { passive: true });
@@ -467,6 +464,7 @@ export function AiChatMessageFeed({
       window.removeEventListener("keydown", onKeyDown);
       if (frame) cancelAnimationFrame(frame);
       window.clearTimeout(hideTimer);
+      scrollDayVisibleRef.current = false;
       setScrollDayVisible(false);
     };
   }, [scrollParentRef]);
@@ -491,44 +489,12 @@ export function AiChatMessageFeed({
     );
   };
 
-  if (!useVirtual) {
-    return (
-      <div ref={listRef} className="space-y-[20px]">
-        <ScrollDayChip label={scrollDay} visible={scrollDayVisible} />
-        {header}
-        {messages.map((m, index) => renderMessage(m, index))}
-        {footer}
-      </div>
-    );
-  }
-
-  const items = virtualizer.getVirtualItems();
   return (
-    <div ref={listRef} className="w-full">
+    <div ref={listRef} className="space-y-[20px]">
       <ScrollDayChip label={scrollDay} visible={scrollDayVisible} />
-      {header ? <div className="mb-4">{header}</div> : null}
-      <div
-        className="relative w-full"
-        style={{ height: virtualizer.getTotalSize() }}
-      >
-        {items.map((virtualRow) => {
-          const m = messages[virtualRow.index];
-          return (
-            <div
-              key={m.id}
-              data-index={virtualRow.index}
-              ref={virtualizer.measureElement}
-              className="absolute left-0 top-0 w-full pb-5"
-              style={{
-                transform: `translateY(${virtualRow.start}px)`,
-              }}
-            >
-              {renderMessage(m, virtualRow.index)}
-            </div>
-          );
-        })}
-      </div>
-      {footer ? <div className="mt-2 space-y-[20px]">{footer}</div> : null}
+      {header}
+      {messages.map((m, index) => renderMessage(m, index))}
+      {footer}
     </div>
   );
 }

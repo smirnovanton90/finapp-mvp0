@@ -43,8 +43,8 @@ async def _ensure_plan_baselines_job() -> None:
 
 
 async def _actualization_reminders_job() -> None:
-    """Раз в минуту: сводка актуализации в чат. На время теста интервал задаёт actualization.py."""
-    from actualization import REMINDER_TEST_INTERVAL, send_due_actualization_reminders
+    """Раз в минуту: уведомления по времени и частоте из личного кабинета."""
+    from actualization import send_due_actualization_reminders
     from planned_reminders import send_due_planned_payment_reminders
 
     db = SessionLocal()
@@ -63,12 +63,12 @@ async def _actualization_reminders_job() -> None:
                 from planned_reminders import send_upcoming_planned_payment_reminders
 
                 actualization_now = reminder_now(user.actualization_reminder_timezone, fallback_tz)
-                if REMINDER_TEST_INTERVAL is not None or schedule_reached(
+                if schedule_reached(
                     actualization_now, user.actualization_reminder_time
                 ):
                     send_due_actualization_reminders(db, user, actualization_now)
                 planned_now = reminder_now(user.planned_payment_reminder_timezone, fallback_tz)
-                if REMINDER_TEST_INTERVAL is not None or schedule_reached(
+                if schedule_reached(
                     planned_now, user.planned_payment_reminder_time
                 ):
                     send_due_planned_payment_reminders(db, user, planned_now)

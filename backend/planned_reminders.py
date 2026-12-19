@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
-from actualization import REMINDER_TEST_INTERVAL, ROBOT_PERSONA_ID
+from actualization import ROBOT_PERSONA_ID
 from models import AiChatMessage, Item, Transaction, User
 from timezones import effective_timezone, transaction_instant
 
@@ -18,13 +18,6 @@ _PLANNED_CLOSED_STATUSES = ("REALIZED", "SKIPPED")
 
 
 def _reminder_due_to_send(user: User, now_local: datetime) -> bool:
-    if REMINDER_TEST_INTERVAL is not None:
-        last = user.planned_payment_reminder_sent_at
-        if last is None:
-            return True
-        if last.tzinfo is None:
-            last = last.replace(tzinfo=timezone.utc)
-        return datetime.now(timezone.utc) - last >= REMINDER_TEST_INTERVAL
     from notification_schedule import repeat_is_due
 
     return repeat_is_due(

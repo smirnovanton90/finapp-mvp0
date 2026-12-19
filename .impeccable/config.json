@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "frontend/app/(app)/assets/[id]/page.tsx"
+        ],
+        "createdAt": "2026-12-17T10:28:30.692Z",
+        "reason": "Existing intentional income/expense row accent in asset detail; not introduced by mobile-layout unify"
+      }
+    ]
+  }
+}

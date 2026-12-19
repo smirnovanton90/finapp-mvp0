@@ -264,6 +264,8 @@ def _apply_transaction_list_filters(
     search_query: str | None = None,
     related_item_ids: list[int] | None = None,
     transfer_destination_item_ids: list[int] | None = None,
+    asset_flow_item_id: int | None = None,
+    asset_flow: str | None = None,
     parent_transaction_ids: list[int] | None = None,
     realizes_planned_ids: list[int] | None = None,
     realize_link_missing: bool = False,
@@ -405,6 +407,40 @@ def _apply_transaction_list_filters(
             Transaction.direction == "TRANSFER",
             Transaction.counterparty_item_id.in_(transfer_destination_item_ids),
         )
+    if asset_flow_item_id and asset_flow:
+        if asset_flow == "income_expense":
+            stmt = stmt.where(
+                Transaction.related_item_id == asset_flow_item_id,
+                Transaction.asset_link_type.in_(("ASSET_INCOME", "ASSET_EXPENSE")),
+            )
+        elif asset_flow == "income":
+            stmt = stmt.where(
+                Transaction.related_item_id == asset_flow_item_id,
+                Transaction.asset_link_type == "ASSET_INCOME",
+            )
+        elif asset_flow == "expense":
+            stmt = stmt.where(
+                Transaction.related_item_id == asset_flow_item_id,
+                Transaction.asset_link_type == "ASSET_EXPENSE",
+            )
+        elif asset_flow == "investment":
+            stmt = stmt.where(
+                or_(
+                    and_(
+                        Transaction.related_item_id == asset_flow_item_id,
+                        Transaction.asset_link_type.in_(
+                            ("ASSET_PURCHASE", "ASSET_INVESTMENT")
+                        ),
+                    ),
+                    and_(
+                        Transaction.direction == "TRANSFER",
+                        or_(
+                            Transaction.counterparty_item_id == asset_flow_item_id,
+                            Transaction.counterparty_card_item_id == asset_flow_item_id,
+                        ),
+                    ),
+                )
+            )
     if min_amount is not None or max_amount is not None:
         abs_amount = func.abs(Transaction.amount_primary_minor)
         if min_amount is not None:
@@ -776,6 +812,8 @@ def list_transactions_page(
     search_query: str | None = None,
     related_item_ids: list[int] | None = Query(default=None),
     transfer_destination_item_ids: list[int] | None = Query(default=None),
+    asset_flow_item_id: int | None = Query(default=None),
+    asset_flow: str | None = Query(default=None),
     parent_transaction_ids: list[int] | None = Query(default=None),
     realizes_planned_ids: list[int] | None = Query(default=None),
     realize_link_missing: bool = False,
@@ -812,6 +850,8 @@ def list_transactions_page(
         search_query=search_query,
         related_item_ids=related_item_ids,
         transfer_destination_item_ids=transfer_destination_item_ids,
+        asset_flow_item_id=asset_flow_item_id,
+        asset_flow=asset_flow,
         parent_transaction_ids=parent_transaction_ids,
         realizes_planned_ids=realizes_planned_ids,
         realize_link_missing=realize_link_missing,
@@ -899,6 +939,8 @@ def list_transactions_counts(
     search_query: str | None = None,
     related_item_ids: list[int] | None = Query(default=None),
     transfer_destination_item_ids: list[int] | None = Query(default=None),
+    asset_flow_item_id: int | None = Query(default=None),
+    asset_flow: str | None = Query(default=None),
     due_state: str | None = None,
     due_as_of: date | None = None,
     min_amount: int | None = Query(default=None, ge=0),
@@ -934,6 +976,8 @@ def list_transactions_counts(
         search_query=search_query,
         related_item_ids=related_item_ids,
         transfer_destination_item_ids=transfer_destination_item_ids,
+        asset_flow_item_id=asset_flow_item_id,
+        asset_flow=asset_flow,
         due_state=due_state,
         due_as_of=due_as_of,
         min_amount=min_amount,
@@ -976,6 +1020,8 @@ def list_transaction_filter_facets(
     search_query: str | None = None,
     related_item_ids: list[int] | None = Query(default=None),
     transfer_destination_item_ids: list[int] | None = Query(default=None),
+    asset_flow_item_id: int | None = Query(default=None),
+    asset_flow: str | None = Query(default=None),
     due_state: str | None = None,
     due_as_of: date | None = None,
     min_amount: int | None = Query(default=None, ge=0),
@@ -1011,6 +1057,8 @@ def list_transaction_filter_facets(
             search_query=search_query,
             related_item_ids=related_item_ids,
             transfer_destination_item_ids=transfer_destination_item_ids,
+            asset_flow_item_id=asset_flow_item_id,
+            asset_flow=asset_flow,
             due_state=due_state,
             due_as_of=due_as_of,
             min_amount=min_amount,

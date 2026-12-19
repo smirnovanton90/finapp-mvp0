@@ -445,6 +445,8 @@ function stableTransactionFilterKey(
     search_query: params.search_query ?? "",
     related_item_ids: ids(params.related_item_ids),
     transfer_destination_item_ids: ids(params.transfer_destination_item_ids),
+    asset_flow_item_id: params.asset_flow_item_id ?? null,
+    asset_flow: params.asset_flow ?? "",
     due_state: params.due_state ?? "",
     due_as_of: params.due_as_of ?? "",
     min_amount: params.min_amount ?? null,
@@ -2820,6 +2822,23 @@ function TransactionsView({
     (hasPlanDeepLink && presetParam === "planned");
   const isPlannedPreset = presetParam === "planned" && !isPlanPreset;
   const isCashflowPreset = searchParams.get("preset") === "cashflow";
+  const isAssetFlowPreset = presetParam === "asset-flow";
+  const assetFlowItemIdRaw = searchParams.get("asset_id");
+  const assetFlowItemId = (() => {
+    if (!assetFlowItemIdRaw) return null;
+    const id = Number(assetFlowItemIdRaw);
+    return Number.isFinite(id) && id > 0 ? id : null;
+  })();
+  const assetFlowKindParam = searchParams.get("flow");
+  const assetFlowKind: "income_expense" | "income" | "expense" | "investment" | null =
+    assetFlowKindParam === "income_expense" ||
+    assetFlowKindParam === "income" ||
+    assetFlowKindParam === "expense" ||
+    assetFlowKindParam === "investment"
+      ? assetFlowKindParam
+      : null;
+  const assetFlowPresetActive =
+    isAssetFlowPreset && assetFlowItemId != null && assetFlowKind != null;
   const cashflowDirectionParam = searchParams.get("direction");
   const cashflowBucketParam = searchParams.get("bucket");
   const cashflowMonthParam = searchParams.get("month");
@@ -5197,6 +5216,10 @@ function TransactionsView({
         search_query: searchQuery || undefined,
         related_item_ids: relatedItemFilterIds,
         transfer_destination_item_ids: transferDestinationItemFilterIds,
+        asset_flow_item_id:
+          assetFlowPresetActive && assetFlowItemId != null ? assetFlowItemId : undefined,
+        asset_flow:
+          assetFlowPresetActive && assetFlowKind != null ? assetFlowKind : undefined,
         min_amount: minAmount ?? undefined,
         max_amount: maxAmount ?? undefined,
         source:
@@ -5219,6 +5242,9 @@ function TransactionsView({
     counterpartyMissing,
     relatedItemFilterIds,
     transferDestinationItemFilterIds,
+    assetFlowPresetActive,
+    assetFlowItemId,
+    assetFlowKind,
     currencyItemIds,
     dateFrom,
     dateTo,
@@ -5266,7 +5292,8 @@ function TransactionsView({
       isTodayPlannedPreset ||
       isPlanPreset ||
       isIdsPreset ||
-      cashflowPresetActive
+      cashflowPresetActive ||
+      assetFlowPresetActive
     )
       return true;
     if (planMissing) return true;
@@ -5308,6 +5335,7 @@ function TransactionsView({
     isPlanPreset,
     isIdsPreset,
     cashflowPresetActive,
+    assetFlowPresetActive,
     planMissing,
     realizeLinkFilter,
     dueFilter,
@@ -6204,7 +6232,8 @@ function TransactionsView({
     isIdsPreset ||
     Boolean(searchParams.get("item_id")) ||
     Boolean(searchParams.get("counterparty_id")) ||
-    Boolean(searchParams.get("category_id"));
+    Boolean(searchParams.get("category_id")) ||
+    assetFlowPresetActive;
 
   const [filtersReady, setFiltersReady] = useState(false);
 
@@ -6440,6 +6469,8 @@ function TransactionsView({
       "chain_filter",
       "ids",
       "item_id",
+      "asset_id",
+      "flow",
     ] as const;
     let changed = false;
     for (const key of filterParamKeys) {

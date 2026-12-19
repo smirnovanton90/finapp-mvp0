@@ -21,9 +21,7 @@ import {
   ChevronUp,
   Plus,
   MessageSquare,
-  ExternalLink,
   Calendar,
-  CalendarCheck,
 } from "lucide-react";
 import { AppLoadingScreen } from "@/components/app-loading-screen";
 import { DetailActionsBar, type DetailAction } from "@/components/detail-actions-bar";
@@ -97,7 +95,7 @@ import {
   formatSize,
   getTodayDateKey,
 } from "@/lib/asset-item-form-constants";
-import { ACCENT, ACCENT2, ACCENT_FILL_LIGHT_SOLID, ACTIVE_TEXT_DARK, GREEN, RED, PLACEHOLDER_COLOR_DARK, BACKGROUND_DT, MODAL_BG, GREEN_FILL, RED_FILL, TX_HEADER_EXPENSE_BG, TX_HEADER_INCOME_BG, TX_HEADER_TRANSFER_BG } from "@/lib/colors";
+import { ACCENT, ACCENT2, ACCENT_FILL_LIGHT_SOLID, ACTIVE_TEXT_DARK, GREEN, RED, PLACEHOLDER_COLOR_DARK, BACKGROUND_DT, MODAL_BG, GREEN_FILL, RED_FILL, TX_HEADER_TRANSFER_BG } from "@/lib/colors";
 import {
   ASSET_DETAIL_HEADER_GRADIENT_TX,
   LIABILITY_DETAIL_HEADER_GRADIENT_TX,
@@ -105,7 +103,7 @@ import {
   PINK_GRADIENT,
 } from "@/lib/gradients";
 import { TYPE_ICON_BY_CODE } from "@/lib/asset-icons";
-import { addIconPath, assetIconPath, checkpointIconPath, checkpointsSectionIconPath, closeIconPath, deleteIconPath, editIconPath, refreshIconPath, transactionTypeIconPath, transactionsNavIconPath } from "@/lib/image-paths";
+import { addIconPath, assetIconPath, assetSectionIconPath, checkpointIconPath, checkpointsSectionIconPath, closeIconPath, deleteIconPath, editIconPath, refreshIconPath, transactionKindIconPath, transactionTypeIconPath, transactionsNavIconPath } from "@/lib/image-paths";
 import {
   DetailHeaderPhotoBackdrop,
   DetailHeaderPhotoStage,
@@ -144,6 +142,9 @@ import { CardIcon } from "@/components/card-icon";
 import { Tooltip } from "@/components/ui/tooltip";
 import { downsamplePoints } from "@/lib/downsample";
 import { AssetCostChartCanvas } from "@/components/asset-cost-chart-canvas";
+import { ConfirmModal } from "@/components/confirm-modal";
+import { useMobileOverlayScrollLock } from "@/hooks/use-mobile-overlay-scroll-lock";
+import { useMobileSheetSlide } from "@/hooks/use-mobile-sheet-slide";
 import { useCounterpartyImage } from "@/hooks/use-counterparty-image";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -264,12 +265,71 @@ const INTEREST_PAYOUT_LABELS: Record<string, string> = {
 };
 
 type DetailYields = {
+  dateStart: string;
+  dateEnd: string;
+  daysCount: number;
+  annualFactor: number;
+  avgDailyRub: number;
+  avgDailyCurrency: number | null;
+  incomeFromAsset: number;
+  expenseForAsset: number;
+  incomeFromAssetInCurrency: number | null;
+  expenseForAssetInCurrency: number | null;
+  investedCents: number;
+  currentMarketValueCents: number | null;
   yieldAssetAnnualRub: number | null;
   yieldAssetAnnualCurrency: number | null;
   yieldInvestmentsAnnualRub: number | null;
   yieldInvestmentsAnnualCurrency: number | null;
   hasMarketPrimary: boolean;
+  fxProfitRub: number | null;
+  incomeRubCents: number;
+  expenseRubCents: number;
+  investedRubCents: number;
+  sellValueRubCents: number | null;
 };
+
+function formatPeriodDay(dateKey: string): string {
+  const [y, m, d] = dateKey.split("-");
+  return y && m && d ? `${d}.${m}.${y}` : dateKey;
+}
+
+function YieldBreakdownRow({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <span className="min-w-0 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+        {label}
+      </span>
+      <div className="shrink-0 text-right text-sm font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function YieldAmount({
+  cents,
+  currencyCode,
+}: {
+  cents: number | null;
+  currencyCode: string;
+}) {
+  if (cents == null) {
+    return <span>—</span>;
+  }
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span className="tabular-nums">{formatAmount(cents)}</span>
+      <CurrencyChip code={currencyCode} className="shrink-0" />
+    </span>
+  );
+}
 
 function formatAnnualRateChipLabel(rate: number): string {
   const body = new Intl.NumberFormat("ru-RU", {
@@ -303,16 +363,25 @@ function formatLoanEndSummary(item: ItemOut): string | null {
   return `до ${formatPlanDate(item.deposit_end_date)}`;
 }
 
+const ASSET_INCOME_PLATE_GRADIENT =
+  "linear-gradient(135deg, #1B3A32 0%, #16352F 38%, #14152F 100%)";
+const ASSET_EXPENSE_PLATE_GRADIENT =
+  "linear-gradient(135deg, #3A1F28 0%, #2C1C2A 38%, #14152F 100%)";
+
 function MobileAssetNavLink({
   href,
   shimmerClass,
+  background,
   iconSrc,
   label,
+  meta,
 }: {
   href: string;
-  shimmerClass: string;
+  shimmerClass?: string;
+  background?: string;
   iconSrc: string;
   label: string;
+  meta?: ReactNode;
 }) {
   return (
     <Link
@@ -322,6 +391,13 @@ function MobileAssetNavLink({
         shimmerClass,
         "flex w-full items-center gap-3 px-4 py-4 active:opacity-90"
       )}
+      style={
+        shimmerClass
+          ? undefined
+          : background
+            ? { backgroundImage: background }
+            : { backgroundColor: MODAL_BG }
+      }
     >
       <NextImage
         src={iconSrc}
@@ -332,12 +408,15 @@ function MobileAssetNavLink({
         className="size-7 shrink-0 object-contain"
         aria-hidden
       />
-      <h3
-        className="min-w-0 flex-1 truncate text-lg font-medium"
-        style={{ color: ACTIVE_TEXT_DARK }}
-      >
-        {label}
-      </h3>
+      <div className="min-w-0 flex-1">
+        <h3
+          className="text-lg font-medium leading-snug"
+          style={{ color: ACTIVE_TEXT_DARK }}
+        >
+          {label}
+        </h3>
+        {meta ? <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">{meta}</div> : null}
+      </div>
       <ChevronRight
         className="size-5 shrink-0"
         strokeWidth={2}
@@ -356,25 +435,22 @@ function DetailMetricValue({ children }: { children: ReactNode }) {
   );
 }
 
-function YieldPercentValue({ value, code }: { value: number; code: string }) {
+function YieldPercentValue({ value }: { value: number }) {
   return (
-    <span className="inline-flex items-center gap-1.5">
-      <span
-        className="text-[22px] font-semibold leading-7 tabular-nums"
-        style={
-          value >= 0
-            ? {
-                background: PINK_GRADIENT,
-                WebkitBackgroundClip: "text",
-                WebkitTextFillColor: "transparent",
-                backgroundClip: "text",
-              }
-            : { color: RED }
-        }
-      >
-        {formatYieldPercent(value)}
-      </span>
-      <CurrencyChip code={code} className="shrink-0" />
+    <span
+      className="text-[22px] font-semibold leading-7 tabular-nums"
+      style={
+        value >= 0
+          ? {
+              background: PINK_GRADIENT,
+              WebkitBackgroundClip: "text",
+              WebkitTextFillColor: "transparent",
+              backgroundClip: "text",
+            }
+          : { color: RED }
+      }
+    >
+      {formatYieldPercent(value)}
     </span>
   );
 }
@@ -390,9 +466,8 @@ function MobileAssetDetailCards({
   const isCurrencyAsset = currencyCode !== "RUB";
   const rentRub = yields?.yieldAssetAnnualRub ?? null;
   const rentCur = isCurrencyAsset ? (yields?.yieldAssetAnnualCurrency ?? null) : null;
-  const showInvestments = Boolean(yields?.hasMarketPrimary);
-  const invRub = showInvestments ? (yields?.yieldInvestmentsAnnualRub ?? null) : null;
-  const invCur = showInvestments && isCurrencyAsset ? (yields?.yieldInvestmentsAnnualCurrency ?? null) : null;
+  const invRub = yields?.yieldInvestmentsAnnualRub ?? null;
+  const invCur = isCurrencyAsset ? (yields?.yieldInvestmentsAnnualCurrency ?? null) : null;
   const showRent = rentRub != null || rentCur != null;
   const showInv = invRub != null || invCur != null;
 
@@ -412,43 +487,207 @@ function MobileAssetDetailCards({
 
   const showInterestPayoutCard = isInterestAsset && payoutLabel != null;
 
+  const [rentCalcOpen, setRentCalcOpen] = useState(false);
+  const [invCalcOpen, setInvCalcOpen] = useState(false);
+
   if (!showRent && !showInv && !showInterestPayoutCard && loanRows.length === 0) return null;
 
   const detailPlate = (
     title: string,
     value: ReactNode,
-    key?: string
+    key?: string,
+    breakdown?: ReactNode
   ) => (
     <section
       key={key ?? title}
-      className={cn(surfaceClass, "flex flex-col gap-2 px-4 py-4")}
+      className={cn(surfaceClass, "flex flex-col gap-3 px-4 py-4")}
       style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
     >
       <h2 className="truncate text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
         {title}
       </h2>
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">{value}</div>
+      {breakdown}
     </section>
   );
+
+  const yieldPlate = (
+    title: string,
+    values: ReactNode,
+    calcOpen: boolean,
+    onToggleCalc: () => void,
+    breakdown: ReactNode
+  ) => (
+    <section
+      className={cn(surfaceClass, "flex flex-col gap-3 px-4 py-4")}
+      style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+    >
+      <div className="flex min-w-0 items-center justify-between gap-3">
+        <h2 className="min-w-0 truncate text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+          {title}
+        </h2>
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
+          {values}
+        </div>
+      </div>
+      <button
+        type="button"
+        className="flex w-full items-center justify-between gap-3 text-left active:opacity-80"
+        aria-expanded={calcOpen}
+        onClick={onToggleCalc}
+      >
+        <span className="text-sm font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+          {calcOpen ? "Скрыть расчет" : "Показать расчет"}
+        </span>
+        {calcOpen ? (
+          <ChevronUp className="size-4 shrink-0" strokeWidth={2} style={{ color: PLACEHOLDER_COLOR_DARK }} />
+        ) : (
+          <ChevronDown className="size-4 shrink-0" strokeWidth={2} style={{ color: PLACEHOLDER_COLOR_DARK }} />
+        )}
+      </button>
+      {calcOpen ? breakdown : null}
+    </section>
+  );
+
+  const periodLabel = yields
+    ? `${formatPeriodDay(yields.dateStart)} — ${formatPeriodDay(yields.dateEnd)} · ${yields.daysCount} дн.`
+    : null;
+  const annualLabel = yields && yields.daysCount > 0
+    ? `365 / ${yields.daysCount}`
+    : null;
+
+  const rentBreakdown = yields && showRent ? (
+    <div className="flex flex-col gap-2 border-t border-white/10 pt-3">
+      <p className="text-xs leading-snug" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+        (Доход − Расход{yields.fxProfitRub ? " + Курсовые разницы" : ""}) / Среднедневная стоимость × {annualLabel}
+      </p>
+      {rentRub != null ? (
+        <div className="flex flex-col gap-1.5">
+          {isCurrencyAsset ? (
+            <span className="text-xs font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }}>RUB</span>
+          ) : null}
+          <YieldBreakdownRow label="Доход">
+            <YieldAmount cents={yields.incomeRubCents} currencyCode="RUB" />
+          </YieldBreakdownRow>
+          <YieldBreakdownRow label="Расход">
+            <YieldAmount cents={yields.expenseRubCents} currencyCode="RUB" />
+          </YieldBreakdownRow>
+          {yields.fxProfitRub != null && yields.fxProfitRub !== 0 ? (
+            <YieldBreakdownRow label="Курсовые разницы">
+              <YieldAmount cents={yields.fxProfitRub} currencyCode="RUB" />
+            </YieldBreakdownRow>
+          ) : null}
+          <YieldBreakdownRow label="Среднедневная стоимость">
+            <YieldAmount cents={Math.round(yields.avgDailyRub * 100)} currencyCode="RUB" />
+          </YieldBreakdownRow>
+        </div>
+      ) : null}
+      {rentCur != null && yields.incomeFromAssetInCurrency != null && yields.expenseForAssetInCurrency != null && yields.avgDailyCurrency != null ? (
+        <div className="flex flex-col gap-1.5">
+          <span className="text-xs font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }}>{currencyCode}</span>
+          <YieldBreakdownRow label="Доход">
+            <YieldAmount cents={Math.round(yields.incomeFromAssetInCurrency * 100)} currencyCode={currencyCode} />
+          </YieldBreakdownRow>
+          <YieldBreakdownRow label="Расход">
+            <YieldAmount cents={Math.round(yields.expenseForAssetInCurrency * 100)} currencyCode={currencyCode} />
+          </YieldBreakdownRow>
+          <YieldBreakdownRow label="Среднедневная стоимость">
+            <YieldAmount cents={Math.round(yields.avgDailyCurrency * 100)} currencyCode={currencyCode} />
+          </YieldBreakdownRow>
+        </div>
+      ) : null}
+      {periodLabel ? (
+        <YieldBreakdownRow label="Период">
+          <span className="tabular-nums">{periodLabel}</span>
+        </YieldBreakdownRow>
+      ) : null}
+      {rentRub != null && yields.avgDailyRub > 0 && yields.daysCount > 0 ? (
+        <p className="break-words text-xs leading-snug tabular-nums" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+          (({formatAmount(yields.incomeRubCents)} − {formatAmount(yields.expenseRubCents)}
+          {yields.fxProfitRub ? ` + ${formatAmount(yields.fxProfitRub)}` : ""}) / {formatAmount(Math.round(yields.avgDailyRub * 100))}) × 365 / {yields.daysCount} = {formatYieldPercent(rentRub)}
+        </p>
+      ) : null}
+    </div>
+  ) : null;
+
+  const invBreakdown = yields && showInv ? (
+    <div className="flex flex-col gap-2 border-t border-white/10 pt-3">
+      <p className="text-xs leading-snug" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+        ((Доход − Расход) + (Стоимость продажи − Вложения)) / Вложения × {annualLabel}
+      </p>
+      {invRub != null ? (
+        <div className="flex flex-col gap-1.5">
+          {isCurrencyAsset ? (
+            <span className="text-xs font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }}>RUB</span>
+          ) : null}
+          <YieldBreakdownRow label="Доход">
+            <YieldAmount cents={yields.incomeRubCents} currencyCode="RUB" />
+          </YieldBreakdownRow>
+          <YieldBreakdownRow label="Расход">
+            <YieldAmount cents={yields.expenseRubCents} currencyCode="RUB" />
+          </YieldBreakdownRow>
+          <YieldBreakdownRow label="Стоимость продажи">
+            <YieldAmount cents={yields.sellValueRubCents} currencyCode="RUB" />
+          </YieldBreakdownRow>
+          <YieldBreakdownRow label="Вложения">
+            <YieldAmount cents={yields.investedRubCents} currencyCode="RUB" />
+          </YieldBreakdownRow>
+        </div>
+      ) : null}
+      {invCur != null && yields.incomeFromAssetInCurrency != null && yields.expenseForAssetInCurrency != null ? (
+        <div className="flex flex-col gap-1.5">
+          <span className="text-xs font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }}>{currencyCode}</span>
+          <YieldBreakdownRow label="Доход">
+            <YieldAmount cents={Math.round(yields.incomeFromAssetInCurrency * 100)} currencyCode={currencyCode} />
+          </YieldBreakdownRow>
+          <YieldBreakdownRow label="Расход">
+            <YieldAmount cents={Math.round(yields.expenseForAssetInCurrency * 100)} currencyCode={currencyCode} />
+          </YieldBreakdownRow>
+          <YieldBreakdownRow label="Стоимость продажи">
+            <YieldAmount cents={yields.currentMarketValueCents} currencyCode={currencyCode} />
+          </YieldBreakdownRow>
+          <YieldBreakdownRow label="Вложения">
+            <YieldAmount cents={yields.investedCents} currencyCode={currencyCode} />
+          </YieldBreakdownRow>
+        </div>
+      ) : null}
+      {periodLabel ? (
+        <YieldBreakdownRow label="Период">
+          <span className="tabular-nums">{periodLabel}</span>
+        </YieldBreakdownRow>
+      ) : null}
+      {invRub != null && yields.investedRubCents > 0 && yields.daysCount > 0 ? (
+        <p className="break-words text-xs leading-snug tabular-nums" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+          (({formatAmount(yields.incomeRubCents)} − {formatAmount(yields.expenseRubCents)}) + ({yields.sellValueRubCents != null ? formatAmount(yields.sellValueRubCents) : "—"} − {formatAmount(yields.investedRubCents)})) / {formatAmount(yields.investedRubCents)} × 365 / {yields.daysCount} = {formatYieldPercent(invRub)}
+        </p>
+      ) : null}
+    </div>
+  ) : null;
 
   return (
     <>
       {showRent
-        ? detailPlate(
+        ? yieldPlate(
             "Рентабельность",
             <>
-              {rentRub != null ? <YieldPercentValue value={rentRub} code="RUB" /> : null}
-              {rentCur != null ? <YieldPercentValue value={rentCur} code={currencyCode} /> : null}
-            </>
+              {rentRub != null ? <YieldPercentValue value={rentRub} /> : null}
+              {rentCur != null ? <YieldPercentValue value={rentCur} /> : null}
+            </>,
+            rentCalcOpen,
+            () => setRentCalcOpen((open) => !open),
+            rentBreakdown
           )
         : null}
       {showInv
-        ? detailPlate(
+        ? yieldPlate(
             "Доходность вложений",
             <>
-              {invRub != null ? <YieldPercentValue value={invRub} code="RUB" /> : null}
-              {invCur != null ? <YieldPercentValue value={invCur} code={currencyCode} /> : null}
-            </>
+              {invRub != null ? <YieldPercentValue value={invRub} /> : null}
+              {invCur != null ? <YieldPercentValue value={invCur} /> : null}
+            </>,
+            invCalcOpen,
+            () => setInvCalcOpen((open) => !open),
+            invBreakdown
           )
         : null}
       {showInterestPayoutCard
@@ -471,12 +710,13 @@ export default function AssetDetailPage() {
   const [marketValues, setMarketValues] = useState<ItemMarketValueOut[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [savingPrimary, setSavingPrimary] = useState(false);
   const [savingFrequency, setSavingFrequency] = useState(false);
   const [costHistoryOpen, setCostHistoryOpen] = useState<"balance" | "acquisition" | "invested" | "market" | null>(null);
-  const [mobileCostOverlayKey, setMobileCostOverlayKey] = useState<"balance" | "acquisition" | "invested" | "market" | null>(null);
-  /** Период для графика стоимости на мобильной: Н (неделя), М (месяц), Г (год), all (за весь период). */
-  const [mobileCostPeriod, setMobileCostPeriod] = useState<"week" | "month" | "year" | "all">("month");
+  const [pendingPrimaryKind, setPendingPrimaryKind] = useState<PrimaryValueKind | null>(null);
+  const [confirmingPrimary, setConfirmingPrimary] = useState(false);
+  const primaryConfirmSheetOpen = !viewportIsDesktop && pendingPrimaryKind != null;
+  const primaryConfirmSheet = useMobileSheetSlide(primaryConfirmSheetOpen, 320, "bottom");
+  useMobileOverlayScrollLock(primaryConfirmSheet.shouldRender);
   const costHistoryInitializedForItemIdRef = useRef<number | null>(null);
   useEffect(() => {
     if (!item) return;
@@ -528,21 +768,14 @@ export default function AssetDetailPage() {
   const [rentabilityOpen, setRentabilityOpen] = useState<"income" | "expense" | null>(null);
   const [categories, setCategories] = useState<CategoryNode[]>([]);
   const [checkpoints, setCheckpoints] = useState<BalanceCheckpointOut[]>([]);
-  /** Мобильные шторки списков: контрольные точки / стоимости / доходы / расходы */
-  const [mobileListSheet, setMobileListSheet] = useState<
-    "checkpoints" | "values" | "income" | "expense" | null
-  >(null);
+  /** Мобильная шторка контрольных точек. */
+  const [mobileListSheet, setMobileListSheet] = useState<"checkpoints" | null>(null);
   /** Сколько КТ показывать в мобильном блоке (старт 3, «Показать ещё» +5). */
   const [mobileCheckpointVisibleCount, setMobileCheckpointVisibleCount] = useState(3);
   /** Раскрытая карточка КТ на мобильном (кнопки редактировать / удалить). */
   const [mobileCheckpointExpandedId, setMobileCheckpointExpandedId] = useState<number | null>(null);
   /** Раскрытие остальных стоимостей под основной карточкой (как split / привязанные карты). */
   const [mobileCostValuesExpanded, setMobileCostValuesExpanded] = useState(false);
-  /** Раскрытие карточек доходов/расходов на мобильном (как виджет на дэшборде). */
-  const [mobileCashflowExpanded, setMobileCashflowExpanded] = useState<{
-    income: boolean;
-    expense: boolean;
-  }>({ income: false, expense: false });
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [checkpointWizardOpen, setCheckpointWizardOpen] = useState(false);
@@ -693,40 +926,12 @@ export default function AssetDetailPage() {
     await Promise.all([load(true), loadItemsAndCounterparties(), refetchCostHistory(true)]);
   });
 
-  const toLocalDateKey = useCallback((d: Date) => {
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, "0");
-    const day = String(d.getDate()).padStart(2, "0");
-    return `${y}-${m}-${day}`;
-  }, []);
-
-  /** Границы текущего календарного периода для мобильного графика стоимости. Возвращает [startDateKey, endDateKey] в формате YYYY-MM-DD. */
+  /** Границы графика стоимости: от даты появления актива до текущего дня. */
   const mobileCostPeriodBounds = useMemo((): [string, string] => {
-    if (mobileCostPeriod === "all") {
-      const end = item?.closed_at ? item.closed_at.slice(0, 10) : todayDateKey(displayTimezone);
-      const start = item?.open_date ?? end;
-      return [start, end];
-    }
-    const now = new Date();
-    const year = now.getFullYear();
-    const month = now.getMonth();
-    if (mobileCostPeriod === "year") {
-      return [`${year}-01-01`, `${year}-12-31`];
-    }
-    if (mobileCostPeriod === "month") {
-      const first = new Date(year, month, 1);
-      const last = new Date(year, month + 1, 0);
-      return [toLocalDateKey(first), toLocalDateKey(last)];
-    }
-    // week: понедельник — воскресенье
-    const dayOfWeek = now.getDay();
-    const daysToMonday = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
-    const monday = new Date(now);
-    monday.setDate(now.getDate() - daysToMonday);
-    const sunday = new Date(monday);
-    sunday.setDate(monday.getDate() + 6);
-    return [toLocalDateKey(monday), toLocalDateKey(sunday)];
-  }, [mobileCostPeriod, toLocalDateKey, item?.open_date, item?.closed_at, displayTimezone]);
+    const end = item?.closed_at ? item.closed_at.slice(0, 10) : todayDateKey(displayTimezone);
+    const start = item?.open_date ?? end;
+    return [start, end];
+  }, [item?.open_date, item?.closed_at, displayTimezone]);
 
   const openCheckpointModal = useCallback((editId: number | null) => {
     setCheckpointEditId(editId);
@@ -1981,70 +2186,79 @@ export default function AssetDetailPage() {
       .map((p) => ({ date: p.date, value: p.market_quantity_units! }));
   }, [costHistoryData]);
 
-  /** На мобильной — точки в выбранном периоде (Н/М/Г), на десктопе — все точки; сверху — downsample. */
+  /** Точки графика стоимости за весь срок жизни актива. */
   const costHistoryPointsForChart = useMemo(() => {
     const points = costHistoryData?.points ?? [];
-    const ranged = isDesktop
-      ? points
-      : (() => {
-          const [start, end] = mobileCostPeriodBounds;
-          return points.filter((p) => p.date >= start && p.date <= end);
-        })();
-    return downsamplePoints(ranged, 180);
-  }, [costHistoryData?.points, isDesktop, mobileCostPeriodBounds]);
+    const [start, end] = mobileCostPeriodBounds;
+    return downsamplePoints(
+      points.filter((p) => p.date >= start && p.date <= end),
+      180
+    );
+  }, [costHistoryData?.points, mobileCostPeriodBounds]);
 
-  const costChartSeries = useMemo(() => {
+  const costChartSeriesByKey = useMemo(() => {
     const points = costHistoryPointsForChart;
-    const openKey = isDesktop ? costHistoryOpen : mobileCostOverlayKey;
-    if (!openKey || !points.length) return [];
-    const key = openKey === "balance" ? "balance" : openKey === "acquisition" ? "acquisition" : openKey === "invested" ? "invested" : "market";
-    const raw = points.map((p) => {
-      let valueRub: number;
-      if (key === "market" && p.market_price_rub != null && p.market_quantity_units != null) {
-        valueRub = (p.market_price_rub * p.market_quantity_units) / 100;
-      } else {
-        valueRub = ((p as unknown as Record<string, number | null>)[key] ?? 0) / 100;
-      }
-      const hasValue = key === "market"
-        ? (p.market_price_rub != null && p.market_quantity_units != null) || p.market != null
-        : (p as unknown as Record<string, number | null>)[key] != null;
-      const base = { date: p.date, valueRub, hasValue };
+    const build = (key: "balance" | "acquisition" | "invested" | "market") => {
+      if (!points.length) return [];
+      const raw = points.map((p) => {
+        let valueRub: number;
+        if (key === "market" && p.market_price_rub != null && p.market_quantity_units != null) {
+          valueRub = (p.market_price_rub * p.market_quantity_units) / 100;
+        } else {
+          valueRub = ((p as unknown as Record<string, number | null>)[key] ?? 0) / 100;
+        }
+        const hasValue = key === "market"
+          ? (p.market_price_rub != null && p.market_quantity_units != null) || p.market != null
+          : (p as unknown as Record<string, number | null>)[key] != null;
+        const base = { date: p.date, valueRub, hasValue };
+        if (key === "market") {
+          return {
+            ...base,
+            marketQuantityUnits: p.market_quantity_units ?? undefined,
+            marketPriceRub: p.market_price_rub ?? undefined,
+          };
+        }
+        return base;
+      });
       if (key === "market") {
-        return {
-          ...base,
-          marketQuantityUnits: p.market_quantity_units ?? undefined,
-          marketPriceRub: p.market_price_rub ?? undefined,
-        };
+        const firstWithValue = raw.find((p) => p.hasValue && p.valueRub > 0);
+        const fillValue = firstWithValue?.valueRub ?? 0;
+        return raw.map((p) =>
+          !p.hasValue && fillValue > 0 ? { ...p, valueRub: fillValue } : p
+        );
       }
-      return base;
-    });
-    // Для рыночной стоимости: начальные даты без цены заполняем первой известной ценой (forward-fill), чтобы график не показывал нули
-    if (key === "market") {
-      const firstWithValue = raw.find((p) => p.hasValue && p.valueRub > 0);
-      const fillValue = firstWithValue?.valueRub ?? 0;
-      return raw.map((p) =>
-        !p.hasValue && fillValue > 0 ? { ...p, valueRub: fillValue } : p
-      );
-    }
-    return raw;
-  }, [costHistoryPointsForChart, costHistoryOpen, mobileCostOverlayKey, isDesktop]);
+      return raw;
+    };
+    return {
+      balance: build("balance"),
+      acquisition: build("acquisition"),
+      invested: build("invested"),
+      market: build("market"),
+    };
+  }, [costHistoryPointsForChart]);
 
-  // Источник истины — валюта счёта: costChartSeries в минорных единицах валюты актива. В режиме RUB пересчитываем по курсу на дату точки (рубли меняются от курса).
-  const costChartDisplaySeries = useMemo(() => {
-    if (!item?.currency_code || item.currency_code === "RUB") return costChartSeries;
-    if (costChartCurrency === "CURRENCY") return costChartSeries; // в валюте актива — как есть (стабильная сумма)
-    // RUB: рублёвый эквивалент = сумма в валюте актива × курс на дату точки (курс на каждую дату — рубли колеблются)
-    const latestRate = latestRatesByCurrency.get((item.currency_code ?? "").toUpperCase())?.rate ?? null;
-    return costChartSeries.map((p) => {
-      const rate = getRateForDateKey(p.date) ?? latestRate;
-      const valueInRub = rate != null && rate > 0 ? p.valueRub * rate : (latestRate != null ? p.valueRub * latestRate : p.valueRub);
-      return { ...p, valueRub: valueInRub };
-    });
-  }, [costChartSeries, costChartCurrency, item?.currency_code, getRateForDateKey, latestRatesByCurrency]);
+  const costChartDisplaySeriesByKey = useMemo(() => {
+    const toDisplay = (series: typeof costChartSeriesByKey.balance) => {
+      if (!item?.currency_code || item.currency_code === "RUB") return series;
+      if (costChartCurrency === "CURRENCY") return series;
+      const latestRate = latestRatesByCurrency.get((item.currency_code ?? "").toUpperCase())?.rate ?? null;
+      return series.map((p) => {
+        const rate = getRateForDateKey(p.date) ?? latestRate;
+        const valueInRub = rate != null && rate > 0 ? p.valueRub * rate : (latestRate != null ? p.valueRub * latestRate : p.valueRub);
+        return { ...p, valueRub: valueInRub };
+      });
+    };
+    return {
+      balance: toDisplay(costChartSeriesByKey.balance),
+      acquisition: toDisplay(costChartSeriesByKey.acquisition),
+      invested: toDisplay(costChartSeriesByKey.invested),
+      market: toDisplay(costChartSeriesByKey.market),
+    };
+  }, [costChartSeriesByKey, costChartCurrency, item?.currency_code, getRateForDateKey, latestRatesByCurrency]);
 
   useEffect(() => {
     setCostChartCurrency(item?.currency_code && item.currency_code !== "RUB" ? "CURRENCY" : "RUB");
-  }, [costHistoryOpen, item?.currency_code]);
+  }, [item?.currency_code]);
 
 
   /** График количества без правой колонки значений — не наследуем right:120 от графика стоимости. */
@@ -2316,6 +2530,17 @@ export default function AssetDetailPage() {
     const revaluationProfitRub = dynamics?.profitLossFromPriceRub ?? null;
     const fxProfitRub = dynamics?.courseDiffRub ?? null;
 
+    const investedRubCentsForYield = !isCurrencyAsset
+      ? investedCents
+      : rateEndOfPeriod && rateEndOfPeriod > 0
+        ? Math.round((investedCents / 100) * rateEndOfPeriod * 100)
+        : investedRubCents;
+    const sellValueRubCents =
+      costs?.market_value_rub ??
+      (sellValueCentsAsset != null && isCurrencyAsset && rateEndOfPeriod && rateEndOfPeriod > 0
+        ? Math.round((sellValueCentsAsset / 100) * rateEndOfPeriod * 100)
+        : sellValueCentsAsset);
+
     return {
       dateStart,
       dateEnd,
@@ -2341,6 +2566,10 @@ export default function AssetDetailPage() {
       yieldInvestmentsAnnualCurrency,
       revaluationProfitRub,
       fxProfitRub,
+      incomeRubCents,
+      expenseRubCents,
+      investedRubCents: investedRubCentsForYield,
+      sellValueRubCents,
     };
   }, [item, todayKey, effectiveEndDate, costHistoryData, dynamicsTxsActive, dynamics, costs, getRateForDateKey]);
 
@@ -2357,7 +2586,7 @@ export default function AssetDetailPage() {
     const invHasRub = profitability.yieldInvestmentsAnnualRub != null;
     const invHasCur = isCurrencyAsset && profitability.yieldInvestmentsAnnualCurrency != null;
     const showRent = rentHasRub || rentHasCur;
-    const showInv = profitability.hasMarketPrimary && (invHasRub || invHasCur);
+    const showInv = invHasRub || invHasCur;
     if (!showRent && !showInv) return null;
     const rentRubNumerator = (profitability.incomeFromAsset - profitability.expenseForAsset) / 100 + (profitability.fxProfitRub ?? 0) / 100;
     const rentRubTooltip = (
@@ -2548,14 +2777,11 @@ export default function AssetDetailPage() {
     if (!item) return;
     const payload = buildItemCreatePayload({ primary_value_kind: value });
     if (!payload) return;
-    setSavingPrimary(true);
     try {
       const updated = await updateItem(item.id, payload);
       setItem(updated);
-    } catch (e: any) {
-      setError(e?.message ?? "Не удалось сохранить");
-    } finally {
-      setSavingPrimary(false);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Не удалось сохранить");
     }
   };
 
@@ -2822,33 +3048,29 @@ export default function AssetDetailPage() {
     isMobileOverlay: boolean;
   }) => {
     const { rowKey, isMobileOverlay } = opts;
+    const series = costChartSeriesByKey[rowKey];
+    const displaySeries = costChartDisplaySeriesByKey[rowKey];
     return (
-      <div className={`${isMobileOverlay ? "px-4 pt-0 pb-4" : "p-4 pt-0"} ${!isDesktop && !isMobileOverlay ? "min-w-0 overflow-x-auto" : ""}`} style={{ backgroundColor: "transparent" }}>
+      <div className="min-w-0" style={{ backgroundColor: "transparent" }}>
         {item.currency_code && item.currency_code !== "RUB" ? (
-          <div className={`mb-3 flex flex-wrap items-center justify-end gap-2 ${isMobileOverlay ? "px-4" : ""}`}>
-            {item.currency_code && item.currency_code !== "RUB" && (
-              <SegmentedSelector
-                options={[{ value: "RUB", label: "RUB" }, { value: "CURRENCY", label: item.currency_code }]}
-                value={costChartCurrency}
-                onChange={(v) => setCostChartCurrency(v === "RUB" || v === "CURRENCY" ? v : "RUB")}
-                segmentWidth="auto"
-                className="w-fit shrink-0"
-              />
-            )}
+          <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
+            <SegmentedSelector
+              options={[{ value: "RUB", label: "RUB" }, { value: "CURRENCY", label: item.currency_code }]}
+              value={costChartCurrency}
+              onChange={(v) => setCostChartCurrency(v === "RUB" || v === "CURRENCY" ? v : "RUB")}
+              segmentWidth="auto"
+              className="w-fit shrink-0"
+            />
           </div>
         ) : null}
         {loadingCostHistory ? (
-          !isDesktop ? (
-            <Skeleton className={`w-full ${isMobileOverlay ? "h-[260px]" : "h-[200px]"} rounded-[9px]`} />
-          ) : (
-            <p className={`text-sm ${isMobileOverlay ? "px-4" : ""}`} style={{ color: PLACEHOLDER_COLOR_DARK }}>Загрузка...</p>
-          )
-        ) : costChartSeries.length === 0 ? (
-          <p className={`text-sm ${isMobileOverlay ? "px-4" : ""}`} style={{ color: PLACEHOLDER_COLOR_DARK }}>Нет данных за период.</p>
+          <Skeleton className={`w-full ${isMobileOverlay ? "h-[260px]" : "h-[200px]"} rounded-[9px]`} />
+        ) : series.length === 0 ? (
+          <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>Нет данных за период.</p>
         ) : (
           <AssetCostChartCanvas
-            series={costChartSeries}
-            displaySeries={costChartDisplaySeries}
+            series={series}
+            displaySeries={displaySeries}
             rowKey={rowKey}
             currencyMode={costChartCurrency}
             currencyCode={item.currency_code ?? "RUB"}
@@ -2858,101 +3080,6 @@ export default function AssetDetailPage() {
             timeLabel={(iso) => timeInTimezone(new Date(iso), displayTimezone)}
           />
         )}
-        {rowKey === "balance" && (
-          <div className={`mt-3 flex justify-center ${isMobileOverlay ? "px-4" : ""}`}>
-            <Button type="button" className="rounded-[9px] border-0 flex justify-center transition-colors hover:opacity-90 text-sm font-normal" style={{ backgroundColor: ACCENT }} onClick={() => router.push(`/transactions?item_id=${item.id}&openFilters=1`)}>
-              <ExternalLink className="h-4 w-4 mr-2" style={{ color: "white", opacity: 0.85 }} />
-              <span style={{ color: "white", opacity: 0.85 }}>Просмотреть транзакции</span>
-            </Button>
-          </div>
-        )}
-        {rowKey === "market" && !item.instrument_id && !isArchived && !isClosed && (
-          <div className={`mt-3 flex justify-center ${isMobileOverlay ? "px-4" : ""}`}>
-            <Button
-              type="button"
-              className="rounded-[9px] border-0 flex justify-center transition-colors hover:opacity-90 text-sm font-normal"
-              style={{ backgroundColor: ACCENT }}
-              onClick={() => setEditMarketValueModalOpen(true)}
-            >
-              <Pencil className="h-4 w-4 mr-2" style={{ color: "white", opacity: 0.85 }} />
-              <span style={{ color: "white", opacity: 0.85 }}>Изменить рыночную стоимость</span>
-            </Button>
-          </div>
-        )}
-        {((rowKey === "balance" && (dynamicsBalance || dynamicsByModeMobilePeriod?.balance)) || (rowKey === "market" && (dynamicsMarket || dynamicsByModeMobilePeriod?.market))) && (() => {
-          const d = isMobileOverlay && dynamicsByModeMobilePeriod
-            ? (rowKey === "balance" ? dynamicsByModeMobilePeriod.balance : dynamicsByModeMobilePeriod.market)
-            : (rowKey === "balance" ? dynamicsBalance : dynamicsMarket);
-          if (!d) return null;
-          const dynamicsPaddingClass = isMobileOverlay ? "px-4" : "";
-          const formatCur = (v: number) => {
-            const s = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(v);
-            return s.replace(/,0*$/, "") || s;
-          };
-          const formatRub = (cents: number | null) => cents != null ? new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(cents / 100) : "–";
-          const SummaryBlock = ({ title, qtyVal, curVal, rubVal, amountColor, showCurRow = true, showQtyRow = true, showEmptyQtyRow = false }: { title: string; qtyVal?: number | null; curVal: number | null; rubVal: number | null; amountColor?: string; showCurRow?: boolean; showQtyRow?: boolean; showEmptyQtyRow?: boolean }) => (
-            <div className="flex flex-1 min-w-0 flex-col gap-1.5 rounded-lg px-3 py-2" style={{ backgroundColor: "rgba(255,255,255,0.06)" }}>
-              <div className="text-xs text-center" style={{ color: PLACEHOLDER_COLOR_DARK }}>{title}</div>
-              <div className="flex flex-col gap-2">
-                {showEmptyQtyRow && <div className="rounded-md px-2 py-1 flex items-center gap-2 text-sm tabular-nums" style={{ backgroundColor: BACKGROUND_DT }} aria-hidden><span className="invisible select-none">0</span></div>}
-                {showQtyRow && qtyVal != null && (
-                  <div className="rounded-md px-2 py-1 flex items-center gap-2 text-sm tabular-nums" style={{ backgroundColor: BACKGROUND_DT }}>
-                    <span className="ml-auto" style={{ color: ACTIVE_TEXT_DARK }}>{isCryptoItem(item) ? new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 0, maximumFractionDigits: 10 }).format(qtyVal) : new Intl.NumberFormat("ru-RU").format(qtyVal) + (isMoexItem(item) ? " л." : "")}</span>
-                  </div>
-                )}
-                {d.currencyCode !== "RUB" && (showCurRow ? (
-                  <div className="rounded-md px-2 py-1 flex items-center justify-end gap-2 text-sm tabular-nums" style={{ backgroundColor: BACKGROUND_DT }}>
-                    <span style={{ color: amountColor ?? ACTIVE_TEXT_DARK }}>{curVal != null ? formatCur(curVal) : "–"}</span>
-                    <CurrencyChip code={d.currencyCode} />
-                  </div>
-                ) : (
-                  <div className="rounded-md px-2 py-1 flex items-center text-sm tabular-nums" style={{ backgroundColor: BACKGROUND_DT }} aria-hidden><span className="invisible select-none">0</span></div>
-                ))}
-                <div className="rounded-md px-2 py-1 flex items-center justify-end gap-2 text-sm tabular-nums" style={{ backgroundColor: BACKGROUND_DT }}>
-                  <span style={{ color: amountColor ?? ACTIVE_TEXT_DARK }}>{rubVal != null ? formatRub(rubVal) : "–"}</span>
-                  <CurrencyChip code="RUB" />
-                </div>
-              </div>
-            </div>
-          );
-          const dateStartLabel = d.dateStart ? new Date(d.dateStart).toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric" }) : "";
-          const dateEndLabel = d.dateEnd ? new Date(d.dateEnd).toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric" }) : "";
-          const initialDisplayRub = d.initialRubCents != null ? (d.effectiveKind === "LIABILITY" ? Math.abs(d.initialRubCents) : d.initialRubCents) : null;
-          const initialDisplayCur = d.effectiveKind === "LIABILITY" ? Math.abs(d.initialCurCents) / 100 : d.initialCurCents / 100;
-          const finalDisplayRub = d.finalRubCents != null ? (d.effectiveKind === "LIABILITY" ? Math.abs(d.finalRubCents) : d.finalRubCents) : null;
-          const finalDisplayCur = d.effectiveKind === "LIABILITY" ? Math.abs(d.finalCurCents) / 100 : d.finalCurCents / 100;
-          const showCurRow = d.currencyCode !== "RUB";
-          return (
-            <div className={`flex w-full gap-4 mt-4 ${isMobileOverlay ? "flex-col" : "flex-wrap"} ${dynamicsPaddingClass}`}>
-              {d.isBalanceMode ? (
-                <>
-                  <SummaryBlock title={`На ${dateStartLabel}`} curVal={showCurRow ? initialDisplayCur : null} rubVal={initialDisplayRub} showQtyRow={false} showCurRow={showCurRow} />
-                  <SummaryBlock title="Доходы" curVal={showCurRow ? d.totalIncomeCur : null} rubVal={d.totalIncomeRub} amountColor={GREEN} showQtyRow={false} showCurRow={showCurRow} />
-                  <SummaryBlock title="Расходы" curVal={showCurRow ? -d.totalExpenseCur : null} rubVal={-d.totalExpenseRub} amountColor={RED} showQtyRow={false} showCurRow={showCurRow} />
-                  <SummaryBlock title="Переводы" curVal={showCurRow ? d.totalTransferCur : null} rubVal={d.totalTransferRub} amountColor={d.totalTransferRub < 0 ? RED : d.totalTransferRub > 0 ? GREEN : undefined} showQtyRow={false} showCurRow={showCurRow} />
-                  {showCurRow && <SummaryBlock title="Курсовые разницы" curVal={null} rubVal={d.courseDiffRub} amountColor={d.courseDiffRub >= 0 ? GREEN : RED} showQtyRow={false} showCurRow={false} />}
-                  <SummaryBlock title={`На ${dateEndLabel}`} curVal={showCurRow ? finalDisplayCur : null} rubVal={finalDisplayRub} showQtyRow={false} showCurRow={showCurRow} />
-                </>
-              ) : d.isMarketMode && d.isMarketOrCrypto ? (
-                <>
-                  <SummaryBlock title={`На ${dateStartLabel}`} qtyVal={d.qtyStart} curVal={showCurRow ? initialDisplayCur : null} rubVal={initialDisplayRub} showQtyRow={true} showCurRow={showCurRow} />
-                  <SummaryBlock title="Куплено" qtyVal={d.totalBuyQty} curVal={showCurRow ? d.totalExpenseCur : null} rubVal={d.totalExpenseRub} amountColor={GREEN} showQtyRow={true} showCurRow={showCurRow} />
-                  <SummaryBlock title="Продано" qtyVal={-d.totalSellQty} curVal={showCurRow ? -d.totalSaleCur : null} rubVal={-d.totalSaleRub} amountColor={RED} showQtyRow={true} showCurRow={showCurRow} />
-                  <SummaryBlock title="Изменение цены" qtyVal={undefined} curVal={showCurRow && d.priceChangeCur != null ? d.priceChangeCur : null} rubVal={d.priceChangeRub} amountColor={d.priceChangeRub >= 0 ? GREEN : RED} showCurRow={showCurRow} showQtyRow={false} showEmptyQtyRow={true} />
-                  {showCurRow && <SummaryBlock title="Курсовые разницы" curVal={null} rubVal={d.courseDiffRub} amountColor={d.courseDiffRub >= 0 ? GREEN : RED} showQtyRow={false} showCurRow={false} />}
-                  <SummaryBlock title={`На ${dateEndLabel}`} qtyVal={d.qtyEnd} curVal={showCurRow ? finalDisplayCur : null} rubVal={finalDisplayRub} showQtyRow={true} showCurRow={showCurRow} />
-                </>
-              ) : (
-                <>
-                  <SummaryBlock title={`На ${dateStartLabel}`} curVal={showCurRow ? initialDisplayCur : null} rubVal={initialDisplayRub} showQtyRow={false} showCurRow={showCurRow} />
-                  <SummaryBlock title="Изменение цены" qtyVal={undefined} curVal={showCurRow && d.priceChangeCur != null ? d.priceChangeCur : null} rubVal={d.priceChangeRub} amountColor={d.priceChangeRub >= 0 ? GREEN : RED} showCurRow={showCurRow} showQtyRow={false} />
-                  {showCurRow && <SummaryBlock title="Курсовые разницы" curVal={null} rubVal={d.courseDiffRub} amountColor={d.courseDiffRub >= 0 ? GREEN : RED} showQtyRow={false} showCurRow={false} />}
-                  <SummaryBlock title={`На ${dateEndLabel}`} curVal={showCurRow ? finalDisplayCur : null} rubVal={finalDisplayRub} showQtyRow={false} showCurRow={showCurRow} />
-                </>
-              )}
-            </div>
-          );
-        })()}
       </div>
     );
   };
@@ -3297,8 +3424,6 @@ export default function AssetDetailPage() {
         {!isDesktop && (() => {
           const primaryKind = (item.primary_value_kind ?? "BALANCE") as PrimaryValueKind;
           const isBalancePrimary = primaryKind === "BALANCE";
-          const kindToKey = (k: PrimaryValueKind): "balance" | "market" | "acquisition" | "invested" =>
-            k === "MARKET" ? "market" : k === "ACQUISITION" ? "acquisition" : k === "INVESTED" ? "invested" : "balance";
           const costRows = costs
             ? ([
                 { kind: "BALANCE" as PrimaryValueKind, key: "balance" as const, label: "Балансовая стоимость", valueCents: costs.balance_currency_cents },
@@ -3338,89 +3463,9 @@ export default function AssetDetailPage() {
                 <CurrencyChip code="RUB" className="shrink-0" />
               </span>
             ) : null;
-          const openCostOverlay = (key: "balance" | "market" | "acquisition" | "invested") => {
-            setCostHistoryOpen(key);
-            setMobileCostOverlayKey(key);
+          const requestPrimaryChange = (kind: PrimaryValueKind) => {
+            if (kind !== primaryRow.kind) setPendingPrimaryKind(kind);
           };
-          const blockHeader = (title: ReactNode, onAll?: () => void) => (
-            <div className="flex items-center justify-between gap-2 mb-3">
-              <h3 className="text-lg font-medium min-w-0 truncate flex items-center gap-2" style={{ color: ACTIVE_TEXT_DARK }}>
-                {title}
-              </h3>
-              {onAll && (
-                <button
-                  type="button"
-                  className="text-sm font-medium shrink-0"
-                  style={{ color: ACCENT }}
-                  onClick={onAll}
-                >
-                  Все
-                </button>
-              )}
-            </div>
-          );
-          const renderCompactTxRow = (
-            tx: TransactionOut,
-            opts?: { amountCents?: number; amountColor?: string; currencyCode?: string; href?: string }
-          ) => {
-            const categoryPath = tx.category_id != null ? (categoryLookup.idToPath.get(tx.category_id) ?? []) : [];
-            const categoryLabel = categoryPath.length > 0 ? categoryPath[categoryPath.length - 1]! : null;
-            const amountCents = opts?.amountCents ?? tx.amount ?? 0;
-            const amountColor = opts?.amountColor ?? (amountCents >= 0 ? GREEN : RED);
-            const currencyCode = opts?.currencyCode ?? "RUB";
-            const dateKey = toTxDateKey(tx.transaction_date);
-            const dateLabel = dateKey
-              ? (() => {
-                  const [y, m, d] = dateKey.split("-");
-                  return y && m && d ? `${d}.${m}.${y}` : dateKey;
-                })()
-              : "—";
-            const content = (
-              <>
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs tabular-nums" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                    {dateLabel}
-                  </div>
-                  <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
-                    {tx.category_id != null && categoryLabel ? (
-                      <>
-                        <CategoryIconImage
-                          categoryId={tx.category_id}
-                          categoryLookup={categoryLookup}
-                          apiBase={API_BASE}
-                          size={16}
-                          className="h-4 w-4 rounded-sm object-contain shrink-0"
-                          fallbackIconColor={ACTIVE_TEXT_DARK}
-                        />
-                        <span className="text-sm truncate" style={{ color: ACTIVE_TEXT_DARK }}>{categoryLabel}</span>
-                      </>
-                    ) : (
-                      <span className="text-sm truncate" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                        {tx.comment?.trim() || "—"}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <AmountWithCurrency
-                  valueCents={amountCents}
-                  currencyCode={currencyCode}
-                  className="shrink-0"
-                  amountStyle={{ color: amountColor, fontSize: "0.875rem", fontWeight: 500 }}
-                />
-              </>
-            );
-            const className = "flex items-center gap-3 py-2.5 border-b border-white/10 last:border-0";
-            if (opts?.href) {
-              return (
-                <Link key={tx.id} href={opts.href} className={cn(className, "active:opacity-80")}>
-                  {content}
-                </Link>
-              );
-            }
-            return <div key={tx.id} className={className}>{content}</div>;
-          };
-          const incomePreview = incomeTxsForAsset.slice(0, 3);
-          const expensePreview = expenseTxsForAsset.slice(0, 3);
           const checkpointsPreview = checkpointsSortedDesc.slice(0, mobileCheckpointVisibleCount);
           const hasMoreCheckpoints = checkpointsSortedDesc.length > mobileCheckpointVisibleCount;
 
@@ -3434,14 +3479,12 @@ export default function AssetDetailPage() {
                   const secondaryRows = costRows.filter((row) => row.kind !== primaryRow.kind);
                   return (
                     <div className="w-full min-w-0">
-                      <button
-                        type="button"
-                        className="relative z-10 w-full rounded-[9px] p-[2px] text-left active:opacity-95"
+                      <div
+                        className="relative z-10 w-full rounded-[9px] p-[2px]"
                         style={{ backgroundImage: PINK_GRADIENT }}
-                        onClick={() => openCostOverlay(kindToKey(primaryRow.kind))}
                       >
                         <div
-                          className="flex flex-col gap-2 overflow-hidden rounded-[9px] px-4 py-3"
+                          className="flex flex-col gap-3 overflow-hidden rounded-[9px] px-4 py-3"
                           style={{
                             backgroundImage: [
                               "linear-gradient(90deg, rgba(36, 145, 255, 0.28) 0%, rgba(108, 93, 215, 0.32) 45%, rgba(179, 63, 119, 0.28) 100%)",
@@ -3449,12 +3492,12 @@ export default function AssetDetailPage() {
                             ].join(","),
                           }}
                         >
-                          <p
+                          <span
                             className="truncate text-lg font-medium"
                             style={{ color: ACTIVE_TEXT_DARK }}
                           >
                             {primaryRow.label}
-                          </p>
+                          </span>
                           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                             {primaryRow.valueCents != null ? (
                               <>
@@ -3482,13 +3525,12 @@ export default function AssetDetailPage() {
                             )}
                           </div>
                         </div>
-                      </button>
+                      </div>
 
                       {secondaryRows.length > 0 ? (
                         <>
-                          <div
-                            role="button"
-                            tabIndex={0}
+                          <button
+                            type="button"
                             aria-expanded={mobileCostValuesExpanded}
                             aria-label={
                               mobileCostValuesExpanded
@@ -3496,18 +3538,21 @@ export default function AssetDetailPage() {
                                 : "Показать остальные стоимости"
                             }
                             className={cn(
-                              "relative z-0 mx-3 h-3 cursor-pointer touch-manipulation",
+                              "relative z-0 mx-3 flex w-[calc(100%-1.5rem)] items-center justify-between gap-3 px-4 py-3 text-left active:opacity-90",
                               !mobileCostValuesExpanded && "rounded-b-[10px]"
                             )}
                             style={{ backgroundColor: MODAL_BG }}
                             onClick={() => setMobileCostValuesExpanded((open) => !open)}
-                            onKeyDown={(event) => {
-                              if (event.key === "Enter" || event.key === " ") {
-                                event.preventDefault();
-                                setMobileCostValuesExpanded((open) => !open);
-                              }
-                            }}
-                          />
+                          >
+                            <span className="text-sm font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+                              Другие стоимости
+                            </span>
+                            {mobileCostValuesExpanded ? (
+                              <ChevronUp className="size-4 shrink-0" strokeWidth={2} style={{ color: PLACEHOLDER_COLOR_DARK }} />
+                            ) : (
+                              <ChevronDown className="size-4 shrink-0" strokeWidth={2} style={{ color: PLACEHOLDER_COLOR_DARK }} />
+                            )}
+                          </button>
                           <div
                             className={cn(
                               "relative z-0 mx-3 grid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none",
@@ -3531,10 +3576,10 @@ export default function AssetDetailPage() {
                                       isLast ? "rounded-b-[10px]" : "rounded-none"
                                     )}
                                     style={{ backgroundColor: MODAL_BG }}
-                                    onClick={() => openCostOverlay(kindToKey(row.kind))}
+                                    onClick={() => requestPrimaryChange(row.kind)}
                                   >
                                     <span
-                                      className="min-w-0 truncate text-sm"
+                                      className="min-w-0 text-sm leading-snug"
                                       style={{ color: PLACEHOLDER_COLOR_DARK }}
                                     >
                                       {row.label}
@@ -3579,6 +3624,42 @@ export default function AssetDetailPage() {
                 })()
               )}
 
+              {costs && primaryRow ? (
+                <section
+                  className={cn(surfaceClass, "flex flex-col gap-3 px-4 py-4")}
+                  style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="min-w-0 truncate text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+                      {primaryRow.label}
+                    </h2>
+                    {primaryRow.key === "market" && !item.instrument_id && !isArchived && !isClosed ? (
+                      <button
+                        type="button"
+                        aria-label="Добавить стоимость"
+                        className="grid size-9 shrink-0 place-items-center rounded-[4px] transition-transform active:scale-90"
+                        style={{ backgroundColor: ACCENT }}
+                        onClick={() => setEditMarketValueModalOpen(true)}
+                      >
+                        <NextImage
+                          src={addIconPath()}
+                          alt=""
+                          width={22}
+                          height={22}
+                          unoptimized
+                          className="size-[22px] object-contain"
+                          draggable={false}
+                        />
+                      </button>
+                    ) : null}
+                  </div>
+                  {renderCostSectionExpandedContent({
+                    rowKey: primaryRow.key,
+                    isMobileOverlay: !viewportIsDesktop,
+                  })}
+                </section>
+              ) : null}
+
               {txsForAssetBalance.length > 0 ? (
                 <MobileAssetNavLink
                   href={`/transactions?item_id=${item.id}&openFilters=1`}
@@ -3596,6 +3677,52 @@ export default function AssetDetailPage() {
                   label="Плановые операции"
                 />
               ) : null}
+
+              {costs ? (
+                <>
+                  <MobileAssetNavLink
+                    href={`/transactions?preset=asset-flow&asset_id=${item.id}&flow=income&openFilters=1`}
+                    background={ASSET_INCOME_PLATE_GRADIENT}
+                    iconSrc={transactionKindIconPath("income")}
+                    label={`Доходы, связанные с ${isLiability ? "пассивом" : "активом"}`}
+                    meta={
+                      <AmountWithCurrency
+                        valueCents={costs.income_rub ?? 0}
+                        currencyCode="RUB"
+                        amountStyle={{ color: GREEN, fontSize: "0.875rem", fontWeight: 500 }}
+                      />
+                    }
+                  />
+                  <MobileAssetNavLink
+                    href={`/transactions?preset=asset-flow&asset_id=${item.id}&flow=expense&openFilters=1`}
+                    background={ASSET_EXPENSE_PLATE_GRADIENT}
+                    iconSrc={transactionKindIconPath("expense")}
+                    label={`Расходы, связанные с ${isLiability ? "пассивом" : "активом"}`}
+                    meta={
+                      <AmountWithCurrency
+                        valueCents={-(costs.expense_rub ?? 0)}
+                        currencyCode="RUB"
+                        amountStyle={{ color: RED, fontSize: "0.875rem", fontWeight: 500 }}
+                      />
+                    }
+                  />
+                </>
+              ) : null}
+
+              {(investedTxsForAsset.length > 0 || (costs?.invested_rub ?? 0) !== 0) && (
+                <MobileAssetNavLink
+                  href={`/transactions?preset=asset-flow&asset_id=${item.id}&flow=investment&openFilters=1`}
+                  iconSrc={assetSectionIconPath("investment_assets")}
+                  label={`Вложения в ${isLiability ? "пассив" : "актив"}`}
+                  meta={
+                    <AmountWithCurrency
+                      valueCents={costs?.invested_rub ?? 0}
+                      currencyCode={item.currency_code ?? "RUB"}
+                      amountStyle={{ color: ACTIVE_TEXT_DARK, fontSize: "0.875rem", fontWeight: 500 }}
+                    />
+                  }
+                />
+              )}
 
               <MobileAssetDetailCards item={item} yields={profitability} />
 
@@ -3889,116 +4016,6 @@ export default function AssetDetailPage() {
                 <div className={cn(surfaceClass, "px-4 py-4")} style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
                   <div className="[&>div]:mb-0">{actualizationFrequencyControl}</div>
                 </div>
-              )}
-
-              {(incomeTxsForAsset.length > 0 || expenseTxsForAsset.length > 0) && (
-                <section className="flex flex-col gap-3">
-                  <h2 className="px-1 text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-                    {`Доходы и расходы, связанные с ${isLiability ? "пассивом" : "активом"}`}
-                  </h2>
-                  {(["income", "expense"] as const).map((direction) => {
-                    const txs = direction === "income" ? incomeTxsForAsset : expenseTxsForAsset;
-                    if (txs.length === 0) return null;
-                    const expanded = mobileCashflowExpanded[direction];
-                    const totalCents =
-                      direction === "income" ? (costs?.income_rub ?? 0) : (costs?.expense_rub ?? 0);
-                    const sign = direction === "income" ? "+" : "−";
-                    const signColor = direction === "income" ? GREEN : RED;
-                    const headerBg =
-                      direction === "income" ? TX_HEADER_INCOME_BG : TX_HEADER_EXPENSE_BG;
-                    const preview = direction === "income" ? incomePreview : expensePreview;
-                    const toggle = () =>
-                      setMobileCashflowExpanded((prev) => ({
-                        ...prev,
-                        [direction]: !prev[direction],
-                      }));
-                    return (
-                      <div key={direction} className="overflow-hidden rounded-[10px]">
-                        <div
-                          className="flex items-center gap-3 px-6 py-[18px]"
-                          style={{ backgroundColor: headerBg }}
-                        >
-                          <button
-                            type="button"
-                            onClick={toggle}
-                            className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                            aria-expanded={expanded}
-                          >
-                            <span
-                              className="text-[28px] font-semibold leading-7"
-                              style={{ color: signColor }}
-                            >
-                              {sign}
-                            </span>
-                            <span
-                              className="min-w-0 flex-1 truncate text-[28px] font-semibold leading-7 tabular-nums"
-                              style={{ color: signColor }}
-                            >
-                              {formatAmount(totalCents)}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={toggle}
-                            aria-label={expanded ? "Свернуть" : "Показать операции"}
-                            className="grid size-9 shrink-0 place-items-center text-white/85"
-                          >
-                            {expanded ? (
-                              <ChevronUp className="size-5" strokeWidth={2} />
-                            ) : (
-                              <ChevronDown className="size-5" strokeWidth={2} />
-                            )}
-                          </button>
-                        </div>
-                        {expanded ? (
-                          <div
-                            className="flex flex-col gap-1 px-6 py-[18px]"
-                            style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
-                          >
-                            {preview.map((tx) => {
-                              const d = toTxDateKey(tx.transaction_date);
-                              const primaryItem = itemsById.get(tx.primary_item_id) ?? null;
-                              const txCurrency = (
-                                primaryItem?.currency_code ?? "RUB"
-                              ).toUpperCase();
-                              const rateTxCur =
-                                txCurrency === "RUB"
-                                  ? 1
-                                  : getRateForDate(
-                                      fxRatesByDate,
-                                      d,
-                                      txCurrency,
-                                      latestRatesByCurrency,
-                                      todayKey,
-                                      sortedFxRateDateKeys
-                                    );
-                              const rubCentsTx =
-                                rateTxCur != null && rateTxCur > 0
-                                  ? Math.round((tx.amount ?? 0) * rateTxCur)
-                                  : (tx.amount ?? 0);
-                              return renderCompactTxRow(tx, {
-                                amountCents:
-                                  direction === "expense" ? -rubCentsTx : rubCentsTx,
-                                amountColor: signColor,
-                                href: `/transactions/${tx.id}`,
-                              });
-                            })}
-                            {txs.length > preview.length ? (
-                              <button
-                                type="button"
-                                className="pt-2 text-left text-sm font-medium"
-                                style={{ color: ACCENT }}
-                                onClick={() => setMobileListSheet(direction)}
-                              >
-                                Все
-                              </button>
-                            ) : null}
-                          </div>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </section>
               )}
 
               {metaFooter}
@@ -4479,7 +4496,7 @@ export default function AssetDetailPage() {
                             )}
                           </div>
                         </div>
-                        {isExpanded && costHistoryOpen === key && (isDesktop || !mobileCostOverlayKey) && renderCostSectionExpandedContent({ rowKey: key, isMobileOverlay: false })}
+                        {isExpanded && costHistoryOpen === key && renderCostSectionExpandedContent({ rowKey: key, isMobileOverlay: false })}
                     </div>
                   </div>
                 </div>
@@ -4922,34 +4939,109 @@ export default function AssetDetailPage() {
       </div>
       </div>
 
-      {typeof document !== "undefined" && !isDesktop && mobileCostOverlayKey && createPortal(
-        <MobileBottomSheet
-          title={mobileCostOverlayKey === "balance" ? "Балансовая стоимость" : mobileCostOverlayKey === "market" ? "Рыночная стоимость" : mobileCostOverlayKey === "acquisition" ? "Стоимость приобретения" : "Стоимость вложенных средств"}
-          onClose={() => setMobileCostOverlayKey(null)}
-          headerRight={
-            <div className="flex items-center rounded-[9px] border border-border overflow-hidden" role="group" aria-label="Период графика">
-              {(["week", "month", "year", "all"] as const).map((period) => (
-                <button
-                  key={period}
-                  type="button"
-                  aria-label={period === "week" ? "Неделя" : period === "month" ? "Месяц" : period === "year" ? "Год" : "За весь период"}
-                  className={cn(
-                    "px-2.5 py-1.5 text-xs font-medium transition-colors min-w-[2.25rem] flex items-center justify-center",
-                    mobileCostPeriod !== period && "bg-transparent text-muted-foreground hover:bg-input/20 dark:hover:bg-input/30"
-                  )}
-                  style={mobileCostPeriod === period ? { backgroundColor: ACCENT, color: "white" } : undefined}
-                  onClick={() => setMobileCostPeriod(period)}
+      {viewportIsDesktop ? (
+        <ConfirmModal
+          open={pendingPrimaryKind != null}
+          onOpenChange={(open) => {
+            if (!open) setPendingPrimaryKind(null);
+          }}
+          title="Сделать основной?"
+          description="Вы хотите сделать эту стоимость основной?"
+          confirmLabel="Да"
+          variant="primary"
+          onConfirm={async () => {
+            if (pendingPrimaryKind) {
+              await handlePrimaryValueKindChange(pendingPrimaryKind);
+            }
+          }}
+        />
+      ) : null}
+
+      {typeof document !== "undefined" && primaryConfirmSheet.shouldRender
+        ? createPortal(
+            <div className="fixed inset-0 z-[80]" role="dialog" aria-modal aria-labelledby="primary-cost-confirm-title">
+              <button
+                type="button"
+                className={cn(
+                  "absolute inset-0 bg-black/50 transition-opacity",
+                  primaryConfirmSheet.entered ? "opacity-100" : "opacity-0"
+                )}
+                style={{ transitionDuration: `${primaryConfirmSheet.durationMs}ms` }}
+                aria-label="Закрыть"
+                disabled={confirmingPrimary}
+                onClick={() => {
+                  if (!confirmingPrimary) setPendingPrimaryKind(null);
+                }}
+              />
+              <div
+                className={cn(
+                  "absolute inset-x-0 bottom-0 flex flex-col rounded-t-2xl px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 shadow-xl transition-transform ease-out",
+                  primaryConfirmSheet.panelClassName
+                )}
+                style={{
+                  backgroundColor: "#1C1B2E",
+                  transitionDuration: `${primaryConfirmSheet.durationMs}ms`,
+                }}
+              >
+                <div className="mx-auto h-1 w-10 rounded-full bg-white/25" aria-hidden />
+                <h2
+                  id="primary-cost-confirm-title"
+                  className="pt-4 text-center text-lg font-medium"
+                  style={{ color: ACTIVE_TEXT_DARK }}
                 >
-                  {period === "all" ? <CalendarCheck className="h-3.5 w-3.5" /> : period === "week" ? "Н" : period === "month" ? "М" : "Г"}
-                </button>
-              ))}
-            </div>
-          }
-        >
-          {renderCostSectionExpandedContent({ rowKey: mobileCostOverlayKey, isMobileOverlay: true })}
-        </MobileBottomSheet>,
-        document.body
-      )}
+                  Сделать основной?
+                </h2>
+                <p className="mt-2 text-center text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                  Вы хотите сделать эту стоимость основной?
+                </p>
+                <div className="mt-5 flex flex-col gap-2">
+                  <Button
+                    type="button"
+                    variant="authPrimary"
+                    className="h-11 w-full rounded-[9px] border-0 text-sm font-medium"
+                    style={
+                      {
+                        "--auth-primary-bg":
+                          "linear-gradient(135deg, #483BA6 0%, #6C5DD7 57%, #6C5DD7 79%, #9487F3 100%)",
+                        "--auth-primary-bg-hover":
+                          "linear-gradient(315deg, #9487F3 0%, #6C5DD7 57%, #6C5DD7 79%, #483BA6 100%)",
+                      } as React.CSSProperties
+                    }
+                    disabled={confirmingPrimary}
+                    onClick={async () => {
+                      if (!pendingPrimaryKind || confirmingPrimary) return;
+                      setConfirmingPrimary(true);
+                      try {
+                        await handlePrimaryValueKindChange(pendingPrimaryKind);
+                        setPendingPrimaryKind(null);
+                      } finally {
+                        setConfirmingPrimary(false);
+                      }
+                    }}
+                  >
+                    {confirmingPrimary ? "Сохранение…" : "Да"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="glass"
+                    className="h-11 w-full rounded-[9px] border-0 text-sm font-medium"
+                    style={
+                      {
+                        "--glass-bg": "rgba(108, 93, 215, 0.22)",
+                        "--glass-bg-hover": "rgba(108, 93, 215, 0.4)",
+                      } as React.CSSProperties
+                    }
+                    disabled={confirmingPrimary}
+                    onClick={() => setPendingPrimaryKind(null)}
+                  >
+                    Отмена
+                  </Button>
+                </div>
+              </div>
+            </div>,
+            document.body
+          )
+        : null}
 
       {typeof document !== "undefined" && !isDesktop && mobileListSheet === "checkpoints" && createPortal(
         <MobileBottomSheet
@@ -5035,141 +5127,6 @@ export default function AssetDetailPage() {
         document.body
       )}
 
-      {typeof document !== "undefined" && !isDesktop && mobileListSheet === "values" && costs && createPortal(
-        <MobileBottomSheet title="Стоимости" onClose={() => setMobileListSheet(null)}>
-          <div className="px-4 pb-8 pt-2 flex flex-col gap-2">
-            {([
-              { kind: "BALANCE" as PrimaryValueKind, key: "balance" as const, label: "Балансовая стоимость", valueCents: costs.balance_currency_cents },
-              { kind: "MARKET" as PrimaryValueKind, key: "market" as const, label: "Рыночная стоимость", valueCents: costs.market_rub },
-              { kind: "ACQUISITION" as PrimaryValueKind, key: "acquisition" as const, label: "Стоимость приобретения", valueCents: costs.acquisition_rub },
-              { kind: "INVESTED" as PrimaryValueKind, key: "invested" as const, label: "Стоимость вложенных средств", valueCents: costs.invested_rub },
-            ] as const).map(({ kind, key, label, valueCents }) => {
-              const isPrimary = (item.primary_value_kind ?? "BALANCE") === kind;
-              return (
-                <div
-                  key={key}
-                  className={cn("rounded-[9px]", isPrimary && "p-[2px]")}
-                  style={isPrimary ? { backgroundImage: PINK_GRADIENT } : undefined}
-                >
-                  <button
-                    type="button"
-                    className="w-full rounded-[9px] px-3 py-3 text-left active:opacity-90 disabled:opacity-60"
-                    style={{ backgroundColor: BACKGROUND_DT }}
-                    disabled={savingPrimary}
-                    onClick={() => {
-                      if (!isPrimary) {
-                        void handlePrimaryValueKindChange(kind);
-                        return;
-                      }
-                      setMobileListSheet(null);
-                      setCostHistoryOpen(key);
-                      setMobileCostOverlayKey(key);
-                    }}
-                  >
-                    <div className="flex items-center gap-2 mb-1">
-                      <p className="text-sm truncate" style={{ color: PLACEHOLDER_COLOR_DARK }}>{label}</p>
-                      {isPrimary && (
-                        <span className="h-6 flex items-center rounded-[9px] px-2 text-xs font-normal shrink-0" style={{ backgroundColor: ACCENT2, color: "#fff" }}>
-                          Основная
-                        </span>
-                      )}
-                    </div>
-                    {valueCents != null ? (
-                      <AmountWithCurrency
-                        valueCents={valueCents}
-                        currencyCode={item.currency_code ?? "RUB"}
-                        amountStyle={{ color: ACTIVE_TEXT_DARK, fontSize: "1.25rem", fontWeight: 500 }}
-                      />
-                    ) : (
-                      <span style={{ color: ACTIVE_TEXT_DARK }}>—</span>
-                    )}
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </MobileBottomSheet>,
-        document.body
-      )}
-
-      {typeof document !== "undefined" && !isDesktop && (mobileListSheet === "income" || mobileListSheet === "expense") && createPortal(
-        <MobileBottomSheet
-          title={mobileListSheet === "income" ? "Доходы по активу" : "Расходы по активу"}
-          onClose={() => setMobileListSheet(null)}
-        >
-          <div className="px-4 pb-8 pt-2">
-            <div
-              className="rounded-[9px] px-3"
-              style={{
-                backgroundColor: BACKGROUND_DT,
-                borderLeft: `7px solid ${mobileListSheet === "income" ? GREEN : RED}`,
-              }}
-            >
-              {(mobileListSheet === "income" ? incomeTxsForAsset : expenseTxsForAsset).map((tx) => {
-                const d = toTxDateKey(tx.transaction_date);
-                const primaryItem = itemsById.get(tx.primary_item_id) ?? null;
-                const txCurrency = (primaryItem?.currency_code ?? "RUB").toUpperCase();
-                const rateTxCur =
-                  txCurrency === "RUB"
-                    ? 1
-                    : getRateForDate(fxRatesByDate, d, txCurrency, latestRatesByCurrency, todayKey, sortedFxRateDateKeys);
-                const rubCentsTx =
-                  rateTxCur != null && rateTxCur > 0
-                    ? Math.round((tx.amount ?? 0) * rateTxCur)
-                    : (tx.amount ?? 0);
-                const isIncome = mobileListSheet === "income";
-                const categoryPath = tx.category_id != null ? (categoryLookup.idToPath.get(tx.category_id) ?? []) : [];
-                const categoryLabel = categoryPath.length > 0 ? categoryPath[categoryPath.length - 1]! : null;
-                const dateKey = toTxDateKey(tx.transaction_date);
-                const dateLabel = dateKey
-                  ? (() => {
-                      const [y, m, dPart] = dateKey.split("-");
-                      return y && m && dPart ? `${dPart}.${m}.${y}` : dateKey;
-                    })()
-                  : "—";
-                return (
-                  <Link
-                    key={tx.id}
-                    href={`/transactions/${tx.id}`}
-                    className="flex items-center gap-3 py-2.5 border-b border-white/10 last:border-0 active:opacity-80"
-                    onClick={() => setMobileListSheet(null)}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs tabular-nums" style={{ color: PLACEHOLDER_COLOR_DARK }}>{dateLabel}</div>
-                      <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
-                        {tx.category_id != null && categoryLabel ? (
-                          <>
-                            <CategoryIconImage
-                              categoryId={tx.category_id}
-                              categoryLookup={categoryLookup}
-                              apiBase={API_BASE}
-                              size={16}
-                              className="h-4 w-4 rounded-sm object-contain shrink-0"
-                              fallbackIconColor={ACTIVE_TEXT_DARK}
-                            />
-                            <span className="text-sm truncate" style={{ color: ACTIVE_TEXT_DARK }}>{categoryLabel}</span>
-                          </>
-                        ) : (
-                          <span className="text-sm truncate" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                            {tx.comment?.trim() || "—"}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <AmountWithCurrency
-                      valueCents={isIncome ? rubCentsTx : -rubCentsTx}
-                      currencyCode="RUB"
-                      className="shrink-0"
-                      amountStyle={{ color: isIncome ? GREEN : RED, fontSize: "0.875rem", fontWeight: 500 }}
-                    />
-                  </Link>
-                );
-              })}
-            </div>
-          </div>
-        </MobileBottomSheet>,
-        document.body
-      )}
     </main>
   );
 }

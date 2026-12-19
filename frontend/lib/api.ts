@@ -532,6 +532,9 @@ export type FetchTransactionsPageParams = {
   search_query?: string;
   related_item_ids?: number[];
   transfer_destination_item_ids?: number[];
+  /** Поток операций карточки актива: доходы/расходы или вложения. */
+  asset_flow_item_id?: number;
+  asset_flow?: "income_expense" | "income" | "expense" | "investment";
   /** Части сплита: parent_transaction_id IN (...). */
   parent_transaction_ids?: number[];
   /** Фактические, которые реализуют плановые: realizes_planned_id IN (...). */
@@ -2355,6 +2358,10 @@ function appendTransactionListFilters(
   options.transfer_destination_item_ids?.forEach((value) =>
     params.append("transfer_destination_item_ids", String(value))
   );
+  if (options.asset_flow_item_id != null) {
+    params.set("asset_flow_item_id", String(options.asset_flow_item_id));
+  }
+  if (options.asset_flow) params.set("asset_flow", options.asset_flow);
   options.parent_transaction_ids?.forEach((value) =>
     params.append("parent_transaction_ids", String(value))
   );

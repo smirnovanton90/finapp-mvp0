@@ -41,6 +41,7 @@ const TOOL_LABELS: Record<string, string[]> = {
   get_plan_snapshot: ["Открываю срез плана…"],
   delete_plan_snapshot: ["Удаляю срез плана…"],
   create_item: ["Создаю счёт…"],
+  set_item_actualization_frequency: ["Сохраняю частоту актуализации…"],
   update_item: ["Обновляю счёт…"],
   archive_item: ["Архивирую счёт…"],
   close_item: ["Закрываю счёт…"],

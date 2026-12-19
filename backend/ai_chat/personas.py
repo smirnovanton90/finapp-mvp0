@@ -10,6 +10,7 @@ from typing import Any
 PERSONA_FINATIK = "finatik"
 PERSONA_PLANNER = "planner"
 PERSONA_REPORTER = "reporter"
+PERSONA_ROBOT = "robot"
 
 DEFAULT_PERSONA_ID = PERSONA_FINATIK
 
@@ -62,6 +63,13 @@ PERSONAS: dict[str, Persona] = {
             "Давай компактные выводы: 1–2 главных инсайта + короткие цифры. "
             "Подробные таблицы — только если пользователь просит развернуть."
         ),
+    ),
+    PERSONA_ROBOT: Persona(
+        id=PERSONA_ROBOT,
+        display_name="Робот",
+        short_bio="Служебные сообщения без нейросети",
+        avatar_key="robot",
+        system_addon="",
     ),
 }
 

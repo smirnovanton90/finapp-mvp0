@@ -119,14 +119,12 @@ def _get_user_by_yandex_token(token: str, db: Session) -> User | None:
         default_email = data.get("default_email")
         login = data.get("login")
         first_name = data.get("first_name")
-        last_name = data.get("last_name")
         birth_date = _parse_yandex_birthday(data.get("birthday"))
         user = User(
             yandex_id=yandex_id_str,
             email=default_email,
             name=display_name or login,
             first_name=first_name,
-            last_name=last_name,
             login=login,
             birth_date=birth_date,
         )
@@ -145,12 +143,9 @@ def _get_user_by_yandex_token(token: str, db: Session) -> User | None:
         display_name = data.get("display_name") or data.get("real_name")
         default_email = data.get("default_email")
         first_name = data.get("first_name")
-        last_name = data.get("last_name")
         birth_date = _parse_yandex_birthday(data.get("birthday"))
         if not user.first_name and first_name:
             user.first_name = first_name
-        if not user.last_name and last_name:
-            user.last_name = last_name
         if not user.email and default_email:
             user.email = default_email
         if not user.name and display_name:
@@ -211,7 +206,6 @@ def get_current_user(
     email = payload.get("email")
     name = payload.get("name")
     given_name = payload.get("given_name")
-    family_name = payload.get("family_name")
     picture = payload.get("picture")
 
     if not sub:
@@ -227,7 +221,6 @@ def get_current_user(
             email=email,
             name=name,
             first_name=given_name,
-            last_name=family_name,
             photo_url=picture,
         )
         db.add(user)
@@ -245,8 +238,6 @@ def get_current_user(
         # При последующих входах обновляем только пустые поля
         if not user.first_name and given_name:
             user.first_name = given_name
-        if not user.last_name and family_name:
-            user.last_name = family_name
         if not user.photo_url and picture:
             user.photo_url = picture
         if not user.email and email:
@@ -254,7 +245,6 @@ def get_current_user(
         if not user.name and name:
             user.name = name
         if any([user.first_name != given_name and given_name,
-                user.last_name != family_name and family_name,
                 user.email != email and email,
                 user.name != name and name]):
             db.commit()

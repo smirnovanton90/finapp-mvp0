@@ -1,11 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
-import {
-  getMobileSearchFieldStyle,
-  MOBILE_FIELD_CONTROL_MIN_HEIGHT_CLASS,
-} from "@/components/mobile-search-field";
+import { ArrowStepper } from "@/components/arrow-stepper";
 import { ACCENT, ACTIVE_TEXT_DARK } from "@/lib/colors";
 import { cn } from "@/lib/utils";
 
@@ -129,39 +125,16 @@ export function PeriodRangeCalendar({
 
   return (
     <div className={cn("w-full select-none", className)}>
-      <div
-        className={cn(
-          "mb-3 flex w-full items-center gap-1 rounded-[9px] px-1",
-          MOBILE_FIELD_CONTROL_MIN_HEIGHT_CLASS
-        )}
-        style={getMobileSearchFieldStyle(false, true)}
-      >
-        <button
-          type="button"
-          onClick={goPrevMonth}
-          className="grid size-10 shrink-0 place-items-center rounded-[9px] text-white/80 transition-colors active:bg-white/10"
-          aria-label="Предыдущий месяц"
-        >
-          <ChevronLeft className="h-5 w-5" strokeWidth={1.5} />
-        </button>
-        <button
-          type="button"
-          onClick={handleMonthTitleClick}
-          className="min-w-0 flex-1 truncate px-1 text-center text-base font-normal"
-          style={{ color: ACTIVE_TEXT_DARK }}
-          title="Выбрать весь месяц"
-        >
-          {formatMonthTitle(viewYear, viewMonth)}
-        </button>
-        <button
-          type="button"
-          onClick={goNextMonth}
-          className="grid size-10 shrink-0 place-items-center rounded-[9px] text-white/80 transition-colors active:bg-white/10"
-          aria-label="Следующий месяц"
-        >
-          <ChevronRight className="h-5 w-5" strokeWidth={1.5} />
-        </button>
-      </div>
+      <ArrowStepper
+        className="mb-3"
+        label={formatMonthTitle(viewYear, viewMonth)}
+        onPrev={goPrevMonth}
+        onNext={goNextMonth}
+        prevLabel="Предыдущий месяц"
+        nextLabel="Следующий месяц"
+        onLabelClick={handleMonthTitleClick}
+        labelTitle="Выбрать весь месяц"
+      />
 
       <div className="mb-1 grid grid-cols-7 gap-0.5">
         {WEEKDAY_LABELS.map((label) => (

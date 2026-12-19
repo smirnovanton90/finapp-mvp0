@@ -1521,6 +1521,7 @@ def register_tools(mcp: FastMCP) -> None:
             "credit_limit, synonyms, instrument fields for MOEX/crypto. "
             "For counterparty_settlements: counterparty_id required. "
             "Optional photo_base64 (PNG/JPEG/WebP base64 or data URL, max 2MB/1024px). "
+            "Optional actualization_frequency: DAILY, WEEKLY, MONTHLY, SEMIANNUAL, YEARLY or NEVER (default MONTHLY). "
             "Do not invent type_code or counterparty_id — resolve via get_items / get_counterparties."
         ),
     )
@@ -1790,6 +1791,30 @@ def register_tools(mcp: FastMCP) -> None:
                     item_id,
                     payload,
                     purge_card_transactions=purge_card_transactions,
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="set_item_actualization_frequency",
+        description=(
+            "Set how often to actualize an account/asset/liability. "
+            "frequency: DAILY, WEEKLY, MONTHLY, SEMIANNUAL, YEARLY or NEVER. Not more often than once a day."
+        ),
+    )
+    def set_item_actualization_frequency(item_id: int, frequency: str) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.set_item_actualization_frequency_mcp(
+                    db, user, item_id, frequency
                 )
             except Exception as exc:  # noqa: BLE001
                 return _mcp_error(exc)

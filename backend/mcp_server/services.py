@@ -267,6 +267,12 @@ def _item_brief(
         "closed_at": item.closed_at.isoformat() if item.closed_at else None,
         "archived_at": item.archived_at.isoformat() if item.archived_at else None,
         "source": getattr(item, "source", None) or "MANUAL",
+        "actualization_frequency": getattr(item, "actualization_frequency", None) or "MONTHLY",
+        "last_actualized_at": (
+            item.last_actualized_at.isoformat()
+            if getattr(item, "last_actualized_at", None)
+            else None
+        ),
     }
     if include_balance:
         if db is None:
@@ -3684,6 +3690,24 @@ def update_item_mcp(
             detail="Provide item fields and/or photo_base64",
         )
     return result
+
+
+def set_item_actualization_frequency_mcp(
+    db: Session, user: User, item_id: int, frequency: str
+) -> dict[str, Any]:
+    from main import update_item_actualization
+    from schemas import ItemActualizationUpdate
+    from actualization import normalize_frequency
+
+    freq = normalize_frequency(frequency)
+    item = update_item_actualization(
+        item_id,
+        ItemActualizationUpdate(actualization_frequency=freq),  # type: ignore[arg-type]
+        db,
+        user,
+    )
+    brief = _item_brief(item, db=db, as_of_date=date.today(), include_balance=True)
+    return {"ok": True, **brief}
 
 
 def archive_item_mcp(db: Session, user: User, item_id: int) -> dict[str, Any]:

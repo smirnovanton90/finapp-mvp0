@@ -41,7 +41,7 @@ import {
   findCategoryNode,
   type CategoryNode,
 } from "@/lib/categories";
-import { ACCENT_FILL_LIGHT_SOLID } from "@/lib/colors";
+import { MODAL_BG } from "@/lib/colors";
 import { getItemPrimaryValueCents } from "@/lib/item-utils";
 import { daysAgoInTimezone } from "@/lib/timezone";
 
@@ -269,7 +269,7 @@ export function AiChatCreatedCards({ cards }: { cards: AiEntityCard[] | undefine
             <div
               key={`item-${ref.id}`}
               className="w-full overflow-hidden rounded-[10px] p-4"
-              style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+              style={{ backgroundColor: MODAL_BG }}
             >
               <Table className="table-fixed w-full border-separate border-spacing-0 [&_tr]:border-b-0">
                 <TableBody className="[&_tr]:bg-transparent [&_tr:hover]:bg-transparent">

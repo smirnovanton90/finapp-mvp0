@@ -13,6 +13,7 @@ TransactionStatus = Literal["CONFIRMED", "UNCONFIRMED", "REALIZED", "SKIPPED"]
 PlanSource = Literal["AI", "MANUAL"]
 PlanDirection = Literal["INCOME", "EXPENSE"]
 PrimaryValueKind = Literal["BALANCE", "ACQUISITION", "INVESTED", "MARKET"]
+ActualizationFrequency = Literal["DAILY", "WEEKLY", "MONTHLY", "SEMIANNUAL", "YEARLY", "NEVER"]
 AssetLinkType = Literal[
     "ASSET_PURCHASE",
     "ASSET_INVESTMENT",
@@ -85,33 +86,17 @@ class UserMeOut(BaseModel):
     email: str | None
     name: str | None
     first_name: str | None
-    last_name: str | None
     birth_date: date | None
     photo_url: str | None
     accounting_start_date: date | None
     google_sub: str | None
-    telegram_chat_id: int | None = None
-    telegram_notify_hour: int | None = None
-    telegram_notify_minute: int | None = None
-    telegram_notify_enabled: bool = True
     timezone: str = "Europe/Moscow"
     timezone_auto: bool = True
     timezone_detected: str | None = None
+    actualization_reminders_enabled: bool = True
 
     class Config:
         from_attributes = True
-
-
-class TelegramLinkCodeOut(BaseModel):
-    code: str
-    expires_at: datetime
-
-
-class TelegramStatusOut(BaseModel):
-    linked: bool
-    telegram_chat_id: int | None = None
-    notify_time: str  # "HH:MM"
-    notify_enabled: bool
 
 
 class UserIntegrationOut(BaseModel):
@@ -209,7 +194,6 @@ class BrokerAccountLinksPut(BaseModel):
 
 class UserProfileUpdate(BaseModel):
     first_name: str | None = Field(default=None, max_length=100)
-    last_name: str | None = Field(default=None, max_length=100)
     birth_date: date | None = None
     timezone: str | None = Field(default=None, max_length=64)
     timezone_auto: bool | None = None
@@ -318,6 +302,8 @@ class ItemCreate(BaseModel):
     primary_value_kind: PrimaryValueKind | None = None
     acquisition_value_rub: int | None = None
     """Стоимость приобретения для исторического актива с primary_value_kind=MARKET (копейки)."""
+    actualization_frequency: ActualizationFrequency | None = None
+    """Как часто актуализировать: DAILY, WEEKLY, MONTHLY, SEMIANNUAL, YEARLY или NEVER. Если не задано, MONTHLY."""
 
     @field_validator("account_last7", "contract_number", "card_last4", mode="before")
     @classmethod
@@ -510,6 +496,8 @@ class ItemOut(BaseModel):
     """Позиции с broker_position_links: счёт(а) брокера и банк (контрагент счёта)."""
     source: EntitySource = "MANUAL"
     """MANUAL | AI | IMPORTED — происхождение записи."""
+    actualization_frequency: ActualizationFrequency = "MONTHLY"
+    last_actualized_at: datetime | None = None
 
 
     @field_validator("synonyms", mode="before")
@@ -523,6 +511,10 @@ class ItemOut(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class ItemActualizationUpdate(BaseModel):
+    actualization_frequency: ActualizationFrequency
 
 
 class ItemSynonymsAdd(BaseModel):
@@ -990,6 +982,11 @@ class LimitOut(LimitBase):
     created_at: datetime
     deleted_at: datetime | None
     source: EntitySource = "MANUAL"
+    status_reminders_enabled: bool = True
+
+
+class GoalRemindersUpdate(BaseModel):
+    status_reminders_enabled: bool
 
     class Config:
         from_attributes = True

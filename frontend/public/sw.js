@@ -193,6 +193,47 @@ async function storeSharedFormData(formData) {
   db.close();
 }
 
+self.addEventListener("push", (event) => {
+  let payload = { title: "Финатик", body: "Новое сообщение в чате", url: "/assistant" };
+  try {
+    if (event.data) {
+      const parsed = event.data.json();
+      payload = { ...payload, ...parsed };
+    }
+  } catch {
+    const text = event.data ? event.data.text() : "";
+    if (text) payload.body = text;
+  }
+  event.waitUntil(
+    self.registration.showNotification(payload.title || "Финатик", {
+      body: payload.body || "Новое сообщение в чате",
+      icon: "/icons/icon-192.png",
+      badge: "/icons/icon-192.png",
+      data: { url: payload.url || "/assistant" },
+    })
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = (event.notification.data && event.notification.data.url) || "/assistant";
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      for (const client of windows) {
+        if ("focus" in client) {
+          await client.focus();
+          if ("navigate" in client) {
+            await client.navigate(target);
+          }
+          return;
+        }
+      }
+      await self.clients.openWindow(target);
+    })()
+  );
+});
+
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
 

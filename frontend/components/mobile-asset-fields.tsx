@@ -39,6 +39,10 @@ import {
   type RepaymentType,
   type TransactionOut,
 } from "@/lib/api";
+import {
+  ACTUALIZATION_FREQUENCY_OPTIONS,
+  type ActualizationFrequency,
+} from "@/lib/actualization";
 import { ACCENT_FILL_LIGHT, ACCENT_FILL_LIGHT_SOLID, ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
 import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
 import { assetIconPath, assetSectionIconPath, contactsIconPath } from "@/lib/image-paths";
@@ -47,7 +51,7 @@ import { buildCategoryLookup } from "@/lib/categories";
 import { getItemTypeLabel } from "@/lib/item-types";
 import { cn } from "@/lib/utils";
 
-export type AssetFieldId = "name" | "openDate" | "currency";
+export type AssetFieldId = "name" | "openDate" | "currency" | "actualization";
 
 export const ASSET_FIELD_META: Record<AssetFieldId, { title: string; description: string; editLabel: string }> = {
   name: {
@@ -64,6 +68,11 @@ export const ASSET_FIELD_META: Record<AssetFieldId, { title: string; description
     title: "В какой валюте?",
     description: "Все суммы по активу будут отображаться в этой валюте.",
     editLabel: "Валюта",
+  },
+  actualization: {
+    title: "Как часто актуализировать?",
+    description: "Финатик напомнит сверить остаток или стоимость. Можно выбрать «Не актуализировать».",
+    editLabel: "Частота актуализации",
   },
 };
 
@@ -911,6 +920,27 @@ export function AssetPaymentAmountKindField({
         onClick={() => onChange("PRINCIPAL")}
         title="Только основной долг"
       />
+    </div>
+  );
+}
+
+export function AssetActualizationFrequencyField({
+  value,
+  onChange,
+}: {
+  value: ActualizationFrequency;
+  onChange: (value: ActualizationFrequency) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      {ACTUALIZATION_FREQUENCY_OPTIONS.map((option) => (
+        <MobileFieldChoiceButton
+          key={option.value}
+          selected={value === option.value}
+          onClick={() => onChange(option.value)}
+          title={option.label}
+        />
+      ))}
     </div>
   );
 }

@@ -13,15 +13,19 @@ STEP_DONE = "done"
 STEP_ACCOUNTS = "accounts"
 STEP_ACCOUNTS_CONFIRM = "accounts_confirm"
 STEP_ACCOUNTS_MORE = "accounts_more"
+STEP_ACCOUNTS_FREQ = "accounts_freq"
 STEP_INVESTMENTS = "investments"
 STEP_INVESTMENTS_CONFIRM = "investments_confirm"
 STEP_INVESTMENTS_MORE = "investments_more"
+STEP_INVESTMENTS_FREQ = "investments_freq"
 STEP_PROPERTY = "property"
 STEP_PROPERTY_CONFIRM = "property_confirm"
 STEP_PROPERTY_MORE = "property_more"
+STEP_PROPERTY_FREQ = "property_freq"
 STEP_DEBTS = "debts"
 STEP_DEBTS_CONFIRM = "debts_confirm"
 STEP_DEBTS_MORE = "debts_more"
+STEP_DEBTS_FREQ = "debts_freq"
 STEP_HISTORY = "history"
 STEP_HISTORY_BANK = "history_bank"
 STEP_HISTORY_SOURCE = "history_source"
@@ -51,15 +55,19 @@ ACTIVE_STEPS = frozenset(
         STEP_ACCOUNTS,
         STEP_ACCOUNTS_CONFIRM,
         STEP_ACCOUNTS_MORE,
+        STEP_ACCOUNTS_FREQ,
         STEP_INVESTMENTS,
         STEP_INVESTMENTS_CONFIRM,
         STEP_INVESTMENTS_MORE,
+        STEP_INVESTMENTS_FREQ,
         STEP_PROPERTY,
         STEP_PROPERTY_CONFIRM,
         STEP_PROPERTY_MORE,
+        STEP_PROPERTY_FREQ,
         STEP_DEBTS,
         STEP_DEBTS_CONFIRM,
         STEP_DEBTS_MORE,
+        STEP_DEBTS_FREQ,
         STEP_HISTORY,
         STEP_HISTORY_BANK,
         STEP_HISTORY_SOURCE,
@@ -109,7 +117,7 @@ LATER_BUDGETS = (
 _MARKER_RE = re.compile(
     r"\[\[chips:(none|confirm|more_accounts|investments|more_investments|property|more_property|debts|more_debts|"
     r"history|history_source|history_period|history_save|plans|plans_term|"
-    r"reminders|budgets|budget_start|budget_amount|catalogs|card_link|done)"
+    r"reminders|budgets|budget_start|budget_amount|catalogs|card_link|actualization_freq|done)"
     r"(?::(\d{1,12}))?\]\]",
     re.IGNORECASE,
 )
@@ -247,6 +255,28 @@ def _intent(step: str, user_text: str, *, has_attachments: bool) -> str:
         return "files"
     if not text and has_attachments:
         return "files"
+
+    if step in {
+        STEP_ACCOUNTS_FREQ,
+        STEP_INVESTMENTS_FREQ,
+        STEP_PROPERTY_FREQ,
+        STEP_DEBTS_FREQ,
+    }:
+        if "не актуализ" in text or text in {"никогда", "не нужно", "не надо"}:
+            return "freq_never"
+        if "день" in text or "дня" in text or "ежеднев" in text:
+            return "freq_daily"
+        if "недел" in text:
+            return "freq_weekly"
+        if "полгод" in text or "полугод" in text or "6 месяц" in text:
+            return "freq_semiannual"
+        if "год" in text or "ежегод" in text:
+            return "freq_yearly"
+        if "месяц" in text:
+            return "freq_monthly"
+        if text:
+            return "unclear"
+        return "unclear"
 
     if step in {
         STEP_ACCOUNTS_CONFIRM,
@@ -461,6 +491,15 @@ def _chips_for(marker: str, amount: int | None) -> list[str]:
         return ["Добавить свои", "Хватит встроенных"]
     if marker == "card_link":
         return ["Привязать к счёту", "Оставить отдельно"]
+    if marker == "actualization_freq":
+        return [
+            "Раз в день",
+            "Раз в неделю",
+            "Раз в месяц",
+            "Раз в полгода",
+            "Раз в год",
+            "Не актуализировать",
+        ]
     return []
 
 
@@ -561,6 +600,8 @@ def _expected_marker(turn: OnboardingTurn, assistant_text: str) -> str:
         return "confirm" if asked_confirm else "none"
 
     if step == STEP_ACCOUNTS_CONFIRM and intent == "confirm":
+        return "actualization_freq"
+    if step == STEP_ACCOUNTS_FREQ and intent.startswith("freq_"):
         return "more_accounts"
     if step == STEP_ACCOUNTS_MORE and intent == "more":
         return "none"
@@ -569,6 +610,8 @@ def _expected_marker(turn: OnboardingTurn, assistant_text: str) -> str:
     if step == STEP_INVESTMENTS and intent == "skip":
         return "property"
     if step == STEP_INVESTMENTS_CONFIRM and intent == "confirm":
+        return "actualization_freq"
+    if step == STEP_INVESTMENTS_FREQ and intent.startswith("freq_"):
         return "more_investments"
     if step == STEP_INVESTMENTS_MORE and intent == "more":
         return "none"
@@ -577,6 +620,8 @@ def _expected_marker(turn: OnboardingTurn, assistant_text: str) -> str:
     if step == STEP_PROPERTY and intent == "skip":
         return "debts"
     if step == STEP_PROPERTY_CONFIRM and intent == "confirm":
+        return "actualization_freq"
+    if step == STEP_PROPERTY_FREQ and intent.startswith("freq_"):
         return "more_property"
     if step == STEP_PROPERTY_MORE and intent == "more":
         return "none"
@@ -585,6 +630,8 @@ def _expected_marker(turn: OnboardingTurn, assistant_text: str) -> str:
     if step == STEP_DEBTS and intent == "skip":
         return "history"
     if step == STEP_DEBTS_CONFIRM and intent == "confirm":
+        return "actualization_freq"
+    if step == STEP_DEBTS_FREQ and intent.startswith("freq_"):
         return "more_debts"
     if step == STEP_DEBTS_MORE and intent == "more":
         return "none"
@@ -650,11 +697,14 @@ def _chips_and_step(
     asked_confirm = "верно?" in _norm(assistant_text) or "записать" in _norm(assistant_text)
     chosen = marker or _expected_marker(turn, assistant_text)
     forced = {
+        (STEP_ACCOUNTS_CONFIRM, "confirm"): "actualization_freq",
         (STEP_ACCOUNTS_MORE, "next"): "investments",
         (STEP_INVESTMENTS, "skip"): "property",
-        (STEP_INVESTMENTS_CONFIRM, "confirm"): "more_investments",
+        (STEP_INVESTMENTS_CONFIRM, "confirm"): "actualization_freq",
         (STEP_INVESTMENTS_MORE, "more"): "none",
         (STEP_INVESTMENTS_MORE, "next"): "property",
+        (STEP_PROPERTY_CONFIRM, "confirm"): "actualization_freq",
+        (STEP_DEBTS_CONFIRM, "confirm"): "actualization_freq",
     }.get((turn.step, turn.intent))
     if forced:
         chosen = forced
@@ -687,6 +737,14 @@ def _chips_and_step(
 
     chips = _chips_for(chosen, amount)
     mapped = _step_for_marker(chosen)
+    if chosen == "actualization_freq":
+        freq_step = {
+            STEP_ACCOUNTS_CONFIRM: STEP_ACCOUNTS_FREQ,
+            STEP_INVESTMENTS_CONFIRM: STEP_INVESTMENTS_FREQ,
+            STEP_PROPERTY_CONFIRM: STEP_PROPERTY_FREQ,
+            STEP_DEBTS_CONFIRM: STEP_DEBTS_FREQ,
+        }.get(turn.step, turn.step)
+        return chips, freq_step
     if chosen == "confirm":
         return chips, _confirm_step(turn.step)
     if chosen == "history_save":
@@ -740,6 +798,9 @@ def _prompt(
         "Сейчас идёт первый чат после онбординга. Веди пользователя по мастеру, коротко, "
         "как в мессенджере. Не выдумывай суммы. Создавай счета, инвестиции, имущество, долги, операции, "
         "планы и бюджеты только после явного подтверждения пользователя. "
+        "После подтверждения списка счетов, инвестиций, имущества или долгов "
+        "одним вопросом уточни частоту актуализации: раз в день, раз в неделю, раз в месяц, раз в полгода, раз в год или не актуализировать. "
+        "Пока частота не названа, эти записи не создавай и не подставляй частоту сам. "
         "В одном сообщении только один вопрос. "
         "Пока шаг accounts, accounts_confirm или accounts_more, спрашивай только про карты, наличные и текущие счета. "
         "Вклады, накопительные счета, брокерские счета, акции и облигации на этих шагах не спрашивай и не создавай. "
@@ -760,7 +821,8 @@ def _prompt(
         "[[chips:more_property]] [[chips:debts]] [[chips:more_debts]] [[chips:history]] "
         "[[chips:history_source]] [[chips:history_save]] [[chips:plans]] [[chips:plans_term]] "
         "[[chips:reminders]] [[chips:budgets]] [[chips:budget_start]] "
-        "[[chips:budget_amount:ЧИСЛО]] [[chips:catalogs]] [[chips:card_link]] [[chips:done]]. "
+        "[[chips:budget_amount:ЧИСЛО]] [[chips:catalogs]] [[chips:card_link]] "
+        "[[chips:actualization_freq]] [[chips:done]]. "
         "Метку пользователь не увидит: интерфейс сам покажет плашки. "
         "Не перечисляй плашки списком в тексте, если метка уже закрывает вопрос. "
         "Суммы в ответе пиши в рублях.\n\n"
@@ -792,7 +854,22 @@ def _task(step: str, intent: str, *, has_attachments: bool) -> str:
         )
     if step == STEP_ACCOUNTS_CONFIRM and intent == "confirm":
         return (
+            "Список подтверждён. Пока ничего не создавай. "
+            "Одним вопросом спроси частоту актуализации этих счетов: раз в день, раз в неделю, раз в месяц, раз в полгода, раз в год или не актуализировать. "
+            "Метка [[chips:actualization_freq]]."
+        )
+    if step == STEP_ACCOUNTS_FREQ and intent.startswith("freq_"):
+        freq = {
+            "freq_daily": "DAILY",
+            "freq_weekly": "WEEKLY",
+            "freq_monthly": "MONTHLY",
+            "freq_semiannual": "SEMIANNUAL",
+            "freq_yearly": "YEARLY",
+            "freq_never": "NEVER",
+        }[intent]
+        return (
             "Создай подтверждённые счета через create_item с остатком на сегодня. "
+            f"Для каждого укажи actualization_frequency={freq}. "
             "type_code только из справочника: bank_card, bank_account, cash. "
             "Вклады, накопительные счета и брокерские на этом шаге не создавай: про них будет отдельный вопрос. "
             "Если пользователь просил привязать карты, сначала создай банковский счёт, затем карты "
@@ -801,6 +878,11 @@ def _task(step: str, intent: str, *, has_attachments: bool) -> str:
             "create_item сам сохранит контрольную точку остатка. Скажи пользователю, что контрольные точки записаны. "
             "Затем одним вопросом спроси, есть ли ещё карты, наличные или текущие счета. "
             "Не спрашивай про вклады, накопительные и брокерские счета. Метка [[chips:more_accounts]]."
+        )
+    if step == STEP_ACCOUNTS_FREQ:
+        return (
+            "Повтори вопрос: какая частота актуализации этих счетов, раз в день, раз в неделю, раз в месяц, раз в полгода, раз в год или не актуализировать. "
+            "Пока ничего не создавай. Метка [[chips:actualization_freq]]."
         )
     if step == STEP_ACCOUNTS_MORE and intent == "more":
         return (
@@ -837,7 +919,22 @@ def _task(step: str, intent: str, *, has_attachments: bool) -> str:
         return "Инвестиций нет. Спроси про имущество. Метка [[chips:property]]."
     if step == STEP_INVESTMENTS_CONFIRM and intent == "confirm":
         return (
+            "Список подтверждён. Пока ничего не создавай. "
+            "Одним вопросом спроси частоту актуализации этих инвестиций: раз в день, раз в неделю, раз в месяц, раз в полгода, раз в год или не актуализировать. "
+            "Метка [[chips:actualization_freq]]."
+        )
+    if step == STEP_INVESTMENTS_FREQ and intent.startswith("freq_"):
+        freq = {
+            "freq_daily": "DAILY",
+            "freq_weekly": "WEEKLY",
+            "freq_monthly": "MONTHLY",
+            "freq_semiannual": "SEMIANNUAL",
+            "freq_yearly": "YEARLY",
+            "freq_never": "NEVER",
+        }[intent]
+        return (
             "Создай подтверждённые инвестиции через create_item. "
+            f"Для каждой укажи actualization_frequency={freq}. "
             "Вклад - deposit, накопительный счёт - savings_account, брокерский счёт - brokerage. "
             "Укажи банк, если он назван, и остаток. "
             "Акции, облигации и фонды создавай как securities, bonds, etf, bpif или pif только если известны тикер и количество: "
@@ -845,6 +942,11 @@ def _task(step: str, intent: str, *, has_attachments: bool) -> str:
             "Криптовалюту создавай как crypto только если известны монета и количество. "
             "create_item сам сохранит контрольную точку, где это остаток. "
             "Затем одним вопросом спроси, есть ли ещё инвестиции. Метка [[chips:more_investments]]."
+        )
+    if step == STEP_INVESTMENTS_FREQ:
+        return (
+            "Повтори вопрос: какая частота актуализации этих инвестиций, раз в день, раз в неделю, раз в месяц, раз в полгода, раз в год или не актуализировать. "
+            "Пока ничего не создавай. Метка [[chips:actualization_freq]]."
         )
     if step == STEP_INVESTMENTS_CONFIRM and intent == "provide":
         return (
@@ -870,8 +972,28 @@ def _task(step: str, intent: str, *, has_attachments: bool) -> str:
         return "Имущества нет. Спроси про долги. Метка [[chips:debts]]."
     if step == STEP_PROPERTY_CONFIRM and intent == "confirm":
         return (
+            "Список подтверждён. Пока ничего не создавай. "
+            "Одним вопросом спроси частоту актуализации этого имущества: раз в день, раз в неделю, раз в месяц, раз в полгода, раз в год или не актуализировать. "
+            "Метка [[chips:actualization_freq]]."
+        )
+    if step == STEP_PROPERTY_FREQ and intent.startswith("freq_"):
+        freq = {
+            "freq_daily": "DAILY",
+            "freq_weekly": "WEEKLY",
+            "freq_monthly": "MONTHLY",
+            "freq_semiannual": "SEMIANNUAL",
+            "freq_yearly": "YEARLY",
+            "freq_never": "NEVER",
+        }[intent]
+        return (
             "Создай подтверждённое имущество. Для квартиры, машины и подобного укажи рыночную стоимость. "
+            f"Для каждого укажи actualization_frequency={freq}. "
             "Затем спроси, есть ли ещё имущество. Метка [[chips:more_property]]."
+        )
+    if step == STEP_PROPERTY_FREQ:
+        return (
+            "Повтори вопрос: какая частота актуализации этого имущества, раз в день, раз в неделю, раз в месяц, раз в полгода, раз в год или не актуализировать. "
+            "Пока ничего не создавай. Метка [[chips:actualization_freq]]."
         )
     if step == STEP_PROPERTY_MORE and intent == "more":
         return "Попроси добавить ещё имущество. Метка [[chips:none]]."
@@ -897,8 +1019,28 @@ def _task(step: str, intent: str, *, has_attachments: bool) -> str:
         )
     if step == STEP_DEBTS_CONFIRM and intent == "confirm":
         return (
+            "Список подтверждён. Пока ничего не создавай. "
+            "Одним вопросом спроси частоту актуализации этих обязательств: раз в день, раз в неделю, раз в месяц, раз в полгода, раз в год или не актуализировать. "
+            "Метка [[chips:actualization_freq]]."
+        )
+    if step == STEP_DEBTS_FREQ and intent.startswith("freq_"):
+        freq = {
+            "freq_daily": "DAILY",
+            "freq_weekly": "WEEKLY",
+            "freq_monthly": "MONTHLY",
+            "freq_semiannual": "SEMIANNUAL",
+            "freq_yearly": "YEARLY",
+            "freq_never": "NEVER",
+        }[intent]
+        return (
             "Создай подтверждённые обязательства. Пока не строй график погашения и не создавай план. "
+            f"Для каждого укажи actualization_frequency={freq}. "
             "Затем спроси, есть ли ещё долги. Метка [[chips:more_debts]]."
+        )
+    if step == STEP_DEBTS_FREQ:
+        return (
+            "Повтори вопрос: какая частота актуализации этих обязательств, раз в день, раз в неделю, раз в месяц, раз в полгода, раз в год или не актуализировать. "
+            "Пока ничего не создавай. Метка [[chips:actualization_freq]]."
         )
     if step == STEP_DEBTS_MORE and intent == "more":
         return "Попроси добавить ещё долги. Метка [[chips:none]]."

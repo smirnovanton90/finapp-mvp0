@@ -15,6 +15,7 @@ import { APP_NAV_BY_HREF } from "@/lib/app-nav";
 import { requestAssistantHome } from "@/lib/assistant-home";
 import { menuIconPath } from "@/lib/image-paths";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
+import { ChatUnreadBadge } from "@/components/chat-unread-context";
 import { triggerHaptic } from "@/lib/haptic";
 
 const DASHBOARD = APP_NAV_BY_HREF["/dashboard"];
@@ -33,6 +34,7 @@ function NavButton({
   active,
   className,
   onClick,
+  badge,
 }: {
   href: string;
   icon: string;
@@ -40,6 +42,7 @@ function NavButton({
   active: boolean;
   className?: string;
   onClick?: (e: MouseEvent<HTMLAnchorElement>) => void;
+  badge?: boolean;
 }) {
   const color = active ? ACCENT : PLACEHOLDER_COLOR_DARK;
   return (
@@ -76,6 +79,7 @@ function NavButton({
             unoptimized
             className="size-8 object-contain object-center"
           />
+          {badge ? <ChatUnreadBadge /> : null}
         </span>
       </Link>
     </MobileTapScale>
@@ -229,6 +233,7 @@ export function MobileFloatingBar() {
             icon={ASSISTANT.iconSrc}
             label={ASSISTANT.shortLabel}
             active={!!isAssistant}
+            badge
             onClick={(e) => {
               if (!isAssistant) return;
               e.preventDefault();

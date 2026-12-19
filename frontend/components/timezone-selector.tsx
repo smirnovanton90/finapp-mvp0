@@ -14,6 +14,7 @@ import {
 
 import { useSelectorDropdownPortalContainer } from "@/components/selector-dropdown-portal-context";
 import { AuthInput } from "@/components/ui/auth-input";
+import { TimezoneOffsetChip } from "@/components/timezone-offset-chip";
 import { DROPDOWN_BG, SIDEBAR_TEXT_ACTIVE, SIDEBAR_TEXT_INACTIVE } from "@/lib/colors";
 import { timezoneOptions, type TimezoneOption } from "@/lib/timezone";
 
@@ -51,7 +52,8 @@ export function TimezoneSelector({
     return options.filter((option) => option.searchText.includes(normalized));
   }, [options, query]);
 
-  const inputValue = query || (!open ? selected?.label ?? "" : "");
+  const showOffsetChip = Boolean(selected?.offset) && (disabled || (!open && !query));
+  const inputValue = query || (!open || disabled ? selected?.label ?? "" : "");
 
   const applySelection = (option: TimezoneOption) => {
     if (disabled) return;
@@ -124,7 +126,11 @@ export function TimezoneSelector({
           aria-expanded={open}
           aria-label={ariaLabel}
           placeholder={placeholder}
-          value={disabled ? selected?.label ?? "" : inputValue}
+          value={inputValue}
+          suffix={showOffsetChip ? <TimezoneOffsetChip offset={selected?.offset} /> : undefined}
+          suffixRightClass="right-3"
+          suffixPrClass="pr-[5.75rem]"
+          suffixContainerClass="flex items-center shrink-0 pointer-events-none"
           disabled={disabled}
           autoComplete="off"
           autoCorrect="off"
@@ -216,7 +222,10 @@ export function TimezoneSelector({
                             applySelection(option);
                           }}
                         >
-                          {option.label}
+                          <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
+                            <span className="min-w-0 truncate">{option.label}</span>
+                            <TimezoneOffsetChip offset={option.offset} />
+                          </span>
                         </button>
                       );
                     })

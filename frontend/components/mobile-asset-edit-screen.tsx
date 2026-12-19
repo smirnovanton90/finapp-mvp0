@@ -15,9 +15,11 @@ import {
   AssetNameField,
   AssetPayoutOrderField,
   AssetQuantityField,
+  AssetActualizationFrequencyField,
   AssetSynonymsField,
   AssetYesNoField,
 } from "@/components/mobile-asset-fields";
+import { normalizeActualizationFrequency } from "@/lib/actualization";
 import { TxItemField } from "@/components/mobile-transaction-fields";
 import {
   AUTO_PLAN_LOAN_TYPES,
@@ -36,6 +38,7 @@ import {
   updateItemMarketValue,
   type CounterpartyOut,
   type CurrencyOut,
+  type ActualizationFrequency,
   type ItemCreate,
   type ItemMarketValueOut,
   type ItemOut,
@@ -169,6 +172,8 @@ export function MobileAssetEditScreen({
 }) {
   const [name, setName] = useState("");
   const [openDate, setOpenDate] = useState("");
+  const [actualizationFrequency, setActualizationFrequency] =
+    useState<ActualizationFrequency>("MONTHLY");
   const [currencyCode, setCurrencyCode] = useState("RUB");
   const [counterpartyId, setCounterpartyId] = useState<number | null>(null);
   const [cardAccountId, setCardAccountId] = useState<number | null>(null);
@@ -260,6 +265,7 @@ export function MobileAssetEditScreen({
     if (!open || !item) return;
     setName(item.name);
     setOpenDate(item.open_date);
+    setActualizationFrequency(normalizeActualizationFrequency(item.actualization_frequency));
     setCurrencyCode(item.currency_code ?? "RUB");
     setCounterpartyId(item.counterparty_id);
     setCardAccountId(item.card_account_id);
@@ -387,6 +393,7 @@ export function MobileAssetEditScreen({
         name: name.trim(),
         open_date: openDate,
         currency_code: currencyLocked ? item.currency_code ?? "RUB" : currencyCode,
+        actualization_frequency: actualizationFrequency,
         synonyms,
         counterparty_id:
           showMandatoryCounterparty || showOptionalCounterparty
@@ -527,6 +534,13 @@ export function MobileAssetEditScreen({
 
         <FieldBlock label="Дата появления">
           <AssetDateField value={openDate} onChange={setOpenDate} />
+        </FieldBlock>
+
+        <FieldBlock label="Частота актуализации">
+          <AssetActualizationFrequencyField
+            value={actualizationFrequency}
+            onChange={setActualizationFrequency}
+          />
         </FieldBlock>
 
         {showCurrency ? (

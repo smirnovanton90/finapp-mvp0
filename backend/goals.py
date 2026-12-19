@@ -15,6 +15,7 @@ from models import Category, FxRate, Goal, Item, PlanSnapshot, Transaction, User
 from schemas import (
     GoalCreate,
     GoalDeletedAtUpdate,
+    GoalRemindersUpdate,
     GoalHistoryOut,
     GoalHistoryPeriodOut,
     GoalOut,
@@ -478,6 +479,28 @@ def update_goal(
     goal.category_id = category.id
     goal.amount_rub = data.amount_rub
 
+    db.commit()
+    db.refresh(goal)
+    return goal
+
+
+@router.patch("/{goal_id}/reminders", response_model=GoalOut)
+def update_goal_reminders(
+    goal_id: int,
+    payload: GoalRemindersUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    goal = (
+        db.query(Goal)
+        .filter(Goal.id == goal_id, Goal.user_id == user.id)
+        .first()
+    )
+    if not goal:
+        raise HTTPException(status_code=404, detail="Goal not found")
+    if goal.deleted_at is not None:
+        raise HTTPException(status_code=400, detail="Cannot edit deleted goal")
+    goal.status_reminders_enabled = payload.status_reminders_enabled
     db.commit()
     db.refresh(goal)
     return goal

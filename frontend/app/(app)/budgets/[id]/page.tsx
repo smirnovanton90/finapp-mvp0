@@ -17,6 +17,7 @@ import { type GoalFieldId } from "@/components/mobile-goal-fields";
 import { TappableField } from "@/components/mobile-tappable-field";
 import { AppLoadingScreen } from "@/components/app-loading-screen";
 import { IconButton } from "@/components/ui/icon-button";
+import { Switch } from "@/components/ui/switch";
 import { useAccountingStart } from "@/components/accounting-start-context";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import {
@@ -26,6 +27,7 @@ import {
   fetchBudgetHistory,
   fetchBudgetProgress,
   fetchBudgets,
+  updateBudgetReminders,
   type EntitySource,
   type BudgetHistoryPeriod,
   type BudgetOut,
@@ -114,6 +116,7 @@ export default function BudgetDetailPage() {
   const [actionBusy, setActionBusy] = useState(false);
   const [editScreenOpen, setEditScreenOpen] = useState(false);
   const [editingField, setEditingField] = useState<GoalFieldId | null>(null);
+  const [remindersBusy, setRemindersBusy] = useState(false);
 
   const categoryLookup = useMemo(
     () => buildCategoryLookup(categoryNodes),
@@ -512,6 +515,45 @@ export default function BudgetDetailPage() {
             {transactionsNav}
             {categoryCard}
             {paramsCard}
+            <section
+              className={cn(surfaceClass, "flex items-center justify-between gap-4 px-4 py-4")}
+              style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+            >
+              <div className="min-w-0">
+                <h2 className="text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+                  Уведомления о статусе
+                </h2>
+                <p className="mt-1 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                  Сообщать, когда бюджет достиг 80% и 100%.
+                </p>
+              </div>
+              <Switch
+                checked={goal.status_reminders_enabled !== false}
+                disabled={!canEditFields || remindersBusy}
+                onCheckedChange={(checked) => {
+                  void (async () => {
+                    setRemindersBusy(true);
+                    setError(null);
+                    try {
+                      setGoal(await updateBudgetReminders(goal.id, checked));
+                    } catch (cause) {
+                      setError(
+                        cause instanceof Error
+                          ? cause.message
+                          : "Не удалось изменить уведомления"
+                      );
+                    } finally {
+                      setRemindersBusy(false);
+                    }
+                  })();
+                }}
+              />
+            </section>
+            {error ? (
+              <p className="px-1 text-sm" style={{ color: RED }}>
+                {error}
+              </p>
+            ) : null}
             {historyCard}
             {metaFooter}
           </div>

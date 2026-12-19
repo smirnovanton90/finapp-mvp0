@@ -797,9 +797,22 @@ def openai_tool_definitions(*, include_web: bool = False) -> list[dict[str, Any]
             "bank_card kind is ASSET; credit card needs card_kind=CREDIT and credit_limit in kopecks. "
             "A debit card can set card_account_id to a bank_account of the same bank and currency. "
             "Several cards may share one account. Do not set card_account_id on a credit card. "
-            "A known opening balance is saved as a balance checkpoint automatically. Tell the user about it.",
+            "A known opening balance is saved as a balance checkpoint automatically. Tell the user about it. "
+            "Ask the actualization frequency: DAILY, WEEKLY, MONTHLY, SEMIANNUAL, YEARLY or NEVER, and pass actualization_frequency.",
             {"payload": {"type": "object", "additionalProperties": True}},
             ["payload"],
+        ),
+        _tool(
+            "set_item_actualization_frequency",
+            "Set how often to actualize an account/asset/liability. "
+            "frequency: DAILY (раз в день), WEEKLY (раз в неделю), MONTHLY (раз в месяц), "
+            "SEMIANNUAL (раз в полгода), YEARLY (раз в год) "
+            "or NEVER (не актуализировать). Not more often than once a day.",
+            {
+                "item_id": {"type": "integer"},
+                "frequency": {"type": "string", "enum": ["DAILY", "WEEKLY", "MONTHLY", "SEMIANNUAL", "YEARLY", "NEVER"]},
+            },
+            ["item_id", "frequency"],
         ),
         _tool(
             "update_item",
@@ -1517,6 +1530,11 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
     def update_item(db: Session, user: User, a: dict[str, Any]) -> Any:
         return services.update_item_mcp(db, user, int(a["item_id"]), a.get("payload") or {})
 
+    def set_item_actualization_frequency(db: Session, user: User, a: dict[str, Any]) -> Any:
+        return services.set_item_actualization_frequency_mcp(
+            db, user, int(a["item_id"]), str(a.get("frequency") or "")
+        )
+
     def archive_item(db: Session, user: User, a: dict[str, Any]) -> Any:
         return services.archive_item_mcp(db, user, int(a["item_id"]))
 
@@ -1668,6 +1686,7 @@ def _DISPATCH_build() -> dict[str, Callable[[Session, User, dict[str, Any]], Any
         "delete_goal": delete_goal,
         "create_item": create_item,
         "update_item": update_item,
+        "set_item_actualization_frequency": set_item_actualization_frequency,
         "archive_item": archive_item,
         "close_item": close_item,
         "add_item_synonyms": add_item_synonyms,

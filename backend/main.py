@@ -1,9 +1,6 @@
 from contextlib import asynccontextmanager
 import logging
 
-import httpx
-from telegram.error import TimedOut
-
 from fastapi import FastAPI, Depends, HTTPException, Request, UploadFile, File, Query
 from fastapi.responses import Response, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -34,7 +31,6 @@ from models import (
     Transaction,
     Plan,
     Goal,
-    TelegramLinkCode,
     MarketPrice,
     UserIntegration,
     BrokerImportedOperation,
@@ -48,6 +44,7 @@ from config import settings
 from schemas import (
     ItemCreate,
     ItemOut,
+    ItemActualizationUpdate,
     ItemSynonymsAdd,
     CurrencyOut,
     FxRateOut,
@@ -96,14 +93,13 @@ from receipts import router as receipts_router
 from coingecko import get_market_chart_range, get_simple_price
 from market import router as market_router, resolve_coingecko_instrument, resolve_market_instrument, ensure_moex_history_prices
 from onboarding import router as onboarding_router
-from telegram_router import router as telegram_router
+from notifications_router import router as notifications_router
 from integrations import router as integrations_router
 from ai_chat.router import router as ai_chat_router
 from mcp_server.router import router as mcp_tokens_router
 from mcp_server.oauth_ui import router as mcp_oauth_ui_router
 from mcp_server.server import get_mcp_app, get_mcp_oauth_starlette_routes
-from tg_bot.bot import run_bot as telegram_run_bot, stop_bot as telegram_stop_bot
-from tg_bot.scheduler import start_scheduler as telegram_start_scheduler, stop_scheduler as telegram_stop_scheduler
+from scheduler import start_scheduler, stop_scheduler
 from capital_flow import capital_position_event
 from market_utils import CRYPTO_BOARD_ID, is_crypto_item, is_crypto_type, is_moex_item, is_moex_type
 from timezones import (
@@ -133,19 +129,11 @@ async def lifespan(app: FastAPI):
     from mcp_server.server import mcp_lifespan
 
     # startup
-    try:
-        await telegram_run_bot()
-        telegram_start_scheduler()
-    except (TimedOut, httpx.ConnectTimeout, httpx.ConnectError) as e:
-        logging.getLogger(__name__).warning(
-            "Telegram bot failed to start (network error), API will run without bot: %s",
-            e,
-        )
+    start_scheduler()
     async with mcp_lifespan():
         yield
     # shutdown
-    await telegram_stop_bot()
-    telegram_stop_scheduler()
+    stop_scheduler()
 
 
 # redirect_slashes=False: so /mcp (without trailing slash) reaches the MCP ASGI app
@@ -218,7 +206,7 @@ app.include_router(counterparties_router)
 app.include_router(receipts_router)
 app.include_router(market_router)
 app.include_router(onboarding_router)
-app.include_router(telegram_router)
+app.include_router(notifications_router)
 app.include_router(integrations_router)
 app.include_router(ai_chat_router)
 app.include_router(mcp_tokens_router)
@@ -1171,8 +1159,6 @@ def update_user_profile(
     # Валидация: first_name обязателен, если пользователь не из Google или если google_sub есть, но first_name пустое
     if payload.first_name is not None:
         user.first_name = payload.first_name.strip() if payload.first_name else None
-    if payload.last_name is not None:
-        user.last_name = payload.last_name.strip() if payload.last_name else None
     if payload.birth_date is not None:
         if payload.birth_date > date_type.today():
             raise HTTPException(
@@ -1197,7 +1183,7 @@ def update_user_profile(
     if not user.first_name:
         raise HTTPException(
             status_code=400,
-            detail="Имя является обязательным полем.",
+            detail="Укажите, как к вам обращаться.",
         )
 
     db.commit()
@@ -1304,8 +1290,6 @@ def reset_all_user_data(
     db.query(Counterparty).filter(Counterparty.owner_user_id.is_(None)).update(
         {Counterparty.synonyms: []}, synchronize_session=False
     )
-    # 10. Telegram link codes
-    db.query(TelegramLinkCode).filter(TelegramLinkCode.user_id == user.id).delete(synchronize_session=False)
     # 10b. AI chat: после «Начать сначала» диалог тоже начинается заново.
     db.query(AiChatAction).filter(AiChatAction.user_id == user.id).delete(synchronize_session=False)
     db.query(AiUserMemory).filter(AiUserMemory.user_id == user.id).delete(synchronize_session=False)
@@ -1321,14 +1305,10 @@ def reset_all_user_data(
         db.add(state)
     else:
         db.add(OnboardingState(user_id=user.id, device_type="WEB", status="PENDING"))
-    # 12. User: clear photo, telegram, accounting start date
+    # 12. User: clear photo, accounting start date
     user.photo_url = None
     user.photo_mime = None
     user.photo_data = None
-    user.telegram_chat_id = None
-    user.telegram_notify_hour = None
-    user.telegram_notify_minute = None
-    user.telegram_notify_enabled = True
     user.accounting_start_date = None
     user.chat_onboarding_step = None
     db.add(user)
@@ -2262,6 +2242,12 @@ def create_item(
             else None
         ),
         opening_deals=opening_deals_for_item,
+        actualization_frequency=(
+            payload.actualization_frequency
+            if payload.actualization_frequency in ("DAILY", "WEEKLY", "MONTHLY", "SEMIANNUAL", "YEARLY", "NEVER")
+            else "MONTHLY"
+        ),
+        last_actualized_at=datetime.now(timezone.utc),
     )
     db.add(item)
     db.flush()
@@ -2332,6 +2318,28 @@ def create_item(
     db.refresh(item)
     _apply_item_photo_url(item)
     return item
+
+@app.patch("/items/{item_id}/actualization", response_model=ItemOut)
+def update_item_actualization(
+    item_id: int,
+    payload: ItemActualizationUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    item = db.get(Item, item_id)
+    if not item or item.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Item not found")
+    if item.archived_at is not None:
+        raise HTTPException(status_code=400, detail="Cannot edit archived item")
+    if item.closed_at is not None:
+        raise HTTPException(status_code=400, detail="Cannot edit closed item")
+    item.actualization_frequency = payload.actualization_frequency
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    _apply_item_photo_url(item)
+    return item
+
 
 @app.patch("/items/{item_id}", response_model=ItemOut)
 def update_item(
@@ -2714,6 +2722,8 @@ def update_item(
     item.synonyms = getattr(payload, "synonyms", None) or []
     if getattr(payload, "primary_value_kind", None) is not None:
         item.primary_value_kind = payload.primary_value_kind
+    if getattr(payload, "actualization_frequency", None) in ("DAILY", "WEEKLY", "MONTHLY", "SEMIANNUAL", "YEARLY", "NEVER"):
+        item.actualization_frequency = payload.actualization_frequency
     acq_val = getattr(payload, "acquisition_value_rub", None)
     if (
         new_history_status == "HISTORICAL"
@@ -4095,6 +4105,10 @@ def create_balance_checkpoint(
         source=source,
     )
     db.add(row)
+    from actualization import mark_item_actualized
+
+    mark_item_actualized(item, moment)
+    db.add(item)
     db.commit()
     db.refresh(row)
     return _checkpoint_to_out(row, item, db)
@@ -4129,6 +4143,10 @@ def update_balance_checkpoint(
         if src not in ("MANUAL", "IMPORTED", "AI"):
             src = "MANUAL"
         row.source = src
+    from actualization import mark_item_actualized
+
+    mark_item_actualized(item, row.checkpoint_at)
+    db.add(item)
     db.commit()
     db.refresh(row)
     return _checkpoint_to_out(row, item, db)
@@ -4262,6 +4280,10 @@ def create_item_market_value(
     if existing:
         existing.value_rub = value_rub
         existing.value_currency_cents = value_currency_cents
+        from actualization import mark_item_actualized
+
+        mark_item_actualized(item)
+        db.add(item)
         db.commit()
         db.refresh(existing)
         return _item_market_value_to_out(existing, item, db)
@@ -4273,6 +4295,10 @@ def create_item_market_value(
         value_currency_cents=value_currency_cents,
     )
     db.add(row)
+    from actualization import mark_item_actualized
+
+    mark_item_actualized(item)
+    db.add(item)
     db.commit()
     db.refresh(row)
     return _item_market_value_to_out(row, item, db)
@@ -4304,6 +4330,10 @@ def update_item_market_value(
     row.value_date = payload.value_date
     row.value_rub = value_rub
     row.value_currency_cents = value_currency_cents
+    from actualization import mark_item_actualized
+
+    mark_item_actualized(item)
+    db.add(item)
     db.commit()
     db.refresh(row)
     return _item_market_value_to_out(row, item, db)

@@ -7,8 +7,18 @@ export const IMAGES_BASE = "/images";
 /** Иконка приложения Финатик (бренд). */
 export const APP_ICON_PATH = `${IMAGES_BASE}/brand/finatik-icon.png`;
 
-/** 3D-иконка AI-ассистента (пустой / новый чат). */
+/** 3D-иконка AI-ассистента (пустой / новый чат). Только портрет Финатика. */
 export const AI_ASSISTANT_ICON_PATH = `${IMAGES_BASE}/brand/ai-assistant.png`;
+
+/** Портрет Финатика в ленте чата, без лишних полей. */
+export const AI_ASSISTANT_CHAT_PATH = `${IMAGES_BASE}/brand/ai-assistant-chat.png`;
+
+/** Портрет служебного робота в чате. */
+export const ROBOT_AVATAR_PATH = `${IMAGES_BASE}/brand/robot-assistant.png`;
+
+export function chatPersonaAvatarPath(personaId: string | null | undefined): string {
+  return personaId === "robot" ? ROBOT_AVATAR_PATH : AI_ASSISTANT_CHAT_PATH;
+}
 
 /** Анимированное моргание AI-ассистента (webp, редкий цикл). */
 export const AI_ASSISTANT_BLINK_PATH = `${IMAGES_BASE}/brand/ai-assistant-blink.webp`;

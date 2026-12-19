@@ -1709,6 +1709,13 @@ def _create_transaction_impl(
         db.add(planned_to_realize)
 
     db.add(tx)
+    from actualization import mark_instrument_actualized_from_tx
+
+    mark_instrument_actualized_from_tx(primary, data.transaction_type)
+    if counter is not None:
+        mark_instrument_actualized_from_tx(counter, data.transaction_type)
+    if related_item is not None:
+        mark_instrument_actualized_from_tx(related_item, data.transaction_type)
     db.commit()
     db.refresh(tx)
     return tx
@@ -2778,6 +2785,12 @@ def _update_transaction_impl(
     for item in items_by_id.values():
         if item and item.type_code == COUNTERPARTY_SETTLEMENTS_TYPE:
             update_settlements_item_closed_status(db, item)
+
+    from actualization import mark_instrument_actualized_from_tx
+
+    mark_instrument_actualized_from_tx(tx.primary_item, tx.transaction_type)
+    if tx.counterparty_item is not None:
+        mark_instrument_actualized_from_tx(tx.counterparty_item, tx.transaction_type)
 
     db.commit()
     db.refresh(tx)

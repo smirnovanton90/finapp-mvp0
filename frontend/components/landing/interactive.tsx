@@ -7,11 +7,11 @@ import { ArrowUpRight, Menu, X } from "lucide-react";
 import { AI_ASSISTANT_ICON_PATH } from "@/lib/image-paths";
 import s from "./orbit.module.css";
 
-export function HeaderMenu() {
+export function HeaderMenu({ page = "home" }: { page?: "home" | "advantages" }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   return (
-    <div className={s.navigation} onKeyDown={(event) => {
+    <div className={s.navigation} data-page={page} onKeyDown={(event) => {
       if (event.key === "Escape" && open) {
         setOpen(false);
         trigger.current?.focus();
@@ -25,13 +25,31 @@ export function HeaderMenu() {
         {open ? <X /> : <Menu />}
       </button>
       <nav id="landing-nav" aria-label="На странице" data-open={open} onClick={() => setOpen(false)}>
-        <a href="#capital">Капитал</a>
-        <a href="#demo">Учёт</a>
-        <a href="#insights">Аналитика</a>
-        <a href="#payments">Платежи</a>
-        <a href="#plan">Планы</a>
-        <a href="#advice">Советы</a>
-        <a href="#faq">Вопросы</a>
+        {page === "home" ? (
+          <>
+            <a href="#capital">Капитал</a>
+            <a href="#demo">Учёт</a>
+            <a href="#insights">Аналитика</a>
+            <a href="#payments">Платежи</a>
+            <a href="#plan">Планы</a>
+            <a href="#advice">Советы</a>
+            <a href="#faq">Вопросы</a>
+            <Link href="/advantages">Возможности</Link>
+          </>
+        ) : (
+          <>
+            <Link href="/?landing=1">Главная</Link>
+            <a href="#capital">Капитал</a>
+            <a href="#values">Стоимости</a>
+            <a href="#accounting">Учёт</a>
+            <a href="#checkpoints">Сверка</a>
+            <a href="#analytics">Аналитика</a>
+            <a href="#payments">Платежи</a>
+            <a href="#planning">Планы</a>
+            <a href="#reminders">Напоминания</a>
+            <a href="#advice">Советы</a>
+          </>
+        )}
       </nav>
     </div>
   );

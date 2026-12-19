@@ -4,10 +4,21 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { signOut, useSession } from "next-auth/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Bot, Camera, ChevronDown, LogOut, Upload, CheckCircle2, CircleCheck } from "lucide-react";
+import Image from "next/image";
+import { Bot, Camera, ChevronDown, LogOut, Upload, CheckCircle2, CircleCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
-import { TextField, DateField, SelectField } from "@/components/ui/form-field";
+import { TextField, DateField, SelectField, FormField } from "@/components/ui/form-field";
+import { TimeInput } from "@/components/ui/time-input";
+import { TxTimezoneField } from "@/components/mobile-transaction-fields";
+import { ArrowStepper } from "@/components/arrow-stepper";
+import {
+  ACTUALIZATION_FREQUENCY_OPTIONS,
+  actualizationFrequencyLabel,
+  normalizeActualizationFrequency,
+  shiftActualizationFrequency,
+} from "@/lib/actualization";
+import { normalizeTimeInput } from "@/lib/format-time";
 import { TimezoneSelector } from "@/components/timezone-selector";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Switch } from "@/components/ui/switch";
@@ -17,9 +28,6 @@ import {
   updateUserProfile,
   uploadUserPhoto,
   fetchUserPhotoAsBlob,
-  createTelegramLinkCode,
-  getTelegramStatus,
-  unlinkTelegram,
   resetAllUserData,
   UserProfileUpdate,
   UserMeOut,
@@ -35,7 +43,18 @@ import {
   type AiConnectionOut,
   type AiTokenUsageOut,
   type UserIntegrationOut,
+  fetchNotificationSettings,
+  fetchVapidPublicKey,
+  subscribePush,
+  unsubscribePush,
+  updateNotificationSettings,
+  type NotificationSettingsOut,
 } from "@/lib/api";
+import {
+  isWebPushSupported,
+  subscribeBrowserPush,
+  unsubscribeBrowserPush,
+} from "@/lib/web-push";
 import { DEEPSEEK_MODELS, YANDEX_MODELS } from "@/lib/ai-chat-providers";
 import { useAccountingStart } from "@/components/accounting-start-context";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -44,8 +63,8 @@ import { ImportAccountsOperationsModal } from "@/components/import-accounts-oper
 import { buildExportCsv } from "@/lib/data-export-import";
 import {
   MODAL_BG,
-  ACCENT,
   ACCENT_FILL_LIGHT_SOLID,
+  ACCENT,
   ACTIVE_TEXT_DARK,
   ACTIVE_TEXT_LIGHT,
   PLACEHOLDER_COLOR_DARK,
@@ -54,6 +73,80 @@ import {
 import { cn } from "@/lib/utils";
 import { DEFAULT_TIMEZONE, detectDeviceTimezone } from "@/lib/timezone";
 import { useDisplayTimezone } from "@/components/timezone-context";
+
+const NOTIFICATION_WEEKDAY_OPTIONS = [
+  { value: "0", label: "Понедельник" },
+  { value: "1", label: "Вторник" },
+  { value: "2", label: "Среда" },
+  { value: "3", label: "Четверг" },
+  { value: "4", label: "Пятница" },
+  { value: "5", label: "Суббота" },
+  { value: "6", label: "Воскресенье" },
+];
+
+function NotificationClockFields({
+  time,
+  timezone,
+  disabled,
+  onTimeChange,
+  onTimezoneChange,
+}: {
+  time: string;
+  timezone: string;
+  disabled: boolean;
+  onTimeChange: (value: string) => void;
+  onTimezoneChange: (value: string) => void;
+}) {
+  return (
+    <div className="flex w-full items-end gap-2">
+      <div className="w-[7.5rem] shrink-0">
+        <FormField label="Время">
+          <TimeInput
+            className="w-full"
+            value={time}
+            disabled={disabled}
+            onChange={(value) => {
+              const normalized = normalizeTimeInput(value);
+              if (normalized) onTimeChange(normalized);
+            }}
+          />
+        </FormField>
+      </div>
+      <div className="min-w-0 flex-1">
+        <FormField label="Часовой пояс">
+          <TxTimezoneField value={timezone} onChange={onTimezoneChange} />
+        </FormField>
+      </div>
+    </div>
+  );
+}
+
+function NotificationFrequencyField({
+  value,
+  disabled,
+  onChange,
+}: {
+  value: string;
+  disabled: boolean;
+  onChange: (value: string) => void;
+}) {
+  const frequency = normalizeActualizationFrequency(value);
+  const index = ACTUALIZATION_FREQUENCY_OPTIONS.findIndex((option) => option.value === frequency);
+  return (
+    <FormField label="Частота">
+      <ArrowStepper
+        label={actualizationFrequencyLabel(frequency)}
+        prevLabel="Чаще"
+        nextLabel="Реже"
+        prevDisabled={index <= 0}
+        nextDisabled={index >= ACTUALIZATION_FREQUENCY_OPTIONS.length - 1}
+        disabled={disabled}
+        onPrev={() => onChange(shiftActualizationFrequency(frequency, -1))}
+        onNext={() => onChange(shiftActualizationFrequency(frequency, 1))}
+      />
+    </FormField>
+  );
+}
 
 const CABINET_AUTH_PRIMARY_STYLE = {
   "--auth-primary-bg":
@@ -74,9 +167,6 @@ function formatTokenCount(value: number) {
   return new Intl.NumberFormat("ru-RU").format(Math.max(0, Math.round(value)));
 }
 
-/** Карточка как виджет «Чистые активы»: фиолетовая шапка + светлая заливка тела. */
-const CABINET_CARD_HEADER_BG = "#4B4197";
-
 function CabinetCard({
   title,
   children,
@@ -87,24 +177,12 @@ function CabinetCard({
   className?: string;
 }) {
   return (
-    <div
-      className={cn(
-        "relative overflow-hidden rounded-[10px] border-0 outline-none",
-        className
-      )}
-    >
-      <div
-        className="flex items-center gap-2 px-4 py-3 md:px-6 md:py-[18px]"
-        style={{ backgroundColor: CABINET_CARD_HEADER_BG }}
-      >
-        <h3 className="flex min-w-0 flex-1 items-center gap-2 text-[22px] font-semibold leading-[23px] tracking-[-0.3px] text-white/95 md:text-2xl md:font-medium md:leading-normal md:tracking-normal">
-          {title}
-        </h3>
-      </div>
-      <div className="p-4 md:p-6" style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
-        {children}
-      </div>
-    </div>
+    <section className={cn("flex flex-col gap-3", className)}>
+      <h3 className="flex min-w-0 items-center gap-2 text-[22px] font-semibold leading-[23px] tracking-[-0.3px] text-white/95 md:text-2xl md:font-medium md:leading-normal md:tracking-normal">
+        {title}
+      </h3>
+      {children}
+    </section>
   );
 }
 
@@ -120,7 +198,6 @@ export default function CabinetPage() {
   const [success, setSuccess] = useState<string | null>(null);
 
   const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
   const [birthDate, setBirthDate] = useState("");
   const [timezone, setTimezone] = useState(DEFAULT_TIMEZONE);
   const [timezoneAuto, setTimezoneAuto] = useState(true);
@@ -136,14 +213,6 @@ export default function CabinetPage() {
   const [restoreModalOpen, setRestoreModalOpen] = useState(false);
 
   const [exporting, setExporting] = useState(false);
-
-  const [telegramStatus, setTelegramStatus] = useState<{
-    linked: boolean;
-    notify_time: string;
-    notify_enabled: boolean;
-  } | null>(null);
-  const [telegramLinkCode, setTelegramLinkCode] = useState<string | null>(null);
-  const [telegramLoading, setTelegramLoading] = useState(false);
 
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [resetConfirmStep, setResetConfirmStep] = useState<1 | 2>(1);
@@ -176,6 +245,10 @@ export default function CabinetPage() {
   const [aiProvidersLoaded, setAiProvidersLoaded] = useState(false);
   const [aiUsage, setAiUsage] = useState<AiTokenUsageOut | null>(null);
   const [aiUsageError, setAiUsageError] = useState<string | null>(null);
+  const [notificationSettings, setNotificationSettings] =
+    useState<NotificationSettingsOut | null>(null);
+  const [notificationBusy, setNotificationBusy] = useState(false);
+  const [notificationError, setNotificationError] = useState<string | null>(null);
 
   const toggleAiProvider = (id: "deepseek" | "yandex") => {
     setExpandedAiProviders((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -183,13 +256,23 @@ export default function CabinetPage() {
 
   useEffect(() => {
     loadProfile();
-    loadTelegramStatus();
   }, []);
 
   useEffect(() => {
     fetchIntegrations()
       .then(setIntegrations)
       .catch(() => setIntegrations([]));
+  }, []);
+
+  useEffect(() => {
+    fetchNotificationSettings()
+      .then(setNotificationSettings)
+      .catch(() =>
+        setNotificationSettings({
+          push_subscribed: false,
+          vapid_configured: false,
+        })
+      );
   }, []);
 
   useEffect(() => {
@@ -257,34 +340,6 @@ export default function CabinetPage() {
       setExpandedAiProviders((prev) => ({ ...prev, yandex: true }));
     }
   }, [aiProvidersLoaded, aiConnection?.has_key, yandexConnection?.has_key]);
-
-  const loadTelegramStatus = async () => {
-    try {
-      const s = await getTelegramStatus();
-      setTelegramStatus({
-        linked: s.linked,
-        notify_time: s.notify_time,
-        notify_enabled: s.notify_enabled,
-      });
-    } catch {
-      setTelegramStatus(null);
-    }
-  };
-
-  const handleCreateTelegramCode = async () => {
-    setTelegramLoading(true);
-    setTelegramLinkCode(null);
-    setError(null);
-    try {
-      const r = await createTelegramLinkCode();
-      setTelegramLinkCode(r.code);
-      setSuccess("Код создан. Отправьте его боту в течение 10 минут.");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Ошибка");
-    } finally {
-      setTelegramLoading(false);
-    }
-  };
 
   const handleSaveAiKey = async () => {
     if (!aiKeyInput.trim()) return;
@@ -358,22 +413,6 @@ export default function CabinetPage() {
     }
   };
 
-  const handleUnlinkTelegram = async () => {
-    if (!confirm("Отвязать Telegram? Уведомления будут отключены.")) return;
-    setTelegramLoading(true);
-    setError(null);
-    try {
-      await unlinkTelegram();
-      setTelegramLinkCode(null);
-      setTelegramStatus({ linked: false, notify_time: "08:00", notify_enabled: true });
-      setSuccess("Telegram отвязан.");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Ошибка");
-    } finally {
-      setTelegramLoading(false);
-    }
-  };
-
   const openResetConfirm = () => {
     setResetConfirmStep(1);
     setResetConfirmOpen(true);
@@ -398,7 +437,6 @@ export default function CabinetPage() {
       setResetConfirmStep(1);
       setProfile(null);
       loadProfile();
-      loadTelegramStatus();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Ошибка сброса данных.");
     } finally {
@@ -460,7 +498,6 @@ export default function CabinetPage() {
       const me = await fetchUserMe();
       setProfile(me);
       setFirstName(me.first_name || "");
-      setLastName(me.last_name || "");
       setBirthDate(me.birth_date || "");
       setTimezone(me.timezone || DEFAULT_TIMEZONE);
       setTimezoneAuto(Boolean(me.timezone_auto));
@@ -567,12 +604,10 @@ export default function CabinetPage() {
   useEffect(() => {
     if (!profile) return;
     const fn = firstName.trim() || null;
-    const ln = lastName.trim() || null;
     const bd = birthDate || null;
     const tz = timezoneAuto ? profile.timezone ?? DEFAULT_TIMEZONE : timezone;
     if (
       fn === (profile.first_name ?? null) &&
-      ln === (profile.last_name ?? null) &&
       bd === (profile.birth_date ?? null) &&
       timezoneAuto === Boolean(profile.timezone_auto) &&
       tz === (profile.timezone ?? DEFAULT_TIMEZONE)
@@ -589,7 +624,6 @@ export default function CabinetPage() {
       setSuccess(null);
       const payload: UserProfileUpdate = {
         first_name: fn || null,
-        last_name: ln || null,
         birth_date: bd || null,
         timezone: tz,
         timezone_auto: timezoneAuto,
@@ -598,7 +632,6 @@ export default function CabinetPage() {
         .then(async (updated) => {
           setProfile(updated);
           setFirstName(updated.first_name ?? "");
-          setLastName(updated.last_name ?? "");
           setBirthDate(updated.birth_date ?? "");
           setTimezone(updated.timezone || DEFAULT_TIMEZONE);
           setTimezoneAuto(Boolean(updated.timezone_auto));
@@ -618,7 +651,7 @@ export default function CabinetPage() {
         saveProfileRef.current = null;
       }
     };
-  }, [firstName, lastName, birthDate, timezone, timezoneAuto, profile, refreshTimezone]);
+  }, [firstName, birthDate, timezone, timezoneAuto, profile, refreshTimezone]);
 
   const photoUrl = photoPreview;
 
@@ -649,7 +682,14 @@ export default function CabinetPage() {
             aria-label="Назад"
             onClick={() => router.push("/dashboard")}
           >
-            <ArrowLeft className="size-4" strokeWidth={1.5} style={{ color: PLACEHOLDER_COLOR_DARK }} />
+            <Image
+              src="/images/navigation/expand.png"
+              width={20}
+              height={20}
+              alt=""
+              unoptimized
+              className="size-5 rotate-90"
+            />
           </IconButton>
           <h1 className="min-w-0 flex-1 truncate text-[22px] font-semibold leading-[26px] tracking-[-0.4px] text-white">
             Личный кабинет
@@ -660,7 +700,7 @@ export default function CabinetPage() {
       <div
         className={cn(
           "flex w-full flex-col",
-          isDesktop ? "gap-6" : "gap-4 pt-4"
+          isDesktop ? "gap-12" : "gap-8 pt-4"
         )}
         style={{
           opacity: loading ? 0 : 1,
@@ -775,35 +815,12 @@ export default function CabinetPage() {
                   Сохранение...
                 </p>
               )}
-              <div className="grid gap-4 md:grid-cols-2">
-                <TextField
-                  label="Имя"
-                  required
-                  value={firstName}
-                  onChange={(e) => setFirstName(e.target.value)}
-                />
-                <TextField
-                  label="Фамилия"
-                  name="profile-family-name"
-                  value={lastName}
-                  onChange={(e) => setLastName(e.target.value)}
-                  autoComplete="off"
-                  autoCorrect="off"
-                  autoCapitalize="off"
-                  spellCheck={false}
-                  data-1p-ignore="true"
-                  data-lpignore="true"
-                  data-bwignore="true"
-                  data-form-type="other"
-                  readOnly
-                  onPointerDown={(event) => {
-                    event.currentTarget.readOnly = false;
-                  }}
-                  onFocus={(event) => {
-                    event.currentTarget.readOnly = false;
-                  }}
-                />
-              </div>
+              <TextField
+                label="Как к вам обращаться"
+                required
+                value={firstName}
+                onChange={(e) => setFirstName(e.target.value)}
+              />
               <DateField
                 label="Дата рождения"
                 value={birthDate}
@@ -827,6 +844,255 @@ export default function CabinetPage() {
               onChange={setTimezone}
               disabled={timezoneAuto}
             />
+          </div>
+        </CabinetCard>
+
+        <CabinetCard title="Уведомления">
+          <div className="space-y-4">
+            {(
+              [
+                {
+                  key: "actualization_reminders_enabled" as const,
+                  title: "Актуализация счетов",
+                  description: "Уведомления о счетах и активах, которые пора актуализировать.",
+                },
+                {
+                  key: "planned_payment_reminders_enabled" as const,
+                  title: "Горящие платежи",
+                  description: "Уведомления о сегодняшних и просроченных платежах.",
+                },
+                {
+                  key: "upcoming_payment_reminders_enabled" as const,
+                  title: "Ближайшие платежи",
+                  description: "Уведомления о платежах в ближайшие дни.",
+                },
+                {
+                  key: "budget_reminders_enabled" as const,
+                  title: "Выполнение бюджетов",
+                  description: "Уведомления о статусе ваших бюджетов.",
+                },
+                {
+                  key: "deposit_reminders_enabled" as const,
+                  title: "Окончание вклада",
+                  description: "Уведомления о скором окончании срока вклада.",
+                },
+                {
+                  key: "period_summary_reminders_enabled" as const,
+                  title: "Финансовые результаты",
+                  description: "Уведомления о финансовых итогах прошедшей недели/месяца.",
+                },
+              ] as const
+            ).map((row) => {
+              const enabled = Boolean(notificationSettings?.[row.key]);
+              const saveSchedule = (payload: Parameters<typeof updateNotificationSettings>[0]) => {
+                void (async () => {
+                  setNotificationBusy(true);
+                  setNotificationError(null);
+                  try {
+                    setNotificationSettings(await updateNotificationSettings(payload));
+                  } catch (e) {
+                    setNotificationError(
+                      e instanceof Error ? e.message : "Не удалось изменить уведомления"
+                    );
+                  } finally {
+                    setNotificationBusy(false);
+                  }
+                })();
+              };
+              return (
+              <div
+                key={row.key}
+                className="space-y-3 overflow-hidden rounded-[10px] border-0 p-4 outline-none"
+                style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+              >
+              <div className="flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="text-base" style={{ color: ACTIVE_TEXT_DARK }}>
+                    {row.title}
+                  </p>
+                  <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                    {row.description}
+                  </p>
+                </div>
+                <Switch
+                  checked={enabled}
+                  disabled={notificationBusy || !notificationSettings}
+                  onCheckedChange={(checked) => {
+                    void (async () => {
+                      setNotificationBusy(true);
+                      setNotificationError(null);
+                      try {
+                        const next = await updateNotificationSettings({ [row.key]: checked });
+                        setNotificationSettings(next);
+                        const anyEnabled =
+                          Boolean(next.actualization_reminders_enabled) ||
+                          Boolean(next.planned_payment_reminders_enabled) ||
+                          Boolean(next.upcoming_payment_reminders_enabled) ||
+                          Boolean(next.budget_reminders_enabled) ||
+                          Boolean(next.deposit_reminders_enabled) ||
+                          Boolean(next.period_summary_reminders_enabled);
+                        if (checked && next.vapid_configured && isWebPushSupported()) {
+                          const { public_key } = await fetchVapidPublicKey();
+                          const sub = await subscribeBrowserPush(public_key);
+                          setNotificationSettings(await subscribePush(sub));
+                        } else if (!anyEnabled && next.push_subscribed) {
+                          const endpoint = await unsubscribeBrowserPush();
+                          setNotificationSettings(await unsubscribePush(endpoint));
+                        }
+                      } catch (e) {
+                        setNotificationError(
+                          e instanceof Error ? e.message : "Не удалось изменить уведомления"
+                        );
+                      } finally {
+                        setNotificationBusy(false);
+                      }
+                    })();
+                  }}
+                />
+              </div>
+              {enabled && notificationSettings ? (
+                <div className="grid gap-3">
+                  {row.key === "actualization_reminders_enabled" ? (
+                    <NotificationClockFields
+                      time={notificationSettings.actualization_reminder_time ?? "08:00"}
+                      timezone={notificationSettings.actualization_reminder_timezone ?? DEFAULT_TIMEZONE}
+                      disabled={notificationBusy}
+                      onTimeChange={(value) => saveSchedule({ actualization_reminder_time: value })}
+                      onTimezoneChange={(value) =>
+                        saveSchedule({ actualization_reminder_timezone: value })
+                      }
+                    />
+                  ) : null}
+                  {row.key === "planned_payment_reminders_enabled" ? (
+                    <>
+                      <NotificationClockFields
+                        time={notificationSettings.planned_payment_reminder_time ?? "08:00"}
+                        timezone={notificationSettings.planned_payment_reminder_timezone ?? DEFAULT_TIMEZONE}
+                        disabled={notificationBusy}
+                        onTimeChange={(value) => saveSchedule({ planned_payment_reminder_time: value })}
+                        onTimezoneChange={(value) =>
+                          saveSchedule({ planned_payment_reminder_timezone: value })
+                        }
+                      />
+                      <NotificationFrequencyField
+                        value={notificationSettings.planned_payment_reminder_repeat ?? "DAILY"}
+                        disabled={notificationBusy}
+                        onChange={(value) =>
+                          saveSchedule({ planned_payment_reminder_repeat: value })
+                        }
+                      />
+                    </>
+                  ) : null}
+                  {row.key === "upcoming_payment_reminders_enabled" ? (
+                    <>
+                      <NotificationClockFields
+                        time={notificationSettings.upcoming_payment_reminder_time ?? "20:00"}
+                        timezone={notificationSettings.upcoming_payment_reminder_timezone ?? DEFAULT_TIMEZONE}
+                        disabled={notificationBusy}
+                        onTimeChange={(value) => saveSchedule({ upcoming_payment_reminder_time: value })}
+                        onTimezoneChange={(value) =>
+                          saveSchedule({ upcoming_payment_reminder_timezone: value })
+                        }
+                      />
+                      <SelectField
+                        label="За сколько дней"
+                        value={String(notificationSettings.upcoming_payment_horizon_days ?? 3)}
+                        onValueChange={(value) =>
+                          saveSchedule({ upcoming_payment_horizon_days: Number(value) })
+                        }
+                        options={[
+                          { value: "1", label: "За 1 день" },
+                          { value: "2", label: "За 2 дня" },
+                          { value: "3", label: "За 3 дня" },
+                        ]}
+                        disabled={notificationBusy}
+                      />
+                    </>
+                  ) : null}
+                  {row.key === "deposit_reminders_enabled" ? (
+                    <>
+                      <NotificationClockFields
+                        time={notificationSettings.deposit_reminder_time ?? "08:00"}
+                        timezone={notificationSettings.deposit_reminder_timezone ?? DEFAULT_TIMEZONE}
+                        disabled={notificationBusy}
+                        onTimeChange={(value) => saveSchedule({ deposit_reminder_time: value })}
+                        onTimezoneChange={(value) =>
+                          saveSchedule({ deposit_reminder_timezone: value })
+                        }
+                      />
+                      <SelectField
+                        label="Предупредить заранее"
+                        value={String(notificationSettings.deposit_reminder_advance_days ?? 3)}
+                        onValueChange={(value) =>
+                          saveSchedule({ deposit_reminder_advance_days: Number(value) })
+                        }
+                        options={[
+                          { value: "1", label: "За 1 день" },
+                          { value: "3", label: "За 3 дня" },
+                          { value: "7", label: "За 7 дней" },
+                          { value: "14", label: "За 14 дней" },
+                        ]}
+                        disabled={notificationBusy}
+                      />
+                    </>
+                  ) : null}
+                  {row.key === "period_summary_reminders_enabled" ? (
+                    <>
+                      <NotificationClockFields
+                        time={notificationSettings.period_summary_time ?? "08:00"}
+                        timezone={notificationSettings.period_summary_timezone ?? DEFAULT_TIMEZONE}
+                        disabled={notificationBusy}
+                        onTimeChange={(value) => saveSchedule({ period_summary_time: value })}
+                        onTimezoneChange={(value) =>
+                          saveSchedule({ period_summary_timezone: value })
+                        }
+                      />
+                      <SelectField
+                        label="Какие итоги"
+                        value={notificationSettings.period_summary_frequency ?? "BOTH"}
+                        onValueChange={(value) =>
+                          saveSchedule({ period_summary_frequency: value })
+                        }
+                        options={[
+                          { value: "WEEKLY", label: "Раз в неделю" },
+                          { value: "MONTHLY", label: "В конце месяца" },
+                          { value: "BOTH", label: "Раз в неделю и в конце месяца" },
+                        ]}
+                        disabled={notificationBusy}
+                      />
+                      {notificationSettings.period_summary_frequency !== "MONTHLY" ? (
+                        <SelectField
+                          label="День недели"
+                          value={String(notificationSettings.period_summary_weekday ?? 0)}
+                          onValueChange={(value) =>
+                            saveSchedule({ period_summary_weekday: Number(value) })
+                          }
+                          options={NOTIFICATION_WEEKDAY_OPTIONS}
+                          disabled={notificationBusy}
+                        />
+                      ) : null}
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
+              </div>
+              );
+            })}
+            {notificationSettings && !notificationSettings.vapid_configured ? (
+              <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                Push на сервере ещё не настроен.
+              </p>
+            ) : null}
+            {notificationSettings && !isWebPushSupported() ? (
+              <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                Этот браузер не показывает уведомления.
+              </p>
+            ) : null}
+            {notificationError ? (
+              <p className="text-sm" style={{ color: "#FB4C4F" }}>
+                {notificationError}
+              </p>
+            ) : null}
           </div>
         </CabinetCard>
 
@@ -1344,106 +1610,6 @@ export default function CabinetPage() {
           />
         )}
 
-        {/* Telegram */}
-        <CabinetCard title="Telegram">
-          <div className="space-y-4">
-            <p
-              className="text-sm"
-              style={{ color: PLACEHOLDER_COLOR_DARK }}
-            >
-              Уведомления о плановых и просроченных транзакциях. Отправка ошибок в тикет-систему.
-            </p>
-            {telegramStatus?.linked ? (
-              <div className="space-y-2">
-                <div
-                  className="text-sm rounded-md border p-3"
-                  style={{
-                    color: "#34D399",
-                    backgroundColor: "rgba(52, 211, 153, 0.08)",
-                    borderColor: "rgba(52, 211, 153, 0.3)",
-                  }}
-                >
-                  Подключено. Уведомления в {telegramStatus.notify_time}.
-                </div>
-                <Button
-                  type="button"
-                  variant="glass"
-                  size="sm"
-                  className="w-full rounded-lg md:w-auto"
-                  style={{
-                    "--glass-bg": "rgba(239, 68, 68, 0.15)",
-                    "--glass-bg-hover": "rgba(239, 68, 68, 0.3)",
-                  } as React.CSSProperties}
-                  onClick={handleUnlinkTelegram}
-                  disabled={telegramLoading}
-                >
-                  Отвязать
-                </Button>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {telegramLinkCode ? (
-                  <div className="space-y-2">
-                    <p
-                      className="text-sm"
-                      style={{ color: ACTIVE_TEXT_DARK }}
-                    >
-                      Отправьте боту в Telegram:
-                    </p>
-                    <code
-                      className="block text-xl font-mono p-3 rounded-lg"
-                      style={{
-                        backgroundColor: "rgba(108, 93, 215, 0.2)",
-                        color: ACTIVE_TEXT_DARK,
-                      }}
-                    >
-                      /start {telegramLinkCode}
-                    </code>
-                    <p
-                      className="text-xs"
-                      style={{ color: PLACEHOLDER_COLOR_DARK }}
-                    >
-                      Код действителен 10 минут. После привязки обновите страницу.
-                      {typeof process !== "undefined" &&
-                        process.env?.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME && (
-                          <>
-                            {" "}
-                            <a
-                              href={`https://t.me/${process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME.replace(/^@/, "")}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="underline"
-                            >
-                              Открыть бота
-                            </a>
-                          </>
-                        )}
-                    </p>
-                  </div>
-                ) : null}
-                <Button
-                  type="button"
-                  variant="authPrimary"
-                  size="sm"
-                  className="w-full rounded-lg border-0 md:w-auto"
-                  style={
-                    {
-                      "--auth-primary-bg":
-                        "linear-gradient(135deg, #483BA6 0%, #6C5DD7 57%, #6C5DD7 79%, #9487F3 100%)",
-                      "--auth-primary-bg-hover":
-                        "linear-gradient(315deg, #9487F3 0%, #6C5DD7 57%, #6C5DD7 79%, #483BA6 100%)",
-                    } as React.CSSProperties
-                  }
-                  onClick={handleCreateTelegramCode}
-                  disabled={telegramLoading}
-                >
-                  {telegramLoading ? "Создание..." : "Подключить Telegram"}
-                </Button>
-              </div>
-            )}
-          </div>
-        </CabinetCard>
-
         {/* Данные: экспорт, импорт из файла, импорт из других приложений */}
         <CabinetCard title="Данные">
           <div className="space-y-4">
@@ -1512,7 +1678,7 @@ export default function CabinetPage() {
                   <p className="text-sm">
                     Будут безвозвратно удалены все ваши данные: активы и обязательства, транзакции и планы,
                     добавленные контрагенты и категории, изменения контрагентов и категорий, загруженные картинки,
-                    подключение Telegram, дата начала учета. Вы вернётесь к окну онбординга.
+                    дата начала учета. Вы вернётесь к окну онбординга.
                   </p>
                   <p className="text-sm font-medium" style={{ color: "#FB4C4F" }}>
                     Продолжить?
@@ -1587,7 +1753,6 @@ export default function CabinetPage() {
             await refreshAccountingStart();
             setProfile(null);
             loadProfile();
-            loadTelegramStatus();
           }}
         />
 

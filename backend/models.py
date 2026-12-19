@@ -35,18 +35,116 @@ class User(Base):
     email: Mapped[str | None] = mapped_column(String(320), nullable=True)
     name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     first_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    last_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     birth_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     photo_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     photo_mime: Mapped[str | None] = mapped_column(String(50), nullable=True)
     photo_data: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     accounting_start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     chat_onboarding_step: Mapped[str | None] = mapped_column(String(40), nullable=True)
-
-    telegram_chat_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    telegram_notify_hour: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    telegram_notify_minute: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    telegram_notify_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+    actualization_reminders_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="true", default=True
+    )
+    actualization_reminder_sent_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    actualization_reminder_sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    planned_payment_reminders_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="true", default=True
+    )
+    planned_payment_reminder_sent_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    planned_payment_reminder_sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    budget_reminders_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="true", default=True
+    )
+    upcoming_payment_reminders_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="true", default=True
+    )
+    upcoming_payment_reminder_sent_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    deposit_reminders_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="true", default=True
+    )
+    period_summary_reminders_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="false", default=False
+    )
+    period_summary_weekly_sent_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    period_summary_monthly_sent_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    actualization_reminder_hour: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default="8", default=8
+    )
+    actualization_reminder_repeat: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default="DAILY", default="DAILY"
+    )
+    planned_payment_reminder_hour: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default="8", default=8
+    )
+    planned_payment_reminder_repeat: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default="DAILY", default="DAILY"
+    )
+    upcoming_payment_reminder_hour: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default="20", default=20
+    )
+    upcoming_payment_horizon_days: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default="3", default=3
+    )
+    budget_reminder_mode: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default="IMMEDIATE", default="IMMEDIATE"
+    )
+    budget_reminder_hour: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default="8", default=8
+    )
+    deposit_reminder_hour: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default="8", default=8
+    )
+    deposit_reminder_advance_days: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default="3", default=3
+    )
+    period_summary_hour: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default="8", default=8
+    )
+    period_summary_frequency: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default="BOTH", default="BOTH"
+    )
+    period_summary_weekday: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default="0", default=0
+    )
+    actualization_reminder_time: Mapped[str] = mapped_column(
+        String(5), nullable=False, server_default="08:00", default="08:00"
+    )
+    actualization_reminder_timezone: Mapped[str] = mapped_column(
+        String(64), nullable=False, server_default="Europe/Moscow", default="Europe/Moscow"
+    )
+    planned_payment_reminder_time: Mapped[str] = mapped_column(
+        String(5), nullable=False, server_default="08:00", default="08:00"
+    )
+    planned_payment_reminder_timezone: Mapped[str] = mapped_column(
+        String(64), nullable=False, server_default="Europe/Moscow", default="Europe/Moscow"
+    )
+    upcoming_payment_reminder_time: Mapped[str] = mapped_column(
+        String(5), nullable=False, server_default="20:00", default="20:00"
+    )
+    upcoming_payment_reminder_timezone: Mapped[str] = mapped_column(
+        String(64), nullable=False, server_default="Europe/Moscow", default="Europe/Moscow"
+    )
+    budget_reminder_time: Mapped[str] = mapped_column(
+        String(5), nullable=False, server_default="08:00", default="08:00"
+    )
+    budget_reminder_timezone: Mapped[str] = mapped_column(
+        String(64), nullable=False, server_default="Europe/Moscow", default="Europe/Moscow"
+    )
+    deposit_reminder_time: Mapped[str] = mapped_column(
+        String(5), nullable=False, server_default="08:00", default="08:00"
+    )
+    deposit_reminder_timezone: Mapped[str] = mapped_column(
+        String(64), nullable=False, server_default="Europe/Moscow", default="Europe/Moscow"
+    )
+    period_summary_time: Mapped[str] = mapped_column(
+        String(5), nullable=False, server_default="08:00", default="08:00"
+    )
+    period_summary_timezone: Mapped[str] = mapped_column(
+        String(64), nullable=False, server_default="Europe/Moscow", default="Europe/Moscow"
+    )
 
     timezone: Mapped[str] = mapped_column(
         String(64), nullable=False, server_default="Europe/Moscow", default="Europe/Moscow"
@@ -79,13 +177,13 @@ class User(Base):
     onboarding_states: Mapped[list["OnboardingState"]] = relationship(
         back_populates="user"
     )
-    telegram_link_codes: Mapped[list["TelegramLinkCode"]] = relationship(
-        back_populates="user", cascade="all, delete-orphan"
-    )
     user_integrations: Mapped[list["UserIntegration"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
     mcp_personal_access_tokens: Mapped[list["McpPersonalAccessToken"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    push_subscriptions: Mapped[list["PushSubscription"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
     ai_provider_connections: Mapped[list["AiProviderConnection"]] = relationship(
@@ -157,6 +255,7 @@ class AiChatThread(Base):
     )
     summary_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     summary_until_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    last_read_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -452,21 +551,6 @@ class McpOAuthLoginSession(Base):
     user_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=True
     )
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), nullable=False
-    )
-
-
-class TelegramLinkCode(Base):
-    __tablename__ = "telegram_link_codes"
-
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = mapped_column(
-        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
-    )
-    user: Mapped["User"] = relationship(back_populates="telegram_link_codes")
-    code: Mapped[str] = mapped_column(String(10), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -982,6 +1066,12 @@ class Item(Base):
     photo_updated_at: Mapped[DateTime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    actualization_frequency: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default="MONTHLY", default="MONTHLY"
+    )
+    last_actualized_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
 
     market_values: Mapped[list["ItemMarketValue"]] = relationship(
         back_populates="item",
@@ -1034,6 +1124,33 @@ class Item(Base):
             "(primary_value_kind is null) or (primary_value_kind in ('BALANCE','ACQUISITION','INVESTED','MARKET'))",
             name="ck_items_primary_value_kind",
         ),
+        CheckConstraint(
+            "actualization_frequency in ('DAILY','WEEKLY','MONTHLY','SEMIANNUAL','YEARLY','NEVER')",
+            name="ck_items_actualization_frequency",
+        ),
+    )
+
+
+class PushSubscription(Base):
+    """Web Push subscription for a user device/browser."""
+
+    __tablename__ = "push_subscriptions"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    user: Mapped["User"] = relationship(back_populates="push_subscriptions")
+    endpoint: Mapped[str] = mapped_column(Text, nullable=False)
+    p256dh: Mapped[str] = mapped_column(Text, nullable=False)
+    auth: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("endpoint", name="ux_push_subscriptions_endpoint"),
+        Index("ix_push_subscriptions_user_id", "user_id"),
     )
 
 
@@ -1283,6 +1400,9 @@ class Goal(Base):
     category: Mapped[Optional["Category"]] = relationship()
 
     amount_rub: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    status_reminders_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="true", default=True
+    )
     source: Mapped[str] = mapped_column(String(20), nullable=False, server_default="MANUAL")
     """MANUAL | AI — кто создал запись (UI vs ассистент/MCP)."""
 
@@ -1363,3 +1483,70 @@ class PlanSnapshot(Base):
             ),
         ),
     )
+
+
+class BudgetReminderSend(Base):
+    """Один порог бюджета за период: 80% или превышение."""
+
+    __tablename__ = "budget_reminder_sends"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=False)
+    goal_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("limits.id"), nullable=False)
+    period_start: Mapped[date] = mapped_column(Date, nullable=False)
+    threshold: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "goal_id",
+            "period_start",
+            "threshold",
+            name="ux_budget_reminder_sends_period_threshold",
+        ),
+    )
+
+
+class DepositReminderSend(Base):
+    """Напоминание о вкладе: заранее или в день окончания."""
+
+    __tablename__ = "deposit_reminder_sends"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=False)
+    item_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("items.id"), nullable=False)
+    end_date: Mapped[date] = mapped_column(Date, nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "item_id",
+            "end_date",
+            "kind",
+            name="ux_deposit_reminder_sends_item_kind",
+        ),
+        CheckConstraint("kind in ('ADVANCE','END')", name="ck_deposit_reminder_sends_kind"),
+    )
+
+
+class NetWorthSnapshot(Base):
+    """Чистые активы на дату итога периода, в копейках."""
+
+    __tablename__ = "net_worth_snapshots"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=False)
+    as_of: Mapped[date] = mapped_column(Date, nullable=False)
+    net_worth_rub: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "as_of", name="ux_net_worth_snapshots_user_day"),
+    )
+

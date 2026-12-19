@@ -4,14 +4,18 @@ import { useEffect, useState } from "react";
 import { MobileFieldFlowShell } from "@/components/mobile-field-flow-shell";
 import {
   ASSET_FIELD_META,
+  AssetActualizationFrequencyField,
   AssetCurrencyField,
   AssetDateField,
   AssetNameField,
   type AssetFieldId,
 } from "@/components/mobile-asset-fields";
 import { ACCENT, RED } from "@/lib/colors";
+import { normalizeActualizationFrequency } from "@/lib/actualization";
 import {
   updateItem,
+  updateItemActualization,
+  type ActualizationFrequency,
   type CurrencyOut,
   type ItemCreate,
   type ItemOut,
@@ -66,6 +70,8 @@ export function MobileAssetFieldEditor({
   const [name, setName] = useState("");
   const [openDate, setOpenDate] = useState("");
   const [currencyCode, setCurrencyCode] = useState("RUB");
+  const [actualizationFrequency, setActualizationFrequency] =
+    useState<ActualizationFrequency>("MONTHLY");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -74,6 +80,7 @@ export function MobileAssetFieldEditor({
     setName(item.name);
     setOpenDate(item.open_date);
     setCurrencyCode(item.currency_code ?? "RUB");
+    setActualizationFrequency(normalizeActualizationFrequency(item.actualization_frequency));
     setError(null);
     setSaving(false);
   }, [open, item, field]);
@@ -98,17 +105,23 @@ export function MobileAssetFieldEditor({
       return;
     }
 
-    const patch: Partial<ItemCreate> =
-      field === "name"
-        ? { name: name.trim() }
-        : field === "openDate"
-          ? { open_date: openDate }
-          : { currency_code: currencyCode };
-
     setSaving(true);
     setError(null);
     try {
-      const updated = await updateItem(item.id, buildPayload(item, patch));
+      const updated =
+        field === "actualization"
+          ? await updateItemActualization(item.id, actualizationFrequency)
+          : await updateItem(
+              item.id,
+              buildPayload(
+                item,
+                field === "name"
+                  ? { name: name.trim() }
+                  : field === "openDate"
+                    ? { open_date: openDate }
+                    : { currency_code: currencyCode }
+              )
+            );
       await onSaved(updated);
       onClose();
     } catch (err: unknown) {
@@ -143,6 +156,12 @@ export function MobileAssetFieldEditor({
         />
       )}
       {field === "openDate" && <AssetDateField value={openDate} onChange={setOpenDate} />}
+      {field === "actualization" && (
+        <AssetActualizationFrequencyField
+          value={actualizationFrequency}
+          onChange={setActualizationFrequency}
+        />
+      )}
       {field === "currency" && (
         <AssetCurrencyField
           currencies={currencies}

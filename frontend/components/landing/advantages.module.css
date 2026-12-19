@@ -1,0 +1,100 @@
+.page { background: #0b0918; }
+.hero {
+  margin-top: -106px;
+  padding-top: 106px;
+  background:
+    radial-gradient(ellipse 42% 57% at 78% 18%, #6142b5 0%, #382375 41%, transparent 93%),
+    radial-gradient(ellipse 80% 130% at 95% 100%, #382575, transparent 83%),
+    linear-gradient(115deg, #090814 12%, #130e28 57%, #171031);
+  border-bottom: 1px solid rgb(195 179 255 / 17%);
+}
+.heroInner, .list {
+  width: var(--measure);
+  margin-inline: auto;
+}
+.heroInner { padding: 28px 0 56px; }
+.hero h1 {
+  font-size: clamp(42px, 6vw, 78px);
+  font-weight: 600;
+  letter-spacing: -.012em;
+  line-height: 1.04;
+  text-wrap: balance;
+}
+.hero p {
+  margin-top: 22px;
+  max-width: 46ch;
+  color: var(--muted);
+  font-size: clamp(17px, 1.4vw, 21px);
+  line-height: 1.48;
+  text-wrap: pretty;
+}
+.heroActions { margin-top: 28px; }
+
+.list { padding: 12px 0 24px; }
+.item {
+  padding: clamp(48px, 6vw, 80px) 0;
+  border-bottom: 1px solid rgb(195 179 255 / 17%);
+  scroll-margin-top: 24px;
+}
+.item h2 {
+  font-size: clamp(32px, 3.6vw, 56px);
+  font-weight: 600;
+  letter-spacing: -.012em;
+  line-height: 1.06;
+  text-wrap: balance;
+}
+.item p {
+  margin-top: 16px;
+  max-width: 58ch;
+  color: var(--muted);
+  font-size: clamp(17px, 1.4vw, 21px);
+  line-height: 1.48;
+  text-wrap: pretty;
+}
+.item p + p { margin-top: 12px; }
+.points {
+  margin: 28px 0 0;
+  max-width: 62ch;
+  display: grid;
+  gap: 0;
+}
+.points > div {
+  padding: 18px 0;
+  border-top: 1px solid rgb(195 179 255 / 17%);
+}
+.points > div:last-child { border-bottom: 1px solid rgb(195 179 255 / 17%); }
+.points dt {
+  color: var(--ink);
+  font-size: clamp(18px, 1.5vw, 22px);
+  font-weight: 500;
+  line-height: 1.2;
+}
+.points dd {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: clamp(16px, 1.3vw, 19px);
+  line-height: 1.48;
+  text-wrap: pretty;
+}
+.points + p { margin-top: 22px; }
+
+@media (max-width: 760px) {
+  .hero {
+    margin-top: calc(-76px - env(safe-area-inset-top));
+    padding-top: calc(76px + env(safe-area-inset-top));
+    background:
+      radial-gradient(ellipse 75% 40% at 50% 18%, #5f3dbc 0%, #31206b 46%, transparent 98%),
+      linear-gradient(#0b0918, #1d153c);
+  }
+  .heroInner { padding: 12px 0 36px; }
+  .hero h1 { font-size: clamp(36px, 11vw, 52px); }
+  .hero p { margin-top: 16px; }
+  .heroActions { margin-top: 18px; }
+  .item { padding: 40px 0; }
+  .item h2 { font-size: clamp(28px, 8vw, 40px); }
+  .item p { font-size: 17px; }
+  .points { margin-top: 22px; }
+  .points > div { padding: 16px 0; }
+  .points dt { font-size: 18px; }
+  .points dd { font-size: 16px; }
+}

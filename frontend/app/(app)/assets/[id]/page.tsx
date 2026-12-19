@@ -55,6 +55,7 @@ import {
   fetchItemTransactionCounts,
   uploadItemPhoto,
   updateItem,
+  updateItemActualization,
   archiveItem,
   closeItem,
   updateItemClosedAt,
@@ -132,6 +133,13 @@ import { FormModal } from "@/components/form-modal";
 import { Label } from "@/components/ui/label";
 import { AuthInput } from "@/components/ui/auth-input";
 import { DateField } from "@/components/ui/form-field";
+import { ArrowStepper } from "@/components/arrow-stepper";
+import {
+  ACTUALIZATION_FREQUENCY_OPTIONS,
+  actualizationFrequencyLabel,
+  normalizeActualizationFrequency,
+  shiftActualizationFrequency,
+} from "@/lib/actualization";
 import { CardIcon } from "@/components/card-icon";
 import { Tooltip } from "@/components/ui/tooltip";
 import { downsamplePoints } from "@/lib/downsample";
@@ -464,6 +472,7 @@ export default function AssetDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [savingPrimary, setSavingPrimary] = useState(false);
+  const [savingFrequency, setSavingFrequency] = useState(false);
   const [costHistoryOpen, setCostHistoryOpen] = useState<"balance" | "acquisition" | "invested" | "market" | null>(null);
   const [mobileCostOverlayKey, setMobileCostOverlayKey] = useState<"balance" | "acquisition" | "invested" | "market" | null>(null);
   /** Период для графика стоимости на мобильной: Н (неделя), М (месяц), Г (год), all (за весь период). */
@@ -2520,6 +2529,21 @@ export default function AssetDetailPage() {
     [item]
   );
 
+  const handleActualizationFrequencyChange = async (value: string) => {
+    if (!item || item.archived_at || item.closed_at) return;
+    const next = normalizeActualizationFrequency(value);
+    if (normalizeActualizationFrequency(item.actualization_frequency) === next) return;
+    setSavingFrequency(true);
+    try {
+      const updated = await updateItemActualization(item.id, next);
+      setItem(updated);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Не удалось сохранить частоту актуализации");
+    } finally {
+      setSavingFrequency(false);
+    }
+  };
+
   const handlePrimaryValueKindChange = async (value: PrimaryValueKind) => {
     if (!item) return;
     const payload = buildItemCreatePayload({ primary_value_kind: value });
@@ -2620,6 +2644,52 @@ export default function AssetDetailPage() {
       {item.open_date ? (
         <div>Дата появления: {formatOpenDateFriendly(item.open_date)}</div>
       ) : null}
+    </div>
+  );
+
+  const actualizationFrequency = normalizeActualizationFrequency(item.actualization_frequency);
+  const actualizationFrequencyIndex = ACTUALIZATION_FREQUENCY_OPTIONS.findIndex(
+    (option) => option.value === actualizationFrequency
+  );
+  const actualizationFrequencyControl = (
+    <div className="mb-3">
+      {canEditAsset ? (
+        <div className="grid min-w-0 gap-2">
+          <Label
+            style={{ color: ACTIVE_TEXT_DARK }}
+            className="flex min-h-6 flex-wrap items-center gap-x-1.5 gap-y-0"
+          >
+            Частота актуализации
+          </Label>
+          <ArrowStepper
+            label={actualizationFrequencyLabel(actualizationFrequency)}
+            prevLabel="Чаще"
+            nextLabel="Реже"
+            prevDisabled={actualizationFrequencyIndex <= 0}
+            nextDisabled={
+              actualizationFrequencyIndex >= ACTUALIZATION_FREQUENCY_OPTIONS.length - 1
+            }
+            disabled={savingFrequency}
+            onPrev={() => {
+              void handleActualizationFrequencyChange(
+                shiftActualizationFrequency(actualizationFrequency, -1)
+              );
+            }}
+            onNext={() => {
+              void handleActualizationFrequencyChange(
+                shiftActualizationFrequency(actualizationFrequency, 1)
+              );
+            }}
+          />
+        </div>
+      ) : (
+        <p className="text-sm">
+          <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Частота актуализации: </span>
+          <span style={{ color: ACTIVE_TEXT_DARK }}>
+            {actualizationFrequencyLabel(item.actualization_frequency)}
+          </span>
+        </p>
+      )}
     </div>
   );
 
@@ -3661,6 +3731,7 @@ export default function AssetDetailPage() {
                       />
                     </button>
                   </div>
+                  {actualizationFrequencyControl}
                   {checkpointsPreview.length === 0 ? (
                     <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
                       Нет контрольных точек.
@@ -3811,6 +3882,12 @@ export default function AssetDetailPage() {
                       </Button>
                     </div>
                   )}
+                </div>
+              )}
+
+              {!isBalancePrimary && (
+                <div className={cn(surfaceClass, "px-4 py-4")} style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
+                  <div className="[&>div]:mb-0">{actualizationFrequencyControl}</div>
                 </div>
               )}
 
@@ -4440,6 +4517,7 @@ export default function AssetDetailPage() {
                   <span style={{ color: "white", opacity: 0.85 }}>Добавить</span>
                 </Button>
               </div>
+              {actualizationFrequencyControl}
               {checkpoints.length === 0 ? (
                 <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>Нет контрольных точек.</p>
               ) : (

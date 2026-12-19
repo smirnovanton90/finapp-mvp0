@@ -22,6 +22,7 @@ import {
   AssetPhotoField,
   AssetQuantityField,
   AssetSectionField,
+  AssetActualizationFrequencyField,
   AssetSynonymsField,
   AssetTypeField,
   AssetYesNoField,
@@ -53,6 +54,7 @@ import {
   type CounterpartyOut,
   type CurrencyOut,
   type FxRateOut,
+  type ActualizationFrequency,
   type ItemCreate,
   type ItemKind,
   type ItemOut,
@@ -91,6 +93,7 @@ type WizardStep =
   | "balance"
   | "funding"
   | "extras"
+  | "actualization"
   | "confirm";
 
 type StepDef = { key: WizardStep; title: string; description: string };
@@ -224,6 +227,8 @@ export function MobileAddAssetWizard({
   const [synonyms, setSynonyms] = useState<string[]>([]);
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
+  const [actualizationFrequency, setActualizationFrequency] =
+    useState<ActualizationFrequency>("MONTHLY");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const pauseThen = useWizardSelectionPause();
@@ -267,6 +272,7 @@ export function MobileAddAssetWizard({
     setSynonyms([]);
     setPhotoFile(null);
     setPhotoError(null);
+    setActualizationFrequency("MONTHLY");
 
     if (!initialCreateOptions) {
       setStepIndex(0);
@@ -628,6 +634,11 @@ export function MobileAddAssetWizard({
       description: "Необязательно — можно перейти дальше.",
     });
     list.push({
+      key: "actualization",
+      title: "Как часто актуализировать?",
+      description: "Финатик напомнит сверить остаток или стоимость. Можно выбрать «Не актуализировать».",
+    });
+    list.push({
       key: "confirm",
       title: "Проверьте карточку",
       description: "Так запись появится в списке.",
@@ -772,6 +783,8 @@ export function MobileAddAssetWizard({
       }
       case "funding":
         return true;
+      case "actualization":
+        return true;
       case "extras": {
         if (accountLast7 !== "" && accountLast7.length !== 7) return false;
         if (photoError) return false;
@@ -859,6 +872,7 @@ export function MobileAddAssetWizard({
         open_date: openDate,
         initial_balance_minor: initialBalance,
         primary_value_kind: primaryValueKind,
+        actualization_frequency: actualizationFrequency,
         counterparty_id: COUNTERPARTY_TYPE_CODES.includes(typeCode)
           ? effectiveCounterpartyId
           : null,
@@ -1294,6 +1308,12 @@ export function MobileAddAssetWizard({
             kindLabel={isLiability ? "обязательство" : "актив"}
           />
         </div>
+      )}
+      {step.key === "actualization" && (
+        <AssetActualizationFrequencyField
+          value={actualizationFrequency}
+          onChange={setActualizationFrequency}
+        />
       )}
       {step.key === "confirm" && previewItem && (
         <AssetConfirmPreview

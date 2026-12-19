@@ -31,6 +31,7 @@ import {
   MOBILE_SHEET_PRIMARY_BUTTON_STYLE,
 } from "@/lib/mobile-sheet-button-styles";
 import { normalizeTimeInput } from "@/lib/format-time";
+import { TimezoneOffsetChip } from "@/components/timezone-offset-chip";
 import { timezoneOptions, type TimezoneOption } from "@/lib/timezone";
 import { cn } from "@/lib/utils";
 
@@ -192,6 +193,22 @@ export function TxTimezoneField({
       placeholder={placeholder}
       searchPlaceholder={searchPlaceholder}
       ariaLabel={ariaLabel}
+      renderTriggerContent={(option) => (
+        <>
+          <span className="min-w-0 flex-1 truncate" style={{ color: ACTIVE_TEXT_DARK }}>
+            {option.label}
+          </span>
+          <TimezoneOffsetChip offset={option.offset} />
+        </>
+      )}
+      renderOption={(option) => (
+        <>
+          <span className="min-w-0 flex-1 truncate" style={{ color: ACTIVE_TEXT_DARK }}>
+            {option.label}
+          </span>
+          <TimezoneOffsetChip offset={option.offset} />
+        </>
+      )}
       filterOptions={(opts, query) => {
         const normalized = query.trim().replace(/\s+/g, " ").toLocaleLowerCase("ru");
         if (!normalized) return opts;

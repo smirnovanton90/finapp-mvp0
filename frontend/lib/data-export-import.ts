@@ -26,6 +26,7 @@ import {
   createTransaction,
   createBudget,
   updateBudgetDeletedAt,
+  updateBudgetReminders,
   createBalanceCheckpoint,
   createItemMarketValue,
   type ItemOut,
@@ -689,6 +690,7 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
       "category_id",
       "amount",
       "deleted_at",
+      "status_reminders_enabled",
     ])
   );
   for (const g of goals) {
@@ -702,6 +704,7 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
         g.category_id,
         g.amount,
         goalDateOnly(g.deleted_at ?? undefined),
+        g.status_reminders_enabled === false ? "false" : "true",
       ])
     );
   }
@@ -1573,6 +1576,13 @@ export async function runImport(
         amount: num(row.amount) ?? 0,
       };
       const created = await createBudget(payload);
+      if (str(row.status_reminders_enabled).toLowerCase() === "false") {
+        try {
+          await updateBudgetReminders(created.id, false);
+        } catch {
+          // игнорируем ошибку
+        }
+      }
       counts.goals += 1;
       const deletedAtRaw = str(row.deleted_at).trim().slice(0, 10);
       if (/^\d{4}-\d{2}-\d{2}$/.test(deletedAtRaw)) {

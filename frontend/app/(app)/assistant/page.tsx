@@ -25,6 +25,7 @@ import { MobileProfileHeader } from "@/components/mobile-profile-header";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { Button } from "@/components/ui/button";
 import { useSidebar } from "@/components/ui/sidebar-context";
+import { useChatUnread } from "@/components/chat-unread-context";
 import { useKeyboardOverlap } from "@/hooks/use-keyboard-overlap";
 import { useMobileKeyboardOpen } from "@/hooks/use-mobile-keyboard-open";
 import { useStableSafeAreaBottom } from "@/hooks/use-stable-safe-area-bottom";
@@ -38,6 +39,7 @@ import {
   greetAiChatOnboarding,
   fetchAiConversation,
   fetchAiConversationMessages,
+  markAiConversationRead,
   fetchAiDeepseekConnection,
   fetchAiPersonas,
   fetchAiTokenUsage,
@@ -414,6 +416,7 @@ const AUTH_PRIMARY_BUTTON_STYLE = {
 function AssistantPageInner() {
   const { status } = useSession();
   const { isDesktop } = useSidebar();
+  const { clearUnread, refreshUnread } = useChatUnread();
   const keyboardOpen = useMobileKeyboardOpen();
   // overlays-content: layout не сжимается. Поднимаем композер marginBottom=overlap,
   // оставаясь в потоке — иначе fixed вырывает панель и scrollTop ленты «улетает».
@@ -471,6 +474,7 @@ function AssistantPageInner() {
   } | null>(null);
   const autoSendAttemptedRef = useRef(false);
   const onboardingResumeAttemptedRef = useRef(false);
+  const messagesRef = useRef<AiMessageOut[]>([]);
 
   const anySending = sending;
   const showThinking = sending;
@@ -635,10 +639,17 @@ function AssistantPageInner() {
     setPersonas(Array.isArray(personaList) && personaList.length ? personaList : [PERSONA_FALLBACK]);
     const rows = Array.isArray(page.items) ? page.items : [];
     setMessages(rows);
+    messagesRef.current = rows;
     setHasMoreOlder(Boolean(page.has_more));
     if (conv.model) setModel(conv.model);
-    return conv;
-  }, []);
+    try {
+      const read = await markAiConversationRead();
+      clearUnread();
+      return read;
+    } catch {
+      return conv;
+    }
+  }, [clearUnread]);
 
   const loadOlderMessages = useCallback(async () => {
     if (!hasMoreOlder || loadingOlderRef.current || messages.length === 0) return;
@@ -716,6 +727,52 @@ function AssistantPageInner() {
       cancelled = true;
     };
   }, [status, loadConnection, loadConversationPage]);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  useEffect(() => {
+    if (status !== "authenticated" || loading) return;
+    let cancelled = false;
+    const poll = async () => {
+      const lastId = messagesRef.current[messagesRef.current.length - 1]?.id;
+      try {
+        const page =
+          lastId != null && lastId > 0
+            ? await fetchAiConversationMessages({ afterId: lastId, limit: 40 })
+            : await fetchAiConversationMessages({ limit: 40 });
+        if (cancelled) return;
+        const incoming = Array.isArray(page.items) ? page.items : [];
+        if (!incoming.length) return;
+        setMessages((prev) => {
+          const seen = new Set(prev.map((m) => m.id));
+          const extra = incoming.filter((m) => !seen.has(m.id));
+          if (!extra.length) return prev;
+          const next = [...prev, ...extra];
+          messagesRef.current = next;
+          return next;
+        });
+        await markAiConversationRead();
+        clearUnread();
+        stickToBottomRef.current = true;
+      } catch {
+        void refreshUnread();
+      }
+    };
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 8000);
+    const onFocus = () => {
+      void poll();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [status, loading, clearUnread, refreshUnread]);
 
   useLayoutEffect(() => {
     if (revealAssistantOnNextLayoutRef.current) {
@@ -1058,6 +1115,12 @@ function AssistantPageInner() {
       }
       setDraft("");
       revokePendingAiChatFiles(filesToSend);
+      try {
+        await markAiConversationRead();
+        clearUnread();
+      } catch {
+        // Прочтение не должно ломать отправку.
+      }
     } catch (err) {
       setMessages((prev) => prev.filter((m) => m.id !== optimistic.id));
       setDraft(text);
@@ -1292,13 +1355,9 @@ function AssistantPageInner() {
                 // и виртуализатор домеривает высоту уже после анимации).
                 scrollChatToBottom("auto");
               }}
-              className="pointer-events-auto flex size-10 items-center justify-center rounded-full border border-white/10 shadow-[0_4px_16px_rgba(0,0,0,0.45)] transition-transform active:scale-95"
-              style={{
-                backgroundColor: ACCENT_FILL_LIGHT_SOLID,
-                color: ACTIVE_TEXT_DARK,
-              }}
+              className="pointer-events-auto flex size-8 items-center justify-center rounded-full bg-black text-white/90 transition-transform active:scale-95"
             >
-              <ChevronDown className="size-5" strokeWidth={2} />
+              <ChevronDown className="size-4" strokeWidth={1.5} />
             </button>
           </div>
         ) : null}

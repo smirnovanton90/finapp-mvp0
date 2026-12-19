@@ -366,7 +366,9 @@ export function timezoneUtcOffset(zone: string): string {
 
 export type TimezoneOption = {
   value: string;
+  /** Город, при совпадении имён — город и регион. */
   label: string;
+  offset: string;
   searchText: string;
 };
 
@@ -393,11 +395,10 @@ export function timezoneOptions(): TimezoneOption[] {
       (cityCounts.get(item.city) ?? 0) > 1 && item.region
         ? `${item.city} (${item.region})`
         : item.city;
-    const label = item.offset ? `${place} — ${item.offset}` : place;
     const searchText = [place, item.city, item.region, item.citySlug.replace(/_/g, " "), item.offset, item.value]
       .join(" ")
       .toLocaleLowerCase("ru");
-    return { value: item.value, label, searchText };
+    return { value: item.value, label: place, offset: item.offset, searchText };
   });
   options.sort((a, b) => {
     if (a.value === DEFAULT_TIMEZONE) return -1;

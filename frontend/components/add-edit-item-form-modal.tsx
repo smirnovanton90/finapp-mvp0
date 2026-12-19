@@ -6,6 +6,7 @@ import { FormModal } from "@/components/form-modal";
 import { CollapsibleFormSection } from "@/components/ui/collapsible-form-section";
 import { CreateCounterpartyModal } from "@/components/create-counterparty-modal";
 import { FormField, TextField, DateField, SelectField } from "@/components/ui/form-field";
+import { ACTUALIZATION_FREQUENCY_OPTIONS, normalizeActualizationFrequency } from "@/lib/actualization";
 import { Label } from "@/components/ui/label";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Switch } from "@/components/ui/switch";
@@ -36,6 +37,7 @@ import {
   CurrencyOut,
   ItemKind,
   ItemCreate,
+  type ActualizationFrequency,
   ItemOut,
   PrimaryValueKind,
   CounterpartyOut,
@@ -134,6 +136,8 @@ export function AddEditItemFormModal({
   const [counterpartyError, setCounterpartyError] = useState<string | null>(null);
   const [currencies, setCurrencies] = useState<CurrencyOut[]>([]);
   const [openDate, setOpenDate] = useState(() => getTodayDateKey());
+  const [actualizationFrequency, setActualizationFrequency] =
+    useState<ActualizationFrequency>("MONTHLY");
   const [createCounterpartyOpen, setCreateCounterpartyOpen] = useState(false);
   const [createCounterpartyDraftName, setCreateCounterpartyDraftName] = useState("");
   const dialogContentRef = useRef<HTMLDivElement | null>(null);
@@ -253,6 +257,7 @@ export function AddEditItemFormModal({
       setAmountStr(initialCreateDefaults?.amountStr ?? "");
       setCounterpartyId(null);
       setOpenDate(initialCreateDefaults?.openDate ?? getTodayDateKey());
+      setActualizationFrequency("MONTHLY");
       setPrimaryValueKind(getDefaultPrimaryValueKind(initialCreateDefaults?.typeCode ?? "", initialCreateOptions.kind));
       setSynonyms([]);
       setMarketValueStr("");
@@ -279,6 +284,7 @@ export function AddEditItemFormModal({
       );
       setCounterpartyId(editingItem.counterparty_id);
       setOpenDate(editingItem.open_date ?? getTodayDateKey());
+      setActualizationFrequency(normalizeActualizationFrequency(editingItem.actualization_frequency));
       setInstrumentQuery(editingItem.instrument_id ? `${editingItem.instrument_id} - ${editingItem.name ?? ""}`.trim() : "");
       setInstrumentOptions([]);
       const provider = editingItem.type_code === "crypto" ? "COINGECKO" : "MOEX";
@@ -805,6 +811,7 @@ export function AddEditItemFormModal({
     setAmountStr("");
     setCounterpartyId(null);
     setOpenDate(getTodayDateKey());
+    setActualizationFrequency("MONTHLY");
     setFormError(null);
     setInstrumentQuery("");
     setInstrumentOptions([]);
@@ -1549,6 +1556,7 @@ export function AddEditItemFormModal({
         opening_counterparty_item_id: openingCounterpartyValue,
         initial_balance_minor: initialValueRubForPayload,
         primary_value_kind: primaryValueKind,
+        actualization_frequency: actualizationFrequency,
       };
       if (isHistoricalMarketNonMoex && Number.isFinite(parseRubToCents(amountStr))) {
         payload.acquisition_value_rub = parseRubToCents(amountStr);
@@ -2640,7 +2648,14 @@ export function AddEditItemFormModal({
               {showBankAccountFields && <TextField label="Последние 7 цифр номера счета" value={accountLast7} onChange={(e) => setAccountLast7(e.target.value.replace(/\D/g, "").slice(0, 7))} placeholder="Необязательно" />}
               {showContractNumberField && <TextField label="Номер договора" value={contractNumber} onChange={(e) => setContractNumber(e.target.value)} placeholder="Необязательно" />}
 
-
+              <SelectField
+                label="Частота актуализации"
+                value={actualizationFrequency}
+                onValueChange={(value) =>
+                  setActualizationFrequency(normalizeActualizationFrequency(value))
+                }
+                options={ACTUALIZATION_FREQUENCY_OPTIONS}
+              />
             </CollapsibleFormSection>
             </div>
             </>)}

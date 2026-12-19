@@ -7,6 +7,7 @@ import { OnboardingProvider } from "@/components/onboarding-context";
 import { SidebarProvider } from "@/components/ui/sidebar-context";
 import { ThemeProvider } from "@/components/theme-provider";
 import { ImageCacheWarmup } from "@/components/image-cache-warmup";
+import { ChatUnreadProvider } from "@/components/chat-unread-context";
 
 export function Providers({ children }: { children: React.ReactNode }) {
   return (
@@ -16,8 +17,10 @@ export function Providers({ children }: { children: React.ReactNode }) {
           <AccountingStartProvider>
             <TimezoneProvider>
               <OnboardingProvider>
-                {children}
-                <ImageCacheWarmup />
+                <ChatUnreadProvider>
+                  {children}
+                  <ImageCacheWarmup />
+                </ChatUnreadProvider>
               </OnboardingProvider>
             </TimezoneProvider>
           </AccountingStartProvider>

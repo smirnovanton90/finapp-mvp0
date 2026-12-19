@@ -1,9 +1,9 @@
 import Image from "next/image";
-import Link from "next/link";
-import { ArrowDown, ArrowRight, ArrowUpRight, Plus } from "lucide-react";
-import { APP_ICON_PATH, AI_ASSISTANT_ICON_PATH } from "@/lib/image-paths";
-import { HeaderMenu, Orbit } from "./interactive";
+import { ArrowDown, Plus } from "lucide-react";
+import { AI_ASSISTANT_ICON_PATH } from "@/lib/image-paths";
+import { Orbit } from "./interactive";
 import { OnboardingExamples } from "./examples";
+import { LandingFooter, LandingHeader, LandingStart } from "./landing-chrome";
 import s from "./orbit.module.css";
 
 const questions = [
@@ -14,26 +14,10 @@ const questions = [
   ["На чём основан прогноз?", "Финатик учитывает остатки на счетах, фактические операции и запланированные поступления и платежи. Чем полнее вы ведёте учёт, тем точнее прогноз. Если планы изменились, обновите их и сравните результат."],
 ];
 
-function Brand() {
-  return (
-    <a className={s.brand} href="#top" aria-label="Финатик, начало страницы">
-      <Image src={APP_ICON_PATH} width={60} height={60} alt="" priority />
-      Финатик
-    </a>
-  );
-}
-
-function Start() {
-  return <Link className={s.primary} href="/register">Начать <ArrowRight size={22} /></Link>;
-}
-
 export function Landing() {
   return (
     <div className={s.page} id="top">
-      <header className={s.header}>
-        <Brand />
-        <HeaderMenu />
-      </header>
+      <LandingHeader page="home" />
       <main>
         <section className={s.hero}>
           <div className={s.heroInner}>
@@ -41,7 +25,7 @@ export function Landing() {
               <h1>Ваш личный<br /><em>ИИ-ассистент</em><br />по финансам</h1>
               <p>Финатик ведёт учёт за вас — от покупки кофе до ипотеки. Узнайте свой реальный капитал и посмотрите, как покупка сегодня повлияет на ваши планы.</p>
               <div className={s.actions}>
-                <Start />
+                <LandingStart />
                 <a className={s.secondary} href="#capital">Как это работает <ArrowDown size={18} /></a>
               </div>
             </div>
@@ -66,13 +50,10 @@ export function Landing() {
           <Image src={AI_ASSISTANT_ICON_PATH} width={144} height={144} alt="" />
           <h2>Соберём картину на сегодня?</h2>
           <p>Начните со счетов. Напишите Финатику названия и остатки или пришлите скриншот из банка.</p>
-          <Start />
+          <LandingStart />
         </section>
       </main>
-      <footer className={s.footer}>
-        <Brand />
-        <Link href="/login">Войти в Финатик <ArrowUpRight size={18} /></Link>
-      </footer>
+      <LandingFooter />
     </div>
   );
 }

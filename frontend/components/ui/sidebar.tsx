@@ -18,6 +18,7 @@ import { timeInTimezone, timezoneCityName, timezoneUtcOffset } from "@/lib/timez
 import { SIDEBAR_FILTERS_SLOT_ID, pageHasFilterPanel } from "@/lib/sidebar-filters-slot";
 import { APP_NAV } from "@/lib/app-nav";
 import { requestAssistantHome } from "@/lib/assistant-home";
+import { ChatUnreadBadge } from "@/components/chat-unread-context";
 
 const SIDEBAR_BASE_WIDTH = 300;
 const FILTER_PANEL_WIDTH = 400;
@@ -113,9 +114,18 @@ function TimezoneStatusButton({
   );
 }
 
-function IconFrame({ children }: { children: React.ReactNode }) {
+function IconFrame({
+  children,
+  badge,
+}: {
+  children: React.ReactNode;
+  badge?: React.ReactNode;
+}) {
   return (
-    <span className="inline-flex shrink-0 items-center justify-center">{children}</span>
+    <span className="relative inline-flex shrink-0 items-center justify-center">
+      {children}
+      {badge}
+    </span>
   );
 }
 
@@ -304,7 +314,7 @@ export function Sidebar() {
                     requestAssistantHome();
                   }}
                 >
-                  <IconFrame>
+                  <IconFrame badge={item.href === "/assistant" ? <ChatUnreadBadge /> : null}>
                     <picture className="flex">
                       {item.href === "/assistant" && (
                         <source media="(prefers-reduced-motion: no-preference)" srcSet="/images/navigation/assistant-blink.webp" />

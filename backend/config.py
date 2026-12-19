@@ -64,13 +64,9 @@ class Settings(BaseSettings):
     yandex_client_id: str | None = None
     yandex_client_secret: str | None = None
 
-    # Telegram bot
-    telegram_bot_token: str | None = None
-
-    # YouGile
-    yougile_api_key: str | None = None
-    yougile_base_url: str = "https://ru.yougile.com/api-v2"
-    yougile_column_id: str | None = None
+    vapid_public_key: str | None = None
+    vapid_private_key: str | None = None
+    vapid_subject: str = "mailto:noreply@localhost"
 
     # MCP auth: False = OAuth 2.1 (ChatGPT) + PAT; True = open /mcp as mcp_dev_user_id.
     # NEVER leave True on a publicly reachable tunnel/production host.

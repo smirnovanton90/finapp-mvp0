@@ -19,6 +19,13 @@ export { invalidateReferenceCache } from "@/lib/reference-data-cache";
 
 export type ItemKind = "ASSET" | "LIABILITY";
 export type PrimaryValueKind = "BALANCE" | "ACQUISITION" | "INVESTED" | "MARKET";
+export type ActualizationFrequency =
+  | "DAILY"
+  | "WEEKLY"
+  | "MONTHLY"
+  | "SEMIANNUAL"
+  | "YEARLY"
+  | "NEVER";
 export type CardKind = "DEBIT" | "CREDIT";
 export type ItemHistoryStatus = "NEW" | "HISTORICAL";
 /** Происхождение сущности: UI, ассистент/MCP или импорт. */
@@ -86,6 +93,8 @@ export type ItemOut = {
   source?: EntitySource;
   photo_url: string | null;
   photo_updated_at: string | null;
+  actualization_frequency?: ActualizationFrequency;
+  last_actualized_at?: string | null;
   primary_value_kind?: PrimaryValueKind | null;
   /** Последняя рыночная стоимость (копейки), для primary_value_kind=MARKET. Заполняется API в list/get. */
   latest_market_value_rub?: number | null;
@@ -243,6 +252,7 @@ export type ItemCreate = {
   primary_value_kind?: PrimaryValueKind | null;
   /** Стоимость приобретения для исторического актива с primary_value_kind=MARKET (копейки). */
   acquisition_value_rub?: number | null;
+  actualization_frequency?: ActualizationFrequency | null;
 };
 
 export type BankOut = {
@@ -464,7 +474,6 @@ export type UserMeOut = {
   email: string | null;
   name: string | null;
   first_name: string | null;
-  last_name: string | null;
   birth_date: string | null;
   photo_url: string | null;
   accounting_start_date: string | null;
@@ -476,7 +485,6 @@ export type UserMeOut = {
 
 export type UserProfileUpdate = {
   first_name?: string | null;
-  last_name?: string | null;
   birth_date?: string | null;
   timezone?: string | null;
   timezone_auto?: boolean | null;
@@ -616,6 +624,7 @@ export type BudgetOut = {
   deleted_at: string | null;
   /** MANUAL | AI | IMPORTED — происхождение записи. */
   source?: EntitySource;
+  status_reminders_enabled?: boolean;
 };
 /** @deprecated используйте BudgetOut */
 export type GoalOut = BudgetOut;
@@ -1014,37 +1023,115 @@ export async function resetAllUserData(): Promise<UserMeOut> {
   return res.json();
 }
 
-export type TelegramStatusOut = {
-  linked: boolean;
-  telegram_chat_id: number | null;
-  notify_time: string;
-  notify_enabled: boolean;
+export type NotificationSettingsOut = {
+  actualization_reminders_enabled?: boolean;
+  planned_payment_reminders_enabled?: boolean;
+  budget_reminders_enabled?: boolean;
+  upcoming_payment_reminders_enabled?: boolean;
+  deposit_reminders_enabled?: boolean;
+  period_summary_reminders_enabled?: boolean;
+  actualization_reminder_hour?: number;
+  actualization_reminder_repeat?: string;
+  planned_payment_reminder_hour?: number;
+  planned_payment_reminder_repeat?: string;
+  upcoming_payment_reminder_hour?: number;
+  upcoming_payment_horizon_days?: number;
+  budget_reminder_mode?: string;
+  budget_reminder_hour?: number;
+  deposit_reminder_hour?: number;
+  deposit_reminder_advance_days?: number;
+  period_summary_hour?: number;
+  period_summary_frequency?: string;
+  period_summary_weekday?: number;
+  actualization_reminder_time?: string;
+  actualization_reminder_timezone?: string;
+  planned_payment_reminder_time?: string;
+  planned_payment_reminder_timezone?: string;
+  upcoming_payment_reminder_time?: string;
+  upcoming_payment_reminder_timezone?: string;
+  budget_reminder_time?: string;
+  budget_reminder_timezone?: string;
+  deposit_reminder_time?: string;
+  deposit_reminder_timezone?: string;
+  period_summary_time?: string;
+  period_summary_timezone?: string;
+  push_subscribed: boolean;
+  vapid_configured: boolean;
 };
 
-export type TelegramLinkCodeOut = {
-  code: string;
-  expires_at: string;
-};
+export async function fetchNotificationSettings(): Promise<NotificationSettingsOut> {
+  const res = await authFetch(`${API_BASE}/users/me/notifications`);
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
 
-export async function createTelegramLinkCode(): Promise<TelegramLinkCodeOut> {
-  const res = await authFetch(`${API_BASE}/users/me/telegram/link-code`, {
+export async function updateNotificationSettings(payload: {
+  actualization_reminders_enabled?: boolean;
+  planned_payment_reminders_enabled?: boolean;
+  budget_reminders_enabled?: boolean;
+  upcoming_payment_reminders_enabled?: boolean;
+  deposit_reminders_enabled?: boolean;
+  period_summary_reminders_enabled?: boolean;
+  actualization_reminder_hour?: number;
+  actualization_reminder_repeat?: string;
+  planned_payment_reminder_hour?: number;
+  planned_payment_reminder_repeat?: string;
+  upcoming_payment_reminder_hour?: number;
+  upcoming_payment_horizon_days?: number;
+  budget_reminder_mode?: string;
+  budget_reminder_hour?: number;
+  deposit_reminder_hour?: number;
+  deposit_reminder_advance_days?: number;
+  period_summary_hour?: number;
+  period_summary_frequency?: string;
+  period_summary_weekday?: number;
+  actualization_reminder_time?: string;
+  actualization_reminder_timezone?: string;
+  planned_payment_reminder_time?: string;
+  planned_payment_reminder_timezone?: string;
+  upcoming_payment_reminder_time?: string;
+  upcoming_payment_reminder_timezone?: string;
+  budget_reminder_time?: string;
+  budget_reminder_timezone?: string;
+  deposit_reminder_time?: string;
+  deposit_reminder_timezone?: string;
+  period_summary_time?: string;
+  period_summary_timezone?: string;
+}): Promise<NotificationSettingsOut> {
+  const res = await authFetch(`${API_BASE}/users/me/notifications`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
+
+export async function fetchVapidPublicKey(): Promise<{ public_key: string }> {
+  const res = await authFetch(`${API_BASE}/users/me/push/vapid-public-key`);
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
+
+export async function subscribePush(payload: {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+}): Promise<NotificationSettingsOut> {
+  const res = await authFetch(`${API_BASE}/users/me/push/subscribe`, {
     method: "POST",
+    body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(await readError(res));
   return res.json();
 }
 
-export async function getTelegramStatus(): Promise<TelegramStatusOut> {
-  const res = await authFetch(`${API_BASE}/users/me/telegram`);
-  if (!res.ok) throw new Error(await readError(res));
-  return res.json();
-}
-
-export async function unlinkTelegram(): Promise<void> {
-  const res = await authFetch(`${API_BASE}/users/me/telegram`, {
+export async function unsubscribePush(endpoint?: string | null): Promise<NotificationSettingsOut> {
+  const res = await authFetch(`${API_BASE}/users/me/push/subscribe`, {
     method: "DELETE",
+    body: JSON.stringify({ endpoint: endpoint ?? null }),
   });
   if (!res.ok) throw new Error(await readError(res));
+  return res.json();
 }
 
 export async function fetchItems(options?: {
@@ -1671,6 +1758,19 @@ export async function createItem(payload: ItemCreate): Promise<ItemOut> {
   const res = await authFetch(`${API_BASE}/items`, {
     method: "POST",
     body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  invalidateReferenceCache("items");
+  return mapItemFromApi(await res.json());
+}
+
+export async function updateItemActualization(
+  id: number,
+  actualization_frequency: ActualizationFrequency
+): Promise<ItemOut> {
+  const res = await authFetch(`${API_BASE}/items/${id}/actualization`, {
+    method: "PATCH",
+    body: JSON.stringify({ actualization_frequency }),
   });
   if (!res.ok) throw new Error(await readError(res));
   invalidateReferenceCache("items");
@@ -2809,6 +2909,19 @@ export async function updateBudget(
 /** @deprecated используйте updateBudget */
 export const updateGoal = updateBudget;
 
+export async function updateBudgetReminders(
+  id: number,
+  statusRemindersEnabled: boolean
+): Promise<BudgetOut> {
+  const res = await authFetch(`${API_BASE}/budgets/${id}/reminders`, {
+    method: "PATCH",
+    body: JSON.stringify({ status_reminders_enabled: statusRemindersEnabled }),
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  const raw = await res.json();
+  return mapBudgetFromApi(raw);
+}
+
 export async function deleteBudget(id: number): Promise<void> {
   const res = await authFetch(`${API_BASE}/budgets/${id}`, {
     method: "DELETE",
@@ -2884,6 +2997,7 @@ export type AiConversationOut = {
   has_summary?: boolean;
   created_at: string;
   updated_at: string;
+  unread_count?: number;
 };
 
 export type AiPersonaOut = {
@@ -3025,12 +3139,22 @@ export async function fetchAiConversation(): Promise<AiConversationOut> {
   return res.json();
 }
 
+export async function markAiConversationRead(): Promise<AiConversationOut> {
+  const res = await authFetch(`${API_BASE}/users/me/ai/conversation/read`, {
+    method: "POST",
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
+
 export async function fetchAiConversationMessages(params?: {
   beforeId?: number;
+  afterId?: number;
   limit?: number;
 }): Promise<AiMessagesPageOut> {
   const qs = new URLSearchParams();
   if (params?.beforeId != null) qs.set("before_id", String(params.beforeId));
+  if (params?.afterId != null) qs.set("after_id", String(params.afterId));
   if (params?.limit != null) qs.set("limit", String(params.limit));
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
   const res = await authFetch(

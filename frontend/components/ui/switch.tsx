@@ -11,10 +11,10 @@ const Switch = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof SwitchPrimitives.Root>
 >(({ className, style, ...props }, ref) => {
   const mergedStyle = {
-    // Обводка трека — как у полей (ACCENT_FILL_MEDIUM)
-    "--switch-track-border": ACCENT_FILL_MEDIUM,
+    // Заливка трека в выключенном состоянии — без обводки, как у квадратных кнопок
+    "--switch-track-bg-off": ACCENT_FILL_LIGHT,
     // Заливка трека во включенном состоянии
-    "--switch-track-bg-on": ACCENT_FILL_LIGHT,
+    "--switch-track-bg-on": ACCENT_FILL_MEDIUM,
     // Заливка «движка» в выключенном состоянии
     "--switch-thumb-off": ACCENT_FILL_MEDIUM,
     // Заливка «движка» во включенном состоянии
@@ -27,30 +27,28 @@ const Switch = React.forwardRef<
       ref={ref}
       style={mergedStyle}
       className={cn(
-        // Размер и форма трека
-        "peer relative flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full",
-        // Обводка как у инпутов, без утолщения снизу
-        "border bg-transparent border-[color:var(--switch-track-border)]",
+        // Квадратный трек: скругление как у кнопки «добавить» на виджете
+        "peer relative flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-[4px] border-0",
         // Состояния трека
-        "transition-colors data-[state=checked]:bg-[color:var(--switch-track-bg-on)] data-[state=unchecked]:bg-transparent",
+        "bg-[color:var(--switch-track-bg-off)] transition-colors data-[state=checked]:bg-[color:var(--switch-track-bg-on)]",
+        "hover:brightness-110 active:scale-95",
         // Фокус и disabled
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100",
         className
       )}
       {...props}
     >
       <SwitchPrimitives.Thumb
         className={cn(
-          // Размер и форма «движка»
-          "pointer-events-none absolute h-5 w-5 rounded-full",
+          // Квадратная «пимпочка»
+          "pointer-events-none absolute size-[22px] rounded-[3px]",
           // Вертикальное центрирование
           "top-1/2 -translate-y-1/2",
           // Цвет «движка» по состояниям
           "bg-[color:var(--switch-thumb-off)] data-[state=checked]:bg-[color:var(--switch-thumb-on)]",
-          // Горизонтальные отступы от обводки — одинаковые и концентричные в обоих состояниях
-          "data-[state=unchecked]:left-[2px] data-[state=checked]:right-[2px]",
-          // Анимация перемещения и цвета
-          "shadow-sm ring-0 transition-all"
+          // Одинаковые отступы от краёв трека в обоих состояниях
+          "data-[state=unchecked]:left-[3px] data-[state=checked]:left-[calc(100%-25px)]",
+          "transition-all"
         )}
       />
     </SwitchPrimitives.Root>

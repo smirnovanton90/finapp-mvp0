@@ -1,13 +1,29 @@
 "use client";
 
-import { useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import Image from "next/image";
 import { FileText, Image as ImageIcon } from "lucide-react";
 
+import {
+  actualizationPayload,
+  AiChatActualizationList,
+} from "@/components/ai-chat-actualization-list";
 import { AiChatCreatedCards } from "@/components/ai-chat-created-cards";
+import {
+  AiChatPlannedPaymentsList,
+  AiChatUpcomingPaymentsList,
+  plannedPaymentsPayload,
+  upcomingPaymentsPayload,
+} from "@/components/ai-chat-planned-payments-list";
+import { AiChatBudgetAlerts, budgetAlertIds } from "@/components/ai-chat-budget-alerts";
+import {
+  AiChatDepositReminders,
+  depositRemindersPayload,
+} from "@/components/ai-chat-deposit-reminders";
 import { AiChatRevealMarkdown } from "@/components/ai-chat-reveal-markdown";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
+import { useCurrentUserPortrait } from "@/hooks/use-current-user-portrait";
 import type { AiMessageOut, AiPersonaOut } from "@/lib/api";
 import { personaById } from "@/lib/ai-chat-personas";
 import {
@@ -16,7 +32,7 @@ import {
   ACCENT_FILL_LIGHT_SOLID,
   PLACEHOLDER_COLOR_DARK,
 } from "@/lib/colors";
-import { AI_ASSISTANT_ICON_PATH } from "@/lib/image-paths";
+import { chatPersonaAvatarPath } from "@/lib/image-paths";
 import { cn } from "@/lib/utils";
 
 const VIRTUALIZE_AFTER = 48;
@@ -30,12 +46,6 @@ function isAiChatImageAttachment(att: {
     (att.kind === "image" || (att.mime || "").startsWith("image/")) &&
     Boolean(att.data_base64)
   );
-}
-
-function dayKey(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 }
 
 function formatMessageDayLabel(iso: string): string {
@@ -59,38 +69,70 @@ function formatMessageDayLabel(iso: string): string {
 function formatMessageTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  const now = new Date();
-  const time = d.toLocaleTimeString("ru-RU", {
+  return d.toLocaleTimeString("ru-RU", {
     hour: "2-digit",
     minute: "2-digit",
   });
-  const isToday =
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate();
-  if (isToday) return time;
-  const date = d.toLocaleDateString("ru-RU", {
-    day: "numeric",
-    month: "short",
-    year: d.getFullYear() !== now.getFullYear() ? "numeric" : undefined,
-  });
-  return `${date} ${time}`;
 }
 
-function DaySeparator({ iso }: { iso: string }) {
-  const label = formatMessageDayLabel(iso);
-  if (!label) return null;
+function ScrollDayChip({
+  label,
+  visible,
+}: {
+  label: string | null;
+  visible: boolean;
+}) {
   return (
-    <div className="flex w-full items-center justify-center py-1" aria-hidden={false}>
-      <span
-        className="rounded-full px-3 py-1 text-xs font-medium"
-        style={{
-          backgroundColor: "rgba(108, 93, 215, 0.18)",
-          color: PLACEHOLDER_COLOR_DARK,
-        }}
-      >
-        {label}
-      </span>
+    <div className="pointer-events-none sticky top-0 z-30 h-0 overflow-visible">
+      <div className="flex justify-center pt-2">
+        <span
+          className={cn(
+            "inline-flex items-center rounded-full bg-black px-3 py-1 text-xs font-medium leading-none text-white/90 transition-opacity duration-200",
+            visible && label ? "opacity-100" : "opacity-0"
+          )}
+        >
+          {label || "\u00a0"}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function ChatMessageHeader({
+  avatar,
+  name,
+  time,
+  dateTime,
+  align = "start",
+}: {
+  avatar: ReactNode;
+  name: string;
+  time: string;
+  dateTime: string;
+  align?: "start" | "end";
+}) {
+  return (
+    <div
+      className={cn(
+        "flex h-7 items-center gap-2",
+        align === "end" && "justify-end"
+      )}
+    >
+      <span className="flex size-7 shrink-0 items-center justify-center">{avatar}</span>
+      {name ? (
+        <span className="text-sm font-medium leading-none" style={{ color: ACTIVE_TEXT_DARK }}>
+          {name}
+        </span>
+      ) : null}
+      {time ? (
+        <time
+          dateTime={dateTime}
+          className="text-xs font-normal leading-none tabular-nums"
+          style={{ color: PLACEHOLDER_COLOR_DARK }}
+        >
+          {time}
+        </time>
+      ) : null}
     </div>
   );
 }
@@ -102,45 +144,66 @@ function UserChatMessage({
   message: AiMessageOut;
   animate?: boolean;
 }) {
+  const { photoUrl, initial, displayName } = useCurrentUserPortrait();
   const atts = message.attachments ?? [];
   const imageAtts = atts.filter(isAiChatImageAttachment);
   const chipAtts = atts.filter((att) => !isAiChatImageAttachment(att));
-  const showBubble = Boolean(message.content) || chipAtts.length > 0;
+  const showBubble = Boolean(message.content) || chipAtts.length > 0 || imageAtts.length > 0;
   const time = formatMessageTime(message.created_at);
 
   return (
     <div
+      data-ai-role="user"
       className={cn(
-        "flex w-full flex-col items-end gap-[6px]",
+        "flex w-full min-w-0 flex-col items-end space-y-[8px] text-base font-normal leading-relaxed",
         animate && "ai-chat-user-enter"
       )}
     >
-      {imageAtts.length > 0 ? (
-        <div className="flex w-full max-w-[min(92%,28rem)] flex-wrap justify-end gap-[6px]">
-          {imageAtts.map((att, idx) => {
-            const mime =
-              att.mime && att.mime.startsWith("image/") ? att.mime : "image/jpeg";
-            return (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                key={`${message.id}-img-${att.filename}-${idx}`}
-                src={`data:${mime};base64,${att.data_base64}`}
-                alt=""
-                className="max-h-80 w-full rounded-[16px] object-contain shadow-sm"
-                style={{ backgroundColor: "rgba(0,0,0,0.2)" }}
-              />
-            );
-          })}
-        </div>
-      ) : null}
+      <ChatMessageHeader
+        align="end"
+        name={displayName}
+        time={time}
+        dateTime={message.created_at}
+        avatar={
+          photoUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={photoUrl} alt="" className="size-7 rounded-full object-cover" />
+          ) : (
+            <span
+              className="flex size-7 items-center justify-center rounded-full text-xs font-semibold text-white"
+              style={{ backgroundColor: ACCENT }}
+            >
+              {initial}
+            </span>
+          )
+        }
+      />
       {showBubble ? (
         <div
-          className="max-w-[min(92%,42rem)] space-y-[8px] rounded-[9px] px-[15px] py-[10px] text-base font-normal leading-relaxed text-left"
+          className="max-w-[min(92%,42rem)] space-y-[8px] rounded-[9px] px-[15px] py-[12px] text-left"
           style={{
             backgroundColor: ACCENT,
             color: "#FFFFFF",
           }}
         >
+          {imageAtts.length > 0 ? (
+            <div className="flex flex-wrap gap-[6px]">
+              {imageAtts.map((att, idx) => {
+                const mime =
+                  att.mime && att.mime.startsWith("image/") ? att.mime : "image/jpeg";
+                return (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    key={`${message.id}-img-${att.filename}-${idx}`}
+                    src={`data:${mime};base64,${att.data_base64}`}
+                    alt=""
+                    className="max-h-80 w-full rounded-[9px] object-contain"
+                    style={{ backgroundColor: "rgba(0,0,0,0.2)" }}
+                  />
+                );
+              })}
+            </div>
+          ) : null}
           {chipAtts.length > 0 ? (
             <div className="flex flex-wrap gap-[6px]">
               {chipAtts.map((att, idx) => (
@@ -163,15 +226,6 @@ function UserChatMessage({
             <div className="whitespace-pre-wrap break-words">{message.content}</div>
           ) : null}
         </div>
-      ) : null}
-      {time ? (
-        <time
-          dateTime={message.created_at}
-          className="px-1 text-xs font-normal tabular-nums"
-          style={{ color: PLACEHOLDER_COLOR_DARK }}
-        >
-          {time}
-        </time>
       ) : null}
     </div>
   );
@@ -224,56 +278,84 @@ function AssistantChatMessage({
   onQuickReply?: (reply: string) => void;
 }) {
   const time = formatMessageTime(message.created_at);
+  const actualization = actualizationPayload(message.ui_cards);
+  const plannedPayments = plannedPaymentsPayload(message.ui_cards);
+  const upcomingPayments = upcomingPaymentsPayload(message.ui_cards);
+  const budgetAlerts = budgetAlertIds(message.ui_cards);
+  const depositReminders = depositRemindersPayload(message.ui_cards);
+
+  const createdCards = message.ui_cards?.filter(
+    (card) =>
+      card.kind !== "actualization" &&
+      card.kind !== "planned_payments" &&
+      card.kind !== "upcoming_payments" &&
+      card.kind !== "budget_alerts" &&
+      card.kind !== "deposit_reminders"
+  );
+  const hasBody =
+    Boolean(message.content) ||
+    Boolean(actualization) ||
+    Boolean(plannedPayments) ||
+    Boolean(upcomingPayments) ||
+    Boolean(budgetAlerts) ||
+    Boolean(depositReminders) ||
+    Boolean(createdCards?.length) ||
+    Boolean(quickReplies?.length && onQuickReply);
 
   return (
     <div
       data-ai-role="assistant"
       className={cn(
-        "w-full min-w-0 space-y-[8px] px-0.5 text-base font-normal leading-relaxed",
+        "w-full min-w-0 space-y-[8px] text-base font-normal leading-relaxed",
         animate && "ai-chat-reply-enter"
       )}
       style={{ color: ACTIVE_TEXT_DARK }}
     >
-      <div className="flex items-center gap-2">
-        <span
-          className="flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-full"
+      <ChatMessageHeader
+        name={persona.display_name}
+        time={time}
+        dateTime={message.created_at}
+        avatar={
+          <Image
+            src={chatPersonaAvatarPath(persona.id)}
+            alt=""
+            width={28}
+            height={28}
+            className="size-7 object-contain object-center"
+          />
+        }
+      />
+      {hasBody ? (
+        <div
+          className="w-full min-w-0 space-y-[8px] rounded-[9px] px-[15px] py-[12px]"
           style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
         >
-          <Image
-            src={AI_ASSISTANT_ICON_PATH}
-            alt=""
-            width={22}
-            height={22}
-            className="size-[22px] object-contain"
-          />
-        </span>
-        <span className="text-sm font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-          {persona.display_name}
-        </span>
-        {time ? (
-          <time
-            dateTime={message.created_at}
-            className="text-xs font-normal tabular-nums"
-            style={{ color: PLACEHOLDER_COLOR_DARK }}
-          >
-            {time}
-          </time>
-        ) : null}
-      </div>
-      {message.content ? (
-        <AiChatRevealMarkdown
-          content={message.content}
-          animate={Boolean(animate)}
-          onDone={onAnimationDone}
-        />
-      ) : null}
-      <AiChatCreatedCards cards={message.ui_cards} />
-      {quickReplies?.length && onQuickReply ? (
-        <QuickReplyChips
-          replies={quickReplies}
-          disabled={quickRepliesDisabled}
-          onSelect={onQuickReply}
-        />
+          {message.content ? (
+            <AiChatRevealMarkdown
+              content={message.content}
+              animate={Boolean(animate)}
+              onDone={onAnimationDone}
+            />
+          ) : null}
+          {actualization ? <AiChatActualizationList payload={actualization} /> : null}
+          {plannedPayments ? <AiChatPlannedPaymentsList payload={plannedPayments} /> : null}
+          {upcomingPayments ? (
+            <AiChatUpcomingPaymentsList
+              ids={upcomingPayments.ids}
+              horizonDays={upcomingPayments.horizonDays}
+            />
+          ) : null}
+          {budgetAlerts ? <AiChatBudgetAlerts ids={budgetAlerts} /> : null}
+          {depositReminders ? <AiChatDepositReminders items={depositReminders} /> : null}
+          <AiChatCreatedCards cards={createdCards} />
+          {quickReplies?.length && onQuickReply ? (
+            <QuickReplyChips
+              replies={quickReplies}
+              disabled={quickRepliesDisabled}
+              onSelect={onQuickReply}
+            />
+          ) : null}
+        </div>
       ) : null}
     </div>
   );
@@ -299,7 +381,11 @@ export function AiChatMessageFeed({
   footer?: ReactNode;
 }) {
   const listRef = useRef<HTMLDivElement | null>(null);
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
   const useVirtual = messages.length >= VIRTUALIZE_AFTER;
+  const [scrollDay, setScrollDay] = useState<string | null>(null);
+  const [scrollDayVisible, setScrollDayVisible] = useState(false);
 
   const virtualizer = useVirtualizer({
     count: useVirtual ? messages.length : 0,
@@ -315,14 +401,79 @@ export function AiChatMessageFeed({
         : undefined,
   });
 
-  const renderMessage = (m: AiMessageOut, index: number) => {
-    const prev = index > 0 ? messages[index - 1] : null;
-    const showDay =
-      !prev || dayKey(prev.created_at) !== dayKey(m.created_at);
+  useEffect(() => {
+    const scroller = scrollParentRef.current;
+    if (!scroller) return;
+    let frame = 0;
+    let hideTimer = 0;
+    let userScrollUntil = 0;
+    const markUserScroll = () => {
+      userScrollUntil = performance.now() + 1500;
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (
+        event.key === "ArrowUp" ||
+        event.key === "ArrowDown" ||
+        event.key === "PageUp" ||
+        event.key === "PageDown" ||
+        event.key === "Home" ||
+        event.key === "End" ||
+        event.key === " "
+      ) {
+        markUserScroll();
+      }
+    };
+    const update = () => {
+      frame = 0;
+      const root = listRef.current;
+      if (!root) return;
+      const top = scroller.getBoundingClientRect().top;
+      const rows = [...root.querySelectorAll<HTMLElement>("[data-chat-msg]")];
+      const visible = rows.find((row) => row.getBoundingClientRect().bottom > top + 8);
+      const index = visible ? Number(visible.dataset.chatMsg) : -1;
+      const message = index >= 0 ? messagesRef.current[index] : null;
+      if (!message) {
+        setScrollDayVisible(false);
+        return;
+      }
+      setScrollDay(formatMessageDayLabel(message.created_at));
+      setScrollDayVisible(true);
+    };
+    const onScroll = () => {
+      if (performance.now() > userScrollUntil) return;
+      if (!frame) frame = requestAnimationFrame(update);
+      window.clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(() => setScrollDayVisible(false), 1000);
+    };
+    scroller.addEventListener("wheel", markUserScroll, { passive: true });
+    scroller.addEventListener("touchmove", markUserScroll, { passive: true });
+    scroller.addEventListener("pointerdown", markUserScroll);
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      scroller.removeEventListener("wheel", markUserScroll);
+      scroller.removeEventListener("touchmove", markUserScroll);
+      scroller.removeEventListener("pointerdown", markUserScroll);
+      scroller.removeEventListener("scroll", onScroll);
+      window.removeEventListener("keydown", onKeyDown);
+      if (frame) cancelAnimationFrame(frame);
+      window.clearTimeout(hideTimer);
+      setScrollDayVisible(false);
+    };
+  }, [scrollParentRef]);
 
+  const renderMessage = (m: AiMessageOut, index: number) => {
     return (
-      <div key={m.id} className="space-y-[12px]">
-        {showDay ? <DaySeparator iso={m.created_at} /> : null}
+      <div key={m.id} data-chat-msg={index} className="space-y-[12px]">
         {m.role === "user" ? (
           <UserChatMessage
             message={m}
@@ -343,6 +494,7 @@ export function AiChatMessageFeed({
   if (!useVirtual) {
     return (
       <div ref={listRef} className="space-y-[20px]">
+        <ScrollDayChip label={scrollDay} visible={scrollDayVisible} />
         {header}
         {messages.map((m, index) => renderMessage(m, index))}
         {footer}
@@ -353,6 +505,7 @@ export function AiChatMessageFeed({
   const items = virtualizer.getVirtualItems();
   return (
     <div ref={listRef} className="w-full">
+      <ScrollDayChip label={scrollDay} visible={scrollDayVisible} />
       {header ? <div className="mb-4">{header}</div> : null}
       <div
         className="relative w-full"

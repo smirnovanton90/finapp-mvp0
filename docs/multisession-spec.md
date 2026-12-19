@@ -16,7 +16,7 @@
   - Хранится только на клиенте, в БД не логируется; проверка — через `verify_access_token` и `get_current_user`.
 - **Авторизация в ручках**: `Depends(get_current_user)` в `main.py` и других модулях. `get_current_user` поддерживает: кастомный токен приложения, Google ID token, Яндекс OAuth token (при необходимости создаётся пользователь «на лету»).
 - **Refresh-токенов и таблицы сессий нет**; выход реализован только по истечению `exp` или смене `auth_secret`.
-- **Служебные сущности**: `OnboardingState` (по `user_id` + `device_type`: WEB/MOBILE), `TelegramLinkCode` — не являются сессиями.
+- **Служебные сущности**: `OnboardingState` (по `user_id` + `device_type`: WEB/MOBILE) — не являются сессиями.
 
 ### 1.2. Фронтенд
 

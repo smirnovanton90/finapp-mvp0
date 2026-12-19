@@ -70,6 +70,7 @@ class AiConversationOut(BaseModel):
     has_summary: bool = False
     created_at: datetime
     updated_at: datetime
+    unread_count: int = 0
 
 
 class AiPersonaOut(BaseModel):

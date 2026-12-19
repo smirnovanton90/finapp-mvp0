@@ -65,7 +65,18 @@ def _thread_out(t: AiChatThread) -> AiThreadOut:
     )
 
 
-def _conversation_out(t: AiChatThread) -> AiConversationOut:
+def _unread_count(db: Session, thread: AiChatThread) -> int:
+    q = db.query(AiChatMessage).filter(
+        AiChatMessage.thread_id == thread.id,
+        AiChatMessage.role == "assistant",
+    )
+    if thread.last_read_message_id is not None:
+        q = q.filter(AiChatMessage.id > thread.last_read_message_id)
+    return int(q.count())
+
+
+def _conversation_out(t: AiChatThread, db: Session | None = None) -> AiConversationOut:
+    unread = _unread_count(db, t) if db is not None else 0
     return AiConversationOut(
         id=t.id,
         title=t.title,
@@ -74,6 +85,7 @@ def _conversation_out(t: AiChatThread) -> AiConversationOut:
         has_summary=bool((t.summary_text or "").strip()),
         created_at=t.created_at,
         updated_at=t.updated_at,
+        unread_count=unread,
     )
 
 
@@ -371,7 +383,7 @@ def get_conversation(
     user: User = Depends(get_current_user),
 ):
     thread = ai_memory.get_or_create_primary_thread(db, user)
-    return _conversation_out(thread)
+    return _conversation_out(thread, db)
 
 
 @router.post("/chat-onboarding/start")
@@ -428,15 +440,44 @@ def greet_conversation_onboarding(
     return _message_out(row)
 
 
+@router.post("/conversation/read", response_model=AiConversationOut)
+def mark_conversation_read(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    thread = ai_memory.get_or_create_primary_thread(db, user)
+    last = (
+        _public_messages_query(db, thread.id)
+        .order_by(AiChatMessage.id.desc())
+        .first()
+    )
+    if last is not None:
+        thread.last_read_message_id = last.id
+        db.add(thread)
+        db.commit()
+        db.refresh(thread)
+    return _conversation_out(thread, db)
+
+
 @router.get("/conversation/messages", response_model=AiMessagesPageOut)
 def list_conversation_messages(
     before_id: int | None = Query(default=None),
+    after_id: int | None = Query(default=None),
     limit: int = Query(default=40, ge=1, le=80),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     thread = ai_memory.get_or_create_primary_thread(db, user)
     q = _public_messages_query(db, thread.id)
+    if after_id is not None:
+        q = q.filter(AiChatMessage.id > after_id)
+        rows = (
+            q.order_by(AiChatMessage.created_at.asc(), AiChatMessage.id.asc())
+            .limit(limit)
+            .all()
+        )
+        items = [_message_out(m) for m in rows]
+        return AiMessagesPageOut(items=items, has_more=False)
     if before_id is not None:
         anchor = (
             db.query(AiChatMessage)
@@ -518,7 +559,7 @@ def send_conversation_message(
         tool_trace=tool_trace,
         entity_cards=entity_cards,
         thread=_thread_out(thread),
-        conversation=_conversation_out(thread),
+        conversation=_conversation_out(thread, db),
     )
 
 
@@ -672,7 +713,7 @@ def send_message(
         tool_trace=tool_trace,
         entity_cards=entity_cards,
         thread=_thread_out(thread),
-        conversation=_conversation_out(thread) if thread.is_primary else None,
+        conversation=_conversation_out(thread, db) if thread.is_primary else None,
     )
 
 

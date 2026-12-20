@@ -22,6 +22,10 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Финатик использует микрофон, чтобы надиктовать сообщение ассистенту.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Финатик распознаёт речь и преобразует её в текст сообщения.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Финатик подключается к API серверу в вашей локальной сети.</string>
 	<key>UIApplicationSceneManifest</key>

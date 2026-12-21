@@ -1,5 +1,14 @@
 "use client";
 
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { CHIP_SHELL_CLASS } from "@/components/selection-chip";
 import { GREEN, GREEN_FILL, RED, RED_FILL } from "@/lib/colors";
 import { cn } from "@/lib/utils";
@@ -93,5 +102,131 @@ export function NetWorthDynamicsChip({
         "—"
       )}
     </span>
+  );
+}
+
+export type NetWorthDynamicsMetric = {
+  label: string;
+  sinceKey: string;
+  percent: number | null;
+  loading?: boolean;
+};
+
+const CHIPS_ROW_GAP_PX = 6;
+
+/**
+ * Строка «сумма + чипы динамики».
+ * Пока сумма и оба чипа помещаются в одну строку — чипы идут рядом.
+ * Если не помещаются — чипы выстраиваются друг над другом у правого края.
+ */
+export function NetWorthDynamicsRow({
+  summary,
+  summaryClassName,
+  summaryStyle,
+  metrics,
+  groupAriaLabel,
+  chipClassName,
+  className,
+}: {
+  summary: ReactNode;
+  summaryClassName?: string;
+  summaryStyle?: CSSProperties;
+  metrics: NetWorthDynamicsMetric[];
+  groupAriaLabel?: string;
+  chipClassName?: string;
+  className?: string;
+}) {
+  const rowRef = useRef<HTMLDivElement>(null);
+  const summaryRef = useRef<HTMLDivElement>(null);
+  const chipsRef = useRef<HTMLDivElement>(null);
+  const [stacked, setStacked] = useState(false);
+
+  const measure = useCallback(() => {
+    const row = rowRef.current;
+    const summaryEl = summaryRef.current;
+    const chipsEl = chipsRef.current;
+    if (!row || !summaryEl) return;
+    const rowWidth = row.clientWidth;
+    const chipWidth = Array.from(chipsEl?.children ?? []).reduce(
+      (total, child, index) =>
+        total +
+        (child as HTMLElement).offsetWidth +
+        (index > 0 ? CHIPS_ROW_GAP_PX : 0),
+      0
+    );
+    if (chipWidth === 0) {
+      setStacked(false);
+      return;
+    }
+    const rowGap = parseFloat(getComputedStyle(row).columnGap || "0") || 0;
+    // Ширина самого текста/скелетона, а не flex-контейнера:
+    // scrollWidth у не переполненного flex-элемента равен доступной ширине.
+    const summaryRange = document.createRange();
+    summaryRange.selectNodeContents(summaryEl);
+    const summaryWidth = summaryRange.getBoundingClientRect().width;
+    setStacked(summaryWidth + rowGap + chipWidth > rowWidth + 0.5);
+  }, []);
+
+  useLayoutEffect(() => {
+    measure();
+  });
+
+  useEffect(() => {
+    measure();
+    const row = rowRef.current;
+    const chips = chipsRef.current;
+    const observer = new ResizeObserver(() => measure());
+    if (row) observer.observe(row);
+    if (chips) observer.observe(chips);
+    window.addEventListener("resize", measure);
+    let cancelled = false;
+    document.fonts?.ready.then(() => {
+      if (!cancelled) measure();
+    });
+    return () => {
+      cancelled = true;
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [measure]);
+
+  return (
+    <div
+      ref={rowRef}
+      className={cn(
+        "flex items-center justify-between gap-3",
+        className
+      )}
+    >
+      <div
+        ref={summaryRef}
+        className={cn("min-w-0 flex-1", summaryClassName)}
+        style={summaryStyle}
+      >
+        {summary}
+      </div>
+      {metrics.length > 0 ? (
+        <div
+          ref={chipsRef}
+          className={cn(
+            "flex shrink-0 gap-1.5",
+            stacked ? "flex-col items-end gap-1" : "flex-row items-center"
+          )}
+          role="group"
+          aria-label={groupAriaLabel}
+        >
+          {metrics.map((metric, index) => (
+            <NetWorthDynamicsChip
+              key={`${metric.label}-${index}`}
+              label={metric.label}
+              sinceKey={metric.sinceKey}
+              percent={metric.percent}
+              loading={metric.loading}
+              className={chipClassName}
+            />
+          ))}
+        </div>
+      ) : null}
+    </div>
   );
 }

@@ -6,7 +6,7 @@ import { ArrowUp } from "lucide-react";
 import { AiChatThinking } from "@/components/ai-chat-thinking";
 import { CurrencyChip } from "@/components/currency-chip";
 import { GoalProgressBar } from "@/components/goal-progress-bar";
-import { NetWorthDynamicsChip } from "@/components/net-worth-dynamics-chip";
+import { NetWorthDynamicsRow } from "@/components/net-worth-dynamics-chip";
 import {
   ACCENT,
   ACCENT_FILL_LIGHT_SOLID,
@@ -203,34 +203,30 @@ function NetCapitalCard({
         className="rounded-lg px-3 py-3.5 sm:px-4"
         style={{ backgroundColor: "#4B4197" }}
       >
-        <div className="flex items-center justify-between gap-2">
-          <span
-            className="min-w-0 flex-1 truncate text-[28px] font-semibold leading-8 tracking-[-0.6px] tabular-nums"
-            style={{ color: "rgba(255,255,255,0.85)" }}
-          >
-            {formatCapitalAmount(amount)} ₽
-          </span>
-          {showDynamics ? (
-            <div
-              className="flex shrink-0 items-center gap-1.5"
-              role="group"
-              aria-label="Динамика чистых активов"
-            >
-              <NetWorthDynamicsChip
-                className="onboarding-chip-in"
-                label="Изменение чистых активов с начала месяца"
-                sinceKey={monthStartKey}
-                percent={5}
-              />
-              <NetWorthDynamicsChip
-                className="onboarding-chip-in"
-                label="Изменение чистых активов с начала года"
-                sinceKey={yearStartKey}
-                percent={18}
-              />
-            </div>
-          ) : null}
-        </div>
+        <NetWorthDynamicsRow
+          className="gap-2"
+          summary={`${formatCapitalAmount(amount)} ₽`}
+          summaryClassName="truncate text-[28px] font-semibold leading-8 tracking-[-0.6px] tabular-nums"
+          summaryStyle={{ color: "rgba(255,255,255,0.85)" }}
+          metrics={
+            showDynamics
+              ? [
+                  {
+                    label: "Изменение чистых активов с начала месяца",
+                    sinceKey: monthStartKey,
+                    percent: 5,
+                  },
+                  {
+                    label: "Изменение чистых активов с начала года",
+                    sinceKey: yearStartKey,
+                    percent: 18,
+                  },
+                ]
+              : []
+          }
+          groupAriaLabel="Динамика чистых активов"
+          chipClassName="onboarding-chip-in"
+        />
       </div>
     </div>
   );

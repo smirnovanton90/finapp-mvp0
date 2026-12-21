@@ -28,7 +28,7 @@ import {
 import { PeriodRangeSheet } from "@/components/period-range-sheet";
 import { QuickFilterChip } from "@/components/quick-filter-chip";
 import {
-  NetWorthDynamicsChip,
+  NetWorthDynamicsRow,
 } from "@/components/net-worth-dynamics-chip";
 import {
   buildCategoryLookup,
@@ -3668,33 +3668,31 @@ export default function DashboardPage() {
                 className="px-6 py-[18px]"
                 style={{ backgroundColor: "#4B4197" }}
               >
-                <div className="flex items-center justify-between gap-3">
-                  {loading ? (
-                    <MobileNumberSkeleton className="h-8 w-44" />
-                  ) : (
-                    <span className="min-w-0 flex-1 truncate text-[28px] font-semibold leading-8 tracking-[-0.6px] tabular-nums text-white/85">
-                      {formatSignedRub(displayNetTotal)}
-                    </span>
-                  )}
-                  <div
-                    className="flex shrink-0 items-center gap-1.5"
-                    role="group"
-                    aria-label="Динамика чистых активов"
-                  >
-                    <NetWorthDynamicsChip
-                      label="Изменение чистых активов с начала месяца"
-                      sinceKey={calendarMonthStartKey}
-                      percent={netWorthDynamics.monthPercent}
-                      loading={activityLoading}
-                    />
-                    <NetWorthDynamicsChip
-                      label="Изменение чистых активов с начала года"
-                      sinceKey={calendarYearStartKey}
-                      percent={netWorthDynamics.yearPercent}
-                      loading={activityLoading}
-                    />
-                  </div>
-                </div>
+                <NetWorthDynamicsRow
+                  summary={
+                    loading ? (
+                      <MobileNumberSkeleton className="h-8 w-44" />
+                    ) : (
+                      formatSignedRub(displayNetTotal)
+                    )
+                  }
+                  summaryClassName="truncate text-[28px] font-semibold leading-8 tracking-[-0.6px] tabular-nums text-white/85"
+                  metrics={[
+                    {
+                      label: "Изменение чистых активов с начала месяца",
+                      sinceKey: calendarMonthStartKey,
+                      percent: netWorthDynamics.monthPercent,
+                      loading: activityLoading,
+                    },
+                    {
+                      label: "Изменение чистых активов с начала года",
+                      sinceKey: calendarYearStartKey,
+                      percent: netWorthDynamics.yearPercent,
+                      loading: activityLoading,
+                    },
+                  ]}
+                  groupAriaLabel="Динамика чистых активов"
+                />
               </div>
               <div
                 className="flex gap-4 px-6 py-[18px]"

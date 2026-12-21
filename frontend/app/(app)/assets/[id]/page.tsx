@@ -2745,6 +2745,7 @@ export default function AssetDetailPage() {
     if (!item || item.archived_at || item.closed_at) return;
     const next = normalizeActualizationFrequency(value);
     if (normalizeActualizationFrequency(item.actualization_frequency) === next) return;
+    setError(null);
     setSavingFrequency(true);
     try {
       const updated = await updateItemActualization(item.id, next);
@@ -2756,15 +2757,28 @@ export default function AssetDetailPage() {
     }
   };
 
-  const handlePrimaryValueKindChange = async (value: PrimaryValueKind) => {
-    if (!item) return;
+  const handlePrimaryValueKindChange = async (value: PrimaryValueKind): Promise<boolean> => {
+    if (!item) return false;
     const payload = buildItemCreatePayload({ primary_value_kind: value });
-    if (!payload) return;
+    if (!payload) return false;
+    setError(null);
     try {
       const updated = await updateItem(item.id, payload);
       setItem(updated);
+      try {
+        const [freshItem, freshCosts] = await Promise.all([
+          fetchItem(item.id),
+          fetchItemCosts(item.id),
+        ]);
+        setItem(freshItem);
+        setCosts(freshCosts);
+      } catch {
+        // Сохранение уже прошло; обновлённое значение из PATCH остаётся в состоянии.
+      }
+      return true;
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Не удалось сохранить");
+      return false;
     }
   };
 
@@ -3447,6 +3461,7 @@ export default function AssetDetailPage() {
               </span>
             ) : null;
           const requestPrimaryChange = (kind: PrimaryValueKind) => {
+            setError(null);
             if (kind !== primaryRow.kind) setPendingPrimaryKind(kind);
           };
           const checkpointsPreview = checkpointsSortedDesc.slice(0, mobileCheckpointVisibleCount);
@@ -3455,6 +3470,15 @@ export default function AssetDetailPage() {
           return (
             <div className={detailBodyClass(viewportIsDesktop, "min-w-0 gap-4")}>
               {actionsBar}
+              {error ? (
+                <div
+                  role="alert"
+                  className="w-full rounded-[9px] px-4 py-3 text-sm"
+                  style={{ backgroundColor: "rgba(251, 76, 79, 0.14)", color: "#FB4C4F" }}
+                >
+                  {error}
+                </div>
+              ) : null}
               {!costs || !primaryRow ? (
                 <Skeleton className="h-[72px] w-full rounded-[9px]" />
               ) : (
@@ -4975,6 +4999,15 @@ export default function AssetDetailPage() {
                 <p className="mt-2 text-center text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
                   Вы хотите сделать эту стоимость основной?
                 </p>
+                {error ? (
+                  <p
+                    role="alert"
+                    className="mt-3 text-center text-sm"
+                    style={{ color: "#FB4C4F" }}
+                  >
+                    {error}
+                  </p>
+                ) : null}
                 <div className="mt-5 flex flex-col gap-2">
                   <Button
                     type="button"
@@ -4993,8 +5026,8 @@ export default function AssetDetailPage() {
                       if (!pendingPrimaryKind || confirmingPrimary) return;
                       setConfirmingPrimary(true);
                       try {
-                        await handlePrimaryValueKindChange(pendingPrimaryKind);
-                        setPendingPrimaryKind(null);
+                        const saved = await handlePrimaryValueKindChange(pendingPrimaryKind);
+                        if (saved) setPendingPrimaryKind(null);
                       } finally {
                         setConfirmingPrimary(false);
                       }

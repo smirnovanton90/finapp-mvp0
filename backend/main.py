@@ -2599,17 +2599,20 @@ def update_item(
         new_history_status == "NEW"
         and payload.open_date > accounting_start_date
     )
-    new_base = (
-        0
-        if (new_will_have_opening_tx or patch_primary_value_kind == "MARKET")
-        else payload.initial_balance_minor
-    )
+    # Выбор основной стоимости (например, MARKET вместо BALANCE) не меняет саму балансовую
+    # оценку: начальный остаток и текущее сальдо должны сохраняться, чтобы при возврате
+    # к BALANCE стоимость не обнулялась.
+    new_base = 0 if new_will_have_opening_tx else payload.initial_balance_minor
     next_current_balance_minor = new_base + delta
     if is_moex:
         next_current_balance_minor = item.current_balance_minor
     # Для кредитной карты — не ниже -credit_limit; для основной стоимости «Балансовая» — допускается отрицательное; иначе — не отрицательное.
     patch_primary = patch_primary_value_kind if patch_primary_value_kind is not None else getattr(item, "primary_value_kind", None)
-    allow_negative = (patch_primary or "BALANCE") == "BALANCE"
+    balance_unchanged = (
+        payload.initial_balance_minor == item.initial_balance_minor
+        and next_current_balance_minor == item.current_balance_minor
+    )
+    allow_negative = (patch_primary or "BALANCE") == "BALANCE" or balance_unchanged
     min_balance = (
         -credit_limit
         if card_kind == "CREDIT" and credit_limit is not None
@@ -2653,7 +2656,7 @@ def update_item(
         item.opening_deals = opening_deals_for_item_patch
     item.initial_balance_minor = (
         0
-        if (is_moex or is_crypto or patch_primary_value_kind == "MARKET")
+        if (is_moex or is_crypto)
         else payload.initial_balance_minor
     )
     item.current_balance_minor = next_current_balance_minor
@@ -2748,6 +2751,14 @@ def update_item(
                 setattr(item, "latest_market_value_rub", value)
         except Exception:
             pass
+    elif (
+        not is_moex
+        and not is_crypto
+        and getattr(item, "primary_value_kind", None) == "MARKET"
+    ):
+        latest = _get_latest_item_market_value_rub(db, item.id, user.id, item)
+        if latest is not None:
+            setattr(item, "latest_market_value_rub", latest)
 
     db.commit()
     db.refresh(item)

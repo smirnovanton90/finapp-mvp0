@@ -5,7 +5,7 @@ import { signOut, useSession } from "next-auth/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
-import { Bot, Camera, ChevronDown, LogOut, Upload, CheckCircle2, CircleCheck } from "lucide-react";
+import { Bot, Camera, ChevronDown, LogOut, Upload, CircleCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { TextField, DateField, SelectField, FormField } from "@/components/ui/form-field";
@@ -20,7 +20,6 @@ import {
 } from "@/lib/actualization";
 import { normalizeTimeInput } from "@/lib/format-time";
 import { TimezoneSelector } from "@/components/timezone-selector";
-import { Tooltip } from "@/components/ui/tooltip";
 import { Switch } from "@/components/ui/switch";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import {
@@ -28,6 +27,7 @@ import {
   updateUserProfile,
   uploadUserPhoto,
   fetchUserPhotoAsBlob,
+  isUserPhotoEndpoint,
   resetAllUserData,
   UserProfileUpdate,
   UserMeOut,
@@ -487,7 +487,7 @@ export default function CabinetPage() {
   }, [photoPreview]);
 
   const getProfilePhotoPreview = () =>
-    profile?.photo_url && profile.photo_url.startsWith("http") && !profile.photo_url.includes("googleusercontent.com")
+    profile?.photo_url && isUserPhotoEndpoint(profile.photo_url)
       ? null
       : profile?.photo_url ?? null;
 
@@ -502,7 +502,7 @@ export default function CabinetPage() {
       setTimezone(me.timezone || DEFAULT_TIMEZONE);
       setTimezoneAuto(Boolean(me.timezone_auto));
       if (!photoPreview?.startsWith("blob:")) {
-        if (me.photo_url && me.photo_url.startsWith("http") && !me.photo_url.includes("googleusercontent.com")) {
+        if (me.photo_url && isUserPhotoEndpoint(me.photo_url)) {
           const blobUrl = await fetchUserPhotoAsBlob();
           if (blobUrl) setPhotoPreview(blobUrl);
           else setPhotoPreview(null);
@@ -524,7 +524,7 @@ export default function CabinetPage() {
     }
     if (!file) {
       setPhotoFile(null);
-      if (profile?.photo_url && !profile.photo_url.includes("googleusercontent.com")) {
+      if (profile?.photo_url && isUserPhotoEndpoint(profile.photo_url)) {
         fetchUserPhotoAsBlob().then((blobUrl) => {
           setPhotoPreview(blobUrl ?? null);
         });
@@ -736,21 +736,7 @@ export default function CabinetPage() {
         )}
 
         {/* Профиль */}
-        <CabinetCard
-          title={
-            <>
-              Профиль
-              {profile?.google_sub ? (
-                <Tooltip content="Профиль синхронизирован с Google аккаунтом">
-                  <CheckCircle2
-                    className="size-5 shrink-0"
-                    style={{ color: "rgba(255,255,255,0.7)" }}
-                  />
-                </Tooltip>
-              ) : null}
-            </>
-          }
-        >
+        <CabinetCard title="Профиль">
           <div className="flex flex-col items-stretch gap-4 md:flex-row md:items-start md:gap-6">
             {/* Фото: на мобилке компактнее и над полями */}
             <div className="relative mx-auto w-fit shrink-0 md:mx-0">

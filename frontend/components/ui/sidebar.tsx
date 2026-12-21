@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useSidebar } from "./sidebar-context";
-import { fetchUserMe, fetchUserPhotoAsBlob } from "@/lib/api";
+import { fetchUserMe, fetchUserPhotoAsBlob, isUserPhotoEndpoint } from "@/lib/api";
 import { ACTIVE_TEXT_DARK, MODAL_BG, SIDEBAR_BG, SIDEBAR_TEXT_ACTIVE, SIDEBAR_TEXT_INACTIVE } from "@/lib/colors";
 import { useDisplayTimezone } from "@/components/timezone-context";
 import { timeInTimezone, timezoneCityName, timezoneUtcOffset } from "@/lib/timezone";
@@ -157,7 +157,7 @@ export function Sidebar() {
       try {
         const me = await fetchUserMe();
         if (me.photo_url) {
-          if (me.photo_url.includes("googleusercontent.com")) {
+          if (!isUserPhotoEndpoint(me.photo_url)) {
             if (userPhotoBlobRef.current) {
               URL.revokeObjectURL(userPhotoBlobRef.current);
               userPhotoBlobRef.current = null;

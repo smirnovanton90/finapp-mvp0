@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
-import { fetchUserMe, fetchUserPhotoAsBlob } from "@/lib/api";
+import { fetchUserMe, fetchUserPhotoAsBlob, isUserPhotoEndpoint } from "@/lib/api";
 
 export type CurrentUserPortrait = {
   photoUrl: string | null;
@@ -60,11 +60,9 @@ async function loadPortrait(sessionFallbackName: string): Promise<CurrentUserPor
   const initial = displayName.slice(0, 1).toUpperCase();
   let photoUrl: string | null = null;
   if (profile.photo_url) {
-    if (profile.photo_url.includes("googleusercontent.com")) {
-      photoUrl = profile.photo_url;
-    } else {
-      photoUrl = await fetchUserPhotoAsBlob();
-    }
+    photoUrl = isUserPhotoEndpoint(profile.photo_url)
+      ? await fetchUserPhotoAsBlob()
+      : profile.photo_url;
   }
   return { photoUrl, initial, displayName };
 }

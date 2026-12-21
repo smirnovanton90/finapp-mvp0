@@ -25,7 +25,7 @@ export function UserAddedPortrait({
       style={{ width: size, height: size }}
     >
       {photoUrl ? (
-        // eslint-disable-next-line @next/next/no-img-element -- blob / google avatar URL
+        // eslint-disable-next-line @next/next/no-img-element -- blob / external avatar URL
         <img src={photoUrl} alt="" className="h-full w-full object-cover" />
       ) : initial ? (
         initial

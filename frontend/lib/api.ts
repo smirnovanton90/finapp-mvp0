@@ -477,7 +477,6 @@ export type UserMeOut = {
   birth_date: string | null;
   photo_url: string | null;
   accounting_start_date: string | null;
-  google_sub: string | null;
   timezone?: string;
   timezone_auto?: boolean;
   timezone_detected?: string | null;
@@ -993,6 +992,11 @@ export async function uploadUserPhoto(file: File): Promise<UserMeOut> {
   });
   if (!res.ok) throw new Error(await readError(res));
   return res.json();
+}
+
+/** URL фото, которое отдаётся бэкендом через защищённый /users/me/photo. */
+export function isUserPhotoEndpoint(photoUrl: string): boolean {
+  return photoUrl.endsWith("/users/me/photo");
 }
 
 export async function fetchUserPhotoAsBlob(): Promise<string | null> {

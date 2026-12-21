@@ -1,9 +1,6 @@
 package com.finapp.ui.auth
 
-import android.app.Activity
 import android.util.Log
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -34,12 +31,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -51,11 +46,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.finapp.ui.theme.*
-import com.google.android.gms.auth.api.signin.GoogleSignIn
-import com.google.android.gms.auth.api.signin.GoogleSignInAccount
-import com.google.android.gms.auth.api.signin.GoogleSignInClient
-import com.google.android.gms.auth.api.signin.GoogleSignInOptions
-import com.google.android.gms.common.api.ApiException
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -64,120 +54,12 @@ fun LoginScreen(
     onRegisterClick: () -> Unit = {},
     viewModel: LoginViewModel = viewModel()
 ) {
-    val context = LocalContext.current
-    val activity = context as? Activity
-    
     var login by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var isPasswordFocused by remember { mutableStateOf(false) }
     val uiState by viewModel.uiState.collectAsState()
-    
-    // Получаем Web Client ID
-    val webClientId = remember {
-        try {
-            val id = context.resources.getIdentifier(
-                "default_web_client_id",
-                "string",
-                context.packageName
-            )
-            if (id != 0) {
-                context.getString(id)
-            } else {
-                null
-            }
-        } catch (e: Exception) {
-            null
-        }
-    }
-    
-    // Google Sign-In client
-    val signInClient = remember(webClientId) {
-        if (webClientId != null && webClientId.isNotEmpty() && webClientId != "YOUR_WEB_CLIENT_ID") {
-            Log.d("LoginScreen", "Creating GoogleSignInOptions with Web Client ID: ${webClientId.take(30)}...")
-            val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
-                .requestIdToken(webClientId)
-                .requestEmail()
-                .build()
-            GoogleSignIn.getClient(context, gso)
-        } else {
-            Log.w("LoginScreen", "Web Client ID is not configured properly")
-            null
-        }
-    }
-    
-    // Google Sign-In launcher
-    val googleSignInLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        Log.d("LoginScreen", "Google Sign-In result: ${result.resultCode}, data: ${result.data != null}")
-        // Пытаемся получить результат независимо от resultCode
-        // Google Sign-In может вернуть результат даже если resultCode не RESULT_OK
-        val data = result.data
-        if (data != null) {
-            Log.d("LoginScreen", "Processing Google Sign-In result")
-            val task = GoogleSignIn.getSignedInAccountFromIntent(data)
-            task.addOnSuccessListener { account ->
-                val idToken = account.idToken
-                Log.d("LoginScreen", "Got idToken: ${idToken != null}, account email: ${account.email}")
-                if (idToken != null) {
-                    Log.d("LoginScreen", "Calling viewModel.googleLogin")
-                    viewModel.googleLogin(idToken)
-                } else {
-                    Log.e("LoginScreen", "idToken is null")
-                }
-            }.addOnFailureListener { exception ->
-                when (exception) {
-                    is ApiException -> {
-                        val errorCode = exception.statusCode
-                        val errorMessage = when (errorCode) {
-                            10 -> {
-                                val message = "DEVELOPER_ERROR: Неверные настройки OAuth в Google Cloud Console.\n\n" +
-                                        "Для исправления:\n" +
-                                        "1. Откройте https://console.cloud.google.com/\n" +
-                                        "2. Перейдите в APIs & Services > Credentials\n" +
-                                        "3. Создайте Android OAuth 2.0 Client ID:\n" +
-                                        "   - Package name: com.finapp\n" +
-                                        "   - SHA-1: получите через 'gradlew signingReport'\n" +
-                                        "4. Убедитесь, что Web Client ID правильный\n" +
-                                        "5. Перезапустите приложение"
-                                Log.e("LoginScreen", "ApiException getting account: $errorCode", exception)
-                                Log.e("LoginScreen", "Detailed error: $message")
-                                message
-                            }
-                            12501 -> "SIGN_IN_CANCELLED: Пользователь отменил вход"
-                            7 -> "NETWORK_ERROR: Проблема с сетью"
-                            8 -> "INTERNAL_ERROR: Внутренняя ошибка Google"
-                            else -> "Неизвестная ошибка: $errorCode"
-                        }
-                        // Показываем ошибку пользователю через ViewModel
-                        viewModel.setError(errorMessage)
-                    }
-                    else -> {
-                        Log.e("LoginScreen", "Exception getting account", exception)
-                        viewModel.setError("Ошибка при входе через Google: ${exception.message}")
-                    }
-                }
-            }
-        } else {
-            Log.w("LoginScreen", "Google Sign-In result data is null, resultCode: ${result.resultCode}")
-        }
-    }
-    
-    // Функция для запуска Google Sign-In
-    fun startGoogleSignIn() {
-        Log.d("LoginScreen", "startGoogleSignIn called")
-        
-        if (signInClient == null) {
-            Log.e("LoginScreen", "GoogleSignInClient is null - Web Client ID not configured")
-            return
-        }
-        
-        Log.d("LoginScreen", "Launching Google Sign-In")
-        val signInIntent = signInClient.signInIntent
-        googleSignInLauncher.launch(signInIntent)
-    }
-    
+
     LaunchedEffect(uiState.isAuthenticated) {
         Log.d("LoginScreen", "LaunchedEffect triggered, isAuthenticated: ${uiState.isAuthenticated}")
         if (uiState.isAuthenticated) {
@@ -420,67 +302,6 @@ fun LoginScreen(
                             textDecoration = TextDecoration.Underline
                         ),
                         textAlign = TextAlign.Right
-                    )
-                }
-            }
-            
-            // Divider
-            Divider(
-                modifier = Modifier.fillMaxWidth(),
-                color = TextSecondary,
-                thickness = 1.dp
-            )
-            
-            // Google login button
-            Button(
-                onClick = { 
-                    Log.d("LoginScreen", "Google button clicked")
-                    startGoogleSignIn() 
-                },
-                modifier = Modifier
-                    .width(250.dp)
-                    .height(43.dp)
-                    .padding(bottom = 0.dp), // Убираем отступ снизу
-                shape = RoundedCornerShape(37.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = GoogleButtonBackground
-                ),
-                contentPadding = PaddingValues(10.dp)
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Google logo
-                    val context = LocalContext.current
-                    val googleLogoId = context.resources.getIdentifier("google_logo", "drawable", context.packageName)
-                    
-                    if (googleLogoId != 0) {
-                        androidx.compose.foundation.Image(
-                            painter = painterResource(id = googleLogoId),
-                            contentDescription = "Google",
-                            modifier = Modifier.size(23.dp)
-                        )
-                    } else {
-                        // Fallback если логотип не найден
-                        Box(
-                            modifier = Modifier
-                                .size(23.dp)
-                                .background(
-                                    color = Color.White,
-                                    shape = androidx.compose.foundation.shape.CircleShape
-                                )
-                        )
-                    }
-                    
-                    Text(
-                        text = "Авторизоваться с Google",
-                        style = TextStyle(
-                            fontSize = 16.sp,
-                            lineHeight = 18.sp,
-                            fontWeight = FontWeight(400),
-                            color = GoogleButtonText
-                        )
                     )
                 }
             }

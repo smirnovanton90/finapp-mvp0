@@ -1,10 +1,7 @@
 import NextAuth from "next-auth";
-import GoogleProvider from "next-auth/providers/google";
 import YandexProvider from "next-auth/providers/yandex";
 import CredentialsProvider from "next-auth/providers/credentials";
 
-const TOKEN_REFRESH_BUFFER_MS = 60 * 1000;
-const GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
 const BACKEND_BASE =
   process.env.BACKEND_URL ??
   process.env.NEXT_PUBLIC_BACKEND_URL ??
@@ -28,62 +25,16 @@ if (process.env.NODE_ENV === "production") {
   }
 }
 
-async function refreshGoogleToken(token: any) {
-  try {
-    const response = await fetch(GOOGLE_TOKEN_ENDPOINT, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        client_id: process.env.GOOGLE_CLIENT_ID!,
-        client_secret: process.env.GOOGLE_CLIENT_SECRET!,
-        grant_type: "refresh_token",
-        refresh_token: token.refreshToken,
-      }),
-    });
-
-    const refreshed = await response.json();
-
-    if (!response.ok) {
-      throw refreshed;
-    }
-
-    return {
-      ...token,
-      accessToken: refreshed.access_token ?? token.accessToken,
-      idToken: refreshed.id_token ?? token.idToken,
-      expiresAt: refreshed.expires_in
-        ? Date.now() + refreshed.expires_in * 1000
-        : token.expiresAt,
-      refreshToken: refreshed.refresh_token ?? token.refreshToken,
-    };
-  } catch (error) {
-    return { ...token, error: "RefreshAccessTokenError" };
-  }
-}
-
 const handler = NextAuth({
   secret: process.env.NEXTAUTH_SECRET,
   useSecureCookies: USE_SECURE_COOKIES,
-  // Never show the stock NextAuth provider picker (Google/Yandex/Credentials).
+  // Never show the stock NextAuth provider picker (Yandex/Credentials).
   // On CSRF/errors users land on our login UI instead.
   pages: {
     signIn: "/login",
     error: "/login",
   },
   providers: [
-    GoogleProvider({
-      clientId: process.env.GOOGLE_CLIENT_ID!,
-      clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
-      // Р?Р°РР?Р?: С╪С'Р?Р+С< Google С'Р?С╪Р?Р? Р?Р?Р·Р?С?Р°С%Р°Р> id_token
-      authorization: {
-        params: {
-          scope: "openid email profile",
-          prompt: "consent",
-          access_type: "offline",
-          response_type: "code",
-        },
-      },
-    }),
     YandexProvider({
       clientId: process.env.YANDEX_CLIENT_ID ?? "",
       clientSecret: process.env.YANDEX_CLIENT_SECRET ?? "",
@@ -124,21 +75,6 @@ const handler = NextAuth({
   ],
   callbacks: {
     async jwt({ token, account, user }) {
-      // account Р?Р?С?С'С?РїРчР? С'Р?Р>С?РєР? РїС?Рё Р>Р?Р?РёР?Рч/Р?Р+Р?Р?Р?Р>РчР?РёРё
-      if (account?.provider === "google") {
-        (token as any).provider = "google";
-        (token as any).idToken = (account as any).id_token;
-        (token as any).accessToken = (account as any).access_token;
-        (token as any).refreshToken =
-          (account as any).refresh_token ?? (token as any).refreshToken;
-        (token as any).expiresAt = (account as any).expires_at
-          ? (account as any).expires_at * 1000
-          : (account as any).expires_in
-            ? Date.now() + (account as any).expires_in * 1000
-            : (token as any).expiresAt;
-        return token;
-      }
-
       if (account?.provider === "yandex") {
         (token as any).provider = "yandex";
         (token as any).idToken = (account as any).access_token;
@@ -152,22 +88,7 @@ const handler = NextAuth({
         return token;
       }
 
-      if ((token as any).provider !== "google") {
-        return token;
-      }
-
-      if (
-        (token as any).expiresAt &&
-        Date.now() < (token as any).expiresAt - TOKEN_REFRESH_BUFFER_MS
-      ) {
-        return token;
-      }
-
-      if (!(token as any).refreshToken) {
-        return token;
-      }
-
-      return refreshGoogleToken(token);
+      return token;
     },
     async session({ session, token }) {
       (session as any).idToken = (token as any).idToken;

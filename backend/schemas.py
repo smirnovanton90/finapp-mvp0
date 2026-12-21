@@ -89,7 +89,6 @@ class UserMeOut(BaseModel):
     birth_date: date | None
     photo_url: str | None
     accounting_start_date: date | None
-    google_sub: str | None
     timezone: str = "Europe/Moscow"
     timezone_auto: bool = True
     timezone_detected: str | None = None

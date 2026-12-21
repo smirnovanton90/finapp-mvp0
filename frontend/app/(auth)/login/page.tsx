@@ -95,8 +95,7 @@ export default function LoginPage() {
       <YandexAuthButton
         onClick={async () => {
           setError(null);
-          // Prefer same-origin OAuth start; on CSRF failure NextAuth used to show
-          // the stock Google/Yandex picker — pages.signIn now sends users back here.
+          // Prefer same-origin OAuth start; pages.signIn sends users back here on error.
           const result = await signIn("yandex", {
             callbackUrl: "/dashboard",
             redirect: true,

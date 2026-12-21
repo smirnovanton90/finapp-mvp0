@@ -1,8 +1,6 @@
 from fastapi import Header, HTTPException, Depends
 from sqlalchemy.orm import Session
 from sqlalchemy import select
-from google.oauth2 import id_token
-from google.auth.transport import requests
 import base64
 import hashlib
 import hmac
@@ -17,7 +15,6 @@ from db import get_db
 from models import OnboardingState, User
 
 AUTH_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 7
-GOOGLE_REQUEST = requests.Request()
 
 
 def _b64url_encode(data: bytes) -> str:
@@ -194,59 +191,12 @@ def get_current_user(
             raise HTTPException(status_code=401, detail="User not found")
         return user
 
-    try:
-        payload = id_token.verify_oauth2_token(token, GOOGLE_REQUEST)
-    except Exception:
-        user = _get_user_by_yandex_token(token, db)
-        if user is not None:
-            return user
+    if len(parts) == 3:
+        # JWT-токены (включая устаревшие Google ID token) больше не принимаются
+        # и не пересылаются другим провайдерам, например Яндексу.
         raise HTTPException(status_code=401, detail="Invalid token")
 
-    sub = payload.get("sub")
-    email = payload.get("email")
-    name = payload.get("name")
-    given_name = payload.get("given_name")
-    picture = payload.get("picture")
-
-    if not sub:
-        raise HTTPException(status_code=401, detail="Token has no sub")
-
-    stmt = select(User).where(User.google_sub == sub)
-    user = db.execute(stmt).scalar_one_or_none()
-
-    if not user:
-        # При первом входе заполняем все данные из Google
-        user = User(
-            google_sub=sub,
-            email=email,
-            name=name,
-            first_name=given_name,
-            photo_url=picture,
-        )
-        db.add(user)
-        db.commit()
-        db.refresh(user)
-        db.add(
-            OnboardingState(
-                user_id=user.id,
-                device_type="WEB",
-                status="PENDING",
-            )
-        )
-        db.commit()
-    else:
-        # При последующих входах обновляем только пустые поля
-        if not user.first_name and given_name:
-            user.first_name = given_name
-        if not user.photo_url and picture:
-            user.photo_url = picture
-        if not user.email and email:
-            user.email = email
-        if not user.name and name:
-            user.name = name
-        if any([user.first_name != given_name and given_name,
-                user.email != email and email,
-                user.name != name and name]):
-            db.commit()
-
-    return user
+    user = _get_user_by_yandex_token(token, db)
+    if user is not None:
+        return user
+    raise HTTPException(status_code=401, detail="Invalid token")

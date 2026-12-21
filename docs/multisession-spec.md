@@ -14,15 +14,15 @@
   - Создаётся `create_access_token(user_id)` в `auth.py`, TTL 7 дней.
   - Формат: `<payload_b64>.<signature_b64>`, payload: `{"sub": user_id, "exp": <ts>}`.
   - Хранится только на клиенте, в БД не логируется; проверка — через `verify_access_token` и `get_current_user`.
-- **Авторизация в ручках**: `Depends(get_current_user)` в `main.py` и других модулях. `get_current_user` поддерживает: кастомный токен приложения, Google ID token, Яндекс OAuth token (при необходимости создаётся пользователь «на лету»).
+- **Авторизация в ручках**: `Depends(get_current_user)` в `main.py` и других модулях. `get_current_user` поддерживает: кастомный токен приложения и Яндекс OAuth token (при необходимости создаётся пользователь «на лету»). JWT-токены (в т.ч. устаревшие Google ID token) отклоняются и не пересылаются другим провайдерам.
 - **Refresh-токенов и таблицы сессий нет**; выход реализован только по истечению `exp` или смене `auth_secret`.
 - **Служебные сущности**: `OnboardingState` (по `user_id` + `device_type`: WEB/MOBILE) — не являются сессиями.
 
 ### 1.2. Фронтенд
 
 - **NextAuth**: [frontend/app/api/auth/[...nextauth]/route.ts](frontend/app/api/auth/[...nextauth]/route.ts).
-  - Провайдеры: Google, Yandex, Credentials. Для Credentials — `POST` на бэкенд `/auth/login`, в ответ в JWT кладётся `data.access_token` как `user.idToken`.
-  - В `jwt`-callback сохраняются `provider`, `idToken`; для Google — обновление по `refresh_token`.
+  - Провайдеры: Yandex, Credentials. Для Credentials — `POST` на бэкенд `/auth/login`, в ответ в JWT кладётся `data.access_token` как `user.idToken`.
+  - В `jwt`-callback сохраняются `provider`, `idToken`; обновление внешних токенов не выполняется.
   - В `session`-callback в сессию попадают `idToken` и `user.id`.
 - **Провайдеры**: [frontend/app/providers.tsx](frontend/app/providers.tsx) — `SessionProvider`, `ThemeProvider`, `SidebarProvider`, `AccountingStartProvider`, `OnboardingProvider`.
 - **Защищённый layout**: [frontend/app/(app)/layout.tsx](frontend/app/(app)/layout.tsx) — `useSession`, при отсутствии сессии редирект на `/login`, idle-таймер 10 мин с `signOut`.
@@ -121,7 +121,7 @@ flowchart TD
 
 - Мобильные приложения рассматриваются как отдельные потребители access-токена того же формата, что и веб.
 - **Вариант A**: мобильное приложение открывает веб-поток авторизации (NextAuth) в web-view/браузере и после логина получает `idToken` (access-токен бэкенда) для своих запросов.
-- **Вариант B**: мобильное приложение общается с бэкендом напрямую (`/auth/login`, передача Google/Яндекс токенов), получает и хранит access-токен того же формата.
+- **Вариант B**: мобильное приложение общается с бэкендом напрямую (`/auth/login`, передача Яндекс-токена), получает и хранит access-токен того же формата.
 - Оба варианта совместимы с мультисессией: бэкенд не привязывает токен к одному «устройству», несколько одновременных сессий (веб + мобильный) допустимы.
 
 ---

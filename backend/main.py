@@ -1109,7 +1109,7 @@ def update_user_profile(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    # Валидация: first_name обязателен, если пользователь не из Google или если google_sub есть, но first_name пустое
+    # Валидация обязательного first_name для всех способов входа
     if payload.first_name is not None:
         user.first_name = payload.first_name.strip() if payload.first_name else None
     if payload.birth_date is not None:
@@ -1132,7 +1132,7 @@ def update_user_profile(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    # Проверка обязательности first_name (если не из Google или если из Google, но first_name пустое)
+    # Проверка обязательности first_name
     if not user.first_name:
         raise HTTPException(
             status_code=400,

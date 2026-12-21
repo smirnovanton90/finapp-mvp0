@@ -28,6 +28,9 @@ import {
 import { PeriodRangeSheet } from "@/components/period-range-sheet";
 import { QuickFilterChip } from "@/components/quick-filter-chip";
 import {
+  NetWorthDynamicsChip,
+} from "@/components/net-worth-dynamics-chip";
+import {
   buildCategoryLookup,
   makeCategoryPathKey,
   type CategoryNode,
@@ -777,12 +780,6 @@ function calcPercentChange(current: number, baseline: number | null) {
   return percent;
 }
 
-function formatChangePercent(percent: number | null) {
-  if (percent === null) return "-";
-  const sign = percent >= 0 ? "+" : "-";
-  return `${sign}${formatPercent(Math.abs(percent))}%`;
-}
-
 function getChangeVariant(
   percent: number | null,
   type: "income" | "expense"
@@ -802,13 +799,6 @@ function changeBadgeClass(percent: number | null) {
   return percent >= 0
     ? "bg-rose-50 text-rose-700"
     : "bg-emerald-50 text-emerald-700";
-}
-
-function netWorthBadgeClass(percent: number | null) {
-  if (percent === null) return "bg-white/10 text-white/70";
-  return percent >= 0
-    ? "bg-emerald-300/10 text-emerald-100"
-    : "bg-rose-300/10 text-rose-100";
 }
 
 function formatDateLabel(dateKey: string) {
@@ -1840,6 +1830,15 @@ export default function DashboardPage() {
   const [chartSize, setChartSize] = useState({ width: 240, height: 128 });
   const now = new Date();
   const todayKey = toDateKey(now);
+  const calendarMonthStartKey = `${todayKey.slice(0, 7)}-01`;
+  const calendarYearStartKey = `${todayKey.slice(0, 4)}-01-01`;
+  // Базовая точка — конец предыдущего дня, чтобы учитывать операции 1-го числа.
+  const calendarMonthBaselineKey = toDateKey(
+    addDays(parseDateKey(calendarMonthStartKey), -1)
+  );
+  const calendarYearBaselineKey = toDateKey(
+    addDays(parseDateKey(calendarYearStartKey), -1)
+  );
   const currentMonthRange = getCurrentMonthRangeKeys(now);
   const isCurrentMonthPeriod =
     periodStartKey === currentMonthRange.startKey &&
@@ -2607,9 +2606,19 @@ export default function DashboardPage() {
   const rateFetchKeys = useMemo(() => {
     if (!needsRates) return [];
     const pastKeys = dateKeys.filter((dateKey) => dateKey <= todayKey);
-    if (pastKeys.length === 0) return [todayKey];
-    return Array.from(new Set(pastKeys));
-  }, [dateKeys, needsRates, todayKey]);
+    const keys = [
+      ...(pastKeys.length > 0 ? pastKeys : [todayKey]),
+      calendarMonthBaselineKey,
+      calendarYearBaselineKey,
+    ].filter((dateKey) => dateKey <= todayKey);
+    return Array.from(new Set(keys));
+  }, [
+    calendarMonthBaselineKey,
+    calendarYearBaselineKey,
+    dateKeys,
+    needsRates,
+    todayKey,
+  ]);
 
   const latestRatesByCurrency = useMemo(() => {
     const latest = new Map<string, { dateKey: string; rate: number }>();
@@ -2648,10 +2657,14 @@ export default function DashboardPage() {
     };
   }, [fxRatesByDate, needsRates, rateFetchKeys]);
 
-  const { dailyRows } = useMemo(() => {
+  const { dailyRows, actualDeltas } = useMemo(() => {
     const emptyBalances = new Map<number, number>();
     if (!txsLoaded || !chartItems.length || !rangeStartKey || !rangeEndKey) {
-      return { dailyRows: [] as DailyRow[], endBalancesByItemId: emptyBalances };
+      return {
+        dailyRows: [] as DailyRow[],
+        endBalancesByItemId: emptyBalances,
+        actualDeltas: null,
+      };
     }
 
     const selectedIds = new Set(chartItems.map((item) => item.id));
@@ -2753,6 +2766,7 @@ export default function DashboardPage() {
     return {
       dailyRows: rows,
       endBalancesByItemId: new Map(balances),
+      actualDeltas,
     };
   }, [
     accountingStartDate,
@@ -2796,6 +2810,108 @@ export default function DashboardPage() {
     activeItems,
     itemRubCentsById,
     resolveItemEffectiveKind,
+  ]);
+
+  const netWorthDynamics = useMemo(() => {
+    const empty = {
+      monthDeltaCents: null as number | null,
+      monthPercent: null as number | null,
+      yearDeltaCents: null as number | null,
+      yearPercent: null as number | null,
+    };
+    if (loading || !txsLoaded || !actualDeltas || chartItems.length === 0) {
+      return empty;
+    }
+
+    const getRateForBaseline = (baselineKey: string, currency: string) => {
+      const exact = getRateForDate(
+        fxRatesByDate,
+        baselineKey,
+        currency,
+        latestRatesByCurrency,
+        todayKey
+      );
+      if (exact !== null) return exact;
+      if (currency === "RUB") return 1;
+      let bestKey: string | null = null;
+      for (const key of Object.keys(fxRatesByDate)) {
+        if (key > baselineKey) continue;
+        if (bestKey === null || key > bestKey) bestKey = key;
+      }
+      if (bestKey) {
+        const match = fxRatesByDate[bestKey]?.find(
+          (rate) => rate.char_code === currency
+        );
+        if (match) return match.rate;
+      }
+      return latestRatesByCurrency.get(currency)?.rate ?? null;
+    };
+
+    const baselineNetAt = (baselineKey: string): number | null => {
+      let net = 0;
+      let missingRate = false;
+      chartItems.forEach((item) => {
+        const startKey = getItemStartKey(item, accountingStartDate);
+        if (startKey && baselineKey < startKey) return;
+        const currency = (item.currency_code ?? "RUB").toUpperCase();
+        const rate = getRateForBaseline(baselineKey, currency);
+        if (rate === null) {
+          missingRate = true;
+          return;
+        }
+        const currentCurrencyCents = getItemPrimaryValueCents(item);
+        const deltaSinceBaseline = sumDeltaRange(
+          actualDeltas,
+          item.id,
+          baselineKey,
+          todayKey
+        );
+        const baselineCurrencyCents =
+          currentCurrencyCents - deltaSinceBaseline;
+        const rubCents = Math.round(
+          (Math.abs(baselineCurrencyCents) / 100) * rate * 100
+        );
+        const kind = resolveItemEffectiveKind(item, baselineCurrencyCents);
+        if (kind === "LIABILITY") net -= rubCents;
+        else net += rubCents;
+      });
+      return missingRate ? null : net;
+    };
+
+    const buildDelta = (baselineKey: string) => {
+      const baseline = baselineNetAt(baselineKey);
+      if (baseline === null) return { deltaCents: null, percent: null };
+      const deltaCents = netTotal - baseline;
+      const percent =
+        baseline !== 0 ? (deltaCents / Math.abs(baseline)) * 100 : null;
+      return {
+        deltaCents,
+        percent:
+          percent !== null && Number.isFinite(percent) ? percent : null,
+      };
+    };
+
+    const month = buildDelta(calendarMonthBaselineKey);
+    const year = buildDelta(calendarYearBaselineKey);
+    return {
+      monthDeltaCents: month.deltaCents,
+      monthPercent: month.percent,
+      yearDeltaCents: year.deltaCents,
+      yearPercent: year.percent,
+    };
+  }, [
+    accountingStartDate,
+    actualDeltas,
+    calendarMonthBaselineKey,
+    calendarYearBaselineKey,
+    chartItems,
+    fxRatesByDate,
+    latestRatesByCurrency,
+    loading,
+    netTotal,
+    resolveItemEffectiveKind,
+    todayKey,
+    txsLoaded,
   ]);
 
   const assetSegments = useMemo((): AssetStructureSegment[] => {
@@ -3552,13 +3668,33 @@ export default function DashboardPage() {
                 className="px-6 py-[18px]"
                 style={{ backgroundColor: "#4B4197" }}
               >
-                {loading ? (
-                  <MobileNumberSkeleton className="h-8 w-44" />
-                ) : (
-                  <span className="block truncate text-[28px] font-semibold leading-8 tracking-[-0.6px] tabular-nums text-white/85">
-                    {formatSignedRub(displayNetTotal)}
-                  </span>
-                )}
+                <div className="flex items-center justify-between gap-3">
+                  {loading ? (
+                    <MobileNumberSkeleton className="h-8 w-44" />
+                  ) : (
+                    <span className="min-w-0 flex-1 truncate text-[28px] font-semibold leading-8 tracking-[-0.6px] tabular-nums text-white/85">
+                      {formatSignedRub(displayNetTotal)}
+                    </span>
+                  )}
+                  <div
+                    className="flex shrink-0 items-center gap-1.5"
+                    role="group"
+                    aria-label="Динамика чистых активов"
+                  >
+                    <NetWorthDynamicsChip
+                      label="Изменение чистых активов с начала месяца"
+                      sinceKey={calendarMonthStartKey}
+                      percent={netWorthDynamics.monthPercent}
+                      loading={activityLoading}
+                    />
+                    <NetWorthDynamicsChip
+                      label="Изменение чистых активов с начала года"
+                      sinceKey={calendarYearStartKey}
+                      percent={netWorthDynamics.yearPercent}
+                      loading={activityLoading}
+                    />
+                  </div>
+                </div>
               </div>
               <div
                 className="flex gap-4 px-6 py-[18px]"

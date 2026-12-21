@@ -6,14 +6,13 @@ import { ArrowUp } from "lucide-react";
 import { AiChatThinking } from "@/components/ai-chat-thinking";
 import { CurrencyChip } from "@/components/currency-chip";
 import { GoalProgressBar } from "@/components/goal-progress-bar";
-import { CHIP_SHELL_CLASS } from "@/components/selection-chip";
+import { NetWorthDynamicsChip } from "@/components/net-worth-dynamics-chip";
 import {
   ACCENT,
   ACCENT_FILL_LIGHT_SOLID,
   ACTIVE_TEXT_DARK,
   BURGUNDY,
   GREEN,
-  GREEN_FILL,
   GREEN_TRANSACTION,
   MODAL_BG,
   ORANGE,
@@ -177,41 +176,63 @@ function NetCapitalCard({
   amount: number;
   showDynamics: boolean;
 }) {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const monthStartKey = `${year}-${month}-01`;
+  const yearStartKey = `${year}-01-01`;
   return (
-    <CapitalGroup title="Чистый капитал" titleClassName="text-[22px] leading-[23px] tracking-[-0.3px]">
-      <div
-        className="flex items-center gap-3 rounded-lg px-3 py-2.5"
-        style={{ backgroundColor: MODAL_BG }}
-      >
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center gap-2">
         <Image
           src="/images/dashboard-widgets/net-worth.png"
           alt=""
-          width={48}
-          height={48}
+          width={44}
+          height={44}
           unoptimized
-          className="size-12 shrink-0 object-contain"
+          className="size-11 shrink-0 object-contain"
         />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            <span
-              className="text-[28px] font-semibold leading-8 tracking-[-0.6px] tabular-nums"
-              style={{ color: ACTIVE_TEXT_DARK }}
-            >
-              {formatCapitalAmount(amount)}
-            </span>
-            <CurrencyChip code="RUB" />
-          </div>
+        <div
+          className="text-[22px] font-semibold leading-[23px] tracking-[-0.3px]"
+          style={{ color: "rgba(255,255,255,0.95)" }}
+        >
+          Чистый капитал
+        </div>
+      </div>
+      <div
+        className="rounded-lg px-3 py-3.5 sm:px-4"
+        style={{ backgroundColor: "#4B4197" }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span
+            className="min-w-0 flex-1 truncate text-[28px] font-semibold leading-8 tracking-[-0.6px] tabular-nums"
+            style={{ color: "rgba(255,255,255,0.85)" }}
+          >
+            {formatCapitalAmount(amount)} ₽
+          </span>
           {showDynamics ? (
-            <span
-              className={cn(CHIP_SHELL_CLASS, "mt-1.5 tabular-nums onboarding-chip-in")}
-              style={{ backgroundColor: GREEN_FILL, color: GREEN }}
+            <div
+              className="flex shrink-0 items-center gap-1.5"
+              role="group"
+              aria-label="Динамика чистых активов"
             >
-              +5% за прошлый месяц
-            </span>
+              <NetWorthDynamicsChip
+                className="onboarding-chip-in"
+                label="Изменение чистых активов с начала месяца"
+                sinceKey={monthStartKey}
+                percent={5}
+              />
+              <NetWorthDynamicsChip
+                className="onboarding-chip-in"
+                label="Изменение чистых активов с начала года"
+                sinceKey={yearStartKey}
+                percent={18}
+              />
+            </div>
           ) : null}
         </div>
       </div>
-    </CapitalGroup>
+    </div>
   );
 }
 

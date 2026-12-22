@@ -1,9 +1,9 @@
 /**
- * Инициализация воркера pdf.js для парсинга PDF в браузере.
+ * Инициализация воркера pdf.js для чтения PDF в браузере.
  * Вызывать перед первым getDocument().
  */
 
-import "@/lib/import/pdfjs-polyfill";
+import "@/lib/pdf/pdfjs-polyfill";
 import { GlobalWorkerOptions } from "pdfjs-dist";
 
 let workerInitialized = false;

@@ -144,7 +144,7 @@ class AiAttachmentIn(BaseModel):
         if not text:
             raise ValueError(
                 "Не удалось прочитать содержимое файла. "
-                "Пришлите изображение, PDF, CSV/TXT или вставьте текст вручную."
+                "Пришлите изображение, PDF, XLSX, CSV/TXT или вставьте текст вручную."
             )
         self.kind = "text"
         self.text = text

@@ -38,8 +38,10 @@ import {
   type BrokerAccountLinkOut,
   type ItemOut,
 } from "@/lib/api";
-import { ImportAccountsOperationsModal } from "@/components/import-accounts-operations-modal";
+import { TbankInvestConnectModal } from "@/components/tbank-invest-connect-modal";
 import { TbankProfileInfoBadges } from "@/components/tbank-profile-info-badges";
+import { IntegrationsDisabledNotice } from "@/components/integrations-disabled-notice";
+import { useIntegrationsEnabled } from "@/hooks/use-integrations-enabled";
 import { MODAL_BG, ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK, ACCENT2 } from "@/lib/colors";
 import { getItemTypeLabel } from "@/lib/item-types";
 import { cn } from "@/lib/utils";
@@ -64,6 +66,10 @@ function formatDateTime(iso: string | null) {
 export default function TbankIntegrationPage() {
   const params = useParams();
   const integrationId = Number(params.integrationId ?? "");
+  const {
+    checked: integrationsFeatureChecked,
+    enabled: integrationsEnabled,
+  } = useIntegrationsEnabled();
 
   const [integration, setIntegration] = useState<UserIntegrationOut | null>(null);
   const [links, setLinks] = useState<BrokerAccountLinkOut[]>([]);
@@ -95,6 +101,7 @@ export default function TbankIntegrationPage() {
   >({});
 
   const load = useCallback(async () => {
+    if (!integrationsFeatureChecked || !integrationsEnabled) return;
     if (!Number.isFinite(integrationId)) return;
     setLoading(true);
     setError(null);
@@ -120,11 +127,13 @@ export default function TbankIntegrationPage() {
     } finally {
       setLoading(false);
     }
-  }, [integrationId, localMap]);
+  }, [integrationsFeatureChecked, integrationsEnabled, integrationId, localMap]);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    if (integrationsFeatureChecked && integrationsEnabled) {
+      load();
+    }
+  }, [integrationsFeatureChecked, integrationsEnabled, load]);
 
   const saveToken = async () => {
     if (!tokenInput.trim()) {
@@ -223,6 +232,10 @@ export default function TbankIntegrationPage() {
         <p style={{ color: ACTIVE_TEXT_DARK }}>Неверный идентификатор</p>
       </main>
     );
+  }
+
+  if (integrationsFeatureChecked && !integrationsEnabled) {
+    return <IntegrationsDisabledNotice integrationId={integrationId} />;
   }
 
   return (
@@ -326,10 +339,9 @@ export default function TbankIntegrationPage() {
               </Button>
             </div>
 
-            <ImportAccountsOperationsModal
+            <TbankInvestConnectModal
               open={setupOpen}
               onOpenChange={setSetupOpen}
-              importSource="tbank_invest_api"
               tbankIntegrationId={integrationId}
               onFinish={load}
             />

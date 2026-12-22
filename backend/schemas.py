@@ -80,6 +80,10 @@ class AuthResponse(BaseModel):
     token_type: str = "Bearer"
     user: AuthUserOut
 
+class FeaturesOut(BaseModel):
+    integrations_enabled: bool = False
+
+
 class UserMeOut(BaseModel):
     id: int
     login: str | None

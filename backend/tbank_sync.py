@@ -11,6 +11,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from category_service import resolve_category_or_none
+from integration_gate import ensure_integrations_enabled
 from integration_token_crypto import decrypt_token, encrypt_token
 from market import resolve_market_instrument
 from models import (
@@ -2273,6 +2274,7 @@ def sync_operations_for_account(
 
 
 def run_tbank_sync(db: Session, integration: UserIntegration) -> None:
+    ensure_integrations_enabled()
     user = db.get(User, integration.user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -2368,6 +2370,7 @@ def run_tbank_sync(db: Session, integration: UserIntegration) -> None:
 
 
 def set_integration_token(integration: UserIntegration, plain_token: str) -> None:
+    ensure_integrations_enabled()
     integration.token_ciphertext = encrypt_token(plain_token.strip())
 
 
@@ -2425,6 +2428,7 @@ def _deep_find_first_str(payload: Any, key_names: set[str]) -> str | None:
 
 def fetch_tbank_info_snapshot(db: Session, integration: UserIntegration) -> TbankInfoOut:
     """Fetch UsersService/GetInfo and persist snapshot to integration row."""
+    ensure_integrations_enabled()
     if not integration.token_ciphertext:
         raise HTTPException(status_code=400, detail="Токен не сохранён. Укажите токен T-Invest.")
     token = decrypt_token(integration.token_ciphertext)
@@ -2473,6 +2477,7 @@ def fetch_tbank_info_snapshot(db: Session, integration: UserIntegration) -> Tban
 
 
 def list_tbank_open_accounts(db: Session, integration: UserIntegration) -> list[TbankAccountOut]:
+    ensure_integrations_enabled()
     if not integration.token_ciphertext:
         raise HTTPException(status_code=400, detail="Токен не сохранён. Укажите токен T-Invest.")
     token = decrypt_token(integration.token_ciphertext)
@@ -2514,6 +2519,7 @@ def preview_tbank_operations_import(
     db: Session,
     integration: UserIntegration,
 ) -> TbankOperationsPreviewResponse:
+    ensure_integrations_enabled()
     if not integration.token_ciphertext:
         raise HTTPException(status_code=400, detail="Токен не сохранён. Укажите токен T-Invest.")
     token = decrypt_token(integration.token_ciphertext)
@@ -2737,6 +2743,7 @@ def _apply_initial_positions_before_accounting_start(
 
 
 def complete_tbank_import(db: Session, integration: UserIntegration, payload: TbankCompleteImportIn) -> None:
+    ensure_integrations_enabled()
     user = db.get(User, integration.user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")

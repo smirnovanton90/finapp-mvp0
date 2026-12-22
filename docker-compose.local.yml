@@ -32,6 +32,7 @@ services:
       PUBLIC_BASE_URL: http://localhost:8000
       FRONTEND_PUBLIC_URL: http://localhost:3000
       MCP_AUTH_DISABLED: 'false'
+      INTEGRATIONS_ENABLED: ${INTEGRATIONS_ENABLED:-false}
       PYTHONDONTWRITEBYTECODE: '1'
       PYTHONUNBUFFERED: '1'
     volumes:
@@ -42,7 +43,7 @@ services:
         condition: service_healthy
     command: ['sh', '-ec', 'python -m alembic upgrade head && exec python -m uvicorn main:app --host 0.0.0.0 --port 8000 --reload']
     ports:
-      - '127.0.0.1:8000:8000'
+      - '0.0.0.0:8000:8000'
     healthcheck:
       test: ['CMD', 'python', '-c', 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=3)']
       interval: 5s
@@ -73,7 +74,7 @@ services:
         condition: service_healthy
     command: ['npm', 'run', 'dev', '--', '--hostname', '0.0.0.0']
     ports:
-      - '127.0.0.1:3000:3000'
+      - '0.0.0.0:3000:3000'
     healthcheck:
       test: ['CMD', 'node', '-e', 'fetch("http://127.0.0.1:3000/api/auth/session").then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))']
       interval: 10s

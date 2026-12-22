@@ -35,12 +35,22 @@ class Settings(BaseSettings):
     auth_secret: str = "dev-secret-change-me"
     # Optional Fernet key (44-char urlsafe base64) for encrypting integration tokens; if unset, derived from auth_secret.
     integration_token_fernet_key: str | None = None
+    # Единый выключатель внешних интеграций (T-Invest API и др.).
+    # В MVP-1 / Friends & Family по умолчанию выключен (FIN-198).
+    integrations_enabled: bool = False
     tbank_invest_base_url: str = "https://invest-public-api.tbank.ru"
     tbank_invest_sandbox_base_url: str = "https://sandbox-invest-public-api.tbank.ru"
     # SSL: при корпоративном MITM укажите путь к PEM с цепочкой доверенных CA (предпочтительно).
     # Если True (по умолчанию) — стандартная проверка; False — отключить проверку (только отладка, небезопасно).
     tbank_invest_verify_ssl: bool = True
     tbank_invest_ca_bundle: str | None = None
+
+    @field_validator("integrations_enabled", mode="before")
+    @classmethod
+    def _coerce_integrations_enabled(cls, v: object) -> bool:
+        if v is None:
+            return False
+        return _parse_env_bool(v)
 
     @field_validator("tbank_invest_verify_ssl", mode="before")
     @classmethod

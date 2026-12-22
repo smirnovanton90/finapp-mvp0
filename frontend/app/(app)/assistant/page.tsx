@@ -1095,7 +1095,7 @@ function AssistantPageInner() {
         );
         if (!attachments.length) {
           throw new Error(
-            "Не удалось подготовить файлы. Нужны изображения, PDF, CSV/TXT или текст вручную."
+            "Не удалось подготовить файлы. Нужны изображения, PDF, XLSX, CSV/TXT или текст вручную."
           );
         }
       }

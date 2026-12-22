@@ -16,7 +16,7 @@ import { createTransaction, fetchCategories, fetchItemCosts, fetchMarketInstrume
 import { getItemTypeLabel } from "@/lib/item-types";
 import { getEffectiveItemKind, getItemPrimaryValueCents } from "@/lib/item-utils";
 import { formatCentsForInput, formatRubInput, normalizeRubOnBlur, parseRubToCents } from "@/lib/format-rub";
-import { findCategoryIdByExactNameOrSynonym } from "@/lib/import-match-helpers";
+import { findCategoryIdByExactNameOrSynonym } from "@/lib/category-match";
 import type { CategoryNode } from "@/lib/categories";
 import { ACTIVE_TEXT_DARK, RED } from "@/lib/colors";
 

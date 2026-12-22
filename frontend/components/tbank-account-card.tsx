@@ -15,56 +15,36 @@ import { TextField, SelectField } from "@/components/ui/form-field";
 import { IconButton } from "@/components/ui/icon-button";
 import { ItemSelector } from "@/components/item-selector";
 import { CounterpartySelector } from "@/components/counterparty-selector";
+import { CurrencyChip } from "@/components/currency-chip";
 import { getItemTypeLabel } from "@/lib/item-types";
 import { getTypeOptionsForKind, normalizeDisplayTypeCode } from "@/lib/item-type-options";
 import { MANDATORY_COUNTERPARTY_TYPE_CODES as MANDATORY_CP_CODES } from "@/lib/asset-item-form-constants";
 import { formatRubInput, normalizeRubOnBlur, parseRubToCents } from "@/lib/format-rub";
-import { type DzenParsedAccount, type DzenParsedTransaction } from "@/lib/dzen-csv-parser";
-import type { ItemOut, CounterpartyOut, ItemKind } from "@/lib/api";
-import { getAccountBalanceStats } from "@/lib/import-step2-validation";
+import type { ItemOut, CounterpartyOut, ItemKind, TbankAccountOut } from "@/lib/api";
 
 const MANDATORY_COUNTERPARTY_TYPE_CODES = new Set(MANDATORY_CP_CODES);
-const BANK_TYPE_CODES = ["bank_account", "bank_card_debit", "bank_card_credit", "deposit", "savings_account"];
+const BANK_TYPE_CODES = [
+  "bank_account",
+  "bank_card_debit",
+  "bank_card_credit",
+  "deposit",
+  "savings_account",
+];
+const COMMON_CURRENCY_CODES = [
+  "RUB",
+  "USD",
+  "EUR",
+  "GBP",
+  "CHF",
+  "JPY",
+  "CNY",
+  "KZT",
+  "UAH",
+  "BYN",
+  "GEL",
+];
 
-import { CurrencyChip } from "@/components/currency-chip";
-
-function formatShortDate(dateKey: string) {
-  const [year, month, day] = dateKey.split("-").map(Number);
-  if (!year || !month || !day) return dateKey;
-  return `${String(day).padStart(2, "0")}.${String(month).padStart(2, "0")}.${year}`;
-}
-
-/** Рассчитать начальное сальдо в копейках: currentCents - income + outcome (все в копейках). */
-function calcInitialFromTransactions(
-  account: DzenParsedAccount,
-  transactions: DzenParsedTransaction[],
-  currentBalanceCents: number
-): { initialCents: number; earliestDate: string | null } {
-  let incomeSum = 0;
-  let outcomeSum = 0;
-  let earliestDate: string | null = null;
-
-  for (const tx of transactions) {
-    const isOutcome = tx.outcomeAccountName === account.name && tx.outcomeCurrency === account.currency;
-    const isIncome = tx.incomeAccountName === account.name && tx.incomeCurrency === account.currency;
-
-    if (isOutcome && tx.outcome != null) {
-      outcomeSum += tx.outcome;
-      if (!earliestDate || tx.date < earliestDate) earliestDate = tx.date;
-    }
-    if (isIncome && tx.income != null) {
-      incomeSum += tx.income;
-      if (!earliestDate || tx.date < earliestDate) earliestDate = tx.date;
-    }
-  }
-
-  const initialCents = currentBalanceCents - incomeSum + outcomeSum;
-  return { initialCents, earliestDate };
-}
-
-const COMMON_CURRENCY_CODES = ["RUB", "USD", "EUR", "GBP", "CHF", "JPY", "CNY", "KZT", "UAH", "BYN", "GEL"];
-
-export type ImportAccountCardState = {
+export type TbankAccountCardState = {
   linkEnabled: boolean;
   kind: ItemKind;
   typeCode: string;
@@ -72,56 +52,107 @@ export type ImportAccountCardState = {
   balanceStr: string;
   linkedItemId: number | null;
   counterpartyId: number | null;
-  /** Переопределённая валюта; при отсутствии используется account.currency */
+  /** Переопределённая валюта; при отсутствии используется валюта счёта */
   currency?: string;
 };
 
-const defaultState: ImportAccountCardState = {
-  linkEnabled: false,
-  kind: "ASSET",
-  typeCode: "",
-  name: "",
-  balanceStr: "",
-  linkedItemId: null,
-  counterpartyId: null,
+export type TbankAccountCardAccount = {
+  external_account_id: string;
+  name: string | null;
+  currency: string;
+  opened_date?: string | null;
 };
 
-export type ImportAccountCardProps = {
-  account: DzenParsedAccount;
-  transactions: DzenParsedTransaction[];
+export function tbankAccountDisplayName(account: Pick<TbankAccountOut, "name" | "external_account_id">): string {
+  return `${account.name ?? "Счёт"} · ${account.external_account_id}`;
+}
+
+export function getInitialTbankAccountCardState(
+  account: TbankAccountCardAccount
+): TbankAccountCardState {
+  return {
+    linkEnabled: false,
+    kind: "ASSET",
+    typeCode: "",
+    name: account.name ?? "",
+    balanceStr: "",
+    linkedItemId: null,
+    counterpartyId: null,
+    currency: account.currency,
+  };
+}
+
+export function getTbankAccountValidationError(
+  account: TbankAccountCardAccount,
+  state: TbankAccountCardState
+): string | null {
+  if (state.linkEnabled) {
+    if (state.linkedItemId == null) {
+      return `Для счёта «${account.name}» выберите актив/обязательство для связи.`;
+    }
+    return null;
+  }
+
+  const typeOptions = getTypeOptionsForKind(state.kind);
+  const displayType = normalizeDisplayTypeCode(state.typeCode || "", state.kind);
+  const effectiveType =
+    displayType && typeOptions.some((o) => o.code === displayType)
+      ? displayType
+      : state.typeCode && typeOptions.some((o) => o.code === state.typeCode)
+        ? state.typeCode
+        : (typeOptions[0]?.code ?? "");
+
+  if (!effectiveType) {
+    return `Для счёта «${account.name}» укажите вид актива/обязательства.`;
+  }
+
+  if (
+    MANDATORY_COUNTERPARTY_TYPE_CODES.has(effectiveType) &&
+    !state.counterpartyId
+  ) {
+    return "Заполните поле «Банк, в котором открыт счет»";
+  }
+
+  const displayName = (state.name || account.name || "").trim();
+  if (!displayName) {
+    return `Для счёта «${account.name}» укажите название.`;
+  }
+
+  const balanceStrTrimmed = (state.balanceStr ?? "").trim();
+  if (!balanceStrTrimmed) {
+    return "Заполните поле «Текущий остаток»";
+  }
+  const balanceCents = parseRubToCents(state.balanceStr);
+  if (!Number.isFinite(balanceCents)) {
+    return "Заполните поле «Текущий остаток»";
+  }
+
+  return null;
+}
+
+export type TbankAccountCardProps = {
+  account: TbankAccountCardAccount;
   items: ItemOut[];
-  state: ImportAccountCardState;
-  onChange: (state: ImportAccountCardState) => void;
+  state: TbankAccountCardState;
+  onChange: (state: TbankAccountCardState) => void;
   apiBase: string;
   counterparties?: CounterpartyOut[];
   getCounterpartyForItemId?: (id: number) => CounterpartyOut | null;
-  /** Дата начала учёта по выписке — одинаковая для всех карточек при импорте */
-  statementAccountingStartDate?: string | null;
-  /** Дата последней транзакции по выписке — для подписи поля остатка «Остаток на …» */
-  statementLastTransactionDate?: string | null;
-  /** When set, shows "Добавить" in bank/counterparty selector; on click calls this. */
   onAddCounterparty?: (draftSearchText: string) => void;
-  /** Сообщение об ошибке валидации для этого счёта; null/пустая строка — проверка пройдена */
   validationError?: string | null;
-  /** Предупреждение (не блокирует импорт), например об отрицательном сальдо в течение периода */
-  validationWarning?: string | null;
 };
 
-export function ImportAccountCard({
+export function TbankAccountCard({
   account,
-  transactions,
   items,
   state,
   onChange,
   apiBase,
   counterparties = [],
   getCounterpartyForItemId,
-  statementAccountingStartDate,
-  statementLastTransactionDate,
   onAddCounterparty,
   validationError,
-  validationWarning,
-}: ImportAccountCardProps) {
+}: TbankAccountCardProps) {
   const typeOptions = getTypeOptionsForKind(state.kind);
   const effectiveKind =
     state.linkEnabled && state.linkedItemId
@@ -129,17 +160,7 @@ export function ImportAccountCard({
       : state.kind;
   const stripeColor = effectiveKind === "ASSET" ? GREEN_TRANSACTION : RED;
 
-  const balanceCents = React.useMemo(() => {
-    const parsed = parseRubToCents(state.balanceStr);
-    return Number.isFinite(parsed) ? parsed : 0;
-  }, [state.balanceStr]);
-
-  const { initialCents, earliestDate } = React.useMemo(
-    () => calcInitialFromTransactions(account, transactions, balanceCents),
-    [account, transactions, balanceCents]
-  );
-
-  const update = (patch: Partial<ImportAccountCardState>) => {
+  const update = (patch: Partial<TbankAccountCardState>) => {
     onChange({ ...state, ...patch });
   };
 
@@ -155,44 +176,14 @@ export function ImportAccountCard({
     return codes.map((code) => ({ value: code, label: code }));
   }, [effectiveCurrency]);
 
-  const balancePlaceholder =
-    statementLastTransactionDate
-      ? `Остаток на ${formatShortDate(statementLastTransactionDate)}`
-      : "Текущий остаток";
-
-  const balanceStats = React.useMemo(() => {
-    const trimmed = (state.balanceStr ?? "").trim();
-    if (!trimmed) return null;
-    const cents = parseRubToCents(state.balanceStr);
-    if (!Number.isFinite(cents)) return null;
-    return getAccountBalanceStats(account, transactions, cents);
-  }, [account, transactions, state.balanceStr]);
-
-  /** Форматирует сумму в копейках для отображения в рублях (околонулевые как 0,00). */
-  function formatBalanceValue(valueCents: number): string {
-    const rub = Math.abs(valueCents) <= 1 ? 0 : valueCents / 100;
-    return new Intl.NumberFormat("ru-RU", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })
-      .format(rub)
-      .replace(".", ",");
-  }
-
   return (
     <div
       className="flex flex-row items-stretch rounded-[10px] overflow-hidden"
       style={{ backgroundColor: BACKGROUND_DT }}
     >
-      {/* Подсветка */}
-      <div
-        className="w-[10px] shrink-0 self-stretch"
-        style={{ backgroundColor: stripeColor }}
-      />
+      <div className="w-[10px] shrink-0 self-stretch" style={{ backgroundColor: stripeColor }} />
 
-      {/* Контент: первая строка — название, валюта, кнопки; вторая — блок с полями */}
       <div className="flex flex-col flex-1 min-w-0 py-6 pr-6 pl-4 gap-4">
-        {/* Первая строка: валюта (слева — из выписки) | название | link; pencil-off справа от поля */}
         <div className="flex flex-row items-center flex-wrap justify-center gap-2 min-w-0">
           <CurrencyChip code={account.currency} />
           {!isEditingCurrency ? (
@@ -267,7 +258,6 @@ export function ImportAccountCard({
           </IconButton>
         </div>
 
-        {/* Вторая строка: блок с полями */}
         <div className="flex flex-col min-w-0">
           {state.linkEnabled ? (
             <div className="flex flex-row items-center gap-2 w-full min-w-0">
@@ -275,7 +265,7 @@ export function ImportAccountCard({
                 className="font-normal min-w-0 flex-1 break-words"
                 style={{ color: ACTIVE_TEXT_DARK, fontSize: 14, fontWeight: 400 }}
               >
-                Выберите имеющийся актив/обязательство, к которому будут привязаны транзакции по этому счету
+                Выберите имеющийся актив/обязательство, к которому будут привязаны операции по этому счёту
               </span>
               <div className="w-[400px] shrink-0">
                 <ItemSelector
@@ -296,14 +286,15 @@ export function ImportAccountCard({
                 state.typeCode && typeOptions.some((o) => o.code === state.typeCode)
                   ? state.typeCode
                   : normalizeDisplayTypeCode(state.typeCode || "", state.kind);
-              const effectiveType = typeOptions.some((o) => o.code === candidate) ? candidate : (typeOptions[0]?.code ?? "");
+              const effectiveType = typeOptions.some((o) => o.code === candidate)
+                ? candidate
+                : (typeOptions[0]?.code ?? "");
               const showCounterpartyField =
                 MANDATORY_COUNTERPARTY_TYPE_CODES.has(effectiveType);
               const isBankType = BANK_TYPE_CODES.includes(effectiveType);
 
               return (
                 <div className="grid grid-cols-2 gap-x-4 gap-y-3 w-full">
-                  {/* Строка 1: Тип счета | Банк */}
                   <div className="min-w-0 flex flex-row items-center gap-2">
                     <div className="flex-1 min-w-0">
                       <span
@@ -344,9 +335,7 @@ export function ImportAccountCard({
                           <CounterpartySelector
                             counterparties={counterparties}
                             selectedIds={state.counterpartyId ? [state.counterpartyId] : []}
-                            onChange={(ids) =>
-                              update({ counterpartyId: ids[0] ?? null })
-                            }
+                            onChange={(ids) => update({ counterpartyId: ids[0] ?? null })}
                             selectionMode="single"
                             placeholder="Начните вводить название банка"
                             apiBase={apiBase}
@@ -373,18 +362,15 @@ export function ImportAccountCard({
                               update({ balanceStr: formatRubInput(e.target.value) })
                             }
                             onBlur={() =>
-                              update({
-                                balanceStr: normalizeRubOnBlur(state.balanceStr),
-                              })
+                              update({ balanceStr: normalizeRubOnBlur(state.balanceStr) })
                             }
-                            placeholder={balancePlaceholder}
+                            placeholder="Текущий остаток"
                             inputMode="decimal"
                           />
                         </div>
                       </>
                     )}
                   </div>
-                  {/* Строка 2: Вид счета | Текущий остаток */}
                   <div className="min-w-0 flex flex-row items-center gap-2">
                     <div className="flex-1 min-w-0">
                       <span
@@ -424,9 +410,7 @@ export function ImportAccountCard({
                               update({ balanceStr: formatRubInput(e.target.value) })
                             }
                             onBlur={() =>
-                              update({
-                                balanceStr: normalizeRubOnBlur(state.balanceStr),
-                              })
+                              update({ balanceStr: normalizeRubOnBlur(state.balanceStr) })
                             }
                             placeholder="Текущий остаток"
                             inputMode="decimal"
@@ -441,70 +425,28 @@ export function ImportAccountCard({
           )}
         </div>
 
-        {/* Показатели сальдо по выписке — только для нового счёта; при привязке к существующему не показываем */}
-        {!state.linkEnabled &&
-          balanceStats &&
-          (balanceStats.earliestDate != null || balanceStats.latestDate != null) && (
-          <div className="flex flex-col gap-1 min-w-0 pt-3" style={{ fontSize: 13, color: ACTIVE_TEXT_DARK }}>
-            {balanceStats.latestDate != null && balanceStats.balanceAtLatestDate != null && (
-              <div className="flex flex-row gap-2">
-                <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Сальдо на {formatShortDate(balanceStats.latestDate)}:</span>
-                <span className="tabular-nums">{formatBalanceValue(balanceStats.balanceAtLatestDate)} {effectiveCurrency}</span>
-              </div>
-            )}
-            {balanceStats.earliestDate != null && balanceStats.balanceAtEarliestDate != null && (
-              <div className="flex flex-row gap-2">
-                <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Сальдо на {formatShortDate(balanceStats.earliestDate)}:</span>
-                <span className="tabular-nums">{formatBalanceValue(balanceStats.balanceAtEarliestDate)} {effectiveCurrency}</span>
-              </div>
-            )}
-            {balanceStats.minBalance != null && (
-              <div className="flex flex-row gap-2">
-                <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Минимальное сальдо:</span>
-                <span className="tabular-nums">{formatBalanceValue(balanceStats.minBalance)} {effectiveCurrency}</span>
-              </div>
-            )}
-            {balanceStats.maxBalance != null && (
-              <div className="flex flex-row gap-2">
-                <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Максимальное сальдо:</span>
-                <span className="tabular-nums">{formatBalanceValue(balanceStats.maxBalance)} {effectiveCurrency}</span>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Статус валидации */}
         <div className="flex flex-col gap-1 min-w-0 pt-3">
           {validationError ? (
-            <div className="flex flex-row items-center gap-2" style={{ color: "#FB4C4F", fontSize: 13 }}>
+            <div
+              className="flex flex-row items-center gap-2"
+              style={{ color: "#FB4C4F", fontSize: 13 }}
+            >
               <AlertCircle className="h-4 w-4 shrink-0 flex-shrink-0" aria-hidden />
-              <pre className="whitespace-pre-wrap break-words font-sans m-0 flex-1 min-w-0 leading-snug">{validationError}</pre>
+              <pre className="whitespace-pre-wrap break-words font-sans m-0 flex-1 min-w-0 leading-snug">
+                {validationError}
+              </pre>
             </div>
           ) : (
-            <>
-              <div className="flex flex-row items-center gap-2" style={{ color: GREEN, fontSize: 13 }}>
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-                <span>Готов к импорту</span>
-              </div>
-              {validationWarning ? (
-                <div className="flex flex-row items-center gap-2" style={{ color: "#F59E0B", fontSize: 13 }}>
-                  <AlertCircle className="h-4 w-4 shrink-0" aria-hidden />
-                  <span>{validationWarning}</span>
-                </div>
-              ) : null}
-            </>
+            <div
+              className="flex flex-row items-center gap-2"
+              style={{ color: GREEN, fontSize: 13 }}
+            >
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>Готов к импорту</span>
+            </div>
           )}
         </div>
       </div>
     </div>
   );
-}
-
-export function getInitialAccountCardState(
-  account: DzenParsedAccount
-): ImportAccountCardState {
-  return {
-    ...defaultState,
-    name: account.name,
-  };
 }

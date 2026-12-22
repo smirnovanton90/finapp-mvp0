@@ -59,7 +59,7 @@ import { DEEPSEEK_MODELS, YANDEX_MODELS } from "@/lib/ai-chat-providers";
 import { useAccountingStart } from "@/components/accounting-start-context";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { RestoreFromBackupModal } from "@/components/restore-from-backup-modal";
-import { ImportAccountsOperationsModal } from "@/components/import-accounts-operations-modal";
+import { TbankInvestConnectModal } from "@/components/tbank-invest-connect-modal";
 import { buildExportCsv } from "@/lib/data-export-import";
 import {
   MODAL_BG,
@@ -73,6 +73,7 @@ import {
 import { cn } from "@/lib/utils";
 import { DEFAULT_TIMEZONE, detectDeviceTimezone } from "@/lib/timezone";
 import { useDisplayTimezone } from "@/components/timezone-context";
+import { useIntegrationsEnabled } from "@/hooks/use-integrations-enabled";
 
 const NOTIFICATION_WEEKDAY_OPTIONS = [
   { value: "0", label: "Понедельник" },
@@ -191,6 +192,10 @@ export default function CabinetPage() {
   const { isDesktop } = useSidebar();
   const { data: session } = useSession();
   const { refresh: refreshAccountingStart, setDateSetupComplete } = useAccountingStart();
+  const {
+    checked: integrationsFeatureChecked,
+    enabled: integrationsEnabled,
+  } = useIntegrationsEnabled();
   const [profile, setProfile] = useState<UserMeOut | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -259,10 +264,15 @@ export default function CabinetPage() {
   }, []);
 
   useEffect(() => {
+    if (!integrationsFeatureChecked) return;
+    if (!integrationsEnabled) {
+      setIntegrations(null);
+      return;
+    }
     fetchIntegrations()
       .then(setIntegrations)
       .catch(() => setIntegrations([]));
-  }, []);
+  }, [integrationsFeatureChecked, integrationsEnabled]);
 
   useEffect(() => {
     fetchNotificationSettings()
@@ -1480,8 +1490,10 @@ export default function CabinetPage() {
           </div>
         </CabinetCard>
 
-        {/* Интеграции */}
-        <CabinetCard title="Интеграции">
+        {/* Интеграции (FIN-198: скрыты, пока выключатель на сервере выключен) */}
+        {integrationsFeatureChecked && integrationsEnabled && (
+          <>
+            <CabinetCard title="Интеграции">
           <div className="space-y-4">
             <div
               className={cn(
@@ -1579,23 +1591,24 @@ export default function CabinetPage() {
           </div>
         </CabinetCard>
 
-        {tbankIntegrationId != null && (
-          <ImportAccountsOperationsModal
-            open={tbankSetupOpen}
-            onOpenChange={setTbankSetupOpen}
-            importSource="tbank_invest_api"
-            tbankIntegrationId={tbankIntegrationId}
-            onFinish={() => {
-              setTbankSetupOpen(false);
-              void fetchIntegrations()
-                .then(setIntegrations)
-                .catch(() => {});
-              router.push(`/cabinet/integrations/${tbankIntegrationId}`);
-            }}
-          />
+            {tbankIntegrationId != null && (
+              <TbankInvestConnectModal
+                open={tbankSetupOpen}
+                onOpenChange={setTbankSetupOpen}
+                tbankIntegrationId={tbankIntegrationId}
+                onFinish={() => {
+                  setTbankSetupOpen(false);
+                  void fetchIntegrations()
+                    .then(setIntegrations)
+                    .catch(() => {});
+                  router.push(`/cabinet/integrations/${tbankIntegrationId}`);
+                }}
+              />
+            )}
+          </>
         )}
 
-        {/* Данные: экспорт, импорт из файла, импорт из других приложений */}
+        {/* Данные: экспорт и восстановление из резервной копии */}
         <CabinetCard title="Данные">
           <div className="space-y-4">
             <div className="flex flex-col gap-3 md:flex-row md:flex-wrap">

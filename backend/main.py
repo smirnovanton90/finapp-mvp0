@@ -54,6 +54,7 @@ from schemas import (
     AuthLogin,
     AuthResponse,
     AuthUserOut,
+    FeaturesOut,
     UserMeOut,
     UserProfileUpdate,
     AccountingStartDateUpdate,
@@ -252,6 +253,14 @@ _CORS_ORIGINS = [
     "http://127.0.0.1:3000",
     "https://localhost:3000",
     "https://127.0.0.1:3000",
+    "http://100.102.227.0",
+    "https://100.102.227.0",
+    "http://100.102.227.0:3000",
+    "https://100.102.227.0:3000",
+    "http://100.120.67.109:3000",
+    "https://100.120.67.109:3000",
+    "http://100.120.67.109:8000",
+    "https://100.120.67.109:8000",
     "http://157.22.230.201",
     "https://157.22.230.201",
     "https://finatik.ru",
@@ -992,6 +1001,12 @@ def _resolve_commission_payment_item(
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/features", response_model=FeaturesOut)
+def get_features():
+    """Публичные выключатели функций для клиента (FIN-198)."""
+    return FeaturesOut(integrations_enabled=settings.integrations_enabled)
 
 
 @app.post("/auth/register", response_model=AuthResponse)

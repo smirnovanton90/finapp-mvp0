@@ -1060,10 +1060,17 @@ private struct ChatPendingFile: Identifiable {
     }
     static func prepare(data: Data, name: String, type: UTType?) throws -> ChatPendingFile {
         guard !data.isEmpty, data.count <= maxBytes else { throw APIError.message("«\(name)»: файл пустой или больше 8 МБ") }
-        if type?.conforms(to: .pdf) == true || name.lowercased().hasSuffix(".pdf") {
+        let lowerName = name.lowercased()
+        if lowerName.hasSuffix(".xlsx") || type?.identifier == "org.openxmlformats.spreadsheetml.sheet" {
+            throw APIError.message("Формат XLSX пока не поддерживается в iOS. Откройте файл в веб-версии или пришлите данные текстом/CSV.")
+        }
+        if type?.conforms(to: .pdf) == true || lowerName.hasSuffix(".pdf") {
             guard let document = PDFDocument(data: data), !document.isLocked, document.pageCount > 0 else { throw APIError.message("Не удалось открыть PDF «\(name)»") }
+            guard document.pageCount <= 8 else {
+                throw APIError.message("PDF «\(name)» содержит \(document.pageCount) стр., а можно прикрепить не больше 8. Разбейте документ на части.")
+            }
             var parts: [ChatFilePayload] = []
-            for index in 0..<min(document.pageCount, 8) {
+            for index in 0..<document.pageCount {
                 guard let page = document.page(at: index) else { throw APIError.message("Не удалось прочитать страницу PDF") }
                 let rect = page.bounds(for: .mediaBox)
                 guard rect.width > 0, rect.height > 0 else { throw APIError.message("Некорректный размер страницы PDF") }
@@ -1071,7 +1078,7 @@ private struct ChatPendingFile: Identifiable {
                 let thumbnail = page.thumbnail(of: CGSize(width: rect.width * scale, height: rect.height * scale), for: .mediaBox)
                 parts.append(try jpeg(thumbnail, filename: "\(String(name.prefix(220)))#p\(index + 1)"))
             }
-            return ChatPendingFile(name: name, parts: parts, note: document.pageCount > 8 ? "Первые 8 из \(document.pageCount) страниц" : "\(parts.count) стр.")
+            return ChatPendingFile(name: name, parts: parts, note: "\(parts.count) стр.")
         }
         if type?.conforms(to: .image) == true || UIImage(data: data) != nil {
             guard let image = UIImage(data: data) else { throw APIError.message("Не удалось открыть «\(name)»") }
@@ -1082,9 +1089,10 @@ private struct ChatPendingFile: Identifiable {
         guard let decoded = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) ?? String(data: data, encoding: .windowsCP1251) else { throw APIError.message("Не удалось прочитать текст «\(name)»") }
         let clean = decoded.replacingOccurrences(of: "\u{0000}", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { throw APIError.message("Файл «\(name)» пустой") }
-        let clipped = clean.unicodeScalars.count > 60_000
-        let text = clipped ? String(clean.unicodeScalars.prefix(59_970)) + "\n…[текст обрезан]" : clean
-        return ChatPendingFile(name: name, parts: [ChatFilePayload(filename: name, mime: type?.preferredMIMEType ?? "text/plain", text: text)], note: clipped ? "Текст сокращён до 60 тыс. символов" : nil)
+        guard clean.unicodeScalars.count <= 60_000 else {
+            throw APIError.message("«\(name)» содержит \(clean.unicodeScalars.count) символов, а лимит — 60 000. Разделите файл на части и прикрепите их по очереди.")
+        }
+        return ChatPendingFile(name: name, parts: [ChatFilePayload(filename: name, mime: type?.preferredMIMEType ?? "text/plain", text: clean)])
     }
     static func read(_ url: URL) throws -> ChatPendingFile {
         let granted = url.startAccessingSecurityScopedResource()

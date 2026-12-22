@@ -4,10 +4,11 @@
  * текстовые файлы — как текст.
  */
 
-import "@/lib/import/pdfjs-polyfill";
+import "@/lib/pdf/pdfjs-polyfill";
 import { getDocument } from "pdfjs-dist";
+import * as XLSX from "xlsx";
 
-import { ensurePdfWorkerSrc } from "@/lib/import/pdf-worker";
+import { ensurePdfWorkerSrc } from "@/lib/pdf/pdf-worker";
 
 export const AI_CHAT_MAX_FILES = 5;
 export const AI_CHAT_MAX_BYTES = 8 * 1024 * 1024;
@@ -19,7 +20,7 @@ export const AI_CHAT_IMAGE_MAX_SIDE = 1600;
 export const AI_CHAT_IMAGE_JPEG_QUALITY = 0.82;
 
 export const AI_CHAT_ACCEPT =
-  ".pdf,.txt,.csv,.tsv,.json,.md,.log,.jpg,.jpeg,.png,.gif,.webp,image/*,text/plain,text/csv,application/pdf,application/json";
+  ".pdf,.txt,.csv,.tsv,.json,.md,.log,.xlsx,.jpg,.jpeg,.png,.gif,.webp,image/*,text/plain,text/csv,application/pdf,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
 export type AiChatAttachmentKind = "text" | "image";
 
@@ -40,10 +41,8 @@ export type PendingAiChatFile = {
   previewUrl?: string | null;
 };
 
-function truncateText(text: string, max: number): string {
-  const trimmed = text.replace(/\u0000/g, "").trim();
-  if (trimmed.length <= max) return trimmed;
-  return `${trimmed.slice(0, max)}\n\n…[текст обрезан]`;
+function formatLimit(value: number): string {
+  return value.toLocaleString("ru-RU");
 }
 
 function isPdf(file: File): boolean {
@@ -64,6 +63,16 @@ function isImage(file: File): boolean {
     return true;
   }
   return /\.(jpe?g|png|gif|webp)$/i.test(name);
+}
+
+function isXlsx(file: File): boolean {
+  const name = (file.name || "").toLowerCase();
+  const type = (file.type || "").toLowerCase();
+  return (
+    type ===
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
+    name.endsWith(".xlsx")
+  );
 }
 
 function isTextLike(file: File): boolean {
@@ -93,8 +102,8 @@ export function validateAiChatFile(file: File): string | null {
   if (file.size > AI_CHAT_MAX_BYTES) {
     return `«${file.name}» больше ${Math.round(AI_CHAT_MAX_BYTES / (1024 * 1024))} МБ`;
   }
-  if (!isPdf(file) && !isTextLike(file) && !isImage(file)) {
-    return `«${file.name}»: PDF, изображения (JPG/PNG/GIF/WebP), TXT, CSV, JSON, MD`;
+  if (!isPdf(file) && !isXlsx(file) && !isTextLike(file) && !isImage(file)) {
+    return `Формат «${file.name}» не поддерживается. Можно прикрепить PDF, изображения (JPG/PNG/GIF/WebP), XLSX, TXT, CSV, JSON, MD`;
   }
   return null;
 }
@@ -144,37 +153,46 @@ async function pdfPagesToImages(file: File): Promise<AiChatAttachmentPayload[]> 
   ensurePdfWorkerSrc();
   const buffer = await file.arrayBuffer();
   const pdf = await getDocument({ data: buffer }).promise;
-  const pageCount = Math.min(pdf.numPages, AI_CHAT_MAX_PDF_PAGES);
-  const out: AiChatAttachmentPayload[] = [];
-  const baseName = file.name.slice(0, 220) || "document.pdf";
+  try {
+    if (pdf.numPages > AI_CHAT_MAX_PDF_PAGES) {
+      throw new Error(
+        `PDF «${file.name}» содержит ${pdf.numPages} стр., а можно прикрепить не больше ${AI_CHAT_MAX_PDF_PAGES}. Разбейте документ на части.`
+      );
+    }
+    const pageCount = pdf.numPages;
+    const out: AiChatAttachmentPayload[] = [];
+    const baseName = file.name.slice(0, 220) || "document.pdf";
 
-  for (let pageNum = 1; pageNum <= pageCount; pageNum += 1) {
-    const page = await pdf.getPage(pageNum);
-    const unscaled = page.getViewport({ scale: 1 });
-    const scale = Math.min(2, AI_CHAT_IMAGE_MAX_SIDE / Math.max(unscaled.width, unscaled.height));
-    const viewport = page.getViewport({ scale: Math.max(1, scale) });
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.floor(viewport.width));
-    canvas.height = Math.max(1, Math.floor(viewport.height));
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("Canvas недоступен для PDF");
-    await page.render({ canvasContext: ctx, viewport }).promise;
-    const dataUrl = canvas.toDataURL("image/jpeg", AI_CHAT_IMAGE_JPEG_QUALITY);
-    const { mime, base64 } = splitDataUrl(dataUrl);
-    out.push({
-      filename: `${baseName}#p${pageNum}`,
-      mime,
-      kind: "image",
-      text: "",
-      data_base64: base64,
-      char_count: 0,
-    });
-  }
+    for (let pageNum = 1; pageNum <= pageCount; pageNum += 1) {
+      const page = await pdf.getPage(pageNum);
+      const unscaled = page.getViewport({ scale: 1 });
+      const scale = Math.min(2, AI_CHAT_IMAGE_MAX_SIDE / Math.max(unscaled.width, unscaled.height));
+      const viewport = page.getViewport({ scale: Math.max(1, scale) });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.floor(viewport.width));
+      canvas.height = Math.max(1, Math.floor(viewport.height));
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Canvas недоступен для PDF");
+      await page.render({ canvasContext: ctx, viewport }).promise;
+      const dataUrl = canvas.toDataURL("image/jpeg", AI_CHAT_IMAGE_JPEG_QUALITY);
+      const { mime, base64 } = splitDataUrl(dataUrl);
+      out.push({
+        filename: `${baseName}#p${pageNum}`,
+        mime,
+        kind: "image",
+        text: "",
+        data_base64: base64,
+        char_count: 0,
+      });
+    }
 
-  if (!out.length) {
-    throw new Error(`Не удалось отрисовать страницы «${file.name}»`);
+    if (!out.length) {
+      throw new Error(`Не удалось отрисовать страницы «${file.name}»`);
+    }
+    return out;
+  } finally {
+    await pdf.destroy().catch(() => undefined);
   }
-  return out;
 }
 
 async function prepareImageAttachment(file: File): Promise<AiChatAttachmentPayload> {
@@ -192,13 +210,68 @@ async function prepareImageAttachment(file: File): Promise<AiChatAttachmentPaylo
 
 async function prepareTextAttachment(file: File): Promise<AiChatAttachmentPayload> {
   const raw = await file.text();
-  const text = truncateText(raw, AI_CHAT_MAX_CHARS_PER_FILE);
+  const text = raw.replace(/\u0000/g, "").trim();
   if (!text) {
     throw new Error(`Не удалось прочитать текст из «${file.name}»`);
+  }
+  if (text.length > AI_CHAT_MAX_CHARS_PER_FILE) {
+    throw new Error(
+      `«${file.name}» содержит ${formatLimit(text.length)} символов, а лимит — ${formatLimit(AI_CHAT_MAX_CHARS_PER_FILE)}. Разделите файл на части и прикрепите их по очереди.`
+    );
   }
   return {
     filename: file.name.slice(0, 260) || "file",
     mime: file.type || null,
+    kind: "text",
+    text,
+    data_base64: null,
+    char_count: text.length,
+  };
+}
+
+async function prepareXlsxAttachment(file: File): Promise<AiChatAttachmentPayload> {
+  let workbook: XLSX.WorkBook;
+  try {
+    const buffer = await file.arrayBuffer();
+    workbook = XLSX.read(buffer, { type: "array", cellDates: true });
+  } catch {
+    throw new Error(
+      `Не удалось открыть XLSX «${file.name}». Убедитесь, что файл не повреждён.`
+    );
+  }
+
+  const sheetNames = workbook.SheetNames ?? [];
+  if (!sheetNames.length) {
+    throw new Error(`В файле «${file.name}» нет листов.`);
+  }
+
+  const parts: string[] = [];
+  for (const sheetName of sheetNames) {
+    const sheet = workbook.Sheets[sheetName];
+    if (!sheet) continue;
+    const csv = XLSX.utils
+      .sheet_to_csv(sheet, { blankrows: false, dateNF: "yyyy-mm-dd" })
+      .replace(/\u0000/g, "")
+      .trim();
+    if (!csv) continue;
+    parts.push(`=== Лист: ${sheetName} ===\n${csv}`);
+  }
+
+  const text = parts.join("\n\n").trim();
+  if (!text) {
+    throw new Error(`В файле «${file.name}» нет данных.`);
+  }
+  if (text.length > AI_CHAT_MAX_CHARS_PER_FILE) {
+    throw new Error(
+      `«${file.name}» содержит ${formatLimit(text.length)} символов, а лимит — ${formatLimit(AI_CHAT_MAX_CHARS_PER_FILE)}. Разделите таблицу на части и прикрепите их по очереди.`
+    );
+  }
+
+  return {
+    filename: file.name.slice(0, 260) || "file.xlsx",
+    mime:
+      file.type ||
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     kind: "text",
     text,
     data_base64: null,
@@ -227,6 +300,9 @@ export async function prepareAiChatAttachment(
   }
   if (isPdf(file)) {
     return pdfPagesToImages(file);
+  }
+  if (isXlsx(file)) {
+    return [await prepareXlsxAttachment(file)];
   }
   if (isTextLike(file)) {
     return [await prepareTextAttachment(file)];

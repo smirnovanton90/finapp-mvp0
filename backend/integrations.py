@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from auth import get_current_user
 from db import get_db
+from integration_gate import ensure_integrations_enabled
 from models import BrokerAccountLink, Item, User, UserIntegration
 from schemas import (
     BrokerAccountLinkOut,
@@ -55,6 +56,7 @@ def list_integrations(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    ensure_integrations_enabled()
     rows = (
         db.query(UserIntegration)
         .filter(UserIntegration.user_id == user.id)
@@ -70,6 +72,7 @@ def create_or_get_integration(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    ensure_integrations_enabled()
     if payload.provider != PROVIDER_TBANK:
         raise HTTPException(status_code=400, detail="Unsupported provider")
     existing = (
@@ -100,6 +103,7 @@ def get_integration(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    ensure_integrations_enabled()
     row = db.get(UserIntegration, integration_id)
     if not row or row.user_id != user.id:
         raise HTTPException(status_code=404, detail="Integration not found")
@@ -113,6 +117,7 @@ def patch_integration(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    ensure_integrations_enabled()
     row = db.get(UserIntegration, integration_id)
     if not row or row.user_id != user.id:
         raise HTTPException(status_code=404, detail="Integration not found")
@@ -148,6 +153,7 @@ def sync_integration(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    ensure_integrations_enabled()
     row = db.get(UserIntegration, integration_id)
     if not row or row.user_id != user.id:
         raise HTTPException(status_code=404, detail="Integration not found")
@@ -164,6 +170,7 @@ def get_tbank_info(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    ensure_integrations_enabled()
     row = db.get(UserIntegration, integration_id)
     if not row or row.user_id != user.id:
         raise HTTPException(status_code=404, detail="Integration not found")
@@ -176,6 +183,7 @@ def get_tbank_accounts(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    ensure_integrations_enabled()
     row = db.get(UserIntegration, integration_id)
     if not row or row.user_id != user.id:
         raise HTTPException(status_code=404, detail="Integration not found")
@@ -188,6 +196,7 @@ def preview_tbank_import(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    ensure_integrations_enabled()
     row = db.get(UserIntegration, integration_id)
     if not row or row.user_id != user.id:
         raise HTTPException(status_code=404, detail="Integration not found")
@@ -201,6 +210,7 @@ def complete_tbank_wizard_import(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    ensure_integrations_enabled()
     row = db.get(UserIntegration, integration_id)
     if not row or row.user_id != user.id:
         raise HTTPException(status_code=404, detail="Integration not found")
@@ -217,6 +227,7 @@ def list_account_links(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    ensure_integrations_enabled()
     row = db.get(UserIntegration, integration_id)
     if not row or row.user_id != user.id:
         raise HTTPException(status_code=404, detail="Integration not found")
@@ -236,6 +247,7 @@ def put_account_links(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    ensure_integrations_enabled()
     row = db.get(UserIntegration, integration_id)
     if not row or row.user_id != user.id:
         raise HTTPException(status_code=404, detail="Integration not found")

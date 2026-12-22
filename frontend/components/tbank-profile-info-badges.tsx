@@ -55,7 +55,7 @@ export type TbankProfileInfoBadgesProps = {
 
 /**
  * Три плашки (Премиум, квалифицированный инвестор, тариф) в стиле
- * счётчиков сущностей при импорте банковской выписки.
+ * счётчиков сущностей.
  */
 export function TbankProfileInfoBadges({
   info,

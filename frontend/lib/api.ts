@@ -758,6 +758,17 @@ export async function fetchUserMe(): Promise<UserMeOut> {
   return res.json();
 }
 
+export type FeaturesOut = {
+  integrations_enabled: boolean;
+};
+
+/** Публичные выключатели функций (FIN-198). */
+export async function fetchFeatures(): Promise<FeaturesOut> {
+  const res = await fetch(`${API_BASE}/features`, { cache: "no-store" });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
+
 /** Т-Инвестиции и др. интеграции (личный кабинет). */
 export type UserIntegrationOut = {
   id: number;

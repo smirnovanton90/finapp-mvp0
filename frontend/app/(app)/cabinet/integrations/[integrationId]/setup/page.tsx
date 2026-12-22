@@ -33,6 +33,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { TbankProfileInfoBadges } from "@/components/tbank-profile-info-badges";
+import { IntegrationsDisabledNotice } from "@/components/integrations-disabled-notice";
+import { useIntegrationsEnabled } from "@/hooks/use-integrations-enabled";
 
 type MappingRow = {
   external_account_id: string;
@@ -90,6 +92,10 @@ export default function TbankIntegrationSetupPage() {
   const params = useParams();
   const router = useRouter();
   const integrationId = Number(params.integrationId ?? "");
+  const {
+    checked: integrationsFeatureChecked,
+    enabled: integrationsEnabled,
+  } = useIntegrationsEnabled();
 
   const [integration, setIntegration] = useState<UserIntegrationOut | null>(null);
   const [step, setStep] = useState<1 | 2 | 3>(1);
@@ -118,6 +124,7 @@ export default function TbankIntegrationSetupPage() {
   );
 
   const loadIntegration = useCallback(async () => {
+    if (!integrationsFeatureChecked || !integrationsEnabled) return;
     if (!Number.isFinite(integrationId)) return;
     setLoading(true);
     setError(null);
@@ -139,11 +146,13 @@ export default function TbankIntegrationSetupPage() {
     } finally {
       setLoading(false);
     }
-  }, [integrationId]);
+  }, [integrationsFeatureChecked, integrationsEnabled, integrationId]);
 
   useEffect(() => {
-    loadIntegration();
-  }, [loadIntegration]);
+    if (integrationsFeatureChecked && integrationsEnabled) {
+      loadIntegration();
+    }
+  }, [integrationsFeatureChecked, integrationsEnabled, loadIntegration]);
 
   const goStep2 = useCallback(async () => {
     setError(null);
@@ -230,6 +239,10 @@ export default function TbankIntegrationSetupPage() {
 
   if (!Number.isFinite(integrationId)) {
     return <div className="p-6 text-white">Некорректный id интеграции</div>;
+  }
+
+  if (integrationsFeatureChecked && !integrationsEnabled) {
+    return <IntegrationsDisabledNotice integrationId={integrationId} />;
   }
 
   return (

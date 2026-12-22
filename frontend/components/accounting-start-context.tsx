@@ -11,7 +11,7 @@ type AccountingStartContextType = {
   error: string | null;
   refresh: () => Promise<void>;
   setAccountingStartDate: (date: string, options?: { skipLoading?: boolean }) => Promise<void>;
-  /** Истина, когда импорт завершён и нужно показать модалку подтверждения даты (шаг 4) */
+  /** Истина, когда нужно показать модалку подтверждения даты начала учёта */
   pendingDateConfirmation: boolean;
   setPendingDateConfirmation: (v: boolean) => void;
   dateSetupComplete: boolean;

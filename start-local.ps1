@@ -183,7 +183,7 @@ if ($LASTEXITCODE -ne 0) {
     Write-Host 'Alembic завершился с ошибкой' -ForegroundColor Red
     return
 }
-& '.\.venv\Scripts\python.exe' -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
+& '.\.venv\Scripts\python.exe' -m uvicorn main:app --reload --host 0.0.0.0 --port 8000
 '@
 
 $frontendCommand = @"

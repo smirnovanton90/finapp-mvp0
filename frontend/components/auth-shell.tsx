@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import type { CSSProperties, ReactNode } from "react";
+import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { BrandIcon } from "@/components/brand-icon";
 import { Finatik3DMark } from "@/components/finatik-3d-mark";
 import { ACCENT, SIDEBAR_TEXT_INACTIVE } from "@/lib/colors";
@@ -29,8 +29,16 @@ export function AuthShell({
   children: ReactNode;
   leaving?: boolean;
 }) {
+  const shellRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!leaving) return;
+    shellRef.current?.scrollTo({ top: 0 });
+  }, [leaving]);
+
   return (
     <main
+      ref={shellRef}
       className={cn(
         "auth-shell relative min-h-dvh overflow-hidden p-4 md:flex md:h-dvh md:items-stretch md:gap-7 md:p-7",
         leaving && "auth-shell-leaving"
@@ -42,7 +50,7 @@ export function AuthShell({
         <div className="auth-page-glow-b" />
       </div>
       <section
-        className="auth-brand-panel relative isolate flex h-[clamp(320px,44svh,380px)] flex-col justify-end gap-3 overflow-hidden rounded-[28px] px-6 pb-7 md:h-auto md:min-h-0 md:flex-1 md:gap-5 md:px-14 md:pb-[72px]"
+        className="auth-brand-panel relative isolate flex h-[clamp(300px,38svh,360px)] flex-col justify-end gap-3 overflow-hidden rounded-[28px] px-6 pb-7 md:h-auto md:min-h-0 md:flex-1 md:gap-5 md:px-14 md:pb-[72px]"
         style={{ background: AUTH_WINDOW_GRADIENT }}
       >
         <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">

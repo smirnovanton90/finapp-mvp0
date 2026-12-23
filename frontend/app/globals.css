@@ -920,7 +920,10 @@
 @keyframes auth-shell-expand-mobile {
   0%,
   20% {
-    padding: 16px;
+    padding-top: var(--auth-pad-top);
+    padding-right: var(--auth-pad-right);
+    padding-bottom: var(--auth-pad-bottom);
+    padding-left: var(--auth-pad-left);
   }
   100% {
     padding: 0;
@@ -1074,6 +1077,32 @@
 }
 .auth-form > *:nth-child(6) {
   animation-delay: 390ms;
+}
+.auth-shell {
+  --auth-pad-top: calc(16px + env(safe-area-inset-top, 0px));
+  --auth-pad-right: calc(16px + env(safe-area-inset-right, 0px));
+  --auth-pad-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  --auth-pad-left: calc(16px + env(safe-area-inset-left, 0px));
+  padding: var(--auth-pad-top) var(--auth-pad-right) var(--auth-pad-bottom) var(--auth-pad-left);
+}
+@media (min-width: 768px) {
+  .auth-shell {
+    padding: 28px;
+  }
+}
+@media (max-width: 767px) {
+  .auth-shell {
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+}
+.auth-shell.auth-shell-leaving {
+  overflow: hidden;
 }
 .auth-shell-leaving {
   pointer-events: none;

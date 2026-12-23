@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRef, useState, type PointerEvent } from "react";
 import { ArrowUpRight, Menu, X } from "lucide-react";
+import { Finatik3DMark } from "@/components/finatik-3d-mark";
 import { AI_ASSISTANT_ICON_PATH } from "@/lib/image-paths";
 import s from "./orbit.module.css";
 
@@ -108,16 +109,28 @@ export function Orbit() {
             ))}
           </g>
         </svg>
-        <div className={s.robot}>
-          <Image src={AI_ASSISTANT_ICON_PATH} width={760} height={760}
-            sizes="(max-width: 760px) 64vw, 36vw" alt="" priority draggable={false} />
-        </div>
         {satellites.map(([file, style]) => (
           <div className={style} key={file}>
             <Image src={`/images/${file}.png`} width={160} height={160} alt="" draggable={false} priority />
           </div>
         ))}
         <i className={s.dotOne} /><i className={s.dotTwo} /><i className={s.dotThree} />
+      </div>
+      <div className={s.markLayer}>
+        <Finatik3DMark
+          variant="landing"
+          fallback={
+            <Image
+              src={AI_ASSISTANT_ICON_PATH}
+              width={760}
+              height={760}
+              sizes="(max-width: 760px) 64vw, 36vw"
+              alt=""
+              priority
+              draggable={false}
+            />
+          }
+        />
       </div>
     </div>
   );

@@ -1029,6 +1029,16 @@
   position: absolute;
   inset: 0;
   background: linear-gradient(180deg, rgba(4, 3, 8, 0) 28%, rgba(4, 3, 8, 0.38) 100%);
+  pointer-events: none;
+}
+.auth-brand-visual {
+  inset: 0 0 146px 0;
+  z-index: 1;
+}
+@media (max-width: 767px) {
+  .auth-brand-visual {
+    inset: 0 0 96px 0;
+  }
 }
 .auth-brand-icon {
   animation: auth-brand-icon-float 6s ease-in-out infinite;

@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import type { CSSProperties, ReactNode } from "react";
 import { BrandIcon } from "@/components/brand-icon";
+import { Finatik3DMark } from "@/components/finatik-3d-mark";
 import { ACCENT, SIDEBAR_TEXT_INACTIVE } from "@/lib/colors";
 import { APP_BG_START, AUTH_WINDOW_GRADIENT } from "@/lib/gradients";
 import { cn } from "@/lib/utils";
@@ -41,7 +42,7 @@ export function AuthShell({
         <div className="auth-page-glow-b" />
       </div>
       <section
-        className="auth-brand-panel relative isolate flex h-[280px] flex-col justify-end gap-3 overflow-hidden rounded-[28px] px-6 pb-7 md:h-auto md:min-h-0 md:flex-1 md:gap-5 md:px-14 md:pb-[72px]"
+        className="auth-brand-panel relative isolate flex h-[clamp(320px,44svh,380px)] flex-col justify-end gap-3 overflow-hidden rounded-[28px] px-6 pb-7 md:h-auto md:min-h-0 md:flex-1 md:gap-5 md:px-14 md:pb-[72px]"
         style={{ background: AUTH_WINDOW_GRADIENT }}
       >
         <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -51,12 +52,13 @@ export function AuthShell({
           <div className="onboarding-wash-c" />
           <div className="auth-brand-shade" />
         </div>
-        <div className="auth-brand-content relative z-10 flex flex-col items-start gap-4 md:gap-6">
-          <BrandIcon
-            priority
-            alt=""
-            className="auth-brand-icon size-[56px] md:size-[88px]"
+        <div className="auth-brand-content auth-brand-visual pointer-events-none absolute z-[1]">
+          <Finatik3DMark
+            variant="auth"
+            fallback={<BrandIcon priority alt="" className="size-[120px] md:size-[190px]" />}
           />
+        </div>
+        <div className="auth-brand-content relative z-10 flex flex-col items-start gap-4 md:gap-6">
           <h1 className="auth-brand-title text-[40px] font-bold leading-none md:text-[76px]">
             ФИНАТИК
           </h1>

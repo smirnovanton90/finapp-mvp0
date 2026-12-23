@@ -1,0 +1,75 @@
+.root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  pointer-events: none;
+  user-select: none;
+}
+
+.glow {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 92%;
+  aspect-ratio: 1;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 9999px;
+  transform: translate(-50%, -50%);
+  background:
+    radial-gradient(circle, rgba(8, 6, 26, 0.5) 0%, rgba(11, 8, 32, 0.26) 38%, transparent 66%),
+    radial-gradient(circle at 62% 38%, rgba(255, 105, 170, 0.18) 0%, transparent 52%),
+    radial-gradient(circle at 36% 66%, rgba(52, 211, 153, 0.16) 0%, transparent 54%);
+  filter: blur(18px);
+  pointer-events: none;
+  max-width: 560px;
+  max-height: 560px;
+}
+
+.root[data-variant="landing"] .glow {
+  width: 76%;
+  max-width: 680px;
+  max-height: 680px;
+  background:
+    radial-gradient(circle, rgba(6, 4, 22, 0.46) 0%, rgba(10, 7, 30, 0.22) 40%, transparent 68%),
+    radial-gradient(circle at 60% 34%, rgba(255, 105, 170, 0.2) 0%, transparent 50%),
+    radial-gradient(circle at 34% 68%, rgba(52, 211, 153, 0.2) 0%, transparent 52%);
+  filter: blur(26px);
+}
+
+.placeholder {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 58%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(148, 135, 243, 0.28), transparent 68%);
+  filter: blur(20px);
+}
+
+.fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.fallback :global(img) {
+  width: min(62%, 220px);
+  height: auto;
+  object-fit: contain;
+  filter: drop-shadow(0 22px 42px rgba(80, 40, 180, 0.45));
+}
+
+.root :global(.finatik-3d-canvas) {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+}

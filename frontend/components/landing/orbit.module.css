@@ -68,7 +68,7 @@
     radial-gradient(ellipse 42% 57% at 75% 53%, #6142b5 0%, #382375 41%, transparent 93%),
     radial-gradient(ellipse 80% 130% at 95% 100%, #382575, transparent 83%),
     linear-gradient(115deg, #090814 12%, #130e28 57%, #171031);
-  overflow: hidden;
+  overflow: clip;
 }
 .hero::before {
   content: "";
@@ -142,9 +142,16 @@
 .space {
   width: 100%;
   height: 100%;
+  z-index: 1;
   transform-style: preserve-3d;
   transform: rotateX(calc(var(--y) * -13deg)) rotateY(calc(var(--x) * 14deg));
   transition: transform .7s cubic-bezier(.16,1,.3,1);
+}
+.markLayer {
+  position: absolute;
+  inset: -4%;
+  z-index: 2;
+  pointer-events: none;
 }
 .trails, .space > div, .space i { position: absolute; pointer-events: none; }
 .trails { inset: 0; width: 100%; height: 100%; }
@@ -398,6 +405,19 @@
   .brand img { width: 41px; }
   .headline h1 { font-size: 11vw; }
 }
+@media (min-width: 951px) {
+  .hero {
+    min-height: 180svh;
+    background-attachment: fixed;
+  }
+  .heroInner {
+    position: sticky;
+    top: 0;
+    height: 100svh;
+    min-height: 0;
+    max-height: 100svh;
+  }
+}
 @media (display-mode: standalone), (display-mode: fullscreen) {
   .page { height: 100dvh; overflow-y: auto; }
 }
@@ -405,4 +425,6 @@
   .page *, .page *::before { animation: none !important; transition: none !important; }
   .space { transform: none; }
   .replay { display: none; }
+  .hero { min-height: 0; background-attachment: scroll; }
+  .heroInner { position: relative; top: auto; height: auto; min-height: clamp(740px, 95svh, 1030px); max-height: none; }
 }

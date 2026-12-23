@@ -7,6 +7,13 @@ import { AuthShell, AuthTextLink, AUTH_PRIMARY_STYLE } from "@/components/auth-s
 import { Button } from "@/components/ui/button";
 import { AuthInput } from "@/components/ui/auth-input";
 import { ACCENT_FILL_LIGHT, RED } from "@/lib/colors";
+import {
+  cancelPageTransition,
+  PAGE_TRANSITION_TIMING,
+  startPageTransition,
+} from "@/lib/page-transition";
+
+const AUTH_WINDOW_EXPAND_MS = 920;
 
 const API_BASE =
   process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://localhost:8000";
@@ -59,6 +66,7 @@ export default function RegisterPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isLeaving, setIsLeaving] = useState(false);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -105,6 +113,19 @@ export default function RegisterPage() {
       return;
     }
 
+    setIsLeaving(true);
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reducedMotion) {
+      startPageTransition("onboarding");
+      await new Promise((resolve) => window.setTimeout(resolve, 100));
+    } else {
+      await new Promise((resolve) => window.setTimeout(resolve, AUTH_WINDOW_EXPAND_MS));
+      startPageTransition("onboarding");
+      await new Promise((resolve) =>
+        window.setTimeout(resolve, PAGE_TRANSITION_TIMING.onboarding.coverMs)
+      );
+    }
+
     const signInResult = await signIn("credentials", {
       redirect: false,
       login: trimmedLogin,
@@ -115,6 +136,8 @@ export default function RegisterPage() {
     setIsSubmitting(false);
 
     if (signInResult?.error) {
+      cancelPageTransition("onboarding");
+      setIsLeaving(false);
       setError("Регистрация завершена, но вход не удался. Попробуйте войти.");
       return;
     }
@@ -123,7 +146,7 @@ export default function RegisterPage() {
   }
 
   return (
-    <AuthShell>
+    <AuthShell leaving={isLeaving}>
       <h2 className="text-center text-2xl font-semibold leading-none text-white md:text-4xl md:leading-[1.125]">
         Регистрация
       </h2>

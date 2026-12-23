@@ -83,6 +83,7 @@ import {
 } from "@/lib/colors";
 
 import { AI_ASSISTANT_ICON_PATH } from "@/lib/image-paths";
+import { notifyPageTransitionReady } from "@/lib/page-transition";
 import { cn } from "@/lib/utils";
 
 /** Шапка карточек-подсказок — как у мобильного виджета доходов/расходов. */
@@ -1247,6 +1248,12 @@ function AssistantPageInner() {
     };
   }, [loading, anySending, messages.length, selectedProviderReady]);
 
+  useEffect(() => {
+    if (status === "loading" || loading) return;
+    const frame = window.requestAnimationFrame(() => notifyPageTransitionReady("assistant"));
+    return () => window.cancelAnimationFrame(frame);
+  }, [status, loading]);
+
   const onPickFiles = (fileList: FileList | File[] | null) => {
     if (!fileList || !fileList.length) return;
     addPendingFiles(Array.from(fileList));
@@ -1511,6 +1518,7 @@ function AssistantPageInner() {
   return (
     <div
       className={cn(
+        "assistant-page-enter",
         // На всю ширину области контента (скролл справа у края экрана).
         "flex min-h-0 w-full flex-1 flex-col gap-[10px]",
         // Desktop: тот же вертикальный inset 10px, что у главного сайдбара (p-[10px] на h-screen).

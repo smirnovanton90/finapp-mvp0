@@ -6,6 +6,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { BrandIcon } from "@/components/brand-icon";
 import { ACCENT, SIDEBAR_TEXT_INACTIVE } from "@/lib/colors";
 import { APP_BG_START, AUTH_WINDOW_GRADIENT } from "@/lib/gradients";
+import { cn } from "@/lib/utils";
 
 export const AUTH_PRIMARY_STYLE = {
   "--auth-primary-bg":
@@ -20,32 +21,55 @@ export const AUTH_GLASS_STYLE = {
   "--glass-bg-hover": "rgba(108, 93, 215, 0.4)",
 } as CSSProperties;
 
-export function AuthShell({ children }: { children: ReactNode }) {
+export function AuthShell({
+  children,
+  leaving = false,
+}: {
+  children: ReactNode;
+  leaving?: boolean;
+}) {
   return (
     <main
-      className="min-h-dvh p-4 md:flex md:h-dvh md:items-stretch md:gap-7 md:p-7"
+      className={cn(
+        "auth-shell relative min-h-dvh overflow-hidden p-4 md:flex md:h-dvh md:items-stretch md:gap-7 md:p-7",
+        leaving && "auth-shell-leaving"
+      )}
       style={{ background: APP_BG_START }}
     >
+      <div aria-hidden className="auth-page-glow pointer-events-none absolute inset-0 overflow-hidden">
+        <div className="auth-page-glow-a" />
+        <div className="auth-page-glow-b" />
+      </div>
       <section
-        className="flex h-[280px] flex-col justify-end gap-3 rounded-[28px] px-6 pb-7 md:h-auto md:min-h-0 md:flex-1 md:gap-5 md:px-14 md:pb-[72px]"
+        className="auth-brand-panel relative isolate flex h-[280px] flex-col justify-end gap-3 overflow-hidden rounded-[28px] px-6 pb-7 md:h-auto md:min-h-0 md:flex-1 md:gap-5 md:px-14 md:pb-[72px]"
         style={{ background: AUTH_WINDOW_GRADIENT }}
       >
-        <div className="flex flex-col items-start gap-4 md:gap-6">
+        <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
+          <div className="onboarding-wash-orbit" />
+          <div className="onboarding-wash-a" />
+          <div className="onboarding-wash-b" />
+          <div className="onboarding-wash-c" />
+          <div className="auth-brand-shade" />
+        </div>
+        <div className="auth-brand-content relative z-10 flex flex-col items-start gap-4 md:gap-6">
           <BrandIcon
             priority
             alt=""
-            className="size-[56px] md:size-[88px]"
+            className="auth-brand-icon size-[56px] md:size-[88px]"
           />
-          <h1 className="text-[40px] font-bold leading-none text-white md:text-[76px]">
+          <h1 className="auth-brand-title text-[40px] font-bold leading-none md:text-[76px]">
             ФИНАТИК
           </h1>
         </div>
-        <p className="text-base leading-snug md:text-xl" style={{ color: SIDEBAR_TEXT_INACTIVE }}>
+        <p
+          className="auth-brand-content relative z-10 text-base leading-snug md:text-xl"
+          style={{ color: SIDEBAR_TEXT_INACTIVE }}
+        >
           Полная картина Ваших финансов
         </p>
       </section>
-      <section className="mt-5 flex w-full flex-col justify-center md:mt-0 md:h-auto md:w-[520px] md:shrink-0 md:overflow-y-auto md:pl-9 md:pr-12">
-        <div className="flex w-full flex-col gap-[18px] md:gap-4">{children}</div>
+      <section className="auth-form-section relative z-10 mt-5 flex w-full flex-col justify-center md:mt-0 md:h-auto md:w-[520px] md:shrink-0 md:overflow-y-auto md:pl-9 md:pr-12">
+        <div className="auth-form flex w-full flex-col gap-[18px] md:gap-4">{children}</div>
       </section>
     </main>
   );

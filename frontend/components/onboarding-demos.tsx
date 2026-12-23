@@ -92,6 +92,44 @@ function formatCapitalAmount(value: number) {
   return value < 0 ? `−${formatted}` : formatted;
 }
 
+function CapitalGrowthRow({
+  value,
+  valueKey,
+  className,
+}: {
+  value: number;
+  valueKey?: string;
+  className?: string;
+}) {
+  const positive = value >= 0;
+  return (
+    <div
+      className={cn(
+        "flex items-center justify-between gap-3 rounded-[10px] border border-white/10 px-4 py-3",
+        className
+      )}
+      style={{ backgroundColor: MODAL_BG }}
+    >
+      <span
+        className="onboarding-capital-growth-label text-base font-semibold leading-5"
+        style={{ color: ACTIVE_TEXT_DARK }}
+      >
+        Прирост капитала
+      </span>
+      <span
+        key={valueKey}
+        className={cn(
+          "onboarding-capital-growth-value shrink-0 text-[22px] font-semibold leading-6 tracking-[-0.3px] tabular-nums",
+          valueKey && "onboarding-chip-in"
+        )}
+        style={{ color: positive ? GREEN : RED }}
+      >
+        {positive ? `+${formatDemoRub(value)}` : `−${formatDemoRub(Math.abs(value))}`}
+      </span>
+    </div>
+  );
+}
+
 export const CAPITAL_ITEMS = [
   {
     id: "cash",
@@ -182,7 +220,7 @@ function NetCapitalCard({
   const monthStartKey = `${year}-${month}-01`;
   const yearStartKey = `${year}-01-01`;
   return (
-    <div className="flex flex-col gap-2">
+    <div className="onboarding-capital-summary flex flex-col gap-2">
       <div className="flex items-center gap-2">
         <Image
           src="/images/dashboard-widgets/net-worth.png"
@@ -310,34 +348,38 @@ export function CapitalStage({ revealedCount }: { revealedCount: number }) {
   const showDynamics = revealedCount >= CAPITAL_ITEMS.length;
 
   return (
-    <div className="flex flex-col gap-4">
-      {assetItems.length > 0 ? (
-        <CapitalGroup title="Активы">
-          {assetItems.map((item) => (
-            <CapitalCard
-              key={item.id}
-              iconSrc={item.iconSrc}
-              title={item.title}
-              amount={formatCapitalAmount(item.amount)}
-              tone={item.tone}
-              entering
-            />
-          ))}
-        </CapitalGroup>
-      ) : null}
-      {liabilityItems.length > 0 ? (
-        <CapitalGroup title="Обязательства">
-          {liabilityItems.map((item) => (
-            <CapitalCard
-              key={item.id}
-              iconSrc={item.iconSrc}
-              title={item.title}
-              amount={formatCapitalAmount(item.amount)}
-              tone={item.tone}
-              entering
-            />
-          ))}
-        </CapitalGroup>
+    <div className="onboarding-capital-stage flex flex-col gap-4">
+      {assetItems.length > 0 || liabilityItems.length > 0 ? (
+        <div className="onboarding-capital-groups flex flex-col gap-4">
+          {assetItems.length > 0 ? (
+            <CapitalGroup title="Активы">
+              {assetItems.map((item) => (
+                <CapitalCard
+                  key={item.id}
+                  iconSrc={item.iconSrc}
+                  title={item.title}
+                  amount={formatCapitalAmount(item.amount)}
+                  tone={item.tone}
+                  entering
+                />
+              ))}
+            </CapitalGroup>
+          ) : null}
+          {liabilityItems.length > 0 ? (
+            <CapitalGroup title="Обязательства">
+              {liabilityItems.map((item) => (
+                <CapitalCard
+                  key={item.id}
+                  iconSrc={item.iconSrc}
+                  title={item.title}
+                  amount={formatCapitalAmount(item.amount)}
+                  tone={item.tone}
+                  entering
+                />
+              ))}
+            </CapitalGroup>
+          ) : null}
+        </div>
       ) : null}
       <NetCapitalCard amount={displayAmount} showDynamics={showDynamics} />
     </div>
@@ -566,11 +608,11 @@ export function ChatDemoStage({ playback = "loop", example }: DemoProps & {
     ? CHAT_DEMO_SCENES[0] : CHAT_DEMO_SCENES[cycle % CHAT_DEMO_SCENES.length];
 
   return (
-    <div className="flex min-h-[22rem] flex-col gap-3" key={scene.id}>
+    <div className="onboarding-chat-stage flex min-h-[22rem] flex-col gap-3" key={scene.id}>
       {scene.kind === "chat" && phase !== "start" ? (
         <div className={cn("flex w-full flex-col items-end", !reducedMotion && "ai-chat-user-enter")}>
           <div
-            className="max-w-[min(92%,20rem)] rounded-[9px] px-[15px] py-[10px] text-left text-base font-normal leading-relaxed text-white"
+            className="onboarding-chat-bubble max-w-[min(92%,20rem)] rounded-[9px] px-[15px] py-[10px] text-left text-base font-normal leading-relaxed text-white"
             style={{ backgroundColor: ACCENT }}
           >
             {scene.userText}
@@ -634,12 +676,14 @@ function DemoCashflowCard({
   showFact = true,
   showBudgets = false,
   budgetPulse = 0,
+  className,
 }: {
   direction: "income" | "expense";
   categories: readonly DemoCashflowCategory[];
   showFact?: boolean;
   showBudgets?: boolean;
   budgetPulse?: number;
+  className?: string;
 }) {
   const isIncome = direction === "income";
   const amountColor = isIncome ? GREEN : RED;
@@ -649,7 +693,7 @@ function DemoCashflowCard({
   const showFactTotal = showFact && factTotal > 0;
   const showBudgetTotal = showBudgets && budgetTotal > 0;
   return (
-    <article className="overflow-hidden rounded-[10px]">
+    <article className={cn("overflow-hidden rounded-[10px]", className)}>
       <div className="flex items-center gap-2 px-4 py-2.5" style={{ backgroundColor: headerBg }}>
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {showFactTotal || (!showFactTotal && !showBudgetTotal) ? (
@@ -760,13 +804,12 @@ export function AnalyticsStage({ playback = "loop" }: DemoProps) {
   const incomeTotal = DEMO_INCOME_CATEGORIES.reduce((sum, row) => sum + row.amount, 0);
   const expenseTotal = DEMO_EXPENSE_CATEGORIES.reduce((sum, row) => sum + row.amount, 0);
   const capitalGrowth = incomeTotal - expenseTotal;
-  const capitalPositive = capitalGrowth >= 0;
   const month = currentMonthLabel();
 
   return (
-    <div className="flex flex-col gap-2.5">
-      <div className="flex shrink-0 flex-col gap-2.5">
-        <div className="flex items-center gap-2">
+    <div className="onboarding-analytics-stage flex flex-col gap-2.5">
+      <div className="onboarding-analytics-main flex shrink-0 flex-col gap-2.5">
+        <div className="onboarding-analytics-header flex items-center gap-2">
           <Image
             src="/images/dashboard-widgets/cashflow.png"
             width={36}
@@ -788,26 +831,22 @@ export function AnalyticsStage({ playback = "loop" }: DemoProps) {
             </p>
           </div>
         </div>
-        <DemoCashflowCard direction="income" categories={DEMO_INCOME_CATEGORIES} />
-        <DemoCashflowCard direction="expense" categories={DEMO_EXPENSE_CATEGORIES} />
-        <div className="flex items-baseline justify-between gap-3 px-1 pt-1">
-          <span className="text-base font-semibold leading-5" style={{ color: ACTIVE_TEXT_DARK }}>
-            Прирост капитала
-          </span>
-          <span
-            className="shrink-0 text-[22px] font-semibold leading-6 tracking-[-0.3px] tabular-nums"
-            style={{ color: capitalPositive ? GREEN : RED }}
-          >
-            {capitalPositive
-              ? `+${formatDemoRub(capitalGrowth)}`
-              : `−${formatDemoRub(Math.abs(capitalGrowth))}`}
-          </span>
-        </div>
+        <DemoCashflowCard
+          className="onboarding-analytics-card"
+          direction="income"
+          categories={DEMO_INCOME_CATEGORIES}
+        />
+        <DemoCashflowCard
+          className="onboarding-analytics-card"
+          direction="expense"
+          categories={DEMO_EXPENSE_CATEGORIES}
+        />
+        <CapitalGrowthRow className="onboarding-analytics-total" value={capitalGrowth} />
       </div>
       <div
         key={cycle}
         className={cn(
-          "mt-3 flex h-[9.5rem] w-full shrink-0 flex-col gap-2",
+          "onboarding-analytics-insight mt-3 flex h-[9.5rem] w-full shrink-0 flex-col gap-2",
           phase === "reply" && !reducedMotion && "ai-chat-reply-enter"
         )}
       >
@@ -895,18 +934,20 @@ function DemoPaymentsPlate({
   title,
   countLabel,
   children,
+  className,
 }: {
   kind: "today" | "overdue";
   title: string;
   countLabel: string;
   children: ReactNode;
+  className?: string;
 }) {
   const headerClass = kind === "today" ? "asset-plan-nav-shimmer" : "asset-overdue-nav-shimmer";
   const bodyFill = kind === "today" ? ORANGE_FILL : OVERDUE_FILL;
   const headerIcon =
     kind === "today" ? transactionTypeIconPath("PLANNED") : "/images/assistant-prompts/scheduled.png";
   return (
-    <article className="overflow-hidden rounded-[10px]">
+    <article className={cn("overflow-hidden rounded-[10px]", className)}>
       <div className={cn(headerClass, "flex items-center gap-2 px-4 py-2")}>
         <Image
           src={headerIcon}
@@ -936,9 +977,9 @@ export function PlannedPaymentsStage({ playback = "loop" }: DemoProps) {
   });
 
   return (
-    <div className="flex flex-col gap-2.5">
-      <div className="flex shrink-0 flex-col gap-2.5">
-        <div className="flex items-center gap-2">
+    <div className="onboarding-payments-stage flex flex-col gap-2.5">
+      <div className="onboarding-payments-main flex shrink-0 flex-col gap-2.5">
+        <div className="onboarding-payments-header flex items-center gap-2">
           <Image
             src="/images/transaction-type/planned.png"
             width={36}
@@ -950,17 +991,27 @@ export function PlannedPaymentsStage({ playback = "loop" }: DemoProps) {
           />
           <h2 className="text-lg font-semibold leading-5 tracking-[-0.2px] text-white/95">Платежи</h2>
         </div>
-        <DemoPaymentsPlate kind="today" title="На сегодня" countLabel="1 платёж">
+        <DemoPaymentsPlate
+          className="onboarding-payments-plate"
+          kind="today"
+          title="На сегодня"
+          countLabel="1 платёж"
+        >
           <DemoPaymentRow {...DEMO_TODAY_PAYMENT} />
         </DemoPaymentsPlate>
-        <DemoPaymentsPlate kind="overdue" title="Просроченные" countLabel="1 платёж">
+        <DemoPaymentsPlate
+          className="onboarding-payments-plate"
+          kind="overdue"
+          title="Просроченные"
+          countLabel="1 платёж"
+        >
           <DemoPaymentRow {...DEMO_OVERDUE_PAYMENT} />
         </DemoPaymentsPlate>
       </div>
       <div
         key={cycle}
         className={cn(
-          "mt-3 flex min-h-[14rem] w-full shrink-0 flex-col gap-2",
+          "onboarding-payments-insight mt-3 flex min-h-[14rem] w-full shrink-0 flex-col gap-2",
           phase === "reply" && !reducedMotion && "ai-chat-reply-enter"
         )}
       >
@@ -1089,7 +1140,6 @@ export function BudgetsStage({ includePlans }: { includePlans?: boolean }) {
   const visibleIncome = incomeFact + (showBudgets ? incomeBudgetGap : 0);
   const visibleExpense = expenseFact + (showBudgets ? expenseBudgetGap : 0);
   const capitalValue = visibleIncome - visibleExpense;
-  const capitalPositive = capitalValue >= 0;
   const month = currentMonthLabel();
   const layerLabel = showBudgets ? "Факт + план" : "Факт";
 
@@ -1110,9 +1160,9 @@ export function BudgetsStage({ includePlans }: { includePlans?: boolean }) {
   }, [includePlans]);
 
   return (
-    <div className="flex flex-col gap-2.5">
-      <div className="flex shrink-0 flex-col gap-2">
-        <div className="flex items-center gap-2">
+    <div className="onboarding-budgets-stage flex flex-col gap-2.5">
+      <div className="onboarding-budgets-list flex shrink-0 flex-col gap-2">
+        <div className="onboarding-budgets-list-header flex items-center gap-2">
           <Image
             src="/images/dashboard-widgets/goals.png"
             width={36}
@@ -1130,8 +1180,8 @@ export function BudgetsStage({ includePlans }: { includePlans?: boolean }) {
           ))}
         </div>
       </div>
-      <div className="mt-5 flex shrink-0 flex-col gap-2">
-        <div className="flex items-center gap-2">
+      <div className="onboarding-budgets-cashflow mt-8 flex shrink-0 flex-col gap-2">
+        <div className="onboarding-budgets-cashflow-header flex items-center gap-2">
           <Image
             src="/images/dashboard-widgets/cashflow.png"
             width={36}
@@ -1161,6 +1211,7 @@ export function BudgetsStage({ includePlans }: { includePlans?: boolean }) {
           </span>
         </div>
         <DemoCashflowCard
+          className="onboarding-budgets-income"
           direction="income"
           categories={DEMO_BUDGET_INCOME}
           showFact
@@ -1168,26 +1219,18 @@ export function BudgetsStage({ includePlans }: { includePlans?: boolean }) {
           budgetPulse={budgetPulse}
         />
         <DemoCashflowCard
+          className="onboarding-budgets-expense"
           direction="expense"
           categories={DEMO_BUDGET_EXPENSE}
           showFact
           showBudgets={showBudgets}
           budgetPulse={budgetPulse}
         />
-        <div className="flex items-baseline justify-between gap-3 px-1 pt-1">
-          <span className="text-base font-semibold leading-5" style={{ color: ACTIVE_TEXT_DARK }}>
-            Прирост капитала
-          </span>
-          <span
-            key={`capital-${budgetPulse}-${capitalValue}`}
-            className="shrink-0 text-[22px] font-semibold leading-6 tracking-[-0.3px] tabular-nums onboarding-chip-in"
-            style={{ color: capitalPositive ? GREEN : RED }}
-          >
-            {capitalPositive
-              ? `+${formatDemoRub(capitalValue)}`
-              : `−${formatDemoRub(Math.abs(capitalValue))}`}
-          </span>
-        </div>
+        <CapitalGrowthRow
+          className="onboarding-budgets-total"
+          value={capitalValue}
+          valueKey={`capital-${budgetPulse}-${capitalValue}`}
+        />
       </div>
     </div>
   );
@@ -1203,11 +1246,11 @@ export function AdviceDemoStage({ playback = "loop", price = 100_000 }: DemoProp
   const months = ["", "один месяц", "два месяца", "три месяца"][delay] ?? (delay + " мес.");
 
   return (
-    <div className="flex min-h-[16rem] flex-col gap-3" key={cycle}>
+    <div className="onboarding-advice-stage flex min-h-[16rem] flex-col gap-3" key={cycle}>
       {phase !== "start" ? (
         <div className={cn("flex w-full flex-col items-end", !reducedMotion && "ai-chat-user-enter")}>
           <div
-            className="max-w-[min(92%,20rem)] rounded-[9px] px-[15px] py-[10px] text-left text-base font-normal leading-relaxed text-white"
+            className="onboarding-chat-bubble max-w-[min(92%,20rem)] rounded-[9px] px-[15px] py-[10px] text-left text-base font-normal leading-relaxed text-white"
             style={{ backgroundColor: ACCENT }}
           >
             Я хочу купить себе новый телефон за {price.toLocaleString("ru-RU")}&nbsp;рублей.
@@ -1238,21 +1281,16 @@ export function AdviceDemoStage({ playback = "loop", price = 100_000 }: DemoProp
 
 export function FinaleStage() {
   return (
-    <div className="flex flex-1 flex-col items-center justify-center py-6">
-      <span
-        className="flex size-28 items-center justify-center overflow-hidden rounded-full"
-        style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
-      >
-        <Image
-          src={AI_ASSISTANT_ICON_PATH}
-          alt=""
-          width={96}
-          height={96}
-          unoptimized
-          priority
-          className="size-24 object-contain"
-        />
-      </span>
+    <div className="onboarding-finale flex flex-1 flex-col items-center justify-center py-6">
+      <Image
+        src={AI_ASSISTANT_ICON_PATH}
+        alt=""
+        width={96}
+        height={96}
+        unoptimized
+        priority
+        className="onboarding-finale-icon size-24 object-contain"
+      />
     </div>
   );
 }

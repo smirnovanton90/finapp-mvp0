@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import Image from "next/image";
 import { createPortal } from "react-dom";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { ChevronRight } from "lucide-react";
 import { BrandIcon } from "@/components/brand-icon";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,11 @@ import { useAccountingStart } from "@/components/accounting-start-context";
 import { useMobileOverlayScrollLock } from "@/hooks/use-mobile-overlay-scroll-lock";
 import { startAiChatOnboarding } from "@/lib/api";
 import { ACCENT, ACTIVE_TEXT_DARK } from "@/lib/colors";
+import {
+  cancelPageTransition,
+  notifyPageTransitionReady,
+  startPageTransition,
+} from "@/lib/page-transition";
 import { REPORT_SETTINGS_PANEL_STYLE } from "@/lib/gradients";
 import {
   MOBILE_SHEET_BUTTON_CLASS,
@@ -41,10 +46,18 @@ function todayKey(): string {
   return `${y}-${m}-${d}`;
 }
 
-function StepDots({ step, titleId }: { step: number; titleId: string }) {
+function StepDots({
+  step,
+  titleId,
+  className,
+}: {
+  step: number;
+  titleId: string;
+  className?: string;
+}) {
   return (
     <div
-      className="flex items-center justify-center gap-1.5"
+      className={cn("flex items-center justify-center gap-1.5", className)}
       role="progressbar"
       aria-valuemin={1}
       aria-valuemax={LAST_STEP + 1}
@@ -115,12 +128,18 @@ const STEPS: { title: string; body: string; stage: ReactNode; stageAbove?: boole
 // The portal needs document.body and must be absent during server rendering and hydration.
 const subscribeToMount = () => () => {};
 
-export function FirstLoadOnboarding() {
+export function FirstLoadOnboarding({
+  onTransitionHoldChange,
+}: {
+  onTransitionHoldChange?: (hold: boolean) => void;
+}) {
   const router = useRouter();
+  const pathname = usePathname();
   const { setAccountingStartDate, setPendingDateConfirmation } = useAccountingStart();
   const [step, setStep] = useState(0);
   const mounted = useSyncExternalStore(subscribeToMount, () => true, () => false);
   const [saving, setSaving] = useState(false);
+  const [leaving, setLeaving] = useState<"assistant" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [warping, setWarping] = useState(false);
   const [arriving, setArriving] = useState(false);
@@ -142,6 +161,18 @@ export function FirstLoadOnboarding() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!mounted) return;
+    const frame = window.requestAnimationFrame(() => notifyPageTransitionReady("onboarding"));
+    return () => window.cancelAnimationFrame(frame);
+  }, [mounted]);
+
+  useEffect(() => {
+    if (leaving !== "assistant" || pathname !== "/assistant") return;
+    const timer = window.setTimeout(() => onTransitionHoldChange?.(false), 900);
+    return () => window.clearTimeout(timer);
+  }, [leaving, onTransitionHoldChange, pathname]);
+
   const stopWarp = useCallback(() => {
     if (warpTimer.current !== null) {
       window.clearTimeout(warpTimer.current);
@@ -161,6 +192,12 @@ export function FirstLoadOnboarding() {
       setSaving(true);
       setError(null);
       setPendingDateConfirmation(false);
+      const leavingForAssistant = destination === "assistant";
+      if (leavingForAssistant) {
+        onTransitionHoldChange?.(true);
+        setLeaving("assistant");
+        startPageTransition("assistant");
+      }
       try {
         await setAccountingStartDate(todayKey(), { skipLoading: true });
         if (destination === "assistant") {
@@ -174,11 +211,16 @@ export function FirstLoadOnboarding() {
         }
         router.push("/dashboard");
       } catch {
+        if (leavingForAssistant) {
+          onTransitionHoldChange?.(false);
+          cancelPageTransition("assistant");
+          setLeaving(null);
+        }
         setSaving(false);
         setError("Не удалось открыть кабинет. Попробуйте ещё раз.");
       }
     },
-    [router, saving, setAccountingStartDate, setPendingDateConfirmation]
+    [onTransitionHoldChange, router, saving, setAccountingStartDate, setPendingDateConfirmation]
   );
 
   const goBack = useCallback(() => {
@@ -254,13 +296,15 @@ export function FirstLoadOnboarding() {
           : "Дальше";
   const showPrimaryChevron =
     step > 0 && step < LAST_STEP && !(step === capitalStep && capitalRevealed < CAPITAL_ITEMS.length);
+  const centeredHeroStep = step === 0 || step === LAST_STEP;
 
   return createPortal(
     <div
       ref={rootRef}
       className={cn(
         "onboarding-root fixed inset-0 z-[130] flex items-stretch justify-center bg-black md:items-center",
-        warping && "is-warping"
+        warping && "is-warping",
+        leaving === "assistant" && "is-finishing-assistant"
       )}
       role="dialog"
       aria-modal="true"
@@ -288,17 +332,26 @@ export function FirstLoadOnboarding() {
             setArriving(false);
           }}
         >
+          <div className="onboarding-wash-orbit" />
           <div className="onboarding-wash-a" />
           <div className="onboarding-wash-b" />
           <div className="onboarding-wash-c" />
         </div>
       </div>
-      <div className="relative flex h-full min-h-0 w-full max-w-[440px] flex-col px-5 pt-4 md:h-[min(844px,100%)]">
-        <header className="flex h-11 shrink-0 items-center gap-2">
+      <div
+        className={cn(
+          "onboarding-shell relative flex h-full min-h-0 w-full max-w-[440px] flex-col px-5 pt-4",
+          "md:mx-auto md:grid md:max-w-[1360px] md:grid-cols-[clamp(280px,32vw,440px)_minmax(0,1fr)] md:gap-x-6 md:px-6 md:pb-6 md:pt-0 lg:gap-x-8 lg:px-8 lg:pb-8 xl:gap-x-16 xl:px-16",
+          centeredHeroStep
+            ? "md:grid-rows-[auto_minmax(0,1fr)_auto]"
+            : "md:grid-rows-[auto_minmax(0,1fr)]"
+        )}
+      >
+        <header className="flex h-11 shrink-0 items-center gap-2 md:col-span-2 md:row-start-1 md:h-20">
           {step > 0 ? (
             <button
               type="button"
-              className="flex size-11 items-center justify-center rounded-lg text-white/80 transition-colors hover:bg-white/10 active:scale-95 motion-reduce:transform-none"
+              className="flex size-11 items-center justify-center rounded-lg text-white/80 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 active:scale-95 motion-reduce:transform-none"
               aria-label="Назад"
               onClick={goBack}
             >
@@ -316,7 +369,7 @@ export function FirstLoadOnboarding() {
           )}
           <button
             type="button"
-            className="ml-auto flex size-11 items-center justify-center rounded-lg disabled:opacity-50"
+            className="ml-auto flex size-11 items-center justify-center rounded-lg transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 active:scale-95 disabled:opacity-50 motion-reduce:transform-none"
             aria-label="Пропустить"
             disabled={saving}
             onClick={() => void finish("app")}
@@ -332,42 +385,63 @@ export function FirstLoadOnboarding() {
           </button>
         </header>
 
-        <div
-          key={step}
-          className={cn(
-            "flex min-h-0 flex-1 flex-col pt-4",
-            arriving
-              ? "onboarding-arrive"
-              : "animate-in fade-in duration-300 motion-reduce:animate-none"
-          )}
-        >
-          {step === 0 ? (
-            <div className="onboarding-hero flex flex-1 flex-col items-center justify-center pb-6 text-center">
-              <div ref={markRef} className="onboarding-hero-mark">
-                <BrandIcon alt="" className="size-24" priority />
+        {centeredHeroStep ? (
+          <div
+            key={step}
+            className={cn(
+              "flex min-h-0 flex-1 flex-col pt-4 md:col-span-2 md:row-start-2 md:min-h-0 md:overflow-y-auto md:pt-0",
+              arriving
+                ? "onboarding-arrive"
+                : "animate-in fade-in duration-300 motion-reduce:animate-none"
+            )}
+          >
+            {step === 0 ? (
+              <div className="onboarding-hero flex flex-1 flex-col items-center justify-center pb-6 text-center md:pb-0">
+                <div ref={markRef} className="onboarding-hero-mark">
+                  <BrandIcon alt="" className="size-24 md:size-36 xl:size-40" priority />
+                </div>
+                <div className="onboarding-hero-copy">
+                  <h1
+                    id={titleId}
+                    className="mt-8 text-[40px] font-semibold leading-[1.125] md:mt-10 md:text-[64px] xl:text-[72px]"
+                    style={{ color: ACTIVE_TEXT_DARK }}
+                  >
+                    {current.title}
+                  </h1>
+                  <p
+                    className="mt-3 max-w-[22rem] text-lg leading-[1.125] md:mt-5 md:max-w-[36rem] md:text-2xl xl:text-[28px]"
+                    style={{ color: ACTIVE_TEXT_DARK }}
+                  >
+                    Ваш личный
+                    <br />
+                    <span style={{ color: ACCENT }}>ИИ-ассистент</span> по финансам
+                  </p>
+                </div>
               </div>
-              <div className="onboarding-hero-copy">
-                <h1
-                  id={titleId}
-                  className="mt-8 text-[40px] font-semibold leading-[1.125]"
-                  style={{ color: ACTIVE_TEXT_DARK }}
-                >
-                  {current.title}
-                </h1>
-                <p
-                  className="mt-3 max-w-[22rem] text-lg leading-[1.125]"
-                  style={{ color: ACTIVE_TEXT_DARK }}
-                >
-                  Ваш личный
-                  <br />
-                  <span style={{ color: ACCENT }}>ИИ-ассистент</span> по финансам
-                </p>
+            ) : (
+              <div className="onboarding-stage-scroll flex min-h-0 flex-1 flex-col overflow-y-auto md:overscroll-contain">
+                <div className="my-auto flex min-h-0 flex-col py-2">{current.stage}</div>
               </div>
-            </div>
-          ) : (
-            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+            )}
+          </div>
+        ) : (
+          <div
+            className={cn(
+              "onboarding-stage-panel flex min-h-0 flex-1 flex-col pt-4 md:col-start-2 md:row-start-2 md:min-h-0 md:overflow-hidden md:p-6 lg:p-7 xl:p-9",
+              arriving && "onboarding-arrive"
+            )}
+            style={
+              {
+                "--onboarding-panel-bg": REPORT_SETTINGS_PANEL_STYLE.backgroundImage,
+              } as CSSProperties
+            }
+          >
+            <div
+              key={step}
+              className="onboarding-stage-scroll flex min-h-0 flex-1 flex-col overflow-y-auto md:overscroll-contain animate-in fade-in duration-300 motion-reduce:animate-none"
+            >
               {current.stageAbove ? (
-                <div className="flex min-h-0 flex-1 flex-col justify-center py-2">
+                <div className="my-auto flex min-h-0 flex-col py-2">
                   {step === capitalStep ? (
                     <CapitalStage revealedCount={capitalRevealed} />
                   ) : step === budgetsStep ? (
@@ -382,39 +456,63 @@ export function FirstLoadOnboarding() {
                 </div>
               )}
             </div>
-          )}
-        </div>
+          </div>
+        )}
 
         <footer
-          className="-mx-5 shrink-0 rounded-t-[24px] border-t border-white/10 px-5 pb-4 pt-5"
-          style={{
-            ...REPORT_SETTINGS_PANEL_STYLE,
-            boxShadow: "0 -18px 48px rgba(0, 0, 0, 0.45)",
-          }}
+          className={cn(
+            "onboarding-footer -mx-5 shrink-0 rounded-t-[24px] border-t border-white/10 px-5 pb-4 pt-5",
+            step === 0
+              ? "md:col-span-2 md:row-start-3 md:w-full md:max-w-[340px] md:justify-self-center md:self-start"
+              : step === LAST_STEP
+                ? "md:col-span-2 md:row-start-3 md:w-full md:max-w-[760px] md:justify-self-center md:self-start md:text-center"
+                : "md:col-start-1 md:row-start-2 md:w-full md:max-w-[460px] md:justify-self-start md:self-center"
+          )}
+          style={
+            {
+              "--onboarding-footer-bg": REPORT_SETTINGS_PANEL_STYLE.backgroundImage,
+            } as CSSProperties
+          }
         >
           {step > 0 ? (
-            <div className="mb-5">
+            <div
+              className={cn(
+                "mb-5 md:mb-8",
+                step === LAST_STEP && "md:mx-auto md:max-w-[720px]"
+              )}
+            >
               <h1
                 id={titleId}
-                className="text-[28px] font-medium leading-[1.125]"
+                className="text-[28px] font-medium leading-[1.125] md:text-[38px] lg:text-[42px] xl:text-[46px]"
                 style={{ color: ACTIVE_TEXT_DARK }}
               >
                 {current.title}
               </h1>
-              <p className="mt-3 text-base leading-5" style={{ color: ACTIVE_TEXT_DARK }}>
+              <p
+                className={cn(
+                  "mt-3 text-base leading-5 md:mt-4 md:text-lg md:leading-6",
+                  step === LAST_STEP ? "md:mx-auto md:max-w-[34rem]" : "md:max-w-[28rem]"
+                )}
+                style={{ color: ACTIVE_TEXT_DARK }}
+              >
                 {current.body}
               </p>
             </div>
           ) : null}
           {error ? (
-            <p className="mb-3 text-sm" style={{ color: "#FB4C4F" }} role="alert">
+            <p className="mb-3 text-sm md:text-base" style={{ color: "#FB4C4F" }} role="alert">
               {error}
             </p>
           ) : null}
           <Button
             type="button"
             variant="authPrimary"
-            className={cn(MOBILE_SHEET_BUTTON_CLASS, "w-full")}
+            className={cn(
+              MOBILE_SHEET_BUTTON_CLASS,
+              "w-full md:h-14 md:text-base",
+              step > 0 && "md:max-w-[360px]",
+              step === LAST_STEP && "md:mx-auto"
+            )}
             style={MOBILE_SHEET_PRIMARY_BUTTON_STYLE}
             disabled={saving}
             onClick={onPrimary}
@@ -422,7 +520,7 @@ export function FirstLoadOnboarding() {
             {primaryLabel}
             {showPrimaryChevron ? <ChevronRight className="size-4" strokeWidth={1.5} /> : null}
           </Button>
-          <div className="pt-4">
+          <div className="pt-4 md:pt-6">
             <StepDots step={step} titleId={titleId} />
           </div>
         </footer>

@@ -12,6 +12,10 @@ export const FILTER_PAGES = [
   "/goals",
   "/categories",
   "/counterparties",
+  "/reports/plan-fact",
+  "/reports/income-expense-by-period",
+  "/reports/assets-dynamics",
+  "/reports/counterparty-settlements",
 ] as const;
 
 /**

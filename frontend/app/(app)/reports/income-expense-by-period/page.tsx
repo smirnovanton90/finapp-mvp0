@@ -8,7 +8,6 @@ import {
 } from "@/lib/forecast-plan";
 import { CASHFLOW_LAYER_FILTER_OPTIONS } from "@/lib/dashboard-layers";
 import {
-  WidgetFilterButton,
   WidgetFilterDialog,
   type WidgetFilterOption,
 } from "@/components/widget-filter-dialog";
@@ -36,23 +35,44 @@ import {
   TransactionOut,
 } from "@/lib/api";
 import { minorToRubCents } from "@/lib/amount-rub";
-import { Label } from "@/components/ui/label";
-import { Tooltip } from "@/components/ui/tooltip";
-import { FilterSection } from "@/components/filter-panel";
 import { DateField } from "@/components/ui/form-field";
 import { useAccountingStart } from "@/components/accounting-start-context";
 import { ItemSelector } from "@/components/item-selector";
 import { CategorySelector } from "@/components/category-selector";
 import { CounterpartySelector } from "@/components/counterparty-selector";
-import { SegmentedSelector } from "@/components/ui/segmented-selector";
+import { FilterSectionTitle } from "@/components/filter-section-title";
+import { MobileFilterChips } from "@/components/mobile-filter-chips";
+import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
+import { useSidebar } from "@/components/ui/sidebar-context";
+import { QuickFilterChip } from "@/components/quick-filter-chip";
+import {
+  ReportChartHint,
+  ReportChartLegend,
+  ReportChartReadout,
+  ReportFilterPortal,
+  ReportPage,
+  ReportPanel,
+  formatReportPeriodShort,
+  useOpenReportFilters,
+} from "@/components/reports/report-ui";
 import {
   buildCategoryDescendants,
   buildCategoryLookup,
   CategoryNode,
   makeCategoryPathKey,
 } from "@/lib/categories";
-import { ACCENT, ACCENT2, ACTIVE_TEXT_DARK, BACKGROUND_DT, GREEN, MODAL_BG, PLACEHOLDER_COLOR_DARK, RED } from "@/lib/colors";
-import { PINK_GRADIENT } from "@/lib/gradients";
+import {
+  ACCENT,
+  ACCENT2,
+  ACTIVE_TEXT_DARK,
+  BACKGROUND_DT,
+  GREEN,
+  MODAL_BG,
+  PLACEHOLDER_COLOR_DARK,
+  RED,
+  TX_HEADER_EXPENSE_BG,
+  TX_HEADER_INCOME_BG,
+} from "@/lib/colors";
 import {
   formatWeekPeriodAsDateRange,
   getForecastPresetEnd,
@@ -66,7 +86,7 @@ import {
   ReportPeriodGranularity,
   toDateKey,
 } from "@/lib/report-period-utils";
-import { ChevronDown, ChevronRight, Info, MessageSquare } from "lucide-react";
+import { ChevronDown, ChevronRight, MessageSquare } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table,
@@ -1201,6 +1221,8 @@ type CategoryPathOption = { l1: string; l2: string; l3: string };
 
 export default function IncomeExpenseDynamicsPage() {
   const { data: session } = useSession();
+  const { openFilters } = useSidebar();
+  const openFiltersPanel = useOpenReportFilters();
   const { accountingStartDate } = useAccountingStart();
   // «Сегодня» — по выбранному поясу отображения (сутки 00:00–24:00).
   const todayKey = todayDateKey();
@@ -2447,415 +2469,628 @@ export default function IncomeExpenseDynamicsPage() {
     </>
   );
 
+  const historyChipOptions: { value: HistoryPresetKey; label: string }[] = [
+    { value: "all", label: "Всё" },
+    { value: "last_month", label: "Мес" },
+    { value: "last_quarter", label: "Квартал" },
+    { value: "last_year", label: "Год" },
+    { value: "custom", label: "Свой" },
+  ];
+  const forecastChipOptions: { value: ForecastPresetKey; label: string }[] = [
+    { value: "next_month", label: "Мес" },
+    { value: "next_quarter", label: "Квартал" },
+    { value: "next_year", label: "Год" },
+    { value: "custom", label: "Свой" },
+  ];
+
+  const viewOptions = [
+    { value: "BOTH" as const, label: "Доход и расход", activeColor: undefined },
+    { value: "INCOME" as const, label: "Доход", activeColor: TX_HEADER_INCOME_BG },
+    { value: "EXPENSE" as const, label: "Расход", activeColor: TX_HEADER_EXPENSE_BG },
+  ];
+
+  const granularityOptions = [
+    { value: "day" as const, label: "Д", fullLabel: "День", ariaLabel: "День" },
+    { value: "week" as const, label: "Н", fullLabel: "Неделя", ariaLabel: "Неделя" },
+    { value: "month" as const, label: "М", fullLabel: "Месяц", ariaLabel: "Месяц" },
+    { value: "year" as const, label: "Г", fullLabel: "Год", ariaLabel: "Год" },
+  ];
+
+  const detailFilterCount =
+    (selectedItemIds.size > 0 ? 1 : 0) +
+    (selectedCounterpartyIds.size > 0 ? 1 : 0) +
+    (selectedCategoryFilterKeys.size > 0 ? 1 : 0);
+
+  const hasAnyFilter =
+    reportKind !== "BOTH" ||
+    granularity !== "month" ||
+    historyPreset !== "last_month" ||
+    forecastPreset !== "next_month" ||
+    reportLayersFilterActive ||
+    detailFilterCount > 0;
+
+  const resetAllFilters = useCallback(() => {
+    setReportKind("BOTH");
+    setHistoryPreset("last_month");
+    setForecastPreset("next_month");
+    setGranularity("month");
+    setReportLayers(DEFAULT_REPORT_LAYERS);
+    setSelectedItemIds(new Set());
+    setSelectedCounterpartyIds(new Set());
+    setSelectedCategoryFilterKeys(new Set());
+    setItemFilterResetKey((k) => k + 1);
+    triggerChartRefetch();
+  }, [triggerChartRefetch]);
+
+  const quickFilterBar = (
+    <SimpleMobileFilterBar
+      filtersActive={hasAnyFilter}
+      onOpenFilters={openFilters}
+    >
+      {viewOptions.map((option) => (
+        <QuickFilterChip
+          key={option.value}
+          label={option.label}
+          active={reportKind === option.value}
+          activeColor={option.activeColor}
+          onClick={() => setReportKind(option.value)}
+        />
+      ))}
+      {granularityOptions.map((option) => (
+        <QuickFilterChip
+          key={option.value}
+          label={option.label}
+          ariaLabel={option.ariaLabel}
+          active={granularity === option.value}
+          onClick={() => setGranularity(option.value)}
+        />
+      ))}
+      <QuickFilterChip
+        label={
+          detailFilterCount > 0
+            ? `Детализация · ${detailFilterCount}`
+            : "Детализация"
+        }
+        active={detailFilterCount > 0}
+        showChevron
+        onClick={openFiltersPanel}
+        ariaLabel="Фильтры детализации: активы, контрагенты, категории"
+      />
+      <QuickFilterChip
+        label="Слои"
+        active={reportLayersFilterActive}
+        showChevron
+        onClick={() => setLayersFilterOpen(true)}
+        ariaLabel="Фильтр сумм отчёта: факт, текущий и просроченный план"
+      />
+    </SimpleMobileFilterBar>
+  );
+
+  const customDateFields = (
+    <div className="grid gap-4">
+      {historyPreset === "custom" && (
+        <DateField
+          label="Диапазон от"
+          min={rangeMinStartKey || undefined}
+          value={rangeStart}
+          onChange={(e) => {
+            const next = e.target.value;
+            setRangeStart(next);
+            if (rangeEnd && next && rangeEnd < next) setRangeEnd(next);
+          }}
+        />
+      )}
+      {forecastPreset === "custom" && (
+        <DateField
+          label="Диапазон до"
+          min={rangeStartKey || undefined}
+          value={rangeEnd}
+          onChange={(e) => setRangeEnd(e.target.value)}
+        />
+      )}
+    </div>
+  );
+
+  const settingsForm = (
+    <>
+      <FilterSectionTitle
+        title="Вид"
+        iconSrc="/images/dashboard-widgets/cashflow.png"
+        showReset={reportKind !== "BOTH"}
+        onReset={() => setReportKind("BOTH")}
+      >
+        <MobileFilterChips
+          options={viewOptions.map((option) => ({
+            value: option.value,
+            label: option.label,
+            activeColor: option.activeColor,
+          }))}
+          value={reportKind}
+          onChange={(next) => {
+            if (next === "BOTH" || next === "INCOME" || next === "EXPENSE") {
+              setReportKind(next);
+            }
+          }}
+        />
+      </FilterSectionTitle>
+
+      <FilterSectionTitle
+        title="Период"
+        iconSrc="/images/ui/calendar.png"
+        showReset={granularity !== "month"}
+        onReset={() => setGranularity("month")}
+      >
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Период">
+          {granularityOptions.map((option) => (
+            <QuickFilterChip
+              key={option.value}
+              label={option.fullLabel}
+              active={granularity === option.value}
+              onClick={() => setGranularity(option.value)}
+            />
+          ))}
+        </div>
+      </FilterSectionTitle>
+
+      <FilterSectionTitle
+        title="История"
+        iconSrc="/images/transaction-type/actual.png"
+        showReset={historyPreset !== "last_month"}
+        onReset={() => setHistoryPreset("last_month")}
+      >
+        <div className="flex flex-wrap gap-2" role="group" aria-label="История">
+          {historyChipOptions.map((option) => (
+            <QuickFilterChip
+              key={option.value}
+              label={option.label}
+              active={historyPreset === option.value}
+              onClick={() => setHistoryPreset(option.value)}
+            />
+          ))}
+        </div>
+      </FilterSectionTitle>
+
+      <FilterSectionTitle
+        title="Прогноз"
+        iconSrc="/images/transaction-type/planned.png"
+        showReset={forecastPreset !== "next_month"}
+        onReset={() => setForecastPreset("next_month")}
+      >
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Прогноз">
+          {forecastChipOptions.map((option) => (
+            <QuickFilterChip
+              key={option.value}
+              label={option.label}
+              active={forecastPreset === option.value}
+              onClick={() => setForecastPreset(option.value)}
+            />
+          ))}
+        </div>
+      </FilterSectionTitle>
+
+      {(historyPreset === "custom" || forecastPreset === "custom") && (
+        <FilterSectionTitle
+          title="Диапазон дат"
+          iconSrc="/images/assistant-prompts/scheduled.png"
+        >
+          {customDateFields}
+        </FilterSectionTitle>
+      )}
+
+      <FilterSectionTitle
+        title="Слои"
+        iconSrc="/images/ui/filter.png"
+        showReset={reportLayersFilterActive}
+        onReset={() => setReportLayers(DEFAULT_REPORT_LAYERS)}
+      >
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Слои сумм">
+          {REPORT_LAYER_FILTER_OPTIONS.map((option) => (
+            <QuickFilterChip
+              key={option.key}
+              label={option.label}
+              ariaLabel={option.description}
+              active={reportLayers[option.key as ReportLayerKey]}
+              onClick={() => toggleReportLayerKey(option.key)}
+            />
+          ))}
+        </div>
+      </FilterSectionTitle>
+
+      <FilterSectionTitle
+        title="Активы и обязательства"
+        iconSrc="/images/navigation/assets.png"
+        showReset={selectedItemIds.size > 0}
+        onReset={() => {
+          setSelectedItemIds(new Set());
+          setItemFilterResetKey((k) => k + 1);
+          triggerChartRefetch();
+        }}
+      >
+        <ItemSelector
+          items={itemsForSelector}
+          selectedIds={Array.from(selectedItemIds)}
+          onChange={(ids) => {
+            setSelectedItemIds(new Set(ids));
+            triggerChartRefetch();
+          }}
+          selectionMode="multi"
+          placeholder="Начните вводить название"
+          emptyMessage="Нет активов"
+          noResultsMessage="Ничего не найдено"
+          getItemTypeLabel={getItemTypeLabel}
+          getItemKind={resolveItemEffectiveKind}
+          getCounterpartyForItemId={getCounterpartyForItemId}
+          apiBase={API_BASE}
+          getBankLogoUrl={itemBankLogoUrl}
+          getBankName={itemBankName}
+          getItemBalance={getItemDisplayBalanceCents}
+          itemCounts={itemTxCounts}
+          resetSignal={itemFilterResetKey}
+          ariaLabel="Активы и обязательства"
+        />
+      </FilterSectionTitle>
+
+      <FilterSectionTitle
+        title="Контрагенты"
+        iconSrc="/images/navigation/contacts.png"
+        showReset={selectedCounterpartyIds.size > 0}
+        onReset={() => {
+          setSelectedCounterpartyIds(new Set());
+          triggerChartRefetch();
+        }}
+      >
+        <CounterpartySelector
+          counterparties={selectableCounterparties}
+          selectedIds={Array.from(selectedCounterpartyIds)}
+          onChange={(ids) => {
+            setSelectedCounterpartyIds(new Set(ids));
+            triggerChartRefetch();
+          }}
+          selectionMode="multi"
+          placeholder="Выберите"
+          counterpartyCounts={counterpartyTxCounts}
+          showChips={true}
+          apiBase={API_BASE}
+        />
+      </FilterSectionTitle>
+
+      <FilterSectionTitle
+        title="Категории"
+        iconSrc="/images/navigation/categories.png"
+        showReset={selectedCategoryFilterKeys.size > 0}
+        onReset={() => {
+          setSelectedCategoryFilterKeys(new Set());
+          triggerChartRefetch();
+        }}
+      >
+        <CategorySelector
+          categoryNodes={categoryNodes}
+          selectedPathKeys={selectedCategoryFilterKeys}
+          onTogglePath={toggleCategoryFilterSelection}
+          selectionMode="multi"
+          placeholder="Поиск категории"
+          showChips={true}
+          categoryCounts={categoryTxCountsById}
+        />
+      </FilterSectionTitle>
+    </>
+  );
+
+  const readoutIndex =
+    hoverIndex != null
+      ? hoverIndex
+      : actualLastIndex >= 0
+        ? actualLastIndex
+        : Math.max(0, chartData.length - 1);
+  const readoutPeriod = chartData[readoutIndex] ?? null;
+  const readoutIsForecast =
+    readoutPeriod != null && readoutPeriod.periodKey > todayPeriodKey;
+  const readoutLabel = readoutPeriod
+    ? granularity === "week"
+      ? formatWeekPeriodAsDateRange(readoutPeriod.periodKey)
+      : readoutPeriod.label
+    : "";
+  const readoutIncomeCents = showFactSeries
+    ? (chartDataIncome[readoutIndex]?.sumRubCents ?? 0)
+    : (chartDataForecastIncome[readoutIndex]?.sumRubCents ?? 0);
+  const readoutExpenseCents = showFactSeries
+    ? (chartDataExpense[readoutIndex]?.sumRubCents ?? 0)
+    : (chartDataForecastExpense[readoutIndex]?.sumRubCents ?? 0);
+  const readoutBalanceCents = showFactSeries
+    ? (chartDataBalance[readoutIndex]?.balanceRubCents ?? 0)
+    : (chartDataForecastIncome[readoutIndex]?.sumRubCents ?? 0) -
+      (chartDataForecastExpense[readoutIndex]?.sumRubCents ?? 0);
+  const readoutMainCents = showFactSeries
+    ? (chartData[readoutIndex]?.sumRubCents ?? 0)
+    : (chartDataForecast[readoutIndex]?.sumRubCents ?? 0);
+
+  const selectedDotIndex =
+    hoverIndex != null
+      ? hoverIndex
+      : actualLastIndex >= 0
+        ? actualLastIndex
+        : -1;
+  const dotPoints = showFactSeries ? chartPoints : chartPointsForecast;
+  const dotIncomePoints = showFactSeries
+    ? chartPointsIncome
+    : chartPointsForecastIncome;
+  const dotExpensePoints = showFactSeries
+    ? chartPointsExpense
+    : chartPointsForecastExpense;
+
+  const legendItems = isBoth
+    ? [
+        ...(showFactSeries
+          ? [
+              { label: "Доход", color: GREEN },
+              { label: "Расход", color: RED },
+            ]
+          : []),
+        ...(showCombinedSeries
+          ? [
+              { label: "Доход (план)", color: GREEN, dashed: true },
+              { label: "Расход (план)", color: RED, dashed: true },
+            ]
+          : []),
+      ]
+    : [
+        ...(showFactSeries
+          ? [
+              {
+                label: reportKind === "INCOME" ? "Доход" : "Расход",
+                color: chartColor,
+              },
+            ]
+          : []),
+        ...(showCombinedSeries
+          ? [{ label: "План", color: chartColor, dashed: true }]
+          : []),
+      ];
+
+  const summaryStats = [
+    {
+      label: "Максимум",
+      value: chartTotalAndAverage.maxRubCents,
+      forecastValue: chartTotalAndAverage.maxForecastRubCents,
+    },
+    {
+      label: "Среднее",
+      value: chartTotalAndAverage.averageRubCents,
+      forecastValue: chartTotalAndAverage.averageForecastRubCents,
+    },
+    {
+      label: "Минимум",
+      value: chartTotalAndAverage.minRubCents,
+      forecastValue: chartTotalAndAverage.minForecastRubCents,
+    },
+  ];
+
+  const bothSummaryMetrics = [
+    {
+      key: "income",
+      label: "Доход",
+      color: GREEN,
+      actual: chartTotalAndAverage.totalIncomeRubCents,
+      forecast: chartTotalAndAverage.totalForecastIncomeRubCents,
+    },
+    {
+      key: "expense",
+      label: "Расход",
+      color: RED,
+      actual: chartTotalAndAverage.totalExpenseRubCents,
+      forecast: chartTotalAndAverage.totalForecastExpenseRubCents,
+    },
+    {
+      key: "balance",
+      label: "Остаток",
+      color: "#B7A8FF",
+      actual: chartTotalAndAverage.totalBalanceRubCents,
+      forecast: chartTotalAndAverage.totalForecastBalanceRubCents,
+    },
+  ];
+
   return (
     <>
-    <main className="min-h-screen px-8 py-8">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-        {error && <div className="text-sm text-red-600">{error}</div>}
+      <ReportPage
+        report="income-expense-by-period"
+        title="Доходы и расходы по периодам"
+        description="Динамика доходов, расходов и остатка с детализацией по категориям, контрагентам и счетам"
+        filterBar={quickFilterBar}
+      >
+        {error && (
+          <ReportPanel padded>
+            <p className="text-sm" style={{ color: RED }}>
+              {error}
+            </p>
+          </ReportPanel>
+        )}
 
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div className="grid w-fit gap-2">
-              <Label>Вид</Label>
-              <SegmentedSelector
-                className="w-fit"
-                segmentWidth="auto"
-                options={[
-                  { value: "BOTH", label: "Доход и расход" },
-                  { value: "INCOME", label: "Доход", colorScheme: "green" },
-                  { value: "EXPENSE", label: "Расход", colorScheme: "red" },
-                ]}
-                value={reportKind}
-                onChange={(value) => {
-                  const v = typeof value === "string" ? value : Array.isArray(value) ? value[0] : undefined;
-                  if (v === "BOTH" || v === "INCOME" || v === "EXPENSE") setReportKind(v);
-                }}
-                multiple={false}
-              />
-            </div>
-            <div className="grid w-fit gap-2">
-              <Label style={{ color: ACTIVE_TEXT_DARK }} className="flex flex-wrap items-center gap-x-1.5 gap-y-0">
-                <span>Период</span>
-                <Tooltip
-                  content="Д — День, Н — Неделя, М — Месяц, Г — Год"
-                  side="top"
-                  className="inline-flex items-center"
-                >
-                  <span
-                    className="inline-flex items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 cursor-help"
-                    style={{ color: PLACEHOLDER_COLOR_DARK }}
-                    tabIndex={0}
-                  >
-                    <Info className="w-4 h-4" />
-                  </span>
-                </Tooltip>
-              </Label>
-              <SegmentedSelector
-                className="w-fit"
-                segmentWidth="auto"
-                options={[
-                  { value: "day", label: "Д" },
-                  { value: "week", label: "Н" },
-                  { value: "month", label: "М" },
-                  { value: "year", label: "Г" },
-                ]}
-                value={granularity}
-                onChange={(value) => {
-                  const v = typeof value === "string" ? value : Array.isArray(value) ? value[0] : undefined;
-                  if (v === "day" || v === "week" || v === "month" || v === "year") setGranularity(v);
-                }}
-                multiple={false}
-              />
-            </div>
-            <div className="grid w-fit gap-2">
-              <Label style={{ color: ACTIVE_TEXT_DARK }}>Слои</Label>
-              <WidgetFilterButton
-                active={reportLayersFilterActive}
-                onClick={() => setLayersFilterOpen(true)}
-                ariaLabel="Фильтр сумм отчёта: факт, текущий и просроченный план"
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div className="grid w-fit gap-2">
-              <Label style={{ color: ACTIVE_TEXT_DARK }}>История</Label>
-              <SegmentedSelector
-                className="w-fit"
-                segmentWidth="auto"
-                options={[
-                  { value: "all", label: "Все время" },
-                  { value: "last_month", label: "Мес" },
-                  { value: "last_quarter", label: "Квартал" },
-                  { value: "last_year", label: "Год" },
-                  { value: "custom", label: "Свой диапазон" },
-                ]}
-                value={historyPreset}
-                onChange={(value) => {
-                  const v = typeof value === "string" ? value : Array.isArray(value) ? value[0] : undefined;
-                  if (v === "all" || v === "last_month" || v === "last_quarter" || v === "last_year" || v === "custom") setHistoryPreset(v);
-                }}
-                multiple={false}
-              />
-            </div>
-            <div className="grid w-fit gap-2">
-              <Label style={{ color: ACTIVE_TEXT_DARK }}>Прогноз</Label>
-              <SegmentedSelector
-                className="w-fit"
-                segmentWidth="auto"
-                options={[
-                  { value: "next_month", label: "Мес" },
-                  { value: "next_quarter", label: "Квартал" },
-                  { value: "next_year", label: "Год" },
-                  { value: "custom", label: "Свой диапазон" },
-                ]}
-                value={forecastPreset}
-                onChange={(value) => {
-                  const v = typeof value === "string" ? value : Array.isArray(value) ? value[0] : undefined;
-                  if (v === "next_month" || v === "next_quarter" || v === "next_year" || v === "custom") setForecastPreset(v);
-                }}
-                multiple={false}
-              />
-            </div>
-          </div>
-
-          {(historyPreset === "custom" || forecastPreset === "custom") && (
-            <div className="grid gap-4 sm:grid-cols-2">
-              {historyPreset === "custom" && (
-                <DateField
-                  label="Диапазон от"
-                  min={rangeMinStartKey || undefined}
-                  value={rangeStart}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    setRangeStart(next);
-                    if (rangeEnd && next && rangeEnd < next) setRangeEnd(next);
-                  }}
-                />
-              )}
-              {forecastPreset === "custom" && (
-                <DateField
-                  label="Диапазон до"
-                  min={rangeStartKey || undefined}
-                  value={rangeEnd}
-                  onChange={(e) => setRangeEnd(e.target.value)}
-                />
-              )}
+        <ReportPanel padded>
+          {chartMissingRates && (
+            <div
+              className="mb-4 rounded-[9px] px-3 py-2 text-xs"
+              style={{
+                backgroundColor: "rgba(255,141,40,0.16)",
+                color: "#FFB15C",
+              }}
+            >
+              Для части транзакций не удалось получить курс валюты на дату операции.
             </div>
           )}
 
-          <div className="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <FilterSection
-              label="Активы/обязательства"
-              onReset={() => {
-                setSelectedItemIds(new Set());
-                setItemFilterResetKey((k) => k + 1);
-                triggerChartRefetch();
-              }}
-              showReset={selectedItemIds.size > 0}
-            >
-              <ItemSelector
-                items={itemsForSelector}
-                selectedIds={Array.from(selectedItemIds)}
-                onChange={(ids) => {
-                  setSelectedItemIds(new Set(ids));
-                  triggerChartRefetch();
-                }}
-                selectionMode="multi"
-                placeholder="Начните вводить название"
-                emptyMessage="Нет активов"
-                noResultsMessage="Ничего не найдено"
-                getItemTypeLabel={getItemTypeLabel}
-                getItemKind={resolveItemEffectiveKind}
-                getCounterpartyForItemId={getCounterpartyForItemId}
-                apiBase={API_BASE}
-                getBankLogoUrl={itemBankLogoUrl}
-                getBankName={itemBankName}
-                getItemBalance={getItemDisplayBalanceCents}
-                itemCounts={itemTxCounts}
-                resetSignal={itemFilterResetKey}
-                ariaLabel="Активы/обязательства"
-              />
-            </FilterSection>
-            <FilterSection
-              label="Контрагенты"
-              onReset={() => {
-                setSelectedCounterpartyIds(new Set());
-                triggerChartRefetch();
-              }}
-              showReset={selectedCounterpartyIds.size > 0}
-            >
-              <CounterpartySelector
-                counterparties={selectableCounterparties}
-                selectedIds={Array.from(selectedCounterpartyIds)}
-                onChange={(ids) => {
-                  setSelectedCounterpartyIds(new Set(ids));
-                  triggerChartRefetch();
-                }}
-                selectionMode="multi"
-                placeholder="Выберите"
-                counterpartyCounts={counterpartyTxCounts}
-                showChips={true}
-                apiBase={API_BASE}
-              />
-            </FilterSection>
-            <FilterSection
-              label="Категории"
-              onReset={() => {
-                setSelectedCategoryFilterKeys(new Set());
-                triggerChartRefetch();
-              }}
-              showReset={selectedCategoryFilterKeys.size > 0}
-            >
-              <CategorySelector
-                categoryNodes={categoryNodes}
-                selectedPathKeys={selectedCategoryFilterKeys}
-                onTogglePath={toggleCategoryFilterSelection}
-                selectionMode="multi"
-                placeholder="Поиск категории"
-                showChips={true}
-                categoryCounts={categoryTxCountsById}
-              />
-            </FilterSection>
-          </div>
+          {rangeStartKey && rangeEndKey && (
+            <div className="flex flex-col gap-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
+                <div className="min-w-0">
+                  <div
+                    className="text-xs font-medium"
+                    style={{ color: PLACEHOLDER_COLOR_DARK }}
+                  >
+                    Период
+                  </div>
+                  <div
+                    className="mt-0.5 text-sm font-medium tabular-nums"
+                    style={{ color: ACTIVE_TEXT_DARK }}
+                  >
+                    {formatReportPeriodShort(rangeStartKey, rangeEndKey)}
+                  </div>
+                </div>
 
-          <div
-            className="relative mt-8 rounded-lg overflow-hidden border-0 outline-none px-6 pt-6 pb-6"
-            style={{ backgroundColor: MODAL_BG }}
-          >
-            {chartMissingRates && (
-              <div className="text-sm text-amber-600 mb-4">
-                Для части транзакций не удалось получить курс валюты на дату операции.
-              </div>
-            )}
-
-            {rangeStartKey && rangeEndKey && (
-              <div className="flex flex-wrap items-start gap-6 mb-6">
                 {isBoth ? (
-                  <>
-                    <div className="flex flex-col gap-2">
-                      <div className="text-[14px] font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                        за период{" "}
-                        <span style={{ color: ACTIVE_TEXT_DARK }}>
-                          {[rangeStartKey, rangeEndKey]
-                            .map((k) => {
-                              const [y, m, d] = k.split("-");
-                              return `${d}.${m}.${y.slice(2)}`;
-                            })
-                            .join(" - ")}
+                  <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start sm:gap-6">
+                    {bothSummaryMetrics.map((metric) => (
+                      <div
+                        key={metric.key}
+                        className="flex items-center justify-between gap-3 sm:flex-col sm:items-start sm:gap-0.5"
+                      >
+                        <span
+                          className="text-xs sm:text-[11px]"
+                          style={{ color: PLACEHOLDER_COLOR_DARK }}
+                        >
+                          {metric.label}
+                        </span>
+                        <span
+                          className="text-[16px] font-semibold leading-tight tabular-nums sm:text-[21px]"
+                          style={{ color: metric.color }}
+                        >
+                          {renderTotalPair(metric.actual, metric.forecast)}
                         </span>
                       </div>
-                      <div className="flex flex-wrap gap-6">
-                        <div className="flex flex-col gap-0.5">
-                          <span className="text-[12px]" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                            Доход
-                          </span>
-                          <span className="text-2xl font-semibold" style={{ color: GREEN }}>
-                            {renderTotalPair(
-                              chartTotalAndAverage.totalIncomeRubCents,
-                              chartTotalAndAverage.totalForecastIncomeRubCents
-                            )}
-                          </span>
-                        </div>
-                        <div className="flex flex-col gap-0.5">
-                          <span className="text-[12px]" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                            Расход
-                          </span>
-                          <span className="text-2xl font-semibold" style={{ color: RED }}>
-                            {renderTotalPair(
-                              chartTotalAndAverage.totalExpenseRubCents,
-                              chartTotalAndAverage.totalForecastExpenseRubCents
-                            )}
-                          </span>
-                        </div>
-                        <div className="flex flex-col gap-0.5">
-                          <span className="text-[12px]" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                            Остаток
-                          </span>
-                          <span className="text-2xl font-semibold" style={{ color: ACCENT }}>
-                            {renderTotalPair(
-                              chartTotalAndAverage.totalBalanceRubCents,
-                              chartTotalAndAverage.totalForecastBalanceRubCents
-                            )}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex flex-col gap-2">
-                      {[
-                        { label: "Max", value: chartTotalAndAverage.maxRubCents, forecastValue: chartTotalAndAverage.maxForecastRubCents },
-                        { label: "Среднее", value: chartTotalAndAverage.averageRubCents, forecastValue: chartTotalAndAverage.averageForecastRubCents },
-                        { label: "Min", value: chartTotalAndAverage.minRubCents, forecastValue: chartTotalAndAverage.minForecastRubCents },
-                      ].map(({ label, value, forecastValue }) => (
-                        <div key={label} className="flex items-center gap-2">
-                          <span className="w-20 shrink-0 text-[14px] font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>{label}</span>
-                          <span className="min-w-[10rem] shrink-0 rounded-[9px] px-2 py-1 text-right text-[14px] font-normal tabular-nums" style={{ backgroundColor: BACKGROUND_DT, color: ACTIVE_TEXT_DARK }}>
-                            {renderTotalPair(value, forecastValue)}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </>
+                    ))}
+                  </div>
                 ) : (
-                  <>
-                    <div className="flex flex-col gap-1">
-                      <div className="text-[48px] font-semibold leading-tight">
-                        <span style={{ background: PINK_GRADIENT, WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent", backgroundClip: "text" }}>
-                          {formatChartRub(singleTotalMainCents)}
-                        </span>
-                        {showFactSeries && showCombinedSeries && (
-                          <>
-                            <span style={{ color: PLACEHOLDER_COLOR_DARK }}> / </span>
-                            <span style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                              {formatChartRub(chartTotalAndAverage.totalForecastRubCents)}
-                            </span>
-                          </>
-                        )}
-                      </div>
-                      <div className="text-[14px] font-normal">
-                        <span style={{ color: PLACEHOLDER_COLOR_DARK }}>за период </span>
-                        <span style={{ color: ACTIVE_TEXT_DARK }}>
-                          {[rangeStartKey, rangeEndKey].map((k) => { const [y, m, d] = k.split("-"); return `${d}.${m}.${y.slice(2)}`; }).join(" - ")}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="flex flex-col gap-2">
-                      {[
-                        { label: "Max", value: chartTotalAndAverage.maxRubCents, forecastValue: chartTotalAndAverage.maxForecastRubCents },
-                        { label: "Среднее", value: chartTotalAndAverage.averageRubCents, forecastValue: chartTotalAndAverage.averageForecastRubCents },
-                        { label: "Min", value: chartTotalAndAverage.minRubCents, forecastValue: chartTotalAndAverage.minForecastRubCents },
-                      ].map(({ label, value, forecastValue }) => (
-                        <div key={label} className="flex items-center gap-2">
-                          <span className="w-20 shrink-0 text-[14px] font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>{label}</span>
-                          <span className="min-w-[10rem] shrink-0 rounded-[9px] px-2 py-1 text-right text-[14px] font-normal tabular-nums" style={{ backgroundColor: BACKGROUND_DT, color: ACTIVE_TEXT_DARK }}>
-                            {renderTotalPair(value, forecastValue)}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
-
-            <div className="relative w-full py-6" style={{ opacity: chartDataLoading ? 0.6 : 1, transition: "opacity 0.2s" }}>
-              {!rangeStartKey || !rangeEndKey ? (
-                <div className="flex h-80 items-center justify-center text-sm text-muted-foreground">
-                  Выберите период от и до для построения диаграммы.
-                </div>
-              ) : chartData.length === 0 && !chartDataLoading ? (
-                <div className="flex h-80 items-center justify-center text-sm text-muted-foreground">
-                  Нет данных за выбранный период.
-                </div>
-              ) : chartData.length > 0 ? (
-                <div
-                  ref={setChartRef}
-                  className="relative w-full min-w-0"
-                  style={{ aspectRatio: `${width}/${height}` }}
-                >
-                  {hoverPoint && hoverChartData && (
-                    <div
-                      ref={tooltipRef}
-                      className="pointer-events-none absolute z-20 whitespace-nowrap rounded-[9px] px-4 py-3 text-[14px] font-normal text-right"
+                  <div className="flex min-w-0 flex-col items-start gap-0.5 sm:items-end">
+                    <span
+                      className="text-xs sm:text-[11px]"
+                      style={{ color: PLACEHOLDER_COLOR_DARK }}
+                    >
+                      {reportKind === "INCOME" ? "Доход" : "Расход"} за период
+                    </span>
+                    <span
+                      className="text-[26px] font-semibold leading-tight tabular-nums sm:text-[34px]"
                       style={{
-                        left: tooltipLeft != null ? `${tooltipLeft}px` : `${hoverPoint.x}px`,
-                        top: 0,
-                        transform: "translate(-50%, 0)",
-                        backgroundColor: MODAL_BG,
+                        color: showFactSeries ? chartColor : ACTIVE_TEXT_DARK,
                       }}
                     >
-                      <div className="whitespace-nowrap" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                        {granularity === "week"
-                          ? formatWeekPeriodAsDateRange(hoverChartData.periodKey)
-                          : hoverChartData.label}
-                      </div>
-                      {isBoth ? (
-                        <div className="flex flex-col gap-0.5 mt-1">
-                          <div className="whitespace-nowrap" style={{ color: GREEN }}>
-                            Доход: {formatChartRub(
-                              showFactSeries
-                                ? (hoverIncomeData?.sumRubCents ?? 0)
-                                : (hoverForecastIncomeData?.sumRubCents ?? 0)
-                            )}
-                          </div>
-                          <div className="whitespace-nowrap" style={{ color: RED }}>
-                            Расход: {formatChartRub(
-                              showFactSeries
-                                ? (hoverExpenseData?.sumRubCents ?? 0)
-                                : (hoverForecastExpenseData?.sumRubCents ?? 0)
-                            )}
-                          </div>
-                          <div className="whitespace-nowrap" style={{ color: ACCENT }}>
-                            Остаток: {formatChartRub(
-                              showFactSeries
-                                ? (hoverBalanceData?.balanceRubCents ?? 0)
-                                : hoverCombinedBalanceRubCents
-                            )}
-                          </div>
+                      {renderTotalPair(
+                        chartTotalAndAverage.totalRubCents,
+                        chartTotalAndAverage.totalForecastRubCents
+                      )}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                {summaryStats.map((stat) => (
+                  <div
+                    key={stat.label}
+                    className="flex min-w-0 items-center gap-1.5 text-xs"
+                  >
+                    <span
+                      className="shrink-0"
+                      style={{ color: PLACEHOLDER_COLOR_DARK }}
+                    >
+                      {stat.label}
+                    </span>
+                    <span
+                      className="rounded-md px-2 py-0.5 tabular-nums"
+                      style={{
+                        backgroundColor: BACKGROUND_DT,
+                        color: ACTIVE_TEXT_DARK,
+                      }}
+                    >
+                      {renderTotalPair(stat.value, stat.forecastValue)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div
+            className="relative mt-4 w-full min-w-0"
+            style={{
+              opacity: chartDataLoading ? 0.6 : 1,
+              transition: "opacity 0.2s",
+            }}
+          >
+            {!rangeStartKey || !rangeEndKey ? (
+              <div
+                className="flex h-[240px] flex-col items-center justify-center gap-2 text-center sm:h-[320px]"
+              >
+                <p
+                  className="text-sm font-medium"
+                  style={{ color: ACTIVE_TEXT_DARK }}
+                >
+                  Выберите период
+                </p>
+                <p
+                  className="max-w-sm text-xs"
+                  style={{ color: PLACEHOLDER_COLOR_DARK }}
+                >
+                  Укажите даты начала и окончания, чтобы построить диаграмму
+                  доходов и расходов.
+                </p>
+              </div>
+            ) : chartData.length === 0 && !chartDataLoading ? (
+              <div className="flex h-[240px] flex-col items-center justify-center gap-2 text-center sm:h-[320px]">
+                <p
+                  className="text-sm font-medium"
+                  style={{ color: ACTIVE_TEXT_DARK }}
+                >
+                  Нет данных за выбранный период
+                </p>
+                <p
+                  className="max-w-sm text-xs"
+                  style={{ color: PLACEHOLDER_COLOR_DARK }}
+                >
+                  Измените период или фильтры — и здесь появится динамика
+                  доходов и расходов.
+                </p>
+              </div>
+            ) : chartData.length > 0 ? (
+              <>
+                <ReportChartReadout
+                  dateLabel={readoutLabel}
+                  sublabel={readoutPeriod ? (readoutIsForecast ? "прогноз" : "факт") : undefined}
+                  right={
+                    readoutPeriod ? (
+                      isBoth ? (
+                        <div className="flex flex-col items-end gap-0.5 text-[12px] leading-4 tabular-nums sm:text-[13px]">
+                          <span style={{ color: GREEN }}>
+                            Доход {formatChartRub(readoutIncomeCents)}
+                          </span>
+                          <span style={{ color: RED }}>
+                            Расход {formatChartRub(readoutExpenseCents)}
+                          </span>
+                          <span style={{ color: "#B7A8FF" }}>
+                            Остаток {formatChartRub(readoutBalanceCents)}
+                          </span>
                         </div>
                       ) : (
-                        <div className="whitespace-nowrap" style={{ color: ACTIVE_TEXT_DARK }}>
-                          {formatChartRub(
-                            showFactSeries
-                              ? hoverChartData.sumRubCents
-                              : (hoverIndex != null ? chartDataForecast[hoverIndex]?.sumRubCents ?? 0 : 0)
-                          )}
-                          {showFactSeries && showCombinedSeries && hoverIndex != null && chartDataForecast[hoverIndex] != null && (
-                            <>
-                              <span style={{ color: PLACEHOLDER_COLOR_DARK }}> / </span>
-                              <span style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                                {formatChartRub(chartDataForecast[hoverIndex].sumRubCents)}
-                              </span>
-                            </>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
+                        <span
+                          className="font-medium"
+                          style={{
+                            color: showFactSeries ? chartColor : ACTIVE_TEXT_DARK,
+                          }}
+                        >
+                          {formatChartRub(readoutMainCents)}
+                        </span>
+                      )
+                    ) : null
+                  }
+                />
+                <ReportChartLegend items={legendItems} className="mb-2" />
+
+                <div
+                  ref={setChartRef}
+                  className="relative h-[240px] w-full min-w-0 sm:h-[320px]"
+                >
                   <svg
                     ref={svgRef}
                     viewBox={`0 0 ${width} ${height}`}
-                    className="h-full w-full cursor-pointer"
+                    className="h-full w-full cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#7F5CFF]/70"
                     role="img"
                     aria-label="График динамики доходов или расходов. Кликните для выбора периода."
                     onMouseMove={handleChartPointerMove}
@@ -2863,177 +3098,393 @@ export default function IncomeExpenseDynamicsPage() {
                     onClick={handleChartClick}
                   >
                     <defs>
-                      <marker id="arrowheadGreenIE" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+                      <marker
+                        id="arrowheadGreenIE"
+                        markerWidth="10"
+                        markerHeight="7"
+                        refX="9"
+                        refY="3.5"
+                        orient="auto"
+                      >
                         <polygon points="0 0, 10 3.5, 0 7" fill={GREEN} />
                       </marker>
-                      <marker id="arrowheadRedIE" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+                      <marker
+                        id="arrowheadRedIE"
+                        markerWidth="10"
+                        markerHeight="7"
+                        refX="9"
+                        refY="3.5"
+                        orient="auto"
+                      >
                         <polygon points="0 0, 10 3.5, 0 7" fill={RED} />
                       </marker>
-                      <linearGradient id="incomeExpenseArea" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor={chartColor} stopOpacity="0.35" />
-                        <stop offset="100%" stopColor={chartColor} stopOpacity="0" />
+                      <linearGradient
+                        id="incomeExpenseArea"
+                        x1="0"
+                        y1="0"
+                        x2="0"
+                        y2="1"
+                      >
+                        <stop
+                          offset="0%"
+                          stopColor={chartColor}
+                          stopOpacity="0.28"
+                        />
+                        <stop
+                          offset="100%"
+                          stopColor={chartColor}
+                          stopOpacity="0"
+                        />
                       </linearGradient>
-                      <linearGradient id="incomeAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor={GREEN} stopOpacity="0.35" />
+                      <linearGradient
+                        id="incomeAreaGrad"
+                        x1="0"
+                        y1="0"
+                        x2="0"
+                        y2="1"
+                      >
+                        <stop offset="0%" stopColor={GREEN} stopOpacity="0.28" />
                         <stop offset="100%" stopColor={GREEN} stopOpacity="0" />
                       </linearGradient>
-                      <linearGradient id="expenseAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor={RED} stopOpacity="0.35" />
+                      <linearGradient
+                        id="expenseAreaGrad"
+                        x1="0"
+                        y1="0"
+                        x2="0"
+                        y2="1"
+                      >
+                        <stop offset="0%" stopColor={RED} stopOpacity="0.28" />
                         <stop offset="100%" stopColor={RED} stopOpacity="0" />
                       </linearGradient>
                     </defs>
+
                     {isBoth ? (
                       <>
-                        {showFactSeries && balanceBars.map((bar, idx) => (
-                          <rect
-                            key={`balance-${idx}`}
-                            x={bar.x}
-                            y={bar.y}
-                            width={bar.width}
-                            height={bar.height}
-                            fill={ACCENT}
-                            fillOpacity={0.6}
-                            rx={2}
+                        {showFactSeries &&
+                          balanceBars.map((bar, idx) => (
+                            <rect
+                              key={`balance-${idx}`}
+                              x={bar.x}
+                              y={bar.y}
+                              width={bar.width}
+                              height={bar.height}
+                              fill={ACCENT}
+                              fillOpacity={0.2}
+                              rx={3}
+                            />
+                          ))}
+                        {showFactSeries && chartAreaPathIncome && (
+                          <path
+                            d={chartAreaPathIncome}
+                            fill="url(#incomeAreaGrad)"
                           />
-                        ))}
-                        {showFactSeries && chartAreaPathIncome && <path d={chartAreaPathIncome} fill="url(#incomeAreaGrad)" />}
-                        {showFactSeries && chartAreaPathExpense && <path d={chartAreaPathExpense} fill="url(#expenseAreaGrad)" />}
+                        )}
+                        {showFactSeries && chartAreaPathExpense && (
+                          <path
+                            d={chartAreaPathExpense}
+                            fill="url(#expenseAreaGrad)"
+                          />
+                        )}
                         {showFactSeries && chartLinePathIncome && (
-                          <path d={chartLinePathIncome} fill="none" stroke={GREEN} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+                          <path
+                            d={chartLinePathIncome}
+                            fill="none"
+                            stroke={GREEN}
+                            strokeWidth="2.5"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
                         )}
                         {showFactSeries && chartLinePathExpense && (
-                          <path d={chartLinePathExpense} fill="none" stroke={RED} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+                          <path
+                            d={chartLinePathExpense}
+                            fill="none"
+                            stroke={RED}
+                            strokeWidth="2.5"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
                         )}
                         {showCombinedSeries && chartLinePathForecastIncome && (
-                          <path d={chartLinePathForecastIncome} fill="none" stroke={GREEN} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" strokeDasharray="8 6" />
+                          <path
+                            d={chartLinePathForecastIncome}
+                            fill="none"
+                            stroke={GREEN}
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeDasharray="7 6"
+                            opacity="0.85"
+                          />
                         )}
                         {showCombinedSeries && chartLinePathForecastExpense && (
-                          <path d={chartLinePathForecastExpense} fill="none" stroke={RED} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" strokeDasharray="8 6" />
+                          <path
+                            d={chartLinePathForecastExpense}
+                            fill="none"
+                            stroke={RED}
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeDasharray="7 6"
+                            opacity="0.85"
+                          />
                         )}
                       </>
                     ) : (
                       <>
-                        {showFactSeries && chartAreaPath && <path d={chartAreaPath} fill="url(#incomeExpenseArea)" />}
+                        {showFactSeries && chartAreaPath && (
+                          <path
+                            d={chartAreaPath}
+                            fill="url(#incomeExpenseArea)"
+                          />
+                        )}
                         {showFactSeries && chartLinePath && (
-                          <path d={chartLinePath} fill="none" stroke={chartColor} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+                          <path
+                            d={chartLinePath}
+                            fill="none"
+                            stroke={chartColor}
+                            strokeWidth="2.5"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
                         )}
                         {showCombinedSeries && chartLinePathForecast && (
-                          <path d={chartLinePathForecast} fill="none" stroke={chartColor} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" strokeDasharray="8 6" />
+                          <path
+                            d={chartLinePathForecast}
+                            fill="none"
+                            stroke={chartColor}
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeDasharray="7 6"
+                            opacity="0.85"
+                          />
                         )}
                       </>
                     )}
-                    {chartDividers.map((div, idx) => (
-                      <line
-                        key={`div-${idx}-${div.x}`}
-                        x1={div.x}
-                        x2={div.x}
-                        y1={padding.top}
-                        y2={padding.top + innerHeight}
-                        stroke={PLACEHOLDER_COLOR_DARK}
-                        strokeWidth={div.type === "year" ? 1.5 : 1}
-                        strokeOpacity={div.type === "year" ? 0.9 : 0.5}
-                      />
-                    ))}
+
                     {chartMin < 0 && isBoth && (
-                      <line x1={padding.left} x2={width - padding.right} y1={baselineY} y2={baselineY} stroke={PLACEHOLDER_COLOR_DARK} strokeWidth="1" strokeDasharray="4 4" strokeOpacity="0.7" />
+                      <line
+                        x1={padding.left}
+                        x2={width - padding.right}
+                        y1={baselineY}
+                        y2={baselineY}
+                        stroke={PLACEHOLDER_COLOR_DARK}
+                        strokeWidth="1"
+                        strokeDasharray="4 4"
+                        strokeOpacity="0.45"
+                      />
                     )}
+
                     {arrowFromFirstToSecond && (() => {
-                      const { x1, y1, x2, y2, midX, growthRubCents, growthPercent } = arrowFromFirstToSecond;
+                      const {
+                        x1,
+                        y1,
+                        x2,
+                        y2,
+                        midX,
+                        growthRubCents,
+                        growthPercent,
+                      } = arrowFromFirstToSecond;
                       const inset = 14;
                       const yTop = padding.top + 8;
                       const pathD = `M ${x1} ${y1 + inset} L ${x1} ${yTop} L ${x2} ${yTop} L ${x2} ${y2 - inset}`;
                       const positiveIsGood = reportKind === "INCOME";
-                      const arrowColor = (growthRubCents >= 0) === positiveIsGood ? GREEN : RED;
-                      const markerEnd = (growthRubCents >= 0) === positiveIsGood ? "url(#arrowheadGreenIE)" : "url(#arrowheadRedIE)";
+                      const arrowColor =
+                        (growthRubCents >= 0) === positiveIsGood ? GREEN : RED;
+                      const markerEnd =
+                        (growthRubCents >= 0) === positiveIsGood
+                          ? "url(#arrowheadGreenIE)"
+                          : "url(#arrowheadRedIE)";
                       return (
                         <g>
-                          <path d={pathD} fill="none" stroke={arrowColor} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" markerEnd={markerEnd} />
-                          <text x={midX} y={yTop - 10} textAnchor="middle" fontSize="11" fontWeight={500} fill={arrowColor}>
-                            {formatSignedValue(growthRubCents, (v) => formatRub(v))}  ({formatGrowthPercent(growthPercent)})
+                          <path
+                            d={pathD}
+                            fill="none"
+                            stroke={arrowColor}
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            markerEnd={markerEnd}
+                          />
+                          <text
+                            x={midX}
+                            y={yTop - 10}
+                            textAnchor="middle"
+                            fontSize="11"
+                            fontWeight={500}
+                            fill={arrowColor}
+                          >
+                            {formatSignedValue(growthRubCents, (v) =>
+                              formatRub(v)
+                            )}{" "}
+                            ({formatGrowthPercent(growthPercent)})
                           </text>
                         </g>
                       );
                     })()}
+
                     {markerPointsForClickedPeriods.map((m) => (
                       <g key={m.periodKey}>
-                        <line x1={m.x} x2={m.x} y1={padding.top} y2={padding.top + innerHeight} stroke={PLACEHOLDER_COLOR_DARK} strokeDasharray="4 6" strokeOpacity={0.7} />
-                        <rect x={m.x - 12} y={m.y - 12} width={24} height={24} rx={9} ry={9} fill={ACCENT2} />
-                        <text x={m.x} y={m.y} textAnchor="middle" dominantBaseline="central" fontSize="12" fontWeight={600} fill={ACTIVE_TEXT_DARK}>{m.label}</text>
+                        <line
+                          x1={m.x}
+                          x2={m.x}
+                          y1={padding.top}
+                          y2={padding.top + innerHeight}
+                          stroke={PLACEHOLDER_COLOR_DARK}
+                          strokeDasharray="4 6"
+                          strokeOpacity={0.6}
+                        />
+                        <circle
+                          cx={m.x}
+                          cy={m.y}
+                          r={11}
+                          fill={ACCENT2}
+                        />
+                        <text
+                          x={m.x}
+                          y={m.y}
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          fontSize="11"
+                          fontWeight={600}
+                          fill={ACTIVE_TEXT_DARK}
+                        >
+                          {m.label}
+                        </text>
                       </g>
                     ))}
-                    {hoverPoint && (
+
+                    {hoverIndex != null && hoverPoint && (
+                      <line
+                        x1={hoverPoint.x}
+                        x2={hoverPoint.x}
+                        y1={padding.top}
+                        y2={padding.top + innerHeight}
+                        stroke={PLACEHOLDER_COLOR_DARK}
+                        strokeWidth="1"
+                        strokeDasharray="3 3"
+                        pointerEvents="none"
+                      />
+                    )}
+
+                    {!isBoth &&
+                      selectedDotIndex >= 0 &&
+                      dotPoints[selectedDotIndex] && (
+                        <circle
+                          cx={dotPoints[selectedDotIndex]!.x}
+                          cy={dotPoints[selectedDotIndex]!.y}
+                          r="4.5"
+                          fill={
+                            dotPoints[selectedDotIndex]!.value >= 0
+                              ? chartColor
+                              : RED
+                          }
+                          stroke="#14152F"
+                          strokeWidth="1.5"
+                        />
+                      )}
+                    {isBoth && selectedDotIndex >= 0 && (
                       <>
-                        <line x1={hoverPoint.x} x2={hoverPoint.x} y1={padding.top} y2={padding.top + innerHeight} stroke="#CFC5FF" strokeDasharray="4 6" />
-                        {isBoth && hoverIndex != null ? (
-                          <>
-                            {chartPointsIncome[hoverIndex] && (
-                              <circle cx={chartPointsIncome[hoverIndex].x} cy={chartPointsIncome[hoverIndex].y} r="5" fill={GREEN} stroke="#fff" strokeWidth="2" />
-                            )}
-                            {chartPointsExpense[hoverIndex] && (
-                              <circle cx={chartPointsExpense[hoverIndex].x} cy={chartPointsExpense[hoverIndex].y} r="5" fill={RED} stroke="#fff" strokeWidth="2" />
-                            )}
-                          </>
-                        ) : (
-                          <circle cx={hoverPoint.x} cy={hoverPoint.y} r="6" fill={chartColor} stroke="#fff" strokeWidth="2" />
+                        {dotIncomePoints[selectedDotIndex] && (
+                          <circle
+                            cx={dotIncomePoints[selectedDotIndex]!.x}
+                            cy={dotIncomePoints[selectedDotIndex]!.y}
+                            r="4.5"
+                            fill={GREEN}
+                            stroke="#14152F"
+                            strokeWidth="1.5"
+                          />
+                        )}
+                        {dotExpensePoints[selectedDotIndex] && (
+                          <circle
+                            cx={dotExpensePoints[selectedDotIndex]!.x}
+                            cy={dotExpensePoints[selectedDotIndex]!.y}
+                            r="4.5"
+                            fill={RED}
+                            stroke="#14152F"
+                            strokeWidth="1.5"
+                          />
                         )}
                       </>
                     )}
+
                     {periodMarks.map((mark, idx) => (
                       <text
                         key={`${mark.label}-${idx}`}
                         x={mark.x}
-                        y={height - 12}
-                        textAnchor={idx === 0 ? "start" : idx === periodMarks.length - 1 ? "end" : "middle"}
-                        fontSize="14"
+                        y={height - 10}
+                        textAnchor={
+                          idx === 0
+                            ? "start"
+                            : idx === periodMarks.length - 1
+                              ? "end"
+                              : "middle"
+                        }
+                        fontSize="12"
                         fontWeight={400}
-                        fill={ACTIVE_TEXT_DARK}
+                        fill={PLACEHOLDER_COLOR_DARK}
                       >
                         {mark.label}
                       </text>
                     ))}
                   </svg>
                 </div>
-              ) : null}
-            </div>
+                <ReportChartHint>
+                  Нажмите на период, чтобы открыть детализацию по категориям.
+                  Два выбранных периода сравниваются между собой.
+                </ReportChartHint>
+              </>
+            ) : null}
           </div>
-        </div>
+        </ReportPanel>
 
-        {clickedChartPeriodKeys.length >= 1 && (reportKind === "BOTH" || reportKind === "INCOME" || reportKind === "EXPENSE") && (
-          <CategoryBreakdownTable
-            reportKind={reportKind}
-            clickedPeriodKeys={clickedChartPeriodKeys}
-            chartPeriodPoints={chartPeriodPoints}
-            granularity={granularity}
-            todayKey={todayKey}
-            categoryBreakdownIncome={categoryBreakdownIncome}
-            categoryBreakdownExpense={categoryBreakdownExpense}
-            chartTxList={visibleChartTxList}
-            itemsById={itemsById}
-            counterparties={counterparties}
-            chartRatesByDate={chartRatesByDate}
-            categoryById={categoryById}
-            categoryLookup={categoryLookup}
-            categoryDescendantsMap={categoryDescendantsMap}
-            expandedCategoryId={expandedCategoryId}
-            setExpandedCategoryId={setExpandedCategoryId}
-            onClose={() => setClickedChartPeriodKeys([])}
-            formatPeriodLabel={(pk) => {
-              const p = chartPeriodPoints.find((pt) => pt.periodKey === pk);
-              if (p) return granularity === "week" ? formatWeekPeriodAsDateRange(pk) : p.label;
-              return granularity === "week" ? formatWeekPeriodAsDateRange(pk) : pk;
-            }}
-          />
-        )}
-      </div>
-    </main>
-    <WidgetFilterDialog
-      open={layersFilterOpen}
-      onOpenChange={setLayersFilterOpen}
-      title="Слои сумм"
-      options={REPORT_LAYER_FILTER_OPTIONS}
-      selectedKeys={reportLayersSelectedKeys}
-      onToggleKey={toggleReportLayerKey}
-    />
+        {clickedChartPeriodKeys.length >= 1 &&
+          (reportKind === "BOTH" ||
+            reportKind === "INCOME" ||
+            reportKind === "EXPENSE") && (
+            <CategoryBreakdownTable
+              reportKind={reportKind}
+              clickedPeriodKeys={clickedChartPeriodKeys}
+              chartPeriodPoints={chartPeriodPoints}
+              granularity={granularity}
+              todayKey={todayKey}
+              categoryBreakdownIncome={categoryBreakdownIncome}
+              categoryBreakdownExpense={categoryBreakdownExpense}
+              chartTxList={visibleChartTxList}
+              itemsById={itemsById}
+              counterparties={counterparties}
+              chartRatesByDate={chartRatesByDate}
+              categoryById={categoryById}
+              categoryLookup={categoryLookup}
+              categoryDescendantsMap={categoryDescendantsMap}
+              expandedCategoryId={expandedCategoryId}
+              setExpandedCategoryId={setExpandedCategoryId}
+              onClose={() => setClickedChartPeriodKeys([])}
+              formatPeriodLabel={(pk) => {
+                const p = chartPeriodPoints.find((pt) => pt.periodKey === pk);
+                if (p)
+                  return granularity === "week"
+                    ? formatWeekPeriodAsDateRange(pk)
+                    : p.label;
+                return granularity === "week"
+                  ? formatWeekPeriodAsDateRange(pk)
+                  : pk;
+              }}
+            />
+          )}
+      </ReportPage>
+      <ReportFilterPortal active={hasAnyFilter} onReset={resetAllFilters}>
+        {settingsForm}
+      </ReportFilterPortal>
+      <WidgetFilterDialog
+        open={layersFilterOpen}
+        onOpenChange={setLayersFilterOpen}
+        title="Слои сумм"
+        options={REPORT_LAYER_FILTER_OPTIONS}
+        selectedKeys={reportLayersSelectedKeys}
+        onToggleKey={toggleReportLayerKey}
+      />
     </>
   );
 }

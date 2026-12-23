@@ -7,7 +7,6 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { CurrencyChip } from "@/components/currency-chip";
 import { GoalProgressBar } from "@/components/goal-progress-bar";
-import { MobileProfileHeader } from "@/components/mobile-profile-header";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { PeriodRangeSheet } from "@/components/period-range-sheet";
 import {
@@ -16,9 +15,16 @@ import {
 } from "@/components/mobile-search-field";
 import { MobileSearchSelectOverlay } from "@/components/mobile-search-select-overlay";
 import { QuickFilterChip } from "@/components/quick-filter-chip";
-import { SelectField } from "@/components/ui/form-field";
-import { Label } from "@/components/ui/label";
-import { SegmentedSelector } from "@/components/ui/segmented-selector";
+import { FilterSectionTitle } from "@/components/filter-section-title";
+import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
+import {
+  ReportChartSkeleton,
+  ReportEmptyState,
+  ReportFilterPortal,
+  ReportPage,
+  ReportPanel,
+  useOpenReportFilters,
+} from "@/components/reports/report-ui";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import {
   API_BASE,
@@ -43,14 +49,11 @@ import {
   BACKGROUND_DT,
   BURGUNDY,
   GREEN_TRANSACTION,
-  MODAL_BG,
   PLACEHOLDER_COLOR_DARK,
-  RED,
   TX_HEADER_EXPENSE_BG,
   TX_HEADER_INCOME_BG,
 } from "@/lib/colors";
 import { getGoalProgressColor } from "@/lib/goal-progress-color";
-import { REPORT_SETTINGS_PANEL_STYLE } from "@/lib/gradients";
 import { formatAmount } from "@/lib/item-utils";
 import {
   getPeriodKey,
@@ -496,9 +499,104 @@ function CategorySection({
   );
 }
 
+type PlanFactDirectionSummary = {
+  plan: number;
+  fact: number;
+  hasData: boolean;
+};
+
+function PlanFactSummary({
+  income,
+  expense,
+}: {
+  income: PlanFactDirectionSummary;
+  expense: PlanFactDirectionSummary;
+}) {
+  const blocks = [
+    { key: "income" as const, title: "Доходы", summary: income, isIncome: true },
+    { key: "expense" as const, title: "Расходы", summary: expense, isIncome: false },
+  ].filter((block) => block.summary.hasData);
+
+  if (blocks.length === 0) return null;
+
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      {blocks.map(({ key, title, summary, isIncome }) => {
+        const progress =
+          summary.plan > 0
+            ? summary.fact / summary.plan
+            : summary.fact > 0
+              ? Number.POSITIVE_INFINITY
+              : 0;
+        const color = getGoalProgressColor(
+          Number.isFinite(progress) ? progress : 1,
+          isIncome
+        );
+        const overageColor = isIncome ? GREEN_TRANSACTION : BURGUNDY;
+        const progressLabel =
+          summary.plan > 0
+            ? `${Math.round((summary.fact / summary.plan) * 100)}%`
+            : summary.fact > 0
+              ? "Без плана"
+              : "0%";
+        return (
+          <div
+            key={key}
+            className="flex min-w-0 flex-col gap-2 rounded-[10px] px-4 py-3.5"
+            style={{ backgroundColor: BACKGROUND_DT }}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <span
+                className="text-sm font-semibold"
+                style={{ color: ACTIVE_TEXT_DARK }}
+              >
+                {title}
+              </span>
+              <span
+                className="text-xs tabular-nums"
+                style={{ color: PLACEHOLDER_COLOR_DARK }}
+              >
+                {progressLabel}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 tabular-nums">
+              <span
+                className="text-[20px] font-semibold leading-tight"
+                style={{ color }}
+              >
+                {formatAmount(summary.fact)}
+              </span>
+              <span
+                className="text-xs"
+                style={{ color: PLACEHOLDER_COLOR_DARK }}
+              >
+                из
+              </span>
+              <span className="text-sm" style={{ color: ACTIVE_TEXT_DARK }}>
+                {formatAmount(summary.plan)}
+              </span>
+              <CurrencyChip code="RUB" tone={isIncome ? "income" : "expense"} />
+            </div>
+            <GoalProgressBar
+              progress={progress}
+              color={color}
+              showPercent={false}
+              percentPlacement="end"
+              mutedColor={MUTED}
+              overageColor={overageColor}
+              trackClassName="h-2.5"
+            />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function PlanFactReportPage() {
   const { data: session, status } = useSession();
-  const { isDesktop } = useSidebar();
+  const { isDesktop, openFilters } = useSidebar();
+  const openFiltersPanel = useOpenReportFilters();
   const [periodType, setPeriodType] = useState<PlanSnapshotPeriodType>("MONTHLY");
   const [periodKey, setPeriodKey] = useState(() =>
     periodKeyFromDate(new Date(), "MONTHLY")
@@ -605,44 +703,19 @@ export default function PlanFactReportPage() {
   const selectedSnapshotOption =
     snapshotOptions.find((opt) => opt.id === snapshotId) ?? snapshotOptions[0]!;
 
-  const desktopSnapshotSelector = (
-    <SelectField
-      label="Срез плана"
-      value={
-        selectedSnapshotOption.id == null
-          ? LIVE_SNAPSHOT_VALUE
-          : String(selectedSnapshotOption.id)
-      }
-      onValueChange={(value) => {
-        if (value === LIVE_SNAPSHOT_VALUE) {
-          setSnapshotId(null);
-          return;
-        }
-        const id = Number(value);
-        setSnapshotId(Number.isFinite(id) ? id : null);
-      }}
-      options={snapshotOptions.map((opt) => ({
-        value: opt.id == null ? LIVE_SNAPSHOT_VALUE : String(opt.id),
-        label: opt.label,
-      }))}
-      placeholder="Выберите срез"
-    />
-  );
-
-  const mobileSnapshotSelector = (
+  const snapshotSelector = (
     <MobileSearchSelectOverlay
       value={selectedSnapshotOption}
       options={snapshotOptions}
       getOptionLabel={(opt) => opt.label}
-      getOptionKey={(opt) =>
-        opt.id == null ? LIVE_SNAPSHOT_VALUE : opt.id
-      }
+      getOptionKey={(opt) => (opt.id == null ? LIVE_SNAPSHOT_VALUE : opt.id)}
       onSelect={(opt) => setSnapshotId(opt.id)}
       placeholder="Срез плана"
       searchPlaceholder="Поиск среза"
       ariaLabel="Срез плана"
       emptyMessage="Нет срезов"
       noResultsMessage="Ничего не найдено"
+      triggerClassName="md:min-h-10 md:py-2 md:text-sm"
     />
   );
 
@@ -733,9 +806,22 @@ export default function PlanFactReportPage() {
     </div>
   );
 
+  const periodChips = (
+    <div className="flex flex-wrap gap-2" role="group" aria-label="Период">
+      {PERIOD_OPTIONS.map((option) => (
+        <QuickFilterChip
+          key={option.value}
+          label={option.label}
+          active={periodType === option.value}
+          onClick={() => handlePeriodTypeChange(option.value)}
+        />
+      ))}
+    </div>
+  );
+
   const layerChips = (
     <div
-      className="flex shrink-0 gap-1"
+      className="flex flex-wrap gap-2"
       role="group"
       aria-label="Состав плана: плановые платежи и бюджет"
     >
@@ -744,90 +830,202 @@ export default function PlanFactReportPage() {
         ariaLabel="Плановые транзакции в плане"
         active={layers.planned}
         onClick={() => setLayers((prev) => togglePlanLayer(prev, "planned"))}
-        className="h-9 justify-center px-2"
       />
       <QuickFilterChip
         label="Бюджет"
         ariaLabel="Невыполненный бюджет периода в плане"
         active={layers.budget}
         onClick={() => setLayers((prev) => togglePlanLayer(prev, "budget"))}
-        className="h-9 justify-center px-2"
       />
     </div>
   );
 
-  const reportBody = (compact: boolean) =>
-    loading ? (
-      <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-        Загрузка…
-      </p>
-    ) : error ? (
-      <p className="text-sm" style={{ color: RED }}>
-        {error}
-      </p>
-    ) : !data ? (
-      <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-        Нет данных
-      </p>
-    ) : (
-      <>
-        <CategorySection
-          title="Доходы"
-          rows={incomeRows}
-          layers={layers}
-          showMonthRemainder={data.show_month_remainder}
-          showYearRemainder={data.show_year_remainder}
-          categoryLookup={categoryLookup}
-          compact={compact}
-        />
-        <CategorySection
-          title="Расходы"
-          rows={expenseRows}
-          layers={layers}
-          showMonthRemainder={data.show_month_remainder}
-          showYearRemainder={data.show_year_remainder}
-          categoryLookup={categoryLookup}
-          compact={compact}
-        />
-      </>
-    );
+  const currentPeriodKey = periodKeyFromDate(new Date(), periodType);
+  const currentMonthKey = periodKeyFromDate(new Date(), "MONTHLY");
+  const layersAreDefault =
+    layers.planned === DEFAULT_PLAN_LAYERS.planned &&
+    layers.budget === DEFAULT_PLAN_LAYERS.budget;
+  const hasAnyFilter =
+    periodType !== "MONTHLY" ||
+    periodKey !== currentMonthKey ||
+    !layersAreDefault ||
+    snapshotId != null;
 
-  if (!isDesktop) {
+  const resetAllFilters = useCallback(() => {
+    setPeriodType("MONTHLY");
+    setPeriodKey(periodKeyFromDate(new Date(), "MONTHLY"));
+    setLayers(DEFAULT_PLAN_LAYERS);
+    setSnapshotId(null);
+  }, []);
+
+  const quickFilterBar = (
+    <SimpleMobileFilterBar
+      filtersActive={hasAnyFilter}
+      onOpenFilters={openFilters}
+    >
+      {PERIOD_OPTIONS.map((option) => (
+        <QuickFilterChip
+          key={option.value}
+          label={option.label}
+          active={periodType === option.value}
+          onClick={() => handlePeriodTypeChange(option.value)}
+        />
+      ))}
+      <QuickFilterChip
+        label={periodLabelText}
+        active={periodKey !== currentMonthKey}
+        showChevron
+        onClick={() => setPeriodSheetOpen(true)}
+        ariaLabel="Выбрать отчётный период"
+      />
+      <QuickFilterChip
+        label="Плановые"
+        ariaLabel="Плановые транзакции в плане"
+        active={layers.planned}
+        onClick={() => setLayers((prev) => togglePlanLayer(prev, "planned"))}
+      />
+      <QuickFilterChip
+        label="Бюджет"
+        ariaLabel="Невыполненный бюджет периода в плане"
+        active={layers.budget}
+        onClick={() => setLayers((prev) => togglePlanLayer(prev, "budget"))}
+      />
+      <QuickFilterChip
+        label={selectedSnapshotOption.label}
+        active={snapshotId != null}
+        showChevron
+        onClick={openFiltersPanel}
+        ariaLabel="Выбрать срез плана"
+      />
+    </SimpleMobileFilterBar>
+  );
+
+  const settingsForm = (
+    <>
+      <FilterSectionTitle
+        title="Период"
+        iconSrc="/images/ui/calendar.png"
+        showReset={periodType !== "MONTHLY"}
+        onReset={() => handlePeriodTypeChange("MONTHLY")}
+      >
+        {periodChips}
+      </FilterSectionTitle>
+
+      <FilterSectionTitle
+        title="Дата"
+        iconSrc="/images/assistant-prompts/scheduled.png"
+        showReset={periodKey !== currentPeriodKey}
+        onReset={() => setPeriodKey(currentPeriodKey)}
+      >
+        {periodSwitcher}
+      </FilterSectionTitle>
+
+      <FilterSectionTitle
+        title="План"
+        iconSrc="/images/dashboard-widgets/goals.png"
+        showReset={!layersAreDefault}
+        onReset={() => setLayers(DEFAULT_PLAN_LAYERS)}
+      >
+        {layerChips}
+      </FilterSectionTitle>
+
+      <FilterSectionTitle
+        title="Срез плана"
+        iconSrc="/images/ui/checkpoint.png"
+        showReset={snapshotId != null}
+        onReset={() => setSnapshotId(null)}
+      >
+        {snapshotSelector}
+      </FilterSectionTitle>
+    </>
+  );
+
+  const summary = useMemo(() => {
+    const build = (rows: PlanFactTableRow[]): PlanFactDirectionSummary => {
+      const relevant = rows.filter(
+        (row) =>
+          planLimitRub(row, layers) > 0 ||
+          Math.max(0, row.fact_rub) > 0 ||
+          (data?.show_month_remainder && row.month_budget_remaining_rub != null) ||
+          (data?.show_year_remainder && row.year_budget_remaining_rub != null)
+      );
+      const plan = relevant.reduce((sum, row) => sum + planLimitRub(row, layers), 0);
+      const fact = relevant.reduce((sum, row) => sum + Math.max(0, row.fact_rub), 0);
+      return { plan, fact, hasData: relevant.length > 0 };
+    };
+    return { income: build(incomeRows), expense: build(expenseRows) };
+  }, [data, incomeRows, expenseRows, layers]);
+
+  const hasAnyData = summary.income.hasData || summary.expense.hasData;
+
+  const renderContent = (compact: boolean) => {
+    if (loading) {
+      return <ReportChartSkeleton heightClass="h-[280px]" />;
+    }
+    if (error) {
+      return (
+        <ReportEmptyState
+          report="plan-fact"
+          title="Не удалось загрузить отчёт"
+          description={error}
+        />
+      );
+    }
+    if (!data) {
+      return (
+        <ReportEmptyState
+          report="plan-fact"
+          title="Нет данных"
+          description="Попробуйте выбрать другой период или срез плана."
+        />
+      );
+    }
+    if (!hasAnyData) {
+      return (
+        <ReportEmptyState
+          report="plan-fact"
+          title="За выбранный период нет плана и факта"
+          description="Выберите другой период или срез плана, либо добавьте плановые платежи и бюджеты по категориям."
+        />
+      );
+    }
     return (
-      <main className="flex min-h-screen flex-col">
-        <MobileProfileHeader showSearch={false} />
-        <div
-          className="-mx-4 flex flex-col gap-3 rounded-b-[10px] px-4 pb-4 pt-2"
-          style={REPORT_SETTINGS_PANEL_STYLE}
-        >
-          <div className="overflow-x-auto scrollbar-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            <div className="flex w-max min-w-full items-center gap-2">
-              {PERIOD_OPTIONS.map((option) => (
-                <QuickFilterChip
-                  key={option.value}
-                  label={option.label}
-                  active={periodType === option.value}
-                  onClick={() => handlePeriodTypeChange(option.value)}
-                />
-              ))}
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <QuickFilterChip
-              label="Плановые"
-              active={layers.planned}
-              onClick={() => setLayers((prev) => togglePlanLayer(prev, "planned"))}
-            />
-            <QuickFilterChip
-              label="Бюджет"
-              active={layers.budget}
-              onClick={() => setLayers((prev) => togglePlanLayer(prev, "budget"))}
-            />
-          </div>
-          {periodSwitcher}
-          {mobileSnapshotSelector}
+      <div className="flex flex-col gap-5">
+        <PlanFactSummary income={summary.income} expense={summary.expense} />
+        <div className={cn("flex flex-col", compact ? "gap-1" : "gap-4")}>
+          <CategorySection
+            title="Доходы"
+            rows={incomeRows}
+            layers={layers}
+            showMonthRemainder={data.show_month_remainder}
+            showYearRemainder={data.show_year_remainder}
+            categoryLookup={categoryLookup}
+            compact={compact}
+          />
+          <CategorySection
+            title="Расходы"
+            rows={expenseRows}
+            layers={layers}
+            showMonthRemainder={data.show_month_remainder}
+            showYearRemainder={data.show_year_remainder}
+            categoryLookup={categoryLookup}
+            compact={compact}
+          />
         </div>
-        <div className="mt-6 flex flex-col gap-3">{reportBody(true)}</div>
+      </div>
+    );
+  };
+
+  return (
+    <>
+      <ReportPage
+        report="plan-fact"
+        title="Факт-план"
+        description="Исполнение планов и бюджетов по категориям за неделю, месяц или год"
+        filterBar={quickFilterBar}
+      >
+        <ReportPanel padded>{renderContent(!isDesktop)}</ReportPanel>
+
         <PeriodRangeSheet
           open={periodSheetOpen}
           onOpenChange={setPeriodSheetOpen}
@@ -836,62 +1034,10 @@ export default function PlanFactReportPage() {
           onApply={applyPeriodRange}
           title="Период"
         />
-      </main>
-    );
-  }
-
-  return (
-    <main className="min-h-screen px-8 py-8">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-        <div
-          className="flex flex-wrap items-end justify-between gap-4 rounded-[10px] px-5 py-4"
-          style={REPORT_SETTINGS_PANEL_STYLE}
-        >
-          <div className="grid w-fit gap-2">
-            <Label style={{ color: ACTIVE_TEXT_DARK }}>Период</Label>
-            <SegmentedSelector
-              className="w-fit"
-              segmentWidth="auto"
-              options={PERIOD_OPTIONS.map((o) => ({
-                value: o.value,
-                label: o.label,
-              }))}
-              value={periodType}
-              onChange={(v) =>
-                handlePeriodTypeChange(v as PlanSnapshotPeriodType)
-              }
-              multiple={false}
-            />
-          </div>
-          <div className="grid min-w-[240px] max-w-sm flex-1 gap-2">
-            <Label style={{ color: ACTIVE_TEXT_DARK }}>Дата</Label>
-            {periodSwitcher}
-          </div>
-          <div className="grid w-fit gap-2">
-            <Label style={{ color: ACTIVE_TEXT_DARK }}>План</Label>
-            {layerChips}
-          </div>
-          <div className="grid min-w-[240px] max-w-sm flex-1 gap-2">
-            {desktopSnapshotSelector}
-          </div>
-        </div>
-
-        <div
-          className="relative overflow-hidden rounded-lg border-0 outline-none px-6 pb-6 pt-6"
-          style={{ backgroundColor: MODAL_BG }}
-        >
-          {reportBody(false)}
-        </div>
-      </div>
-
-      <PeriodRangeSheet
-        open={periodSheetOpen}
-        onOpenChange={setPeriodSheetOpen}
-        startKey={rangeStartKey}
-        endKey={rangeEndKey}
-        onApply={applyPeriodRange}
-        title="Период"
-      />
-    </main>
+      </ReportPage>
+      <ReportFilterPortal active={hasAnyFilter} onReset={resetAllFilters}>
+        {settingsForm}
+      </ReportFilterPortal>
+    </>
   );
 }

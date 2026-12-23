@@ -607,7 +607,17 @@
     transform: rotate(360deg);
   }
 }
-.onboarding-wash-orbit {
+/* Живой фон (отчёты, AI-чат): тот же перелив, что на онбординге, под контентом. */
+.ambient-gradient-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: #040308;
+}
+.onboarding-wash-orbit,
+.ambient-gradient-orbit {
   --orbit-size: max(170vw, 170vh);
   position: absolute;
   top: calc(50% - var(--orbit-size) / 2);
@@ -635,13 +645,17 @@
 }
 .onboarding-wash-a,
 .onboarding-wash-b,
-.onboarding-wash-c {
+.onboarding-wash-c,
+.ambient-gradient-wash-a,
+.ambient-gradient-wash-b,
+.ambient-gradient-wash-c {
   position: absolute;
   border-radius: 9999px;
   filter: blur(28px);
   will-change: transform;
 }
-.onboarding-wash-a {
+.onboarding-wash-a,
+.ambient-gradient-wash-a {
   top: -12%;
   left: 8%;
   width: 84%;
@@ -649,7 +663,8 @@
   background: radial-gradient(circle, rgba(148, 135, 243, 0.95) 0%, rgba(85, 68, 209, 0.55) 42%, transparent 72%);
   animation: onboarding-wash-a 14s ease-in-out infinite;
 }
-.onboarding-wash-b {
+.onboarding-wash-b,
+.ambient-gradient-wash-b {
   top: 18%;
   right: -18%;
   width: 70%;
@@ -657,7 +672,8 @@
   background: radial-gradient(circle, rgba(179, 63, 119, 0.7) 0%, rgba(127, 92, 255, 0.28) 48%, transparent 72%);
   animation: onboarding-wash-b 18s ease-in-out infinite;
 }
-.onboarding-wash-c {
+.onboarding-wash-c,
+.ambient-gradient-wash-c {
   top: 8%;
   left: -20%;
   width: 62%;
@@ -1312,6 +1328,10 @@
   .onboarding-wash-a,
   .onboarding-wash-b,
   .onboarding-wash-c,
+  .ambient-gradient-orbit,
+  .ambient-gradient-wash-a,
+  .ambient-gradient-wash-b,
+  .ambient-gradient-wash-c,
   .onboarding-root.is-warping .onboarding-vortex,
   .onboarding-root.is-warping .onboarding-hero-copy,
   .onboarding-root.is-warping .onboarding-hero-mark,

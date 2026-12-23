@@ -31,18 +31,30 @@ import {
   TransactionOut,
   ItemCostHistoryOut,
 } from "@/lib/api";
-import { Label } from "@/components/ui/label";
-import { Tooltip } from "@/components/ui/tooltip";
-import { FilterSection } from "@/components/filter-panel";
 import { DateField } from "@/components/ui/form-field";
 import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { capitalTransferBucket } from "@/lib/asset-dynamics-utils";
 import { buildCategoryLookup, type CategoryNode } from "@/lib/categories";
 import { ItemSelector } from "@/components/item-selector";
-import { SegmentedSelector } from "@/components/ui/segmented-selector";
+import { FilterSectionTitle } from "@/components/filter-section-title";
+import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
+import { useSidebar } from "@/components/ui/sidebar-context";
+import { QuickFilterChip } from "@/components/quick-filter-chip";
+import {
+  ReportChartHint,
+  ReportChartLegend,
+  ReportChartReadout,
+  ReportChartSkeleton,
+  ReportEmptyState,
+  ReportFilterPortal,
+  ReportPage,
+  ReportPanel,
+  ReportTypeBadge,
+  formatReportPeriodShort,
+  useOpenReportFilters,
+} from "@/components/reports/report-ui";
 import { ACCENT, ACCENT2, ACTIVE_TEXT_DARK, BACKGROUND_DT, GREEN, MODAL_BG, PLACEHOLDER_COLOR_DARK, RED } from "@/lib/colors";
-import { PINK_GRADIENT } from "@/lib/gradients";
 import { CurrencyChip } from "@/components/currency-chip";
 import {
   formatWeekPeriodAsDateRange,
@@ -54,7 +66,7 @@ import {
   type HistoryPresetKey,
   type ReportPeriodGranularity,
 } from "@/lib/report-period-utils";
-import { Info, MessageSquare } from "lucide-react";
+import { MessageSquare } from "lucide-react";
 import {
   buildItemTransactionCounts,
   getEffectiveItemKind,
@@ -640,6 +652,8 @@ function buildUnitsDeltasByDate(
 
 export default function AssetsDynamicsPage() {
   const { data: session } = useSession();
+  const { openFilters } = useSidebar();
+  const openFiltersPanel = useOpenReportFilters();
   const { accountingStartDate } = useAccountingStart();
   const [items, setItems] = useState<ItemOut[]>([]);
   const [categories, setCategories] = useState<CategoryNode[]>([]);
@@ -2178,548 +2192,758 @@ export default function AssetsDynamicsPage() {
       .filter((r): r is DailyRow => r != null);
   }, [clickedChartDates, dailyRows]);
 
-  return (
-    <main className="min-h-screen px-8 py-8">
-      <div className="mx-auto flex w-full flex-col gap-6">
-        {error && <div className="text-sm text-red-600">{error}</div>}
+  const itemsFilterReset = () => setSelectedItemIds([]);
+  const activeItemSelection = selectedItemIds.length > 0;
 
-        <div className="space-y-4">
-          <div className="flex flex-nowrap items-start gap-6">
-            <div className="min-w-0 flex-1">
-              <FilterSection
-                label="Активы и обязательства"
-                onReset={() => setSelectedItemIds([])}
-                showReset={selectedItemIds.length > 0}
-              >
-                <ItemSelector
-                  items={sortedItems}
-                  selectedIds={selectedItemIds}
-                  onChange={setSelectedItemIds}
-                  selectionMode="multi"
-                  placeholder="Начните вводить название"
-                  emptyMessage="Нет активов и обязательств"
-                  noResultsMessage="Ничего не найдено"
-                  getItemTypeLabel={getItemTypeLabel}
-                  getItemKind={(item) => resolveItemEffectiveKind(item, getItemDisplayBalanceCents(item))}
-                  getCounterpartyForItemId={getCounterpartyForItemId}
-                  apiBase={API_BASE}
-                  getBankLogoUrl={itemCounterpartyLogoUrl}
-                  getBankName={itemCounterpartyName}
-                  getItemBalance={getItemDisplayBalanceCents}
-                  itemCounts={itemTxCounts}
-                  ariaLabel="Активы и обязательства"
-                />
-              </FilterSection>
-            </div>
-            <div className="grid w-fit gap-2 shrink-0">
-              <Label style={{ color: ACTIVE_TEXT_DARK }} className="flex flex-wrap items-center gap-x-1.5 gap-y-0">
-                <span>Период</span>
-                <Tooltip
-                  content="Д – День, Н – Неделя, М – Месяц, Г – Год"
-                  side="top"
-                  className="inline-flex items-center"
-                >
-                  <span
-                    className="inline-flex items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 cursor-help"
-                    style={{ color: PLACEHOLDER_COLOR_DARK }}
-                    tabIndex={0}
-                  >
-                    <Info className="w-4 h-4" />
-                  </span>
-                </Tooltip>
-              </Label>
-              <SegmentedSelector
-                className="w-fit"
-                segmentWidth="auto"
-                options={[
-                  { value: "day", label: "Д" },
-                  { value: "week", label: "Н" },
-                  { value: "month", label: "М" },
-                  { value: "year", label: "Г" },
-                ]}
-                value={periodGranularity}
-                onChange={(value) => {
-                  const v = typeof value === "string" ? value : Array.isArray(value) ? value[0] : undefined;
-                  if (v === "day" || v === "week" || v === "month" || v === "year") setPeriodGranularity(v);
-                }}
-                multiple={false}
-              />
-            </div>
-          </div>
+  const historyChipOptions: { value: HistoryPresetKey; label: string }[] = [
+    { value: "all", label: "Всё" },
+    { value: "last_month", label: "Мес" },
+    { value: "last_quarter", label: "Квартал" },
+    { value: "last_year", label: "Год" },
+    { value: "custom", label: "Свой" },
+  ];
+  const forecastChipOptions: { value: ForecastPresetKey; label: string }[] = [
+    { value: "next_month", label: "Мес" },
+    { value: "next_quarter", label: "Квартал" },
+    { value: "next_year", label: "Год" },
+    { value: "custom", label: "Свой" },
+  ];
 
-          <div className="flex flex-nowrap items-end gap-6">
-            <div className="grid w-fit gap-2 shrink-0">
-              <Label style={{ color: ACTIVE_TEXT_DARK }}>История</Label>
-              <SegmentedSelector
-                className="w-fit"
-                segmentWidth="auto"
-                options={[
-                  { value: "all", label: "Все время" },
-                  { value: "last_month", label: "Мес" },
-                  { value: "last_quarter", label: "Квартал" },
-                  { value: "last_year", label: "Год" },
-                  { value: "custom", label: "Свой диапазон" },
-                ]}
-                value={historyPreset}
-                onChange={(value) => {
-                  const v = typeof value === "string" ? value : Array.isArray(value) ? value[0] : undefined;
-                  if (v === "all" || v === "last_month" || v === "last_quarter" || v === "last_year" || v === "custom") setHistoryPreset(v);
-                }}
-                multiple={false}
-              />
-            </div>
-            <div className="grid w-fit gap-2 shrink-0">
-              <Label style={{ color: ACTIVE_TEXT_DARK }}>Прогноз</Label>
-              <SegmentedSelector
-                className="w-fit"
-                segmentWidth="auto"
-                options={[
-                  { value: "next_month", label: "Мес" },
-                  { value: "next_quarter", label: "Квартал" },
-                  { value: "next_year", label: "Год" },
-                  { value: "custom", label: "Свой диапазон" },
-                ]}
-                value={forecastPreset}
-                onChange={(value) => {
-                  const v = typeof value === "string" ? value : Array.isArray(value) ? value[0] : undefined;
-                  if (v === "next_month" || v === "next_quarter" || v === "next_year" || v === "custom") setForecastPreset(v);
-                }}
-                multiple={false}
-              />
-            </div>
-          </div>
+  const granularityOptions = [
+    { value: "day" as const, label: "Д", fullLabel: "День", ariaLabel: "День" },
+    { value: "week" as const, label: "Н", fullLabel: "Неделя", ariaLabel: "Неделя" },
+    { value: "month" as const, label: "М", fullLabel: "Месяц", ariaLabel: "Месяц" },
+    { value: "year" as const, label: "Г", fullLabel: "Год", ariaLabel: "Год" },
+  ];
 
-          {(historyPreset === "custom" || forecastPreset === "custom") && (
-            <div className="grid gap-4 sm:grid-cols-2">
-              {historyPreset === "custom" && (
-                <DateField
-                  label="Диапазон от"
-                  min={rangeStartFloor || undefined}
-                  value={rangeStart}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    setRangeStart(next);
-                    if (rangeEnd && next && rangeEnd < next) setRangeEnd(next);
-                  }}
-                  disabled={effectiveSelectedItems.length === 0}
-                />
-              )}
-              {forecastPreset === "custom" && (
-                <DateField
-                  label="Диапазон до"
-                  min={rangeStartKey || undefined}
-                  value={rangeEnd}
-                  onChange={(e) => setRangeEnd(e.target.value)}
-                  disabled={effectiveSelectedItems.length === 0}
-                />
-              )}
-            </div>
-          )}
+  const hasAnyFilter =
+    activeItemSelection ||
+    periodGranularity !== "day" ||
+    historyPreset !== "last_month" ||
+    forecastPreset !== "next_month";
+
+  const resetAllFilters = useCallback(() => {
+    setSelectedItemIds([]);
+    setPeriodGranularity("day");
+    setHistoryPreset("last_month");
+    setForecastPreset("next_month");
+  }, []);
+
+  const quickFilterBar = (
+    <SimpleMobileFilterBar
+      filtersActive={hasAnyFilter}
+      onOpenFilters={openFilters}
+    >
+      <QuickFilterChip
+        label={activeItemSelection ? `Активы · ${selectedItemIds.length}` : "Активы"}
+        active={activeItemSelection}
+        showChevron
+        onClick={openFiltersPanel}
+        ariaLabel="Выбрать активы и обязательства"
+      />
+      {granularityOptions.map((option) => (
+        <QuickFilterChip
+          key={option.value}
+          label={option.label}
+          ariaLabel={option.ariaLabel}
+          active={periodGranularity === option.value}
+          onClick={() => setPeriodGranularity(option.value)}
+        />
+      ))}
+    </SimpleMobileFilterBar>
+  );
+
+  const customDateFields = (
+    <div className="grid gap-4">
+      {historyPreset === "custom" && (
+        <DateField
+          label="Диапазон от"
+          min={rangeStartFloor || undefined}
+          value={rangeStart}
+          onChange={(e) => {
+            const next = e.target.value;
+            setRangeStart(next);
+            if (rangeEnd && next && rangeEnd < next) setRangeEnd(next);
+          }}
+          disabled={effectiveSelectedItems.length === 0}
+        />
+      )}
+      {forecastPreset === "custom" && (
+        <DateField
+          label="Диапазон до"
+          min={rangeStartKey || undefined}
+          value={rangeEnd}
+          onChange={(e) => setRangeEnd(e.target.value)}
+          disabled={effectiveSelectedItems.length === 0}
+        />
+      )}
+    </div>
+  );
+
+  const itemSelector = (
+    <ItemSelector
+      items={sortedItems}
+      selectedIds={selectedItemIds}
+      onChange={setSelectedItemIds}
+      selectionMode="multi"
+      placeholder="Начните вводить название"
+      emptyMessage="Нет активов и обязательств"
+      noResultsMessage="Ничего не найдено"
+      getItemTypeLabel={getItemTypeLabel}
+      getItemKind={(item) =>
+        resolveItemEffectiveKind(item, getItemDisplayBalanceCents(item))
+      }
+      getCounterpartyForItemId={getCounterpartyForItemId}
+      apiBase={API_BASE}
+      getBankLogoUrl={itemCounterpartyLogoUrl}
+      getBankName={itemCounterpartyName}
+      getItemBalance={getItemDisplayBalanceCents}
+      itemCounts={itemTxCounts}
+      ariaLabel="Активы и обязательства"
+    />
+  );
+
+  const settingsForm = (
+    <>
+      <FilterSectionTitle
+        title="Активы и обязательства"
+        iconSrc="/images/navigation/assets.png"
+        showReset={activeItemSelection}
+        onReset={itemsFilterReset}
+      >
+        {itemSelector}
+      </FilterSectionTitle>
+
+      <FilterSectionTitle
+        title="Период"
+        iconSrc="/images/ui/calendar.png"
+        showReset={periodGranularity !== "day"}
+        onReset={() => setPeriodGranularity("day")}
+      >
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Период">
+          {granularityOptions.map((option) => (
+            <QuickFilterChip
+              key={option.value}
+              label={option.fullLabel}
+              active={periodGranularity === option.value}
+              onClick={() => setPeriodGranularity(option.value)}
+            />
+          ))}
         </div>
+      </FilterSectionTitle>
 
-        <div
-          className="relative rounded-lg overflow-hidden border-0 outline-none px-6 pt-6 pb-6"
-          style={{ backgroundColor: MODAL_BG }}
+      <FilterSectionTitle
+        title="История"
+        iconSrc="/images/transaction-type/actual.png"
+        showReset={historyPreset !== "last_month"}
+        onReset={() => setHistoryPreset("last_month")}
+      >
+        <div className="flex flex-wrap gap-2" role="group" aria-label="История">
+          {historyChipOptions.map((option) => (
+            <QuickFilterChip
+              key={option.value}
+              label={option.label}
+              active={historyPreset === option.value}
+              onClick={() => setHistoryPreset(option.value)}
+            />
+          ))}
+        </div>
+      </FilterSectionTitle>
+
+      <FilterSectionTitle
+        title="Прогноз"
+        iconSrc="/images/transaction-type/planned.png"
+        showReset={forecastPreset !== "next_month"}
+        onReset={() => setForecastPreset("next_month")}
+      >
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Прогноз">
+          {forecastChipOptions.map((option) => (
+            <QuickFilterChip
+              key={option.value}
+              label={option.label}
+              active={forecastPreset === option.value}
+              onClick={() => setForecastPreset(option.value)}
+            />
+          ))}
+        </div>
+      </FilterSectionTitle>
+
+      {(historyPreset === "custom" || forecastPreset === "custom") && (
+        <FilterSectionTitle
+          title="Диапазон дат"
+          iconSrc="/images/assistant-prompts/scheduled.png"
         >
-          <div className="px-0">
-            {rangeStartKey && rangeEndKey && chartDataForDisplay.length > 0 && (
-              <div className="flex flex-wrap items-start gap-6 mb-6">
-                <div className="flex flex-col gap-1">
-                  <div className="text-[48px] font-semibold leading-tight">
-                    <span
-                      style={{ background: PINK_GRADIENT, WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent", backgroundClip: "text" }}
+          {customDateFields}
+        </FilterSectionTitle>
+      )}
+    </>
+  );
+
+  const readoutIndex = (() => {
+    if (hoverIndex != null) return hoverIndex;
+    for (let i = chartDataForDisplay.length - 1; i >= 0; i -= 1) {
+      if (chartDataForDisplay[i]!.date <= todayKey) return i;
+    }
+    return Math.max(0, chartDataForDisplay.length - 1);
+  })();
+  const readoutPoint = chartDataForDisplay[readoutIndex] ?? null;
+  const readoutLabel = readoutPoint
+    ? periodGranularity === "week" &&
+      "periodKey" in readoutPoint &&
+      (readoutPoint as { periodKey?: string }).periodKey
+      ? formatWeekPeriodAsDateRange(
+          (readoutPoint as { periodKey: string }).periodKey
+        )
+      : readoutPoint.label
+    : "";
+  const readoutIsForecast = readoutPoint ? readoutPoint.date > todayKey : false;
+  const readoutX =
+    padding.left +
+    innerWidth *
+      (chartDataForDisplay.length <= 1
+        ? 0
+        : readoutIndex / (chartDataForDisplay.length - 1));
+
+  const legendItems = [
+    ...(hasAssets ? [{ label: "Активы", color: GREEN }] : []),
+    ...(hasLiabilities ? [{ label: "Обязательства", color: RED }] : []),
+    ...(showNetSeries ? [{ label: "Чистые активы", color: ACCENT }] : []),
+    ...(chartSummary.hasForecast
+      ? [{ label: "Прогноз", color: "#9C8CFF", dashed: true }]
+      : []),
+  ];
+
+  const summaryStats = [
+    {
+      label: "Максимум",
+      value: chartSummary.maxActual,
+      forecastValue: chartSummary.maxForecast,
+    },
+    {
+      label: "Минимум",
+      value: chartSummary.minActual,
+      forecastValue: chartSummary.minForecast,
+    },
+    {
+      label: "Прирост",
+      value: chartSummary.growthToCurrentPercent,
+      forecastValue: chartSummary.growthToEndPercent,
+      asPercent: true,
+      alwaysTwo: true,
+    },
+  ];
+
+  const chartBusy =
+    loading ||
+    (effectiveSelectedItems.length > 0 && loadingCostHistory) ||
+    (needsRates && ratesLoading);
+
+  const visibleDayMarks =
+    width >= 480 || dayMarks.length <= 3
+      ? dayMarks
+      : [0, Math.floor((dayMarks.length - 1) / 2), dayMarks.length - 1]
+          .map((idx) => dayMarks[idx])
+          .filter((m): m is (typeof dayMarks)[number] => m != null)
+          .filter(
+            (m, idx, arr) => arr.findIndex((other) => other.x === m.x) === idx
+          );
+
+  return (
+    <>
+    <ReportPage
+      report="assets-dynamics"
+      title="Динамика стоимости активов"
+      description="Стоимость выбранных активов и обязательств, чистые активы и прогноз на будущие периоды"
+      filterBar={quickFilterBar}
+    >
+      {error && !chartBusy ? (
+        <ReportPanel>
+          <ReportEmptyState
+            report="assets-dynamics"
+            title="Не удалось построить отчёт"
+            description={error}
+          />
+        </ReportPanel>
+      ) : null}
+
+      <ReportPanel padded>
+        {chartBusy ? (
+          <ReportChartSkeleton heightClass="h-[260px] sm:h-[340px]" />
+        ) : error ? null : effectiveSelectedItems.length === 0 ? (
+          <ReportEmptyState
+            report="assets-dynamics"
+            title="Пока нет активов и обязательств"
+            description="Добавьте счёт, вклад, недвижимость или кредит — и здесь появится график их стоимости и чистых активов."
+          />
+        ) : chartDataForDisplay.length === 0 ? (
+          <ReportEmptyState
+            report="assets-dynamics"
+            title="Нет данных за выбранный период"
+            description="Измените период или выберите другие активы и обязательства."
+          />
+        ) : (
+          <>
+            {rangeStartKey && rangeEndKey && (
+              <div className="flex flex-col gap-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
+                  <div className="min-w-0">
+                    <div
+                      className="text-xs font-medium"
+                      style={{ color: PLACEHOLDER_COLOR_DARK }}
                     >
-                      {formatRub(chartSummary.netAtCurrentDate)}
-                    </span>
-                    <span style={{ color: PLACEHOLDER_COLOR_DARK }}> / </span>
-                    <span style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                      {formatRub(chartSummary.netAtEndOfPeriod)}
-                    </span>
-                  </div>
-                  <div className="text-[14px] font-normal">
-                    <span style={{ color: PLACEHOLDER_COLOR_DARK }}>за период </span>
-                    <span style={{ color: ACTIVE_TEXT_DARK }}>
-                      {[rangeStartKey, rangeEndKey].map((k) => { const [y, m, d] = k.split("-"); return `${d}.${m}.${y.slice(2)}`; }).join(" - ")}
-                    </span>
-                  </div>
-                </div>
-                <div className="flex flex-col gap-2">
-                  {[
-                    { label: "Max", value: chartSummary.maxActual, forecastValue: chartSummary.maxForecast },
-                    { label: "Min", value: chartSummary.minActual, forecastValue: chartSummary.minForecast },
-                    {
-                      label: "Прирост",
-                      value: chartSummary.growthToCurrentPercent,
-                      forecastValue: chartSummary.growthToEndPercent,
-                      asPercent: true,
-                      alwaysTwo: true,
-                    },
-                  ].map(({ label, value, forecastValue, alwaysTwo, asPercent }) => (
-                    <div key={label} className="flex items-center gap-2">
-                      <span
-                        className="w-20 shrink-0 text-[14px] font-normal"
-                        style={{ color: PLACEHOLDER_COLOR_DARK }}
-                      >
-                        {label}
-                      </span>
-                      <span
-                        className="min-w-[10rem] shrink-0 rounded-[9px] px-2 py-1 text-right text-[14px] font-normal tabular-nums"
-                        style={{ backgroundColor: BACKGROUND_DT, color: ACTIVE_TEXT_DARK }}
-                      >
-                        {asPercent
-                          ? formatGrowthPercent(value as number | null)
-                          : formatRub(value as number)}
-                        {(alwaysTwo || chartSummary.hasForecast) && (
-                          <>
-                            <span style={{ color: PLACEHOLDER_COLOR_DARK }}> / </span>
-                            <span style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                              {asPercent
-                                ? formatGrowthPercent(forecastValue as number | null)
-                                : formatRub(forecastValue as number)}
-                            </span>
-                          </>
-                        )}
-                      </span>
+                      Чистые активы
                     </div>
-                  ))}
+                    <div className="mt-1 flex flex-wrap items-center gap-2">
+                      <span className="text-[26px] font-semibold leading-tight tabular-nums text-white/95 sm:text-[32px]">
+                        {formatRub(chartSummary.netAtCurrentDate)}
+                      </span>
+                      {chartSummary.growthToCurrentPercent != null ? (
+                        <ReportTypeBadge
+                          tone={
+                            chartSummary.growthToCurrentPercent > 0
+                              ? "income"
+                              : chartSummary.growthToCurrentPercent < 0
+                                ? "expense"
+                                : "default"
+                          }
+                        >
+                          {formatGrowthPercent(
+                            chartSummary.growthToCurrentPercent
+                          )}
+                        </ReportTypeBadge>
+                      ) : null}
+                    </div>
+                    <div
+                      className="mt-1 text-xs"
+                      style={{ color: PLACEHOLDER_COLOR_DARK }}
+                    >
+                      за период{" "}
+                      <span style={{ color: ACTIVE_TEXT_DARK }}>
+                        {formatReportPeriodShort(rangeStartKey, rangeEndKey)}
+                      </span>
+                      {chartSummary.hasForecast ? (
+                        <>
+                          {" "}
+                          · прогноз к концу периода{" "}
+                          <span style={{ color: ACTIVE_TEXT_DARK }}>
+                            {formatRub(chartSummary.netAtEndOfPeriod)}
+                          </span>
+                        </>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                    {summaryStats.map((stat) => (
+                      <div
+                        key={stat.label}
+                        className="flex min-w-0 items-center gap-1.5 text-xs"
+                      >
+                        <span
+                          className="shrink-0"
+                          style={{ color: PLACEHOLDER_COLOR_DARK }}
+                        >
+                          {stat.label}
+                        </span>
+                        <span
+                          className="rounded-md px-2 py-0.5 tabular-nums"
+                          style={{
+                            backgroundColor: BACKGROUND_DT,
+                            color: ACTIVE_TEXT_DARK,
+                          }}
+                        >
+                          {stat.asPercent
+                            ? formatGrowthPercent(stat.value as number | null)
+                            : formatRub(stat.value as number)}
+                          {(stat.alwaysTwo || chartSummary.hasForecast) && (
+                            <>
+                              <span
+                                style={{ color: PLACEHOLDER_COLOR_DARK }}
+                              >
+                                {" "}
+                                /{" "}
+                              </span>
+                              <span
+                                style={{ color: PLACEHOLDER_COLOR_DARK }}
+                              >
+                                {stat.asPercent
+                                  ? formatGrowthPercent(
+                                      stat.forecastValue as number | null
+                                    )
+                                  : formatRub(stat.forecastValue as number)}
+                              </span>
+                            </>
+                          )}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
             )}
-            <div className="relative py-6">
-              {(loading || (effectiveSelectedItems.length > 0 && loadingCostHistory) || (needsRates && ratesLoading)) && (
-                <div
-                  className="relative w-full min-w-0 rounded-lg"
-                  style={{ aspectRatio: `${width}/${height}`, minHeight: 280 }}
-                  aria-hidden
-                >
-                  <div
-                    className="absolute inset-0 rounded-lg animate-pulse"
-                    style={{ backgroundColor: "rgba(255,255,255,0.06)" }}
-                  />
-                  <div className="absolute inset-0 flex flex-col justify-end gap-1 px-12 pb-8 pt-10">
-                    {[85, 60, 45, 55, 70, 50, 65, 75, 40, 90].map((w, i) => (
-                      <div
-                        key={i}
-                        className="h-2 rounded"
+
+            <div className="mt-4">
+              <ReportChartReadout
+                dateLabel={readoutLabel}
+                sublabel={
+                  readoutPoint
+                    ? readoutIsForecast
+                      ? "прогноз"
+                      : "факт"
+                    : undefined
+                }
+                right={
+                  readoutPoint ? (
+                    hasAssets && hasLiabilities ? (
+                      <div className="flex flex-col items-end gap-0.5 text-[12px] leading-4 tabular-nums sm:text-[13px]">
+                        <span style={{ color: GREEN }}>
+                          Активы {formatRub(readoutPoint.assetsRubCents)}
+                        </span>
+                        <span style={{ color: RED }}>
+                          Обязательства{" "}
+                          {formatRub(readoutPoint.liabilitiesRubCents)}
+                        </span>
+                        {showNetSeries ? (
+                          <span style={{ color: ACTIVE_TEXT_DARK }}>
+                            Чистые{" "}
+                            {formatSignedValue(
+                              readoutPoint.netRubCents,
+                              formatRub
+                            )}
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <span
+                        className="font-medium"
                         style={{
-                          width: `${w}%`,
-                          backgroundColor: "rgba(255,255,255,0.12)",
+                          color: hasAssets ? GREEN : RED,
                         }}
-                      />
-                    ))}
-                  </div>
-                </div>
-              )}
+                      >
+                        {formatRub(
+                          hasAssets
+                            ? readoutPoint.assetsRubCents
+                            : readoutPoint.liabilitiesRubCents
+                        )}
+                      </span>
+                    )
+                  ) : null
+                }
+              />
+              <ReportChartLegend items={legendItems} className="mb-2" />
 
-              {!loading && !(effectiveSelectedItems.length > 0 && loadingCostHistory) && !(needsRates && ratesLoading) && error && (
-                <div className="flex h-80 items-center justify-center text-sm text-red-600">
-                  {error}
-                </div>
-              )}
-
-              {!loading && !(effectiveSelectedItems.length > 0 && loadingCostHistory) && !(needsRates && ratesLoading) && !error && effectiveSelectedItems.length === 0 && (
-                <div className="flex h-80 items-center justify-center text-sm text-muted-foreground">
-                  Нет активов и обязательств для построения отчета.
-                </div>
-              )}
-
-              {!loading && !(effectiveSelectedItems.length > 0 && loadingCostHistory) && !(needsRates && ratesLoading) && !error && effectiveSelectedItems.length > 0 && chartDataForDisplay.length === 0 && (
-                <div className="flex h-80 items-center justify-center text-sm text-muted-foreground">
-                  Нет данных для выбранного периода.
-                </div>
-              )}
-
-              {!loading && !(effectiveSelectedItems.length > 0 && loadingCostHistory) && !(needsRates && ratesLoading) && !error && effectiveSelectedItems.length > 0 && chartDataForDisplay.length > 0 && (
-                <div
-                  ref={setChartRef}
-                  className="relative w-full min-w-0"
-                  style={{ aspectRatio: `${width}/${height}` }}
+              <div
+                ref={setChartRef}
+                className="relative h-[260px] w-full min-w-0 sm:h-[340px]"
+              >
+                <svg
+                  ref={svgRef}
+                  viewBox={`0 0 ${width} ${height}`}
+                  className="h-full w-full cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#7F5CFF]/70"
+                  role="img"
+                  aria-label="График динамики стоимости активов"
+                  onMouseMove={handlePointerMove}
+                  onMouseLeave={() => setHoverIndex(null)}
+                  onClick={handleChartClick}
                 >
-                  {hoverPoint && hoverData && (
-                    <div
-                      ref={tooltipRef}
-                      className="pointer-events-none absolute z-20 whitespace-nowrap rounded-[9px] px-4 py-3 text-[14px] font-normal text-right"
-                      style={{
-                        left: tooltipLeft != null ? `${tooltipLeft}px` : `${hoverPoint.x}px`,
-                        top: 0,
-                        transform: "translate(-50%, 0)",
-                        backgroundColor: MODAL_BG,
-                      }}
+                  <defs>
+                    <linearGradient
+                      id="assetsAreaGrad"
+                      x1="0"
+                      y1="0"
+                      x2="0"
+                      y2="1"
                     >
-                      <div className="whitespace-nowrap" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                        {periodGranularity === "week" && "periodKey" in hoverData && hoverData.periodKey
-                          ? formatWeekPeriodAsDateRange((hoverData as { periodKey: string }).periodKey)
-                          : hoverData.label}
-                      </div>
-                      <div className="mt-2 space-y-1">
-                        {hasAssets && (
-                          <div className="flex items-center justify-between gap-3" style={{ color: GREEN }}>
-                            <span>Активы</span>
-                            <span>{formatRub(hoverData.assetsRubCents)}</span>
-                          </div>
-                        )}
-                        {hasLiabilities && (
-                          <div className="flex items-center justify-between gap-3" style={{ color: RED }}>
-                            <span>Пассивы</span>
-                            <span>{formatRub(hoverData.liabilitiesRubCents)}</span>
-                          </div>
-                        )}
-                        {showNetSeries && (
-                          <div className="flex items-center justify-between gap-3" style={{ color: ACTIVE_TEXT_DARK }}>
-                            <span>Чистые активы</span>
-                            <span>{formatSignedValue(hoverData.netRubCents, formatRub)}</span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
+                      <stop offset="0%" stopColor={GREEN} stopOpacity="0.28" />
+                      <stop offset="100%" stopColor={GREEN} stopOpacity="0" />
+                    </linearGradient>
+                    <linearGradient
+                      id="liabilitiesAreaGrad"
+                      x1="0"
+                      y1="0"
+                      x2="0"
+                      y2="1"
+                    >
+                      <stop offset="0%" stopColor={RED} stopOpacity="0.28" />
+                      <stop offset="100%" stopColor={RED} stopOpacity="0" />
+                    </linearGradient>
+                    <linearGradient
+                      id="netAreaGrad"
+                      x1="0"
+                      y1="0"
+                      x2="0"
+                      y2="1"
+                    >
+                      <stop offset="0%" stopColor={ACCENT} stopOpacity="0.28" />
+                      <stop offset="100%" stopColor={ACCENT} stopOpacity="0" />
+                    </linearGradient>
+                    <marker
+                      id="arrowheadGreen"
+                      markerWidth="10"
+                      markerHeight="7"
+                      refX="9"
+                      refY="3.5"
+                      orient="auto"
+                    >
+                      <polygon points="0 0, 10 3.5, 0 7" fill={GREEN} />
+                    </marker>
+                    <marker
+                      id="arrowheadRed"
+                      markerWidth="10"
+                      markerHeight="7"
+                      refX="9"
+                      refY="3.5"
+                      orient="auto"
+                    >
+                      <polygon points="0 0, 10 3.5, 0 7" fill={RED} />
+                    </marker>
+                  </defs>
+
+                  {hasAssets && assetsPastAreaPath && (
+                    <path d={assetsPastAreaPath} fill="url(#assetsAreaGrad)" />
                   )}
-                  <svg
-                    ref={svgRef}
-                    viewBox={`0 0 ${width} ${height}`}
-                    className="h-full w-full cursor-pointer"
-                    role="img"
-                    aria-label="График динамики стоимости активов"
-                    onMouseMove={handlePointerMove}
-                    onMouseLeave={() => setHoverIndex(null)}
-                    onClick={handleChartClick}
-                  >
-                    <defs>
-                      <linearGradient id="assetsAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor={GREEN} stopOpacity="0.35" />
-                        <stop offset="100%" stopColor={GREEN} stopOpacity="0" />
-                      </linearGradient>
-                      <linearGradient id="liabilitiesAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor={RED} stopOpacity="0.35" />
-                        <stop offset="100%" stopColor={RED} stopOpacity="0" />
-                      </linearGradient>
-                      <linearGradient id="netAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor={ACCENT} stopOpacity="0.35" />
-                        <stop offset="100%" stopColor={ACCENT} stopOpacity="0" />
-                      </linearGradient>
-                      <marker
-                        id="arrowheadGreen"
-                        markerWidth="10"
-                        markerHeight="7"
-                        refX="9"
-                        refY="3.5"
-                        orient="auto"
-                      >
-                        <polygon points="0 0, 10 3.5, 0 7" fill={GREEN} />
-                      </marker>
-                      <marker
-                        id="arrowheadRed"
-                        markerWidth="10"
-                        markerHeight="7"
-                        refX="9"
-                        refY="3.5"
-                        orient="auto"
-                      >
-                        <polygon points="0 0, 10 3.5, 0 7" fill={RED} />
-                      </marker>
-                    </defs>
-                    {hasAssets && assetsPastAreaPath && (
-                      <path d={assetsPastAreaPath} fill="url(#assetsAreaGrad)" />
-                    )}
-                    {hasLiabilities && liabilitiesPastAreaPath && (
-                      <path d={liabilitiesPastAreaPath} fill="url(#liabilitiesAreaGrad)" />
-                    )}
-                    {showNetSeries && netPastAreaPath && (
-                      <path d={netPastAreaPath} fill="url(#netAreaGrad)" />
-                    )}
-                    {hasAssets && assetsPastPath && (
-                      <path
-                        d={assetsPastPath}
-                        fill="none"
-                        stroke={GREEN}
-                        strokeWidth="3"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    )}
-                    {hasAssets && assetsFuturePath && (
-                      <path
-                        d={assetsFuturePath}
-                        fill="none"
-                        stroke={GREEN}
-                        strokeWidth="2.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeDasharray="8 6"
-                      />
-                    )}
-                    {hasLiabilities && liabilitiesPastPath && (
-                      <path
-                        d={liabilitiesPastPath}
-                        fill="none"
-                        stroke={RED}
-                        strokeWidth="3"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    )}
-                    {hasLiabilities && liabilitiesFuturePath && (
-                      <path
-                        d={liabilitiesFuturePath}
-                        fill="none"
-                        stroke={RED}
-                        strokeWidth="2.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeDasharray="8 6"
-                      />
-                    )}
-                    {showNetSeries && netPastPath && (
-                      <path
-                        d={netPastPath}
-                        fill="none"
-                        stroke={ACCENT}
-                        strokeWidth="3"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    )}
-                    {showNetSeries && netFuturePath && (
-                      <path
-                        d={netFuturePath}
-                        fill="none"
-                        stroke={ACCENT}
-                        strokeWidth="2.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeDasharray="8 6"
-                      />
-                    )}
-                    {chartDividers.map((div, idx) => (
+                  {hasLiabilities && liabilitiesPastAreaPath && (
+                    <path
+                      d={liabilitiesPastAreaPath}
+                      fill="url(#liabilitiesAreaGrad)"
+                    />
+                  )}
+                  {showNetSeries && netPastAreaPath && (
+                    <path d={netPastAreaPath} fill="url(#netAreaGrad)" />
+                  )}
+
+                  {hasAssets && assetsPastPath && (
+                    <path
+                      d={assetsPastPath}
+                      fill="none"
+                      stroke={GREEN}
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  )}
+                  {hasAssets && assetsFuturePath && (
+                    <path
+                      d={assetsFuturePath}
+                      fill="none"
+                      stroke={GREEN}
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeDasharray="7 6"
+                      opacity="0.85"
+                    />
+                  )}
+                  {hasLiabilities && liabilitiesPastPath && (
+                    <path
+                      d={liabilitiesPastPath}
+                      fill="none"
+                      stroke={RED}
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  )}
+                  {hasLiabilities && liabilitiesFuturePath && (
+                    <path
+                      d={liabilitiesFuturePath}
+                      fill="none"
+                      stroke={RED}
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeDasharray="7 6"
+                      opacity="0.85"
+                    />
+                  )}
+                  {showNetSeries && netPastPath && (
+                    <path
+                      d={netPastPath}
+                      fill="none"
+                      stroke={ACCENT}
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  )}
+                  {showNetSeries && netFuturePath && (
+                    <path
+                      d={netFuturePath}
+                      fill="none"
+                      stroke={ACCENT}
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeDasharray="7 6"
+                      opacity="0.85"
+                    />
+                  )}
+
+                  <line
+                    x1={padding.left}
+                    x2={width - padding.right}
+                    y1={zeroY}
+                    y2={zeroY}
+                    stroke={PLACEHOLDER_COLOR_DARK}
+                    strokeWidth="1"
+                    strokeDasharray="4 4"
+                    strokeOpacity="0.35"
+                  />
+
+                  {arrowFromFirstToSecond && (() => {
+                    const {
+                      x1,
+                      y1,
+                      x2,
+                      y2,
+                      midX,
+                      growthRubCents,
+                      growthPercent,
+                    } = arrowFromFirstToSecond;
+                    const inset = 14;
+                    const yTop = padding.top + 8;
+                    const y1Start = y1 + inset;
+                    const y2End = y2 - inset;
+                    const pathD = `M ${x1} ${y1Start} L ${x1} ${yTop} L ${x2} ${yTop} L ${x2} ${y2End}`;
+                    const labelY = yTop - 10;
+                    const isLiabilitiesSeries =
+                      !showNetSeries && !hasAssets && hasLiabilities;
+                    const positiveIsGood = !isLiabilitiesSeries;
+                    const arrowColor =
+                      (growthRubCents >= 0) === positiveIsGood ? GREEN : RED;
+                    const markerEnd =
+                      (growthRubCents >= 0) === positiveIsGood
+                        ? "url(#arrowheadGreen)"
+                        : "url(#arrowheadRed)";
+                    return (
+                      <g>
+                        <path
+                          d={pathD}
+                          fill="none"
+                          stroke={arrowColor}
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          markerEnd={markerEnd}
+                        />
+                        <text
+                          x={midX}
+                          y={labelY}
+                          textAnchor="middle"
+                          fontSize="11"
+                          fontWeight={500}
+                          fill={arrowColor}
+                        >
+                          {formatSignedValue(growthRubCents, formatRub)} (
+                          {formatGrowthPercent(growthPercent)})
+                        </text>
+                      </g>
+                    );
+                  })()}
+
+                  {markerPointsForClickedDates.map((m) => (
+                    <g key={m.dateKey}>
                       <line
-                        key={`div-${idx}-${div.x}`}
-                        x1={div.x}
-                        x2={div.x}
+                        x1={m.x}
+                        x2={m.x}
                         y1={padding.top}
                         y2={padding.top + innerHeight}
                         stroke={PLACEHOLDER_COLOR_DARK}
-                        strokeWidth={div.type === "year" ? 1.5 : 1}
-                        strokeOpacity={div.type === "year" ? 0.9 : 0.5}
+                        strokeDasharray="4 6"
+                        strokeOpacity={0.6}
                       />
-                    ))}
-                    <line
-                      x1={padding.left}
-                      x2={width - padding.right}
-                      y1={zeroY}
-                      y2={zeroY}
-                      stroke={PLACEHOLDER_COLOR_DARK}
-                      strokeWidth="1"
-                      strokeDasharray="4 4"
-                      strokeOpacity="0.7"
-                    />
-                    {arrowFromFirstToSecond && (() => {
-                      const { x1, y1, x2, y2, midX, growthRubCents, growthPercent } = arrowFromFirstToSecond;
-                      const inset = 14;
-                      const yTop = padding.top + 8;
-                      const y1Start = y1 + inset;
-                      const y2End = y2 - inset;
-                      const pathD = `M ${x1} ${y1Start} L ${x1} ${yTop} L ${x2} ${yTop} L ${x2} ${y2End}`;
-                      const labelY = yTop - 10;
-                      const isLiabilitiesSeries = !showNetSeries && !hasAssets && hasLiabilities;
-                      const positiveIsGood = !isLiabilitiesSeries;
-                      const arrowColor = (growthRubCents >= 0) === positiveIsGood ? GREEN : RED;
-                      const markerEnd = (growthRubCents >= 0) === positiveIsGood ? "url(#arrowheadGreen)" : "url(#arrowheadRed)";
-                      return (
-                        <g>
-                          <path
-                            d={pathD}
-                            fill="none"
-                            stroke={arrowColor}
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            markerEnd={markerEnd}
-                          />
-                          <text
-                            x={midX}
-                            y={labelY}
-                            textAnchor="middle"
-                            fontSize="11"
-                            fontWeight={500}
-                            fill={arrowColor}
-                          >
-                            {formatSignedValue(growthRubCents, formatRub)}  ({formatGrowthPercent(growthPercent)})
-                          </text>
-                        </g>
-                      );
-                    })()}
-                    {markerPointsForClickedDates.map((m) => (
-                      <g key={m.dateKey}>
-                        <line
-                          x1={m.x}
-                          x2={m.x}
-                          y1={padding.top}
-                          y2={padding.top + innerHeight}
-                          stroke={PLACEHOLDER_COLOR_DARK}
-                          strokeDasharray="4 6"
-                          strokeOpacity={0.7}
-                        />
-                        <rect
-                          x={m.x - 12}
-                          y={m.y - 12}
-                          width={24}
-                          height={24}
-                          rx={9}
-                          ry={9}
-                          fill={ACCENT2}
-                        />
-                        <text
-                          x={m.x}
-                          y={m.y}
-                          textAnchor="middle"
-                          dominantBaseline="central"
-                          fontSize="12"
-                          fontWeight={600}
-                          fill={ACTIVE_TEXT_DARK}
-                        >
-                          {m.label}
-                        </text>
-                      </g>
-                    ))}
-                    {hoverPoint && (
-                      <>
-                        <line
-                          x1={hoverPoint.x}
-                          x2={hoverPoint.x}
-                          y1={padding.top}
-                          y2={padding.top + innerHeight}
-                          stroke={PLACEHOLDER_COLOR_DARK}
-                          strokeDasharray="4 6"
-                        />
-                        <circle
-                          cx={hoverPoint.x}
-                          cy={hoverPoint.y}
-                          r="6"
-                          fill={showNetSeries ? ACCENT : hasAssets ? GREEN : RED}
-                          stroke="#fff"
-                          strokeWidth="2"
-                        />
-                      </>
-                    )}
-                    {dayMarks.map((mark, idx) => (
+                      <circle cx={m.x} cy={m.y} r={11} fill={ACCENT2} />
                       <text
-                        key={`${mark.label}-${idx}`}
-                        x={mark.x}
-                        y={height - 12}
-                        textAnchor={idx === 0 ? "start" : idx === dayMarks.length - 1 ? "end" : "middle"}
-                        fontSize="14"
-                        fontWeight={400}
+                        x={m.x}
+                        y={m.y}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fontSize="11"
+                        fontWeight={600}
                         fill={ACTIVE_TEXT_DARK}
                       >
-                        {mark.label}
+                        {m.label}
                       </text>
-                    ))}
-                  </svg>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+                    </g>
+                  ))}
 
+                  {hoverIndex != null && readoutPoint && (
+                    <line
+                      x1={readoutX}
+                      x2={readoutX}
+                      y1={padding.top}
+                      y2={padding.top + innerHeight}
+                      stroke={PLACEHOLDER_COLOR_DARK}
+                      strokeWidth="1"
+                      strokeDasharray="3 3"
+                      pointerEvents="none"
+                    />
+                  )}
+
+                  {readoutPoint ? (
+                    <>
+                      {hasAssets && assetsPoints[readoutIndex] && (
+                        <circle
+                          cx={assetsPoints[readoutIndex]!.x}
+                          cy={assetsPoints[readoutIndex]!.y}
+                          r="4.5"
+                          fill={GREEN}
+                          stroke="#14152F"
+                          strokeWidth="1.5"
+                        />
+                      )}
+                      {hasLiabilities && liabilitiesPoints[readoutIndex] && (
+                        <circle
+                          cx={liabilitiesPoints[readoutIndex]!.x}
+                          cy={liabilitiesPoints[readoutIndex]!.y}
+                          r="4.5"
+                          fill={RED}
+                          stroke="#14152F"
+                          strokeWidth="1.5"
+                        />
+                      )}
+                      {showNetSeries && netPoints[readoutIndex] && (
+                        <circle
+                          cx={netPoints[readoutIndex]!.x}
+                          cy={netPoints[readoutIndex]!.y}
+                          r="4.5"
+                          fill={ACCENT}
+                          stroke="#14152F"
+                          strokeWidth="1.5"
+                        />
+                      )}
+                    </>
+                  ) : null}
+
+                  {visibleDayMarks.map((mark, idx) => (
+                    <text
+                      key={`${mark.label}-${idx}`}
+                      x={mark.x}
+                      y={height - 10}
+                      textAnchor={
+                        idx === 0
+                          ? "start"
+                          : idx === visibleDayMarks.length - 1
+                            ? "end"
+                            : "middle"
+                      }
+                      fontSize="12"
+                      fontWeight={400}
+                      fill={PLACEHOLDER_COLOR_DARK}
+                    >
+                      {mark.label}
+                    </text>
+                  ))}
+                </svg>
+              </div>
+              <ReportChartHint>
+                Нажмите на график, чтобы выбрать одну или две даты и сравнить
+                остатки по активам и обязательствам.
+              </ReportChartHint>
+            </div>
+          </>
+        )}
+      </ReportPanel>
         {clickedChartDates.length >= 1 && !allSelectedAreMarketItems && loadingCostHistory && (
           <div className="flex items-center justify-between py-2">
             <h3 className="text-base font-semibold" style={{ color: ACTIVE_TEXT_DARK }}>
@@ -3391,7 +3615,10 @@ export default function AssetsDynamicsPage() {
             })}
           </>
         )}
-      </div>
-    </main>
+    </ReportPage>
+    <ReportFilterPortal active={hasAnyFilter} onReset={resetAllFilters}>
+      {settingsForm}
+    </ReportFilterPortal>
+    </>
   );
 }

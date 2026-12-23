@@ -5,6 +5,7 @@ import { Sidebar } from "@/components/ui/sidebar";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { AppHeader } from "@/components/app-header";
 import { MobileFiltersDrawer } from "@/components/mobile-filters-drawer";
+import { AmbientGradientBackground } from "@/components/ambient-gradient-background";
 import { cn } from "@/lib/utils";
 import { AccountingStartGate } from "@/components/accounting-start-gate";
 import { signOut, useSession } from "next-auth/react";
@@ -52,6 +53,8 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
   const entityDetailPage = isEntityDetailPage(pathname);
   const isAssistantPage = pathname === "/assistant" || pathname?.startsWith("/assistant/");
   const isCabinetPage = pathname === "/cabinet" || pathname?.startsWith("/cabinet/");
+  const isReportsPage = pathname === "/reports" || pathname?.startsWith("/reports/");
+  const showAmbientBackground = isReportsPage || isAssistantPage;
   // Filter list pages (not entity details). Assistant — special layout, but без панели фильтров.
   // open/closed фильтров сохраняется в sidebar context для возврата на список.
   const hasFilterPanel = pageHasFilterPanel(pathname);
@@ -217,6 +220,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
             opacity: isDark ? 0 : 1,
           }}
         />
+        {showAmbientBackground ? <AmbientGradientBackground /> : null}
 
         <AppHeader key="app-header" />
         <MobileFiltersDrawer key="mobile-filters-drawer" />
@@ -275,8 +279,13 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
                     marginLeft: contentMarginLeft,
                     // Тот же градиент, что у fixed-фона, с attachment:fixed —
                     // иначе Windows рисует в gutter чёрный/серый body вместо «прозрачности».
-                    background: isDark ? APP_BG_GRADIENT : AUTH_BG_GRADIENT_LIGHT,
-                    backgroundAttachment: "fixed",
+                    // В отчётах и AI-чате фон — живой градиент AmbientGradientBackground.
+                    ...(showAmbientBackground
+                      ? null
+                      : {
+                          background: isDark ? APP_BG_GRADIENT : AUTH_BG_GRADIENT_LIGHT,
+                          backgroundAttachment: "fixed" as const,
+                        }),
                     // AI: не даём focus-scroll и scroll anchoring дёргать оболочку.
                     ...(isAssistantPage ? { overflowAnchor: "none" as const } : null),
                   }

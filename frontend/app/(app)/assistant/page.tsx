@@ -1441,22 +1441,10 @@ function AssistantPageInner() {
                   : bottomNavClearance != null
                     ? `${bottomNavClearance + MOBILE_COMPOSER_NAV_GAP_PX}px`
                     : `calc(4.75rem + ${safeBottomCss})`,
-                backgroundColor: keyboardLift || keyboardOpen ? "#000000" : undefined,
               }
             : undefined
         }
       >
-        {/* На мобилке — мягкий fade в чёрный фон над меню; на десктопе только mask ленты (в прозрачность). */}
-        {!isDesktop ? (
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-x-0 bottom-full h-12"
-            style={{
-              background:
-                "linear-gradient(to top, #000000 0%, rgba(0, 0, 0, 0.55) 45%, transparent 100%)",
-            }}
-          />
-        ) : null}
         {showJumpToBottom ? (
           <div className="pointer-events-none absolute inset-x-0 bottom-full z-[41] mb-2 flex justify-center">
             <button

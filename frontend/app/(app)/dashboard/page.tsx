@@ -26,7 +26,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { PeriodRangeSheet } from "@/components/period-range-sheet";
-import { QuickFilterChip } from "@/components/quick-filter-chip";
+import {
+  WidgetFilterButton,
+  WidgetFilterDialog,
+  type WidgetFilterOption,
+} from "@/components/widget-filter-dialog";
 import {
   NetWorthDynamicsRow,
 } from "@/components/net-worth-dynamics-chip";
@@ -90,6 +94,7 @@ import {
   type CashflowBucket,
 } from "@/lib/cashflow-buckets";
 import {
+  CASHFLOW_LAYER_FILTER_OPTIONS,
   DEFAULT_DASHBOARD_LAYERS,
   buildBudgetGapsByLabel,
   cashflowAmountForLayers,
@@ -98,24 +103,22 @@ import {
   type BudgetLayerInput,
   type DashboardLayers,
 } from "@/lib/dashboard-layers";
-
-const CASHFLOW_LAYER_CHIPS = [
-  { key: "fact" as const, label: "Ф", ariaLabel: "Факт" },
-  { key: "planned" as const, label: "П", ariaLabel: "Плановые платежи" },
-  { key: "budgets" as const, label: "Б", ariaLabel: "Бюджеты" },
-];
+import {
+  isOpenPlannedTransaction,
+  resolveOpenPlanBalanceDateKey,
+} from "@/lib/forecast-plan";
 
 type BudgetPeriodFilter = Extract<BudgetPeriod, "WEEKLY" | "MONTHLY" | "YEARLY">;
 
-const BUDGET_PERIOD_FILTER_CHIPS: {
-  key: BudgetPeriodFilter;
-  label: string;
-  ariaLabel: string;
-}[] = [
-  { key: "WEEKLY", label: "Н", ariaLabel: "Еженедельные бюджеты" },
-  { key: "MONTHLY", label: "М", ariaLabel: "Ежемесячные бюджеты" },
-  { key: "YEARLY", label: "Г", ariaLabel: "Ежегодные бюджеты" },
+const BUDGET_PERIOD_FILTER_OPTIONS: WidgetFilterOption[] = [
+  { key: "WEEKLY", label: "Недельные", description: "Бюджеты с недельным периодом" },
+  { key: "MONTHLY", label: "Месячные", description: "Бюджеты с месячным периодом" },
+  { key: "YEARLY", label: "Годовые", description: "Бюджеты с годовым периодом" },
 ];
+
+const DEFAULT_BUDGET_PERIOD_FILTERS: ReadonlySet<BudgetPeriodFilter> = new Set<BudgetPeriodFilter>([
+  "MONTHLY",
+]);
 
 const ALL_BUDGET_PERIOD_FILTERS = new Set<BudgetPeriodFilter>([
   "WEEKLY",
@@ -461,7 +464,13 @@ type CashflowBucketGroup = {
   label: string;
   color: string;
   total: number;
-  categories: { label: string; value: number; planned?: number; budgetGap?: number }[];
+  categories: {
+    label: string;
+    value: number;
+    planned?: number;
+    overdue?: number;
+    budgetGap?: number;
+  }[];
 };
 
 const INCOME_SEGMENT_COLORS: Record<CashflowBucket, string> = {
@@ -871,6 +880,19 @@ function getCurrentMonthRangeKeys(date: Date = new Date()) {
   };
 }
 
+/** Границы календарного месяца по ключу даты в выбранном поясе (YYYY-MM-DD). */
+function getMonthRangeKeysForDateKey(dateKey: string) {
+  const [yearStr, monthStr] = dateKey.split("-");
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  if (!year || !month) return getCurrentMonthRangeKeys();
+  const lastDay = new Date(year, month, 0).getDate();
+  return {
+    startKey: `${yearStr}-${monthStr}-01`,
+    endKey: `${yearStr}-${monthStr}-${String(lastDay).padStart(2, "0")}`,
+  };
+}
+
 function isFullCalendarMonthRange(startKey: string, endKey: string) {
   const start = parseDateKey(startKey);
   if (Number.isNaN(start.getTime())) return false;
@@ -907,14 +929,6 @@ function getPreviousMonthRange(date: Date) {
 /** Факт на дашборде: только ACTUAL. Реализованные PLANNED не учитываются. */
 function isActualDashboardTransaction(tx: TransactionOut) {
   return tx.transaction_type === "ACTUAL";
-}
-
-function isOpenPlannedTransaction(tx: TransactionOut) {
-  return (
-    tx.transaction_type === "PLANNED" &&
-    tx.status !== "REALIZED" &&
-    tx.status !== "SKIPPED"
-  );
 }
 
 /** Учитывать ли транзакцию в цифрах дашборда при включённом/выключенном «Плане». */
@@ -1057,8 +1071,10 @@ function buildCashflowBucketGroups(
 type CategoryBreakdownRow = {
   label: string;
   value: number;
-  /** Открытый план по категории до конца периода (ещё предстоит). */
+  /** Текущий открытый план по категории (сегодня и позже в периоде). */
   planned?: number;
+  /** Просроченный открытый план по категории (дата раньше сегодня). */
+  overdue?: number;
   /** Остаток бюджетов по top-level категории. */
   budgetGap?: number;
 };
@@ -1092,6 +1108,16 @@ function collapseCategoryRows(
   return { total, rows: head };
 }
 
+/** Открытые планы по категориям: текущий план и просроченный план раздельно. */
+function splitCategoryPlanned(category: {
+  planned_rub_cents?: number;
+  overdue_planned_rub_cents?: number;
+}): { planned: number; overdue: number } {
+  const total = category.planned_rub_cents ?? 0;
+  const overdue = Math.min(category.overdue_planned_rub_cents ?? 0, total);
+  return { planned: Math.max(0, total - overdue), overdue };
+}
+
 function categoryRows(
   direction: DashboardCashflowOut["income"] | null | undefined,
   budgetGapByLabel?: Map<string, number>
@@ -1099,20 +1125,37 @@ function categoryRows(
   const rows = (direction?.categories ?? []).map((category) => ({
     label: category.name,
     value: category.rub_cents,
-    planned: category.planned_rub_cents ?? 0,
+    ...splitCategoryPlanned(category),
     budgetGap: budgetGapByLabel?.get(category.name) ?? 0,
   }));
   if (budgetGapByLabel) {
     for (const [label, gap] of budgetGapByLabel) {
       if (gap <= 0) continue;
       if (rows.some((row) => row.label === label)) continue;
-      rows.push({ label, value: 0, planned: 0, budgetGap: gap });
+      rows.push({ label, value: 0, planned: 0, overdue: 0, budgetGap: gap });
     }
   }
   return rows.filter(
     (category) =>
-      category.value > 0 || category.planned > 0 || (category.budgetGap ?? 0) > 0
+      category.value > 0 ||
+      category.planned > 0 ||
+      (category.overdue ?? 0) > 0 ||
+      (category.budgetGap ?? 0) > 0
   );
+}
+
+/** Сплит плановых по категориям для расчёта остатка бюджетов. */
+function plannedMapsByLabel(
+  direction: DashboardCashflowOut["income"] | null | undefined
+): { planned: Map<string, number>; overdue: Map<string, number> } {
+  const planned = new Map<string, number>();
+  const overdue = new Map<string, number>();
+  direction?.categories.forEach((category) => {
+    const split = splitCategoryPlanned(category);
+    planned.set(category.name, split.planned);
+    overdue.set(category.name, split.overdue);
+  });
+  return { planned, overdue };
 }
 
 function categoryTotalMap(
@@ -1395,7 +1438,8 @@ function buildDeltasByDate(
   itemKindById: Map<number, ItemKind>,
   includePlan: boolean,
   kind: "both" | "actual" | "planned" = "both",
-  itemTypeById?: Map<number, string>
+  itemTypeById?: Map<number, string>,
+  todayKey?: string
 ) {
   const map = new Map<string, Map<number, number>>();
   const addDelta = (dateKey: string, itemId: number, delta: number) => {
@@ -1407,7 +1451,7 @@ function buildDeltasByDate(
 
   txs.forEach((tx) => {
     if (tx.is_split_parent) return;
-    const dateKey = toTxDateKey(tx.transaction_date);
+    let dateKey = toTxDateKey(tx.transaction_date);
     if (!dateKey) return;
     if (tx.source === "AUTO_ITEM_OPENING" || tx.source === "AUTO_ITEM_CLOSING") {
       return;
@@ -1417,6 +1461,12 @@ function buildDeltasByDate(
     if (kind === "actual" && !actual) return;
     if (kind === "planned" && !planned) return;
     if (kind === "both" && !isDashboardTxIncluded(tx, includePlan)) return;
+
+    // FIN-242: просроченный открытый план уменьшает остаток с сегодняшнего дня,
+    // а не задним числом — историческая часть графика остаётся фактической.
+    if (planned && todayKey) {
+      dateKey = resolveOpenPlanBalanceDateKey(dateKey, todayKey);
+    }
 
     const primarySelected = selectedIds.has(tx.primary_item_id);
     const counterSelected = tx.counterparty_item_id
@@ -1798,12 +1848,14 @@ export default function DashboardPage() {
   const [expenseHover, setExpenseHover] = useState<CategorySegment | null>(null);
   const [mobileDetail, setMobileDetail] = useState<"structure" | null>(null);
   const [mobileDetailExpanded, setMobileDetailExpanded] = useState(false);
-  /** Слои F/B/P только для виджета «Доходы и расходы». */
+  /** Слои сумм только для виджета «Доходы и расходы». */
   const [cashflowLayers, setCashflowLayers] = useState<DashboardLayers>(
     DEFAULT_DASHBOARD_LAYERS
   );
+  const [cashflowFilterOpen, setCashflowFilterOpen] = useState(false);
+  const [budgetFilterOpen, setBudgetFilterOpen] = useState(false);
   const [budgetPeriodFilter, setBudgetPeriodFilter] = useState<Set<BudgetPeriodFilter>>(
-    () => new Set<BudgetPeriodFilter>(["MONTHLY"])
+    () => new Set<BudgetPeriodFilter>(DEFAULT_BUDGET_PERIOD_FILTERS)
   );
   /** Проекцию dailyRows всегда считаем с плановыми — нужна для слоя planned. */
   const showPlan = true;
@@ -1816,20 +1868,21 @@ export default function DashboardPage() {
     expense: Record<string, boolean>;
   }>({ income: {}, expense: {} });
   const [periodStartKey, setPeriodStartKey] = useState(
-    () => getCurrentMonthRangeKeys().startKey
+    () => getMonthRangeKeysForDateKey(todayDateKey(displayTimezone)).startKey
   );
   const [periodEndKey, setPeriodEndKey] = useState(
-    () => getCurrentMonthRangeKeys().endKey
+    () => getMonthRangeKeysForDateKey(todayDateKey(displayTimezone)).endKey
   );
   const [periodDialogOpen, setPeriodDialogOpen] = useState(false);
   const [forecastDateKey, setForecastDateKey] = useState(
-    () => getCurrentMonthRangeKeys().endKey
+    () => getMonthRangeKeysForDateKey(todayDateKey(displayTimezone)).endKey
   );
   const [forecastDialogOpen, setForecastDialogOpen] = useState(false);
   const chartRef = useRef<HTMLDivElement | null>(null);
   const [chartSize, setChartSize] = useState({ width: 240, height: 128 });
   const now = new Date();
-  const todayKey = toDateKey(now);
+  // «Сегодня» — по выбранному поясу отображения (сутки 00:00–24:00).
+  const todayKey = todayDateKey(displayTimezone);
   const calendarMonthStartKey = `${todayKey.slice(0, 7)}-01`;
   const calendarYearStartKey = `${todayKey.slice(0, 4)}-01-01`;
   // Базовая точка — конец предыдущего дня, чтобы учитывать операции 1-го числа.
@@ -1839,7 +1892,7 @@ export default function DashboardPage() {
   const calendarYearBaselineKey = toDateKey(
     addDays(parseDateKey(calendarYearStartKey), -1)
   );
-  const currentMonthRange = getCurrentMonthRangeKeys(now);
+  const currentMonthRange = getMonthRangeKeysForDateKey(todayKey);
   const isCurrentMonthPeriod =
     periodStartKey === currentMonthRange.startKey &&
     periodEndKey === currentMonthRange.endKey;
@@ -2265,40 +2318,36 @@ export default function DashboardPage() {
     [otherAssetItems, rateByCode]
   );
 
-  const plannedByLabelIncome = useMemo(() => {
-    const map = new Map<string, number>();
-    periodCashflow?.income.categories.forEach((category) => {
-      map.set(category.name, category.planned_rub_cents ?? 0);
-    });
-    return map;
-  }, [periodCashflow]);
+  const incomePlannedMaps = useMemo(
+    () => plannedMapsByLabel(periodCashflow?.income),
+    [periodCashflow]
+  );
 
-  const plannedByLabelExpense = useMemo(() => {
-    const map = new Map<string, number>();
-    periodCashflow?.expense.categories.forEach((category) => {
-      map.set(category.name, category.planned_rub_cents ?? 0);
-    });
-    return map;
-  }, [periodCashflow]);
+  const expensePlannedMaps = useMemo(
+    () => plannedMapsByLabel(periodCashflow?.expense),
+    [periodCashflow]
+  );
 
   const incomeBudgetGaps = useMemo(
     () =>
       buildBudgetGapsByLabel({
         budgets: budgetLayerInputs.filter((b) => b.direction === "INCOME"),
-        plannedByLabel: plannedByLabelIncome,
+        plannedByLabel: incomePlannedMaps.planned,
+        overdueByLabel: incomePlannedMaps.overdue,
         layers: cashflowLayers,
       }),
-    [budgetLayerInputs, cashflowLayers, plannedByLabelIncome]
+    [budgetLayerInputs, cashflowLayers, incomePlannedMaps]
   );
 
   const expenseBudgetGaps = useMemo(
     () =>
       buildBudgetGapsByLabel({
         budgets: budgetLayerInputs.filter((b) => b.direction === "EXPENSE"),
-        plannedByLabel: plannedByLabelExpense,
+        plannedByLabel: expensePlannedMaps.planned,
+        overdueByLabel: expensePlannedMaps.overdue,
         layers: cashflowLayers,
       }),
-    [budgetLayerInputs, cashflowLayers, plannedByLabelExpense]
+    [budgetLayerInputs, cashflowLayers, expensePlannedMaps]
   );
 
   const incomeBreakdown = useMemo(
@@ -2420,6 +2469,46 @@ export default function DashboardPage() {
     },
     []
   );
+
+  const cashflowFilterSelectedKeys = useMemo(
+    () =>
+      new Set<string>(
+        (Object.keys(DEFAULT_DASHBOARD_LAYERS) as (keyof DashboardLayers)[]).filter(
+          (key) => cashflowLayers[key]
+        )
+      ),
+    [cashflowLayers]
+  );
+  const cashflowFilterActive = useMemo(
+    () =>
+      (Object.keys(DEFAULT_DASHBOARD_LAYERS) as (keyof DashboardLayers)[]).some(
+        (key) => DEFAULT_DASHBOARD_LAYERS[key] !== cashflowLayers[key]
+      ),
+    [cashflowLayers]
+  );
+  const toggleCashflowFilterKey = useCallback((key: string) => {
+    setCashflowLayers((prev) =>
+      toggleDashboardLayer(prev, key as keyof DashboardLayers)
+    );
+  }, []);
+
+  const budgetFilterSelectedKeys = useMemo(
+    () => new Set<string>(Array.from(budgetPeriodFilter)),
+    [budgetPeriodFilter]
+  );
+  const budgetFilterActive = useMemo(
+    () =>
+      budgetPeriodFilter.size !== DEFAULT_BUDGET_PERIOD_FILTERS.size ||
+      Array.from(DEFAULT_BUDGET_PERIOD_FILTERS).some(
+        (key) => !budgetPeriodFilter.has(key)
+      ),
+    [budgetPeriodFilter]
+  );
+  const toggleBudgetFilterKey = useCallback((key: string) => {
+    setBudgetPeriodFilter((prev) =>
+      toggleBudgetPeriodFilter(prev, key as BudgetPeriodFilter)
+    );
+  }, []);
 
   const incomeSegments = useMemo(
     () => buildCategorySegments(incomeBreakdown, 0),
@@ -2679,7 +2768,7 @@ export default function DashboardPage() {
       itemIds
     );
     const plannedDeltas = buildDeltaPrefix(
-      buildDeltasByDate(txs, selectedIds, itemKindById, true, "planned", itemTypeById),
+      buildDeltasByDate(txs, selectedIds, itemKindById, true, "planned", itemTypeById, todayKey),
       itemIds
     );
 
@@ -3271,23 +3360,32 @@ export default function DashboardPage() {
         ...row,
         bucket: "actual" as const,
         planned: row.planned ?? 0,
+        overdue: row.overdue ?? 0,
         budgetGap: row.budgetGap ?? gapMap.get(row.label) ?? 0,
       }))
       .filter(
         (row) =>
-          cashflowAmountForLayers(row.value, row.planned, row.budgetGap, cashflowLayers) > 0
+          cashflowAmountForLayers(
+            row.value,
+            row.planned,
+            row.overdue,
+            row.budgetGap,
+            cashflowLayers
+          ) > 0
       )
       .sort((a, b) => {
-        // При смене слоёв (факт / плановые / бюджеты) пересортировываем по убыванию.
+        // При смене слоёв (факт / планы / бюджеты) пересортировываем по убыванию.
         const amountA = cashflowAmountForLayers(
           a.value,
           a.planned,
+          a.overdue,
           a.budgetGap,
           cashflowLayers
         );
         const amountB = cashflowAmountForLayers(
           b.value,
           b.planned,
+          b.overdue,
           b.budgetGap,
           cashflowLayers
         );
@@ -3316,12 +3414,12 @@ export default function DashboardPage() {
     if (rows.length === 0) {
       return <p className="text-sm leading-4 text-white/55">Нет операций</p>;
     }
-    const bucket =
-      cashflowLayers.planned && cashflowLayers.fact
-        ? ("fact_plan" as const)
-        : cashflowLayers.planned && !cashflowLayers.fact
-          ? ("planned" as const)
-          : ("actual" as const);
+    const planLayerOn = cashflowLayers.planned || cashflowLayers.overdue;
+    const bucket = planLayerOn && cashflowLayers.fact
+      ? ("fact_plan" as const)
+      : planLayerOn && !cashflowLayers.fact
+        ? ("planned" as const)
+        : ("actual" as const);
     return (
       <div className="flex flex-col">
         {rows.map((row) => {
@@ -3337,6 +3435,7 @@ export default function DashboardPage() {
           const displayAmount = cashflowAmountForLayers(
             row.value,
             row.planned,
+            row.overdue,
             row.budgetGap ?? 0,
             cashflowLayers
           );
@@ -3436,6 +3535,11 @@ export default function DashboardPage() {
         excludedLabels.has(row.label) ? sum + (row.planned ?? 0) : sum,
       0
     );
+    const excludedOverdueSum = rows.reduce(
+      (sum, row) =>
+        excludedLabels.has(row.label) ? sum + (row.overdue ?? 0) : sum,
+      0
+    );
     const excludedBudgetSum = rows.reduce(
       (sum, row) =>
         excludedLabels.has(row.label) ? sum + (row.budgetGap ?? 0) : sum,
@@ -3446,13 +3550,26 @@ export default function DashboardPage() {
       direction === "income"
         ? (periodCashflow?.planned_income_rub_cents ?? 0)
         : (periodCashflow?.planned_expense_rub_cents ?? 0);
-    const planTotal = Math.max(0, plannedFull - excludedPlannedSum);
+    // planned_* в ответе уже включают просрочку: для слоёв делим их обратно.
+    const overdueFull =
+      direction === "income"
+        ? (periodCashflow?.overdue_planned_income_rub_cents ?? 0)
+        : (periodCashflow?.overdue_planned_expense_rub_cents ?? 0);
+    const currentPlanFull = Math.max(0, plannedFull - overdueFull);
+    const planTotal = Math.max(0, currentPlanFull - excludedPlannedSum);
+    const overdueTotal = Math.max(0, overdueFull - excludedOverdueSum);
     const budgetFull =
       direction === "income"
         ? incomeBudgetGaps.incomeGapTotal
         : expenseBudgetGaps.expenseGapTotal;
     const budgetTotal = Math.max(0, budgetFull - excludedBudgetSum);
-    const total = cashflowAmountForLayers(factTotal, planTotal, budgetTotal, cashflowLayers);
+    const total = cashflowAmountForLayers(
+      factTotal,
+      planTotal,
+      overdueTotal,
+      budgetTotal,
+      cashflowLayers
+    );
     const sign = direction === "income" ? "+" : "−";
     const signColor = direction === "income" ? GREEN : RED;
     const headerBg = direction === "income" ? TX_HEADER_INCOME_BG : TX_HEADER_EXPENSE_BG;
@@ -3756,24 +3873,11 @@ export default function DashboardPage() {
                   </button>
                 </div>
               </div>
-              <div
-                className="flex shrink-0 gap-1"
-                role="group"
-                aria-label="Слои сумм виджета: факт, бюджеты, плановые"
-              >
-                {CASHFLOW_LAYER_CHIPS.map((option) => (
-                  <QuickFilterChip
-                    key={option.key}
-                    label={option.label}
-                    ariaLabel={option.ariaLabel}
-                    active={cashflowLayers[option.key]}
-                    onClick={() =>
-                      setCashflowLayers((prev) => toggleDashboardLayer(prev, option.key))
-                    }
-                    className="h-9 w-9 justify-center px-0"
-                  />
-                ))}
-              </div>
+              <WidgetFilterButton
+                active={cashflowFilterActive}
+                onClick={() => setCashflowFilterOpen(true)}
+                ariaLabel="Фильтр сумм виджета: факт, текущий и просроченный план, бюджеты"
+              />
             </div>
             {renderMobileCashflowCard("income")}
             {renderMobileCashflowCard("expense")}
@@ -3791,26 +3895,11 @@ export default function DashboardPage() {
                   </h2>
                 </WidgetDragHandle>
               </div>
-              <div
-                className="flex shrink-0 gap-1"
-                role="group"
-                aria-label="Период бюджетов"
-              >
-                {BUDGET_PERIOD_FILTER_CHIPS.map((option) => (
-                  <QuickFilterChip
-                    key={option.key}
-                    label={option.label}
-                    ariaLabel={option.ariaLabel}
-                    active={budgetPeriodFilter.has(option.key)}
-                    onClick={() =>
-                      setBudgetPeriodFilter((prev) =>
-                        toggleBudgetPeriodFilter(prev, option.key)
-                      )
-                    }
-                    className="h-9 w-9 justify-center px-0"
-                  />
-                ))}
-              </div>
+              <WidgetFilterButton
+                active={budgetFilterActive}
+                onClick={() => setBudgetFilterOpen(true)}
+                ariaLabel="Фильтр периодов бюджетов: недельные, месячные, годовые"
+              />
             </div>
             {loading ? (
               <div className="flex flex-col">
@@ -4010,6 +4099,24 @@ export default function DashboardPage() {
       startKey={forecastDateKey}
       endKey={forecastDateKey}
       onApply={applyForecastDate}
+    />
+
+    <WidgetFilterDialog
+      open={cashflowFilterOpen}
+      onOpenChange={setCashflowFilterOpen}
+      title="Слои сумм"
+      options={CASHFLOW_LAYER_FILTER_OPTIONS}
+      selectedKeys={cashflowFilterSelectedKeys}
+      onToggleKey={toggleCashflowFilterKey}
+    />
+
+    <WidgetFilterDialog
+      open={budgetFilterOpen}
+      onOpenChange={setBudgetFilterOpen}
+      title="Период бюджетов"
+      options={BUDGET_PERIOD_FILTER_OPTIONS}
+      selectedKeys={budgetFilterSelectedKeys}
+      onToggleKey={toggleBudgetFilterKey}
     />
 
     </>

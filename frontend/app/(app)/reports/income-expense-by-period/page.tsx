@@ -1,7 +1,17 @@
 "use client";
 
 import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
-import { formatTransactionTimeLabel, transactionDateKey } from "@/lib/timezone";
+import { formatTransactionTimeLabel, todayDateKey, transactionDateKey } from "@/lib/timezone";
+import {
+  isOpenPlannedTransaction,
+  resolveOpenPlanForecastPeriodKey,
+} from "@/lib/forecast-plan";
+import { CASHFLOW_LAYER_FILTER_OPTIONS } from "@/lib/dashboard-layers";
+import {
+  WidgetFilterButton,
+  WidgetFilterDialog,
+  type WidgetFilterOption,
+} from "@/components/widget-filter-dialog";
 
 import React, {
   Fragment,
@@ -50,6 +60,7 @@ import {
   getPeriodKey,
   getPeriodMonthYear,
   listPeriodsInRange,
+  parseDateKey,
   type ForecastPresetKey,
   type HistoryPresetKey,
   ReportPeriodGranularity,
@@ -120,6 +131,27 @@ function toTxDateKey(value: string, txTimezone?: string | null) {
   return transactionDateKey(value, txTimezone);
 }
 
+/** Ключ даты со сдвигом на N календарных дней. */
+function shiftDateKey(dateKey: string, days: number): string {
+  const date = parseDateKey(dateKey);
+  if (Number.isNaN(date.getTime())) return "";
+  date.setDate(date.getDate() + days);
+  return toDateKey(date);
+}
+
+/** Слои сумм отчёта: те же тексты, что у фильтра виджета «Доходы и расходы», без бюджетов. */
+type ReportLayerKey = "fact" | "planned" | "overdue";
+type ReportLayers = Record<ReportLayerKey, boolean>;
+
+const DEFAULT_REPORT_LAYERS: ReportLayers = {
+  fact: true,
+  planned: true,
+  overdue: true,
+};
+
+const REPORT_LAYER_FILTER_OPTIONS: WidgetFilterOption[] =
+  CASHFLOW_LAYER_FILTER_OPTIONS.filter((option) => option.key !== "budgets");
+
 function formatMonthLabel(monthKey: string) {
   const [year, month] = monthKey.split("-");
   const monthIndex = Number.parseInt(month, 10) - 1;
@@ -169,7 +201,8 @@ function buildCategoryBreakdownByPeriod(
   granularity: ReportPeriodGranularity,
   itemsById: Map<number, ItemOut>,
   ratesByDate: Record<string, FxRateOut[]>,
-  categoryById: Map<number, CategoryNode>
+  categoryById: Map<number, CategoryNode>,
+  todayKey?: string
 ): { rows: CategoryRow[]; totals: Map<number, Record<string, number>> } {
   const filteredTxs = txs.filter(
     (tx) => tx.direction === direction && tx.is_split_parent !== true
@@ -190,8 +223,18 @@ function buildCategoryBreakdownByPeriod(
   filteredTxs.forEach((tx) => {
     const categoryId = tx.category_id;
     if (!categoryId || !tx.transaction_date) return;
-    const periodKey = getPeriodKey(toTxDateKey(tx.transaction_date, tx.timezone), granularity);
-    if (!periodKeys.includes(periodKey)) return;
+    const dateKey = toTxDateKey(tx.transaction_date, tx.timezone);
+    // Открытый просроченный план относится к периоду, содержащему сегодня (FIN-242).
+    const periodKey =
+      todayKey && isOpenPlannedTransaction(tx)
+        ? resolveOpenPlanForecastPeriodKey({
+            planDateKey: dateKey,
+            todayKey,
+            granularity,
+            chartPeriodKeys: periodKeys,
+          })
+        : getPeriodKey(dateKey, granularity);
+    if (!periodKey || !periodKeys.includes(periodKey)) return;
     const trail = resolveTrail(categoryId);
     if (trail.length === 0) return;
     const [l1, l2, l3] = trail;
@@ -832,11 +875,13 @@ function CategoryBreakdownTable({
   setExpandedCategoryId,
   onClose,
   formatPeriodLabel,
+  todayKey,
 }: {
   reportKind: "BOTH" | "INCOME" | "EXPENSE";
   clickedPeriodKeys: string[];
   chartPeriodPoints: { periodKey: string; label: string }[];
   granularity: ReportPeriodGranularity;
+  todayKey: string;
   categoryBreakdownIncome: { rows: CategoryRow[]; totals: Map<number, Record<string, number>> };
   categoryBreakdownExpense: { rows: CategoryRow[]; totals: Map<number, Record<string, number>> };
   chartTxList: TransactionOut[];
@@ -887,6 +932,8 @@ function CategoryBreakdownTable({
           key={section.direction}
           section={section}
           clickedPeriodKeys={clickedPeriodKeys}
+          chartPeriodPoints={chartPeriodPoints}
+          todayKey={todayKey}
           formatPeriodLabel={formatPeriodLabel}
           chartTxList={chartTxList}
           granularity={granularity}
@@ -906,6 +953,8 @@ function CategoryBreakdownTable({
 function CategoryBreakdownSection({
   section,
   clickedPeriodKeys,
+  chartPeriodPoints,
+  todayKey,
   formatPeriodLabel,
   chartTxList,
   granularity,
@@ -919,6 +968,8 @@ function CategoryBreakdownSection({
 }: {
   section: { direction: "INCOME" | "EXPENSE"; label: string; rows: CategoryRow[]; totals: Map<number, Record<string, number>> };
   clickedPeriodKeys: string[];
+  chartPeriodPoints: { periodKey: string; label: string }[];
+  todayKey: string;
   formatPeriodLabel: (pk: string) => string;
   chartTxList: TransactionOut[];
   granularity: ReportPeriodGranularity;
@@ -948,6 +999,10 @@ function CategoryBreakdownSection({
     : (totalByPeriod[1] - totalByPeriod[0]) / Math.abs(totalByPeriod[0]) * 100
     : null;
   const positiveIsGood = direction === "INCOME";
+  const chartPeriodKeys = useMemo(
+    () => chartPeriodPoints.map((p) => p.periodKey),
+    [chartPeriodPoints]
+  );
   const getTxsForCategory = useCallback(
     (categoryId: number) => {
       const ids = categoryDescendantsMap.get(categoryId);
@@ -959,8 +1014,16 @@ function CategoryBreakdownSection({
           if (tx.direction !== direction) return false;
           const catId = tx.category_id;
           if (!catId || !ids.has(catId)) return false;
-          const periodKey = getPeriodKey(toTxDateKey(tx.transaction_date, tx.timezone), granularity);
-          return periodSet.has(periodKey);
+          const dateKey = toTxDateKey(tx.transaction_date, tx.timezone);
+          const periodKey = isOpenPlannedTransaction(tx)
+            ? resolveOpenPlanForecastPeriodKey({
+                planDateKey: dateKey,
+                todayKey,
+                granularity,
+                chartPeriodKeys,
+              })
+            : getPeriodKey(dateKey, granularity);
+          return periodKey != null && periodSet.has(periodKey);
         })
         .map((tx) => ({ tx, rubCents: sumTxToRubCents(tx) * (direction === "EXPENSE" ? -1 : 1) }))
         .sort((a, b) =>
@@ -969,7 +1032,7 @@ function CategoryBreakdownSection({
           )
         );
     },
-    [chartTxList, clickedPeriodKeys, direction, granularity, categoryDescendantsMap, sumTxToRubCents]
+    [chartTxList, clickedPeriodKeys, direction, granularity, categoryDescendantsMap, sumTxToRubCents, todayKey, chartPeriodKeys]
   );
   return (
     <div className="relative rounded-lg overflow-hidden border-0 outline-none mb-4" style={{ backgroundColor: MODAL_BG }}>
@@ -1139,6 +1202,8 @@ type CategoryPathOption = { l1: string; l2: string; l3: string };
 export default function IncomeExpenseDynamicsPage() {
   const { data: session } = useSession();
   const { accountingStartDate } = useAccountingStart();
+  // «Сегодня» — по выбранному поясу отображения (сутки 00:00–24:00).
+  const todayKey = todayDateKey();
 
   const [items, setItems] = useState<ItemOut[]>([]);
   const [counterparties, setCounterparties] = useState<Awaited<ReturnType<typeof fetchCounterparties>>>([]);
@@ -1154,7 +1219,36 @@ export default function IncomeExpenseDynamicsPage() {
   const [rangeStart, setRangeStart] = useState("");
   const [rangeEnd, setRangeEnd] = useState("");
   const [granularity, setGranularity] = useState<ReportPeriodGranularity>("month");
-  const [showForecast, setShowForecast] = useState(true);
+  const [reportLayers, setReportLayers] = useState<ReportLayers>(DEFAULT_REPORT_LAYERS);
+  const [layersFilterOpen, setLayersFilterOpen] = useState(false);
+  /** Твёрдая линия — факт; пунктир — сумма выбранных слоёв (факт + планы). */
+  const showFactSeries = reportLayers.fact;
+  const showCombinedSeries = reportLayers.planned || reportLayers.overdue;
+  const reportLayersSelectedKeys = useMemo(
+    () =>
+      new Set<string>(
+        (Object.keys(DEFAULT_REPORT_LAYERS) as ReportLayerKey[]).filter(
+          (key) => reportLayers[key]
+        )
+      ),
+    [reportLayers]
+  );
+  const reportLayersFilterActive = useMemo(
+    () =>
+      (Object.keys(DEFAULT_REPORT_LAYERS) as ReportLayerKey[]).some(
+        (key) => DEFAULT_REPORT_LAYERS[key] !== reportLayers[key]
+      ),
+    [reportLayers]
+  );
+  const toggleReportLayerKey = useCallback((key: string) => {
+    if (key !== "fact" && key !== "planned" && key !== "overdue") return;
+    setReportLayers((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      // Хотя бы один слой должен остаться выбранным.
+      if (!next.fact && !next.planned && !next.overdue) return prev;
+      return next;
+    });
+  }, []);
 
   // Filters (same as Transactions)
   const [dateFrom, setDateFrom] = useState("");
@@ -1421,17 +1515,13 @@ export default function IncomeExpenseDynamicsPage() {
     if (showPlanned && showPlannedRealized) values.push("REALIZED");
     return values;
   }, [showActual, showConfirmed, showPlanned, showPlannedRealized, showPlannedUnrealized, showUnconfirmed]);
-  const transactionTypeFilter = useMemo((): TransactionOut["transaction_type"][] => {
-    const values: TransactionOut["transaction_type"][] = [];
-    if (showActual) values.push("ACTUAL");
-    if (showPlanned) values.push("PLANNED");
-    return values;
-  }, [showActual, showPlanned]);
-  /** Для графика: при включённом «Прогноз» запрашиваем и факт, и план */
+  /** Для графика запрашиваем типы по выбранным слоям: факт и/или открытые планы. */
   const chartTransactionTypeFilter = useMemo((): TransactionOut["transaction_type"][] => {
-    if (showForecast) return ["ACTUAL", "PLANNED"];
-    return transactionTypeFilter;
-  }, [showForecast, transactionTypeFilter]);
+    const values: TransactionOut["transaction_type"][] = [];
+    if (reportLayers.fact) values.push("ACTUAL");
+    if (reportLayers.planned || reportLayers.overdue) values.push("PLANNED");
+    return values;
+  }, [reportLayers]);
   const counterpartyFilterIds = useMemo(
     () => (selectedCounterpartyIds.size === 0 ? EMPTY_NUMBER_ARRAY : Array.from(selectedCounterpartyIds)),
     [selectedCounterpartyIds]
@@ -1568,26 +1658,64 @@ export default function IncomeExpenseDynamicsPage() {
     };
     (async () => {
       try {
-        const all: TransactionOut[] = [];
-        let cursor: string | null = null;
-        for (;;) {
-          const page = await fetchTransactionsPage({
-            ...params,
-            cursor,
-            limit: 200,
-          });
-          if (cancelled) return;
-          all.push(...page.items);
-          if (!page.has_more || !page.next_cursor) break;
-          cursor = page.next_cursor;
-        }
+        const fetchAllPages = async (
+          filters: Parameters<typeof fetchTransactionsPage>[0]
+        ): Promise<TransactionOut[] | null> => {
+          const items: TransactionOut[] = [];
+          let cursor: string | null = null;
+          for (;;) {
+            const page = await fetchTransactionsPage({
+              ...filters,
+              cursor,
+              limit: 200,
+            });
+            if (cancelled) return null;
+            items.push(...page.items);
+            if (!page.has_more || !page.next_cursor) break;
+            cursor = page.next_cursor;
+          }
+          return items;
+        };
+        const all = (await fetchAllPages(params)) ?? [];
         if (cancelled) return;
-        let filtered = all;
+        // FIN-242: просроченные открытые планы до начала диапазона тоже нужны —
+        // в прогнозе они относятся к периоду, содержащему сегодня, один раз.
+        let overdueBeforeRange: TransactionOut[] = [];
+        if (reportLayers.overdue && p.date_from) {
+          const dayBeforeStart = shiftDateKey(p.date_from, -1);
+          if (dayBeforeStart) {
+            overdueBeforeRange =
+              (await fetchAllPages({
+                date_to: dayBeforeStart,
+                direction: params.direction,
+                transaction_type: ["PLANNED"],
+                status: ["CONFIRMED", "UNCONFIRMED"],
+                item_ids: params.item_ids,
+                card_item_ids: params.card_item_ids,
+                currency_item_ids: params.currency_item_ids,
+                category_ids: params.category_ids,
+                counterparty_ids: params.counterparty_ids,
+                comment_query: params.comment_query,
+                related_item_ids: params.related_item_ids,
+                min_amount: params.min_amount,
+                max_amount: params.max_amount,
+                include_deleted: p.include_deleted,
+                deleted_only: p.deleted_only,
+              })) ?? [];
+            if (cancelled) return;
+          }
+        }
+        const seenTxIds = new Set<number>();
+        const merged = [...all, ...overdueBeforeRange].filter((tx) => {
+          if (seenTxIds.has(tx.id)) return false;
+          seenTxIds.add(tx.id);
+          return true;
+        });
+        let filtered = merged;
         const planId = paramsRef.current.planIdFilter;
         const mode = paramsRef.current.planPresetFilter ?? "total";
         if (planId != null) {
-          const todayKey = toDateKey(new Date());
-          filtered = all
+          filtered = merged
             .filter((tx) => tx.transaction_type === "PLANNED" && tx.plan_id === planId)
             .filter((tx) => {
               if (mode === "deleted") return Boolean(tx.deleted_at);
@@ -1624,16 +1752,34 @@ export default function IncomeExpenseDynamicsPage() {
     statusFilter,
     chartFetchVersion,
     categoryFilterIds,
+    reportLayers.overdue,
+    todayKey,
   ]);
 
+  /**
+   * Операции выбранных слоёв: факт — если включён «Факт», открытый план —
+   * по его корзине (текущий/просроченный). Используется во всём расчёте графика.
+   */
+  const visibleChartTxList = useMemo(
+    () =>
+      chartTxList.filter((tx) => {
+        if (tx.transaction_type === "ACTUAL") return reportLayers.fact;
+        if (!isOpenPlannedTransaction(tx)) return false;
+        const dateKey = toTxDateKey(tx.transaction_date, tx.timezone);
+        if (!dateKey) return false;
+        return dateKey < todayKey ? reportLayers.overdue : reportLayers.planned;
+      }),
+    [chartTxList, reportLayers, todayKey]
+  );
+
   useEffect(() => {
-    if (chartTxList.length === 0) {
+    if (visibleChartTxList.length === 0) {
       setChartRatesByDate({});
       setChartMissingRates(false);
       return;
     }
     const missingDates = new Set<string>();
-    chartTxList.forEach((tx) => {
+    visibleChartTxList.forEach((tx) => {
       const code = itemsById.get(tx.primary_item_id)?.currency_code ?? "RUB";
       if (code === "RUB") return;
       const dateKey = toTxDateKey(tx.transaction_date, tx.timezone);
@@ -1668,7 +1814,7 @@ export default function IncomeExpenseDynamicsPage() {
     return () => {
       cancelled = true;
     };
-  }, [chartTxList, itemsById]);
+  }, [visibleChartTxList, itemsById]);
 
   const chartPeriodPoints = useMemo(() => {
     if (!rangeStartKey || !rangeEndKey) return [];
@@ -1695,7 +1841,7 @@ export default function IncomeExpenseDynamicsPage() {
   const chartSumsByPeriodIncome = useMemo(() => {
     const map = new Map<string, number>();
     chartPeriodPoints.forEach((p) => map.set(p.periodKey, 0));
-    chartTxList.forEach((tx) => {
+    visibleChartTxList.forEach((tx) => {
       if (tx.is_split_parent) return;
       if (tx.direction !== "INCOME") return;
       // Факт: только ACTUAL. Реализованные PLANNED не входят.
@@ -1708,12 +1854,12 @@ export default function IncomeExpenseDynamicsPage() {
       if (cents > 0) map.set(periodKey, (map.get(periodKey) ?? 0) + cents);
     });
     return map;
-  }, [chartTxList, chartPeriodPoints, granularity, sumTxToRubCents]);
+  }, [visibleChartTxList, chartPeriodPoints, granularity, sumTxToRubCents]);
 
   const chartSumsByPeriodExpense = useMemo(() => {
     const map = new Map<string, number>();
     chartPeriodPoints.forEach((p) => map.set(p.periodKey, 0));
-    chartTxList.forEach((tx) => {
+    visibleChartTxList.forEach((tx) => {
       if (tx.is_split_parent) return;
       if (tx.direction !== "EXPENSE") return;
       if (tx.transaction_type !== "ACTUAL") return;
@@ -1725,64 +1871,68 @@ export default function IncomeExpenseDynamicsPage() {
       if (cents > 0) map.set(periodKey, (map.get(periodKey) ?? 0) + cents);
     });
     return map;
-  }, [chartTxList, chartPeriodPoints, granularity, sumTxToRubCents]);
+  }, [visibleChartTxList, chartPeriodPoints, granularity, sumTxToRubCents]);
+
+  /**
+   * Период прогнозного графика для операции:
+   * - факт — свой период (если он есть в графике);
+   * - открытый план — свой период, а просроченный — период, содержащий сегодня,
+   *   один раз (FIN-242); закрытые планы (REALIZED/SKIPPED) в прогноз не входят.
+   */
+  const resolveForecastTxPeriodKey = useCallback(
+    (
+      tx: TransactionOut,
+      dateKey: string,
+      chartPeriodKeys: string[]
+    ): string | null => {
+      if (tx.transaction_type === "ACTUAL") {
+        const periodKey = getPeriodKey(dateKey, granularity);
+        return chartPeriodKeys.includes(periodKey) ? periodKey : null;
+      }
+      if (!isOpenPlannedTransaction(tx)) return null;
+      return resolveOpenPlanForecastPeriodKey({
+        planDateKey: dateKey,
+        todayKey,
+        granularity,
+        chartPeriodKeys,
+      });
+    },
+    [granularity, todayKey]
+  );
 
   const chartSumsByPeriodForecastIncome = useMemo(() => {
-    if (!showForecast) return new Map<string, number>();
     const map = new Map<string, number>();
-    chartPeriodPoints.forEach((p) => map.set(p.periodKey, 0));
-    chartTxList.forEach((tx) => {
+    const chartPeriodKeys = chartPeriodPoints.map((p) => p.periodKey);
+    chartPeriodKeys.forEach((key) => map.set(key, 0));
+    visibleChartTxList.forEach((tx) => {
       if (tx.is_split_parent) return;
       if (tx.direction !== "INCOME") return;
-      // Прогноз: ACTUAL + открытые PLANNED. Реализованные PLANNED не входят.
-      if (tx.transaction_type === "ACTUAL") {
-        /* ok */
-      } else if (
-        tx.transaction_type === "PLANNED" &&
-        tx.status !== "REALIZED" &&
-        tx.status !== "SKIPPED"
-      ) {
-        /* ok */
-      } else {
-        return;
-      }
       const dateKey = toTxDateKey(tx.transaction_date, tx.timezone);
       if (!dateKey) return;
-      const periodKey = getPeriodKey(dateKey, granularity);
-      if (!map.has(periodKey)) return;
+      const periodKey = resolveForecastTxPeriodKey(tx, dateKey, chartPeriodKeys);
+      if (!periodKey || !map.has(periodKey)) return;
       const cents = sumTxToRubCents(tx);
       if (cents > 0) map.set(periodKey, (map.get(periodKey) ?? 0) + cents);
     });
     return map;
-  }, [chartTxList, chartPeriodPoints, granularity, showForecast, sumTxToRubCents]);
+  }, [visibleChartTxList, chartPeriodPoints, resolveForecastTxPeriodKey, sumTxToRubCents]);
 
   const chartSumsByPeriodForecastExpense = useMemo(() => {
-    if (!showForecast) return new Map<string, number>();
     const map = new Map<string, number>();
-    chartPeriodPoints.forEach((p) => map.set(p.periodKey, 0));
-    chartTxList.forEach((tx) => {
+    const chartPeriodKeys = chartPeriodPoints.map((p) => p.periodKey);
+    chartPeriodKeys.forEach((key) => map.set(key, 0));
+    visibleChartTxList.forEach((tx) => {
       if (tx.is_split_parent) return;
       if (tx.direction !== "EXPENSE") return;
-      if (tx.transaction_type === "ACTUAL") {
-        /* ok */
-      } else if (
-        tx.transaction_type === "PLANNED" &&
-        tx.status !== "REALIZED" &&
-        tx.status !== "SKIPPED"
-      ) {
-        /* ok */
-      } else {
-        return;
-      }
       const dateKey = toTxDateKey(tx.transaction_date, tx.timezone);
       if (!dateKey) return;
-      const periodKey = getPeriodKey(dateKey, granularity);
-      if (!map.has(periodKey)) return;
+      const periodKey = resolveForecastTxPeriodKey(tx, dateKey, chartPeriodKeys);
+      if (!periodKey || !map.has(periodKey)) return;
       const cents = sumTxToRubCents(tx);
       if (cents > 0) map.set(periodKey, (map.get(periodKey) ?? 0) + cents);
     });
     return map;
-  }, [chartTxList, chartPeriodPoints, granularity, showForecast, sumTxToRubCents]);
+  }, [visibleChartTxList, chartPeriodPoints, resolveForecastTxPeriodKey, sumTxToRubCents]);
 
   const chartDataIncome = useMemo(() => {
     return chartPeriodPoints.map((p) => ({
@@ -1813,22 +1963,22 @@ export default function IncomeExpenseDynamicsPage() {
   }, [chartPeriodPoints, chartSumsByPeriodIncome, chartSumsByPeriodExpense]);
 
   const chartDataForecastIncome = useMemo(() => {
-    if (!showForecast) return [];
+    if (!showCombinedSeries) return [];
     return chartPeriodPoints.map((p) => ({
       periodKey: p.periodKey,
       label: p.label,
       sumRubCents: chartSumsByPeriodForecastIncome.get(p.periodKey) ?? 0,
     }));
-  }, [chartPeriodPoints, chartSumsByPeriodForecastIncome, showForecast]);
+  }, [chartPeriodPoints, chartSumsByPeriodForecastIncome, showCombinedSeries]);
 
   const chartDataForecastExpense = useMemo(() => {
-    if (!showForecast) return [];
+    if (!showCombinedSeries) return [];
     return chartPeriodPoints.map((p) => ({
       periodKey: p.periodKey,
       label: p.label,
       sumRubCents: chartSumsByPeriodForecastExpense.get(p.periodKey) ?? 0,
     }));
-  }, [chartPeriodPoints, chartSumsByPeriodForecastExpense, showForecast]);
+  }, [chartPeriodPoints, chartSumsByPeriodForecastExpense, showCombinedSeries]);
 
   const chartData = useMemo(() => {
     if (reportKind === "INCOME") return chartDataIncome;
@@ -1837,15 +1987,15 @@ export default function IncomeExpenseDynamicsPage() {
   }, [reportKind, chartDataIncome, chartDataExpense]);
 
   const chartDataForecast = useMemo(() => {
-    if (!showForecast) return [];
+    if (!showCombinedSeries) return [];
     if (reportKind === "INCOME") return chartDataForecastIncome;
     if (reportKind === "EXPENSE") return chartDataForecastExpense;
     return chartDataForecastIncome;
-  }, [showForecast, reportKind, chartDataForecastIncome, chartDataForecastExpense]);
+  }, [showCombinedSeries, reportKind, chartDataForecastIncome, chartDataForecastExpense]);
 
   const chartTotalAndAverage = useMemo(() => {
     const totalRubCents = chartData.reduce((s, d) => s + d.sumRubCents, 0);
-    const todayPeriodKey = getPeriodKey(toDateKey(new Date()), granularity);
+    const todayPeriodKey = getPeriodKey(todayKey, granularity);
     const completed = chartData.filter((d) => d.periodKey < todayPeriodKey);
     const completedCount = completed.length;
     const sumCompletedOnly = completed.reduce((s, d) => s + d.sumRubCents, 0);
@@ -1881,7 +2031,7 @@ export default function IncomeExpenseDynamicsPage() {
       totalForecastExpenseRubCents,
       totalForecastBalanceRubCents,
     };
-  }, [chartData, chartDataForecast, chartDataIncome, chartDataExpense, chartDataBalance, chartDataForecastIncome, chartDataForecastExpense, granularity]);
+  }, [chartData, chartDataForecast, chartDataIncome, chartDataExpense, chartDataBalance, chartDataForecastIncome, chartDataForecastExpense, granularity, todayKey]);
 
   const width = chartSize.width;
   const height = chartSize.height;
@@ -1894,13 +2044,21 @@ export default function IncomeExpenseDynamicsPage() {
   const incomeValues = chartDataIncome.map((d) => d.sumRubCents / 100);
   const expenseValues = chartDataExpense.map((d) => d.sumRubCents / 100);
   const balanceValues = chartDataBalance.map((d) => d.balanceRubCents / 100);
-  const allValues = showForecast && forecastValues.length ? [...chartValues, ...forecastValues] : chartValues;
+  const forecastIncomeValues = chartDataForecastIncome.map((d) => d.sumRubCents / 100);
+  const forecastExpenseValues = chartDataForecastExpense.map((d) => d.sumRubCents / 100);
+  const allValues = forecastValues.length ? [...chartValues, ...forecastValues] : chartValues;
   const maxChartVal = allValues.length ? Math.max(...allValues, 0) : 0;
-  const minBalanceVal = isBoth && balanceValues.length ? Math.min(...balanceValues, 0) : 0;
+  // Масштаб по выбранным слоям: если «Факт» выключен, ориентируемся на пунктир.
+  const scaleIncomeValues = showFactSeries ? incomeValues : forecastIncomeValues;
+  const scaleExpenseValues = showFactSeries ? expenseValues : forecastExpenseValues;
+  const scaleBalanceValues = showFactSeries
+    ? balanceValues
+    : forecastIncomeValues.map((value, index) => value - (forecastExpenseValues[index] ?? 0));
+  const minBalanceVal = isBoth && scaleBalanceValues.length ? Math.min(...scaleBalanceValues, 0) : 0;
   const maxIncomeExpense = isBoth
     ? Math.max(
-        ...(incomeValues.length ? incomeValues : [0]),
-        ...(expenseValues.length ? expenseValues : [0]),
+        ...(scaleIncomeValues.length ? scaleIncomeValues : [0]),
+        ...(scaleExpenseValues.length ? scaleExpenseValues : [0]),
         0
       )
     : maxChartVal;
@@ -1910,7 +2068,7 @@ export default function IncomeExpenseDynamicsPage() {
   const chartTicks = buildChartTicks(paddedMin, paddedMax);
   const chartMin = chartTicks[0] ?? paddedMin;
   const chartMax = chartTicks[chartTicks.length - 1] ?? paddedMax;
-  const todayPeriodKey = getPeriodKey(toDateKey(new Date()), granularity);
+  const todayPeriodKey = getPeriodKey(todayKey, granularity);
   const actualLastIndex = (() => {
     for (let i = chartData.length - 1; i >= 0; i--) {
       if (chartData[i].periodKey <= todayPeriodKey) return i;
@@ -2176,40 +2334,44 @@ export default function IncomeExpenseDynamicsPage() {
   const categoryBreakdownIncome = useMemo(() => {
     if (clickedChartPeriodKeys.length === 0) return { rows: [] as CategoryRow[], totals: new Map<number, Record<string, number>>() };
     return buildCategoryBreakdownByPeriod(
-      chartTxList,
+      visibleChartTxList,
       "INCOME",
       clickedChartPeriodKeys,
       granularity,
       itemsById,
       chartRatesByDate,
-      categoryById
+      categoryById,
+      todayKey
     );
   }, [
     clickedChartPeriodKeys,
-    chartTxList,
+    visibleChartTxList,
     granularity,
     itemsById,
     chartRatesByDate,
     categoryById,
+    todayKey,
   ]);
   const categoryBreakdownExpense = useMemo(() => {
     if (clickedChartPeriodKeys.length === 0) return { rows: [] as CategoryRow[], totals: new Map<number, Record<string, number>>() };
     return buildCategoryBreakdownByPeriod(
-      chartTxList,
+      visibleChartTxList,
       "EXPENSE",
       clickedChartPeriodKeys,
       granularity,
       itemsById,
       chartRatesByDate,
-      categoryById
+      categoryById,
+      todayKey
     );
   }, [
     clickedChartPeriodKeys,
-    chartTxList,
+    visibleChartTxList,
     granularity,
     itemsById,
     chartRatesByDate,
     categoryById,
+    todayKey,
   ]);
 
   function formatChartRub(valueInCents: number) {
@@ -2233,21 +2395,21 @@ export default function IncomeExpenseDynamicsPage() {
   }, [triggerChartRefetch]);
 
   const itemTxCounts = useMemo(
-    () => buildItemTransactionCounts(chartTxList),
-    [chartTxList]
+    () => buildItemTransactionCounts(visibleChartTxList),
+    [visibleChartTxList]
   );
   const counterpartyTxCounts = useMemo(
-    () => buildCounterpartyTransactionCounts(chartTxList),
-    [chartTxList]
+    () => buildCounterpartyTransactionCounts(visibleChartTxList),
+    [visibleChartTxList]
   );
   const categoryTxCountsById = useMemo(() => {
     const map = new Map<number, number>();
-    chartTxList.forEach((tx) => {
+    visibleChartTxList.forEach((tx) => {
       if (tx.category_id == null) return;
       map.set(tx.category_id, (map.get(tx.category_id) ?? 0) + 1);
     });
     return map;
-  }, [chartTxList]);
+  }, [visibleChartTxList]);
   const selectableCounterparties = useMemo(
     () => counterparties.filter((cp) => !cp.deleted_at),
     [counterparties]
@@ -2262,7 +2424,31 @@ export default function IncomeExpenseDynamicsPage() {
 
   const chartColor = reportKind === "INCOME" ? GREEN : RED;
 
+  const hoverForecastIncomeData = hoverIndex != null ? chartDataForecastIncome[hoverIndex] : null;
+  const hoverForecastExpenseData = hoverIndex != null ? chartDataForecastExpense[hoverIndex] : null;
+  const hoverCombinedBalanceRubCents =
+    (hoverForecastIncomeData?.sumRubCents ?? 0) - (hoverForecastExpenseData?.sumRubCents ?? 0);
+  const singleTotalMainCents = showFactSeries
+    ? chartTotalAndAverage.totalRubCents
+    : chartTotalAndAverage.totalForecastRubCents;
+
+  /** Сумма слоёв: факт (если включён) и/или выбранные планы. */
+  const renderTotalPair = (actualCents: number, combinedCents: number) => (
+    <>
+      {showFactSeries ? formatChartRub(actualCents) : null}
+      {showFactSeries && showCombinedSeries ? (
+        <span style={{ color: PLACEHOLDER_COLOR_DARK }}> / </span>
+      ) : null}
+      {showCombinedSeries ? (
+        <span style={showFactSeries ? { color: PLACEHOLDER_COLOR_DARK } : undefined}>
+          {formatChartRub(combinedCents)}
+        </span>
+      ) : null}
+    </>
+  );
+
   return (
+    <>
     <main className="min-h-screen px-8 py-8">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
         {error && <div className="text-sm text-red-600">{error}</div>}
@@ -2322,20 +2508,11 @@ export default function IncomeExpenseDynamicsPage() {
               />
             </div>
             <div className="grid w-fit gap-2">
-              <Label style={{ color: ACTIVE_TEXT_DARK }}>Прогноз</Label>
-              <SegmentedSelector
-                className="w-fit"
-                segmentWidth="auto"
-                options={[
-                  { value: "off", label: "Без прогноза" },
-                  { value: "on", label: "С прогнозом", colorScheme: "orange" },
-                ]}
-                value={showForecast ? "on" : "off"}
-                onChange={(value) => {
-                  const v = typeof value === "string" ? value : Array.isArray(value) ? value[0] : undefined;
-                  setShowForecast(v === "on");
-                }}
-                multiple={false}
+              <Label style={{ color: ACTIVE_TEXT_DARK }}>Слои</Label>
+              <WidgetFilterButton
+                active={reportLayersFilterActive}
+                onClick={() => setLayersFilterOpen(true)}
+                ariaLabel="Фильтр сумм отчёта: факт, текущий и просроченный план"
               />
             </div>
           </div>
@@ -2514,14 +2691,9 @@ export default function IncomeExpenseDynamicsPage() {
                             Доход
                           </span>
                           <span className="text-2xl font-semibold" style={{ color: GREEN }}>
-                            {formatChartRub(chartTotalAndAverage.totalIncomeRubCents)}
-                            {showForecast && (
-                              <>
-                                <span style={{ color: PLACEHOLDER_COLOR_DARK }}> / </span>
-                                <span style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                                  {formatChartRub(chartTotalAndAverage.totalForecastIncomeRubCents)}
-                                </span>
-                              </>
+                            {renderTotalPair(
+                              chartTotalAndAverage.totalIncomeRubCents,
+                              chartTotalAndAverage.totalForecastIncomeRubCents
                             )}
                           </span>
                         </div>
@@ -2530,14 +2702,9 @@ export default function IncomeExpenseDynamicsPage() {
                             Расход
                           </span>
                           <span className="text-2xl font-semibold" style={{ color: RED }}>
-                            {formatChartRub(chartTotalAndAverage.totalExpenseRubCents)}
-                            {showForecast && (
-                              <>
-                                <span style={{ color: PLACEHOLDER_COLOR_DARK }}> / </span>
-                                <span style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                                  {formatChartRub(chartTotalAndAverage.totalForecastExpenseRubCents)}
-                                </span>
-                              </>
+                            {renderTotalPair(
+                              chartTotalAndAverage.totalExpenseRubCents,
+                              chartTotalAndAverage.totalForecastExpenseRubCents
                             )}
                           </span>
                         </div>
@@ -2546,14 +2713,9 @@ export default function IncomeExpenseDynamicsPage() {
                             Остаток
                           </span>
                           <span className="text-2xl font-semibold" style={{ color: ACCENT }}>
-                            {formatChartRub(chartTotalAndAverage.totalBalanceRubCents)}
-                            {showForecast && (
-                              <>
-                                <span style={{ color: PLACEHOLDER_COLOR_DARK }}> / </span>
-                                <span style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                                  {formatChartRub(chartTotalAndAverage.totalForecastBalanceRubCents)}
-                                </span>
-                              </>
+                            {renderTotalPair(
+                              chartTotalAndAverage.totalBalanceRubCents,
+                              chartTotalAndAverage.totalForecastBalanceRubCents
                             )}
                           </span>
                         </div>
@@ -2568,13 +2730,7 @@ export default function IncomeExpenseDynamicsPage() {
                         <div key={label} className="flex items-center gap-2">
                           <span className="w-20 shrink-0 text-[14px] font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>{label}</span>
                           <span className="min-w-[10rem] shrink-0 rounded-[9px] px-2 py-1 text-right text-[14px] font-normal tabular-nums" style={{ backgroundColor: BACKGROUND_DT, color: ACTIVE_TEXT_DARK }}>
-                            {formatChartRub(value)}
-                            {showForecast && (
-                              <>
-                                <span style={{ color: PLACEHOLDER_COLOR_DARK }}> / </span>
-                                <span style={{ color: PLACEHOLDER_COLOR_DARK }}>{formatChartRub(forecastValue)}</span>
-                              </>
-                            )}
+                            {renderTotalPair(value, forecastValue)}
                           </span>
                         </div>
                       ))}
@@ -2585,9 +2741,9 @@ export default function IncomeExpenseDynamicsPage() {
                     <div className="flex flex-col gap-1">
                       <div className="text-[48px] font-semibold leading-tight">
                         <span style={{ background: PINK_GRADIENT, WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent", backgroundClip: "text" }}>
-                          {formatChartRub(chartTotalAndAverage.totalRubCents)}
+                          {formatChartRub(singleTotalMainCents)}
                         </span>
-                        {showForecast && (
+                        {showFactSeries && showCombinedSeries && (
                           <>
                             <span style={{ color: PLACEHOLDER_COLOR_DARK }}> / </span>
                             <span style={{ color: PLACEHOLDER_COLOR_DARK }}>
@@ -2612,13 +2768,7 @@ export default function IncomeExpenseDynamicsPage() {
                         <div key={label} className="flex items-center gap-2">
                           <span className="w-20 shrink-0 text-[14px] font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>{label}</span>
                           <span className="min-w-[10rem] shrink-0 rounded-[9px] px-2 py-1 text-right text-[14px] font-normal tabular-nums" style={{ backgroundColor: BACKGROUND_DT, color: ACTIVE_TEXT_DARK }}>
-                            {formatChartRub(value)}
-                            {showForecast && (
-                              <>
-                                <span style={{ color: PLACEHOLDER_COLOR_DARK }}> / </span>
-                                <span style={{ color: PLACEHOLDER_COLOR_DARK }}>{formatChartRub(forecastValue)}</span>
-                              </>
-                            )}
+                            {renderTotalPair(value, forecastValue)}
                           </span>
                         </div>
                       ))}
@@ -2659,22 +2809,38 @@ export default function IncomeExpenseDynamicsPage() {
                           ? formatWeekPeriodAsDateRange(hoverChartData.periodKey)
                           : hoverChartData.label}
                       </div>
-                      {isBoth && hoverIncomeData != null && hoverExpenseData != null && hoverBalanceData != null ? (
+                      {isBoth ? (
                         <div className="flex flex-col gap-0.5 mt-1">
                           <div className="whitespace-nowrap" style={{ color: GREEN }}>
-                            Доход: {formatChartRub(hoverIncomeData.sumRubCents)}
+                            Доход: {formatChartRub(
+                              showFactSeries
+                                ? (hoverIncomeData?.sumRubCents ?? 0)
+                                : (hoverForecastIncomeData?.sumRubCents ?? 0)
+                            )}
                           </div>
                           <div className="whitespace-nowrap" style={{ color: RED }}>
-                            Расход: {formatChartRub(hoverExpenseData.sumRubCents)}
+                            Расход: {formatChartRub(
+                              showFactSeries
+                                ? (hoverExpenseData?.sumRubCents ?? 0)
+                                : (hoverForecastExpenseData?.sumRubCents ?? 0)
+                            )}
                           </div>
                           <div className="whitespace-nowrap" style={{ color: ACCENT }}>
-                            Остаток: {formatChartRub(hoverBalanceData.balanceRubCents)}
+                            Остаток: {formatChartRub(
+                              showFactSeries
+                                ? (hoverBalanceData?.balanceRubCents ?? 0)
+                                : hoverCombinedBalanceRubCents
+                            )}
                           </div>
                         </div>
                       ) : (
                         <div className="whitespace-nowrap" style={{ color: ACTIVE_TEXT_DARK }}>
-                          {formatChartRub(hoverChartData.sumRubCents)}
-                          {showForecast && hoverIndex != null && chartDataForecast[hoverIndex] != null && (
+                          {formatChartRub(
+                            showFactSeries
+                              ? hoverChartData.sumRubCents
+                              : (hoverIndex != null ? chartDataForecast[hoverIndex]?.sumRubCents ?? 0 : 0)
+                          )}
+                          {showFactSeries && showCombinedSeries && hoverIndex != null && chartDataForecast[hoverIndex] != null && (
                             <>
                               <span style={{ color: PLACEHOLDER_COLOR_DARK }}> / </span>
                               <span style={{ color: PLACEHOLDER_COLOR_DARK }}>
@@ -2718,7 +2884,7 @@ export default function IncomeExpenseDynamicsPage() {
                     </defs>
                     {isBoth ? (
                       <>
-                        {balanceBars.map((bar, idx) => (
+                        {showFactSeries && balanceBars.map((bar, idx) => (
                           <rect
                             key={`balance-${idx}`}
                             x={bar.x}
@@ -2730,28 +2896,28 @@ export default function IncomeExpenseDynamicsPage() {
                             rx={2}
                           />
                         ))}
-                        {chartAreaPathIncome && <path d={chartAreaPathIncome} fill="url(#incomeAreaGrad)" />}
-                        {chartAreaPathExpense && <path d={chartAreaPathExpense} fill="url(#expenseAreaGrad)" />}
-                        {chartLinePathIncome && (
+                        {showFactSeries && chartAreaPathIncome && <path d={chartAreaPathIncome} fill="url(#incomeAreaGrad)" />}
+                        {showFactSeries && chartAreaPathExpense && <path d={chartAreaPathExpense} fill="url(#expenseAreaGrad)" />}
+                        {showFactSeries && chartLinePathIncome && (
                           <path d={chartLinePathIncome} fill="none" stroke={GREEN} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
                         )}
-                        {chartLinePathExpense && (
+                        {showFactSeries && chartLinePathExpense && (
                           <path d={chartLinePathExpense} fill="none" stroke={RED} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
                         )}
-                        {chartLinePathForecastIncome && (
+                        {showCombinedSeries && chartLinePathForecastIncome && (
                           <path d={chartLinePathForecastIncome} fill="none" stroke={GREEN} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" strokeDasharray="8 6" />
                         )}
-                        {chartLinePathForecastExpense && (
+                        {showCombinedSeries && chartLinePathForecastExpense && (
                           <path d={chartLinePathForecastExpense} fill="none" stroke={RED} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" strokeDasharray="8 6" />
                         )}
                       </>
                     ) : (
                       <>
-                        {chartAreaPath && <path d={chartAreaPath} fill="url(#incomeExpenseArea)" />}
-                        {chartLinePath && (
+                        {showFactSeries && chartAreaPath && <path d={chartAreaPath} fill="url(#incomeExpenseArea)" />}
+                        {showFactSeries && chartLinePath && (
                           <path d={chartLinePath} fill="none" stroke={chartColor} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
                         )}
-                        {chartLinePathForecast && (
+                        {showCombinedSeries && chartLinePathForecast && (
                           <path d={chartLinePathForecast} fill="none" stroke={chartColor} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" strokeDasharray="8 6" />
                         )}
                       </>
@@ -2838,9 +3004,10 @@ export default function IncomeExpenseDynamicsPage() {
             clickedPeriodKeys={clickedChartPeriodKeys}
             chartPeriodPoints={chartPeriodPoints}
             granularity={granularity}
+            todayKey={todayKey}
             categoryBreakdownIncome={categoryBreakdownIncome}
             categoryBreakdownExpense={categoryBreakdownExpense}
-            chartTxList={chartTxList}
+            chartTxList={visibleChartTxList}
             itemsById={itemsById}
             counterparties={counterparties}
             chartRatesByDate={chartRatesByDate}
@@ -2859,5 +3026,14 @@ export default function IncomeExpenseDynamicsPage() {
         )}
       </div>
     </main>
+    <WidgetFilterDialog
+      open={layersFilterOpen}
+      onOpenChange={setLayersFilterOpen}
+      title="Слои сумм"
+      options={REPORT_LAYER_FILTER_OPTIONS}
+      selectedKeys={reportLayersSelectedKeys}
+      onToggleKey={toggleReportLayerKey}
+    />
+    </>
   );
 }

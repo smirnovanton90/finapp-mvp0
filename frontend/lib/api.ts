@@ -2240,8 +2240,10 @@ export type DashboardCashflowCategory = {
   category_id: number | null;
   name: string;
   rub_cents: number;
-  /** Открытые PLANNED по категории до конца периода (ещё предстоит). */
+  /** Открытые PLANNED по категории в прогнозе периода: в периоде и просроченные (FIN-242). */
   planned_rub_cents?: number;
+  /** Из них просроченные открытые PLANNED (дата раньше сегодня в выбранном поясе). */
+  overdue_planned_rub_cents?: number;
   months: DashboardCashflowMonth[];
 };
 
@@ -2253,9 +2255,13 @@ export type DashboardCashflowDirection = {
 export type DashboardCashflowOut = {
   income: DashboardCashflowDirection;
   expense: DashboardCashflowDirection;
+  /** Открытые PLANNED в прогнозе периода: в периоде и просроченные (FIN-242). */
   planned_income_rub_cents?: number;
   planned_expense_rub_cents?: number;
+  /** Из них просроченные открытые PLANNED (дата раньше сегодня в выбранном поясе). */
+  overdue_planned_income_rub_cents?: number;
   overdue_planned_expense_rub_cents?: number;
+  /** Факт + открытый план (включая просроченные). */
   projected_income_rub_cents?: number;
   projected_expense_rub_cents?: number;
 };

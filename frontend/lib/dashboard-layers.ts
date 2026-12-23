@@ -2,53 +2,93 @@
 
 export type DashboardLayers = {
   fact: boolean;
-  budgets: boolean;
+  /** Текущий план: открытые плановые операции в периоде (сегодня и позже). */
   planned: boolean;
+  /** Просроченный план: открытые плановые операции с датой раньше сегодня. */
+  overdue: boolean;
+  budgets: boolean;
 };
 
 export const DEFAULT_DASHBOARD_LAYERS: DashboardLayers = {
   fact: true,
-  budgets: false,
   planned: false,
+  overdue: false,
+  budgets: false,
 };
 
 export const DASHBOARD_LAYER_OPTIONS = [
   { key: "fact" as const, label: "Факт", ariaLabel: "Факт" },
+  { key: "planned" as const, label: "Текущий план", ariaLabel: "Текущий план" },
+  { key: "overdue" as const, label: "Просроченный план", ariaLabel: "Просроченный план" },
   { key: "budgets" as const, label: "Бюджеты", ariaLabel: "Бюджеты" },
-  { key: "planned" as const, label: "Плановые", ariaLabel: "Плановые платежи" },
+];
+
+export type CashflowLayerFilterOption = {
+  key: keyof DashboardLayers;
+  label: string;
+  description: string;
+};
+
+/** Варианты фильтра слоёв «Доходов и расходов»: виджет и отчёт используют одни тексты. */
+export const CASHFLOW_LAYER_FILTER_OPTIONS: CashflowLayerFilterOption[] = [
+  { key: "fact", label: "Факт", description: "Фактические транзакции за выбранный период" },
+  {
+    key: "planned",
+    label: "Текущий план",
+    description: "Непросроченные плановые транзакции за выбранный период",
+  },
+  {
+    key: "overdue",
+    label: "Просроченный план",
+    description: "Просроченные на текущий момент транзакции",
+  },
+  { key: "budgets", label: "Бюджеты", description: "Остатки бюджетов за выбранный период" },
 ];
 
 /** Сумма для cashflow: включённые слои складываются. */
 export function cashflowAmountForLayers(
   fact: number,
   planned: number,
+  overdue: number,
   budgetGap: number,
   layers: DashboardLayers
 ): number {
   let total = 0;
   if (layers.fact) total += fact;
   if (layers.planned) total += planned;
+  if (layers.overdue) total += overdue;
   if (layers.budgets) total += budgetGap;
   return total;
 }
 
 /**
  * Остаток бюджета для слоя «Бюджеты».
- * Если факт и плановые выкл. — показываем полную сумму бюджета.
+ * Если факт и плановые слои выкл. — показываем полную сумму бюджета.
  * Иначе вычитаем включённые слои, чтобы не двоить.
  */
 export function computeBudgetGap(params: {
   budgetAmount: number;
   factInTree: number;
   plannedInTree: number;
+  overdueInTree?: number;
   factOn: boolean;
   plannedOn: boolean;
+  overdueOn?: boolean;
 }): number {
-  const { budgetAmount, factInTree, plannedInTree, factOn, plannedOn } = params;
-  if (!factOn && !plannedOn) return Math.max(0, budgetAmount);
+  const {
+    budgetAmount,
+    factInTree,
+    plannedInTree,
+    overdueInTree = 0,
+    factOn,
+    plannedOn,
+    overdueOn = false,
+  } = params;
+  if (!factOn && !plannedOn && !overdueOn) return Math.max(0, budgetAmount);
   const subtract =
     (factOn ? Math.max(0, factInTree) : 0) +
-    (plannedOn ? Math.max(0, plannedInTree) : 0);
+    (plannedOn ? Math.max(0, plannedInTree) : 0) +
+    (overdueOn ? Math.max(0, overdueInTree) : 0);
   return Math.max(0, budgetAmount - subtract);
 }
 
@@ -58,7 +98,7 @@ export function toggleDashboardLayer(
   key: keyof DashboardLayers
 ): DashboardLayers {
   const next = { ...prev, [key]: !prev[key] };
-  if (!next.fact && !next.budgets && !next.planned) {
+  if (!next.fact && !next.budgets && !next.planned && !next.overdue) {
     return { ...next, fact: true };
   }
   return next;
@@ -99,6 +139,7 @@ export type BudgetLayerInput = {
 export function buildBudgetGapsByLabel(params: {
   budgets: BudgetLayerInput[];
   plannedByLabel: Map<string, number>;
+  overdueByLabel?: Map<string, number>;
   layers: DashboardLayers;
 }): {
   gapByLabel: Map<string, number>;
@@ -107,7 +148,7 @@ export function buildBudgetGapsByLabel(params: {
   /** Для NW: income − expense. */
   netWorthBudgetDelta: number;
 } {
-  const { budgets, plannedByLabel, layers } = params;
+  const { budgets, plannedByLabel, overdueByLabel, layers } = params;
   const groups = new Map<
     string,
     { amount: number; fact: number; direction: "INCOME" | "EXPENSE" }
@@ -136,12 +177,15 @@ export function buildBudgetGapsByLabel(params: {
 
   for (const [label, group] of groups) {
     const planned = plannedByLabel.get(label) ?? 0;
+    const overdue = overdueByLabel?.get(label) ?? 0;
     const gap = computeBudgetGap({
       budgetAmount: group.amount,
       factInTree: group.fact,
       plannedInTree: planned,
+      overdueInTree: overdue,
       factOn: layers.fact,
       plannedOn: layers.planned,
+      overdueOn: layers.overdue,
     });
     if (gap <= 0) continue;
     gapByLabel.set(label, gap);

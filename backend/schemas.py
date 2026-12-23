@@ -1367,7 +1367,9 @@ class DashboardCashflowCategoryOut(BaseModel):
     rub_cents: int
     """Факт по категории за период."""
     planned_rub_cents: int = 0
-    """Открытые PLANNED по категории до конца периода (ещё предстоит)."""
+    """Открытые PLANNED по категории в прогнозе периода: в периоде и просроченные (FIN-242)."""
+    overdue_planned_rub_cents: int = 0
+    """Из них просроченные открытые PLANNED (дата раньше сегодня в выбранном поясе)."""
     months: list[DashboardCashflowMonthOut] = []
 
 
@@ -1383,15 +1385,17 @@ class DashboardCashflowOut(BaseModel):
     expense: DashboardCashflowDirectionOut
     """Факт за период: только ACTUAL (реализованные PLANNED не входят)."""
     planned_income_rub_cents: int = 0
-    """Открытые PLANNED доходы в периоде (ещё предстоит)."""
+    """Открытые PLANNED доходы в прогнозе периода: в периоде и просроченные (FIN-242)."""
     planned_expense_rub_cents: int = 0
-    """Открытые PLANNED расходы в периоде (ещё предстоит)."""
+    """Открытые PLANNED расходы в прогнозе периода: в периоде и просроченные (FIN-242)."""
+    overdue_planned_income_rub_cents: int = 0
+    """Из них просроченные открытые PLANNED доходы (дата раньше сегодня в выбранном поясе)."""
     overdue_planned_expense_rub_cents: int = 0
-    """Просроченные открытые PLANNED расходы (дата < сегодня), пересекающиеся с периодом или до него в рамках периода."""
+    """Из них просроченные открытые PLANNED расходы (дата раньше сегодня в выбранном поясе)."""
     projected_income_rub_cents: int = 0
-    """Итог доходов за период: факт + остаток плана."""
+    """Итог доходов за период: факт + открытый план."""
     projected_expense_rub_cents: int = 0
-    """Итог расходов за период: факт + остаток плана."""
+    """Итог расходов за период: факт + открытый план."""
 
 
 class PlannedDueItemOut(BaseModel):

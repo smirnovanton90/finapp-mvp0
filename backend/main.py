@@ -105,11 +105,15 @@ from scheduler import start_scheduler, stop_scheduler
 from capital_flow import capital_position_event
 from market_utils import CRYPTO_BOARD_ID, is_crypto_item, is_crypto_type, is_moex_item, is_moex_type
 from timezones import (
-    as_wall_clock,
     effective_timezone,
     today_in_timezone,
     transaction_instant,
     validate_timezone,
+)
+from cashflow_forecast import (
+    OpenPlanBucket,
+    classify_open_plan_for_period,
+    plan_local_day,
 )
 from item_opening_service import (
     create_commission_transaction,
@@ -1626,14 +1630,20 @@ def dashboard_cashflow(
 
     В факт входят только ACTUAL. Реализованные PLANNED не учитываются
     (факт уже в связанной ACTUAL). Открытые планы — отдельно ниже.
+    Открытый план — ещё ожидаемое обязательство (FIN-242): он учитывается
+    в периоде, содержащем сегодня, и в будущих периодах, один раз; в прошлые
+    периоды не подмешивается. Сегодня и границы периода — по выбранному
+    часовому поясу пользователя (сутки 00:00–24:00).
     Переводы и родительские сплиты не входят.
     Курс — последний сохранённый на дату операции или раньше.
     """
     if date_from > date_to:
         date_from, date_to = date_to, date_from
-    zone = ZoneInfo(effective_timezone(user))
+    zone_name = effective_timezone(user)
+    zone = ZoneInfo(zone_name)
     start = datetime.combine(date_from, time.min) - timedelta(days=1)
     end = datetime.combine(date_to, time.max) + timedelta(days=1)
+    today = today_in_timezone(zone_name).date()
     tx_rows = (
         db.query(
             Transaction.direction,
@@ -1655,11 +1665,55 @@ def dashboard_cashflow(
         )
         .all()
     )
+
+    # Открытые планы: нижней границы по дате нет — просроченные из прошлых
+    # периодов тоже нужны. Что именно попадёт в прогноз периода, решает
+    # classify_open_plan_for_period; в прошлый период планы не подмешиваются.
+    planned_entries: list[tuple[object, date_type, OpenPlanBucket]] = []
+    if date_to >= today:
+        planned_rows = (
+            db.query(
+                Transaction.direction,
+                Transaction.category_id,
+                Transaction.amount_primary_minor,
+                Transaction.transaction_date,
+                Transaction.timezone,
+                Item.currency_code,
+            )
+            .join(Item, Item.id == Transaction.primary_item_id)
+            .filter(
+                Transaction.user_id == user.id,
+                Transaction.deleted_at.is_(None),
+                Transaction.is_split_parent.is_(False),
+                Transaction.transaction_type == "PLANNED",
+                Transaction.status.notin_(("REALIZED", "SKIPPED")),
+                Transaction.direction.in_(("INCOME", "EXPENSE")),
+                Transaction.transaction_date <= end,
+            )
+            .all()
+        )
+        for row in planned_rows:
+            local_day = plan_local_day(row.transaction_date, row.timezone, zone)
+            plan_bucket = classify_open_plan_for_period(
+                local_day,
+                period_start=date_from,
+                period_end=date_to,
+                today=today,
+            )
+            if plan_bucket is not None:
+                planned_entries.append((row, local_day, plan_bucket))
+
     currencies = {
         (row.currency_code or "RUB").upper()
-        for row in tx_rows
+        for row in (*tx_rows, *(entry[0] for entry in planned_entries))
         if (row.currency_code or "RUB").upper() != "RUB"
     }
+    # Просроченный план может быть очень старым: курс на его день должен
+    # попасть в окно выборки, иначе строка молча выпадет из прогноза.
+    rate_start = date_from - timedelta(days=60)
+    if planned_entries:
+        earliest_plan_day = min(entry[1] for entry in planned_entries)
+        rate_start = min(rate_start, earliest_plan_day - timedelta(days=60))
     rate_series: dict[str, list[tuple[date_type, float]]] = {}
     if currencies:
         rate_rows = (
@@ -1667,7 +1721,7 @@ def dashboard_cashflow(
             .filter(
                 FxRate.char_code.in_(currencies),
                 FxRate.rate_date <= date_to,
-                FxRate.rate_date >= date_from - timedelta(days=60),
+                FxRate.rate_date >= rate_start,
                 FxRate.rate > 0,
             )
             .order_by(FxRate.rate_date.asc())
@@ -1707,59 +1761,12 @@ def dashboard_cashflow(
             month_key = local_day.strftime("%Y-%m")
             bucket["months"][month_key] = bucket["months"].get(month_key, 0) + rub
 
-    today = today_in_timezone(effective_timezone(user)).date()
-    planned_rows = (
-        db.query(
-            Transaction.direction,
-            Transaction.category_id,
-            Transaction.amount_primary_minor,
-            Transaction.transaction_date,
-            Transaction.timezone,
-            Item.currency_code,
-        )
-        .join(Item, Item.id == Transaction.primary_item_id)
-        .filter(
-            Transaction.user_id == user.id,
-            Transaction.deleted_at.is_(None),
-            Transaction.is_split_parent.is_(False),
-            Transaction.transaction_type == "PLANNED",
-            Transaction.status.notin_(("REALIZED", "SKIPPED")),
-            Transaction.direction.in_(("INCOME", "EXPENSE")),
-            Transaction.transaction_date >= start,
-            Transaction.transaction_date <= end,
-        )
-        .all()
-    )
-    planned_currencies = {
-        (row.currency_code or "RUB").upper()
-        for row in planned_rows
-        if (row.currency_code or "RUB").upper() != "RUB"
-    }
-    missing_currencies = planned_currencies - set(rate_series.keys())
-    if missing_currencies:
-        rate_rows = (
-            db.query(FxRate.rate_date, FxRate.char_code, FxRate.rate)
-            .filter(
-                FxRate.char_code.in_(missing_currencies),
-                FxRate.rate_date <= date_to,
-                FxRate.rate_date >= date_from - timedelta(days=60),
-                FxRate.rate > 0,
-            )
-            .order_by(FxRate.rate_date.asc())
-            .all()
-        )
-        for rate_date, code, rate in rate_rows:
-            rate_series.setdefault(code, []).append((rate_date, float(rate)))
-
     planned_income = 0
     planned_expense = 0
+    overdue_income = 0
     overdue_expense = 0
     planned_by_category: dict[tuple[str, int | None], dict] = {}
-    for row in planned_rows:
-        instant = transaction_instant(row.transaction_date, row.timezone)
-        local_day = instant.astimezone(zone).date()
-        if local_day < date_from or local_day > date_to:
-            continue
+    for row, local_day, plan_bucket in planned_entries:
         code = (row.currency_code or "RUB").upper()
         amount = row.amount_primary_minor or 0
         if code == "RUB":
@@ -1775,24 +1782,25 @@ def dashboard_cashflow(
             top_id, top_name = roots[row.category_id]
         else:
             top_id, top_name = None, "Без категории"
-        wall_day = as_wall_clock(row.transaction_date).date()
+        is_overdue = plan_bucket == "overdue"
         if row.direction == "INCOME":
-            if wall_day < today:
-                continue
             planned_income += rub
+            if is_overdue:
+                overdue_income += rub
         elif row.direction == "EXPENSE":
-            if wall_day < today:
-                overdue_expense += rub
-                continue
             planned_expense += rub
+            if is_overdue:
+                overdue_expense += rub
         else:
             continue
         key = (row.direction, top_id)
         bucket = planned_by_category.get(key)
         if bucket is None:
-            bucket = {"name": top_name, "total": 0}
+            bucket = {"name": top_name, "total": 0, "overdue": 0}
             planned_by_category[key] = bucket
         bucket["total"] += rub
+        if is_overdue:
+            bucket["overdue"] += rub
 
     def direction_out(direction: str) -> DashboardCashflowDirectionOut:
         categories = []
@@ -1806,16 +1814,15 @@ def dashboard_cashflow(
                 DashboardCashflowMonthOut(month=month, rub_cents=value)
                 for month, value in sorted(bucket["months"].items())
             ]
-            planned_cents = planned_by_category.get((direction, category_id), {}).get(
-                "total", 0
-            )
+            planned_bucket = planned_by_category.get((direction, category_id), {})
             seen_keys.add((direction, category_id))
             categories.append(
                 DashboardCashflowCategoryOut(
                     category_id=category_id,
                     name=bucket["name"],
                     rub_cents=bucket["total"],
-                    planned_rub_cents=planned_cents,
+                    planned_rub_cents=planned_bucket.get("total", 0),
+                    overdue_planned_rub_cents=planned_bucket.get("overdue", 0),
                     months=months,
                 )
             )
@@ -1828,6 +1835,7 @@ def dashboard_cashflow(
                     name=bucket["name"],
                     rub_cents=0,
                     planned_rub_cents=bucket["total"],
+                    overdue_planned_rub_cents=bucket["overdue"],
                     months=[],
                 )
             )
@@ -1848,9 +1856,10 @@ def dashboard_cashflow(
         expense=expense,
         planned_income_rub_cents=planned_income,
         planned_expense_rub_cents=planned_expense,
+        overdue_planned_income_rub_cents=overdue_income,
         overdue_planned_expense_rub_cents=overdue_expense,
         projected_income_rub_cents=income.total_rub_cents + planned_income,
-        projected_expense_rub_cents=expense.total_rub_cents + planned_expense + overdue_expense,
+        projected_expense_rub_cents=expense.total_rub_cents + planned_expense,
     )
 
 

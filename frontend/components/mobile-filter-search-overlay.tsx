@@ -36,6 +36,12 @@ export type MobileFilterSearchOverlayProps<T> = {
   emptyMessage?: string;
   noResultsMessage?: string;
   renderOption?: (option: T, selected: boolean) => ReactNode;
+  /** Показывать поле поиска. Если false — в шапке заголовок `title`. */
+  showSearch?: boolean;
+  /** Заголовок в шапке, когда поиск скрыт. */
+  title?: string;
+  /** Подпись кнопки подтверждения внизу. */
+  applyLabel?: string;
 };
 
 /**
@@ -55,6 +61,9 @@ export function MobileFilterSearchOverlay<T>({
   emptyMessage = "Нет вариантов",
   noResultsMessage = "Ничего не найдено",
   renderOption,
+  showSearch = true,
+  title,
+  applyLabel = "Показать",
 }: MobileFilterSearchOverlayProps<T>) {
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -65,15 +74,16 @@ export function MobileFilterSearchOverlay<T>({
       setQuery("");
       return;
     }
+    if (!showSearch) return;
     focusMobileSearchInput(inputRef.current);
     const raf = window.requestAnimationFrame(() => {
       focusMobileSearchInput(inputRef.current);
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [open]);
+  }, [open, showSearch]);
 
   const filteredOptions = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = showSearch ? query.trim().toLowerCase() : "";
     const list = !q
       ? [...options]
       : options.filter((option) => getOptionLabel(option).toLowerCase().includes(q));
@@ -85,28 +95,34 @@ export function MobileFilterSearchOverlay<T>({
         sensitivity: "base",
       });
     });
-  }, [options, query, getOptionLabel, getOptionCount]);
+  }, [options, query, showSearch, getOptionLabel, getOptionCount]);
 
   if (!open || typeof document === "undefined") return null;
 
   return createPortal(
     <MobileAppOverlayFrame
-      ariaLabel={searchPlaceholder}
+      ariaLabel={title ?? searchPlaceholder}
       zIndex={110}
       onBackdropClick={() => onOpenChange(false)}
     >
       <header className="flex shrink-0 items-center gap-2 px-4 pb-3 pt-4">
         <div className="min-w-0 flex-1">
-          <MobileSearchField
-            ref={inputRef}
-            value={query}
-            onChange={setQuery}
-            placeholder={searchPlaceholder}
-            aria-label={searchPlaceholder}
-            autoFocus
-            noTapScale
-            className="w-full"
-          />
+          {showSearch ? (
+            <MobileSearchField
+              ref={inputRef}
+              value={query}
+              onChange={setQuery}
+              placeholder={searchPlaceholder}
+              aria-label={searchPlaceholder}
+              autoFocus
+              noTapScale
+              className="w-full"
+            />
+          ) : (
+            <h2 className="truncate text-base font-semibold text-white">
+              {title ?? searchPlaceholder}
+            </h2>
+          )}
         </div>
         <IconButton type="button" aria-label="Закрыть" onClick={() => onOpenChange(false)} appearance="default">
           <Image
@@ -184,7 +200,7 @@ export function MobileFilterSearchOverlay<T>({
           className="inline-flex h-14 w-full items-center justify-center rounded-2xl border-0 text-base font-medium text-white active:scale-[0.98]"
           style={{ backgroundColor: ACCENT }}
         >
-          Показать
+          {applyLabel}
         </button>
       </div>
     </MobileAppOverlayFrame>,

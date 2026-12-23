@@ -145,7 +145,7 @@ function UserChatMessage({
   const atts = message.attachments ?? [];
   const imageAtts = atts.filter(isAiChatImageAttachment);
   const chipAtts = atts.filter((att) => !isAiChatImageAttachment(att));
-  const showBubble = Boolean(message.content) || chipAtts.length > 0 || imageAtts.length > 0;
+  const showBubble = Boolean(message.content) || chipAtts.length > 0;
   const time = formatMessageTime(message.created_at);
 
   return (
@@ -175,6 +175,27 @@ function UserChatMessage({
           )
         }
       />
+      {imageAtts.length > 0 ? (
+        <div className="flex max-w-[min(92%,42rem)] flex-wrap justify-end gap-[8px]">
+          {imageAtts.map((att, idx) => {
+            const mime =
+              att.mime && att.mime.startsWith("image/") ? att.mime : "image/jpeg";
+            return (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                key={`${message.id}-img-${att.filename}-${idx}`}
+                src={`data:${mime};base64,${att.data_base64}`}
+                alt={att.filename || ""}
+                className="h-auto max-h-[240px] w-auto max-w-[min(100%,320px)] rounded-[12px] object-contain"
+                style={{
+                  backgroundColor: "rgba(255, 255, 255, 0.06)",
+                  boxShadow: "0 0 0 1px rgba(197, 191, 241, 0.18)",
+                }}
+              />
+            );
+          })}
+        </div>
+      ) : null}
       {showBubble ? (
         <div
           className="max-w-[min(92%,42rem)] space-y-[8px] rounded-[9px] px-[15px] py-[12px] text-left"
@@ -183,24 +204,6 @@ function UserChatMessage({
             color: "#FFFFFF",
           }}
         >
-          {imageAtts.length > 0 ? (
-            <div className="flex flex-wrap gap-[6px]">
-              {imageAtts.map((att, idx) => {
-                const mime =
-                  att.mime && att.mime.startsWith("image/") ? att.mime : "image/jpeg";
-                return (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    key={`${message.id}-img-${att.filename}-${idx}`}
-                    src={`data:${mime};base64,${att.data_base64}`}
-                    alt=""
-                    className="max-h-80 w-full rounded-[9px] object-contain"
-                    style={{ backgroundColor: "rgba(0,0,0,0.2)" }}
-                  />
-                );
-              })}
-            </div>
-          ) : null}
           {chipAtts.length > 0 ? (
             <div className="flex flex-wrap gap-[6px]">
               {chipAtts.map((att, idx) => (

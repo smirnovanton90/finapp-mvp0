@@ -487,6 +487,8 @@ function AssistantPageInner() {
   const autoSendAttemptedRef = useRef(false);
   const onboardingResumeAttemptedRef = useRef(false);
   const messagesRef = useRef<AiMessageOut[]>([]);
+  /** Синхронный флаг отправки: опрос не должен подмешивать сообщение, пока идёт POST. */
+  const sendingRef = useRef(false);
 
   const anySending = sending;
   const showThinking = sending;
@@ -786,13 +788,17 @@ function AssistantPageInner() {
     if (status !== "authenticated" || loading) return;
     let cancelled = false;
     const poll = async () => {
+      if (sendingRef.current) return;
       const lastId = messagesRef.current[messagesRef.current.length - 1]?.id;
+      // Пока в ленте оптимистичное сообщение (id < 0), не тянем последнюю страницу:
+      // иначе серверное сообщение задвоится с оптимистичным.
+      if (lastId != null && lastId < 0) return;
       try {
         const page =
-          lastId != null && lastId > 0
+          lastId != null
             ? await fetchAiConversationMessages({ afterId: lastId, limit: 40 })
             : await fetchAiConversationMessages({ limit: 40 });
-        if (cancelled) return;
+        if (cancelled || sendingRef.current) return;
         const incoming = Array.isArray(page.items) ? page.items : [];
         if (!incoming.length) return;
         setMessages((prev) => {
@@ -1080,6 +1086,7 @@ function AssistantPageInner() {
       );
       return;
     }
+    sendingRef.current = true;
     setSending(true);
     setError(null);
     stickToBottomRef.current = true;
@@ -1101,6 +1108,7 @@ function AssistantPageInner() {
         }
       }
     } catch (err) {
+      sendingRef.current = false;
       setSending(false);
       setError(err instanceof Error ? err.message : "Не удалось прочитать файл");
       return;
@@ -1175,8 +1183,11 @@ function AssistantPageInner() {
         return next;
       });
       setMessages((prev) => {
-        const withoutOptimistic = prev.filter((m) => m.id !== optimistic.id);
-        return [...withoutOptimistic, res.user_message, res.assistant_message];
+        const serverIds = new Set([res.user_message.id, res.assistant_message.id]);
+        const withoutDuplicates = prev.filter(
+          (m) => m.id !== optimistic.id && !serverIds.has(m.id)
+        );
+        return [...withoutDuplicates, res.user_message, res.assistant_message];
       });
       if (res.conversation) setConversation(res.conversation);
       else if (res.thread) {
@@ -1204,6 +1215,7 @@ function AssistantPageInner() {
       setPendingFiles(filesToSend);
       setError(err instanceof Error ? err.message : "Ошибка отправки");
     } finally {
+      sendingRef.current = false;
       setSending(false);
       void fetchAiTokenUsage()
         .then(setTokenUsage)

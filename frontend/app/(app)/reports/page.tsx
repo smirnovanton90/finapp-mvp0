@@ -49,6 +49,13 @@ const REPORTS: ReportListItem[] = [
       "Активы и обязательства по видам на выбранную дату: доли и чистый капитал",
   },
   {
+    id: "income-expense-structure",
+    href: "/reports/income-expense-structure",
+    title: "Структура доходов и расходов",
+    description:
+      "Доходы и расходы по категориям за выбранный период: доли, подкатегории и операции",
+  },
+  {
     id: "income-expense-by-period",
     href: "/reports/income-expense-by-period",
     title: "Доходы и расходы по периодам",
@@ -68,6 +75,33 @@ const REPORTS: ReportListItem[] = [
     title: "Расчёты с контрагентом",
     description:
       "Отслеживайте полную историю расчётов с вашими контрагентами",
+  },
+];
+
+const REPORT_SECTIONS: {
+  id: string;
+  title: string;
+  reportIds: ReportId[];
+}[] = [
+  {
+    id: "capital",
+    title: "Капитал",
+    reportIds: ["assets-dynamics", "capital-structure"],
+  },
+  {
+    id: "income-expense",
+    title: "Доходы и расходы",
+    reportIds: ["income-expense-structure", "income-expense-by-period"],
+  },
+  {
+    id: "planning",
+    title: "Планирование",
+    reportIds: ["plan-fact"],
+  },
+  {
+    id: "other",
+    title: "Прочее",
+    reportIds: ["counterparty-settlements"],
   },
 ];
 
@@ -599,9 +633,88 @@ function CapitalStructurePreview() {
   );
 }
 
+/** Компактный превью «Структуры доходов и расходов»: два мини-кольца. */
+function IncomeExpenseStructurePreview() {
+  const radius = 15;
+  const circumference = 2 * Math.PI * radius;
+  const incomeSegments = [
+    { share: 58, color: "#34D399" },
+    { share: 24, color: "#2FC7A3" },
+    { share: 12, color: "#4FA8DC" },
+    { share: 6, color: "#7F5CFF" },
+  ];
+  const expenseSegments = [
+    { share: 42, color: "#FB4C4F" },
+    { share: 26, color: "#F08A5D" },
+    { share: 19, color: "#C95B7E" },
+    { share: 13, color: "#B06AB3" },
+  ];
+  const renderDonut = (
+    segments: { share: number; color: string }[],
+    label: string
+  ) => {
+    let offset = 0;
+    return (
+      <div className="flex min-w-0 items-center gap-2">
+        <svg viewBox="0 0 40 40" className="size-11 shrink-0" aria-hidden>
+          <circle
+            cx="20"
+            cy="20"
+            r={radius}
+            fill="none"
+            stroke="rgba(255,255,255,0.1)"
+            strokeWidth="7"
+          />
+          {segments.map((segment, index) => {
+            const length = (circumference * segment.share) / 100;
+            const dashOffset = -offset;
+            offset += length;
+            return (
+              <circle
+                key={index}
+                cx="20"
+                cy="20"
+                r={radius}
+                fill="none"
+                stroke={segment.color}
+                strokeWidth="7"
+                strokeDasharray={`${length} ${circumference - length}`}
+                strokeDashoffset={dashOffset}
+                transform="rotate(-90 20 20)"
+              />
+            );
+          })}
+        </svg>
+        <span className="min-w-0 truncate text-[10px] leading-tight text-white/75">
+          {label}
+        </span>
+      </div>
+    );
+  };
+  return (
+    <div className="flex h-full w-full items-center gap-1.5 overflow-hidden px-0.5 py-1">
+      <div
+        className="flex min-w-0 flex-1 items-center rounded-[8px] px-2 py-2"
+        style={{ background: INCOME_SECTION_GRADIENT }}
+      >
+        {renderDonut(incomeSegments, "Доходы")}
+      </div>
+      <div
+        className="flex min-w-0 flex-1 items-center rounded-[8px] px-2 py-2"
+        style={{ background: LIABILITY_SECTION_GRADIENT }}
+      >
+        {renderDonut(expenseSegments, "Расходы")}
+      </div>
+    </div>
+  );
+}
+
 function ReportPreview({ id }: { id: ReportId }) {
   if (id === "assets-dynamics") return <AssetsDynamicsPreview />;
   if (id === "capital-structure") return <CapitalStructurePreview />;
+  if (id === "income-expense-structure") {
+    return <IncomeExpenseStructurePreview />;
+  }
   if (id === "income-expense-by-period") return <IncomeExpensePreview />;
   if (id === "plan-fact") return <PlanFactPreview />;
   return <CounterpartyPreview />;
@@ -683,21 +796,36 @@ export default function ReportsPage() {
           isDesktop && "min-h-full justify-center"
         )}
       >
-        <div className="flex flex-col gap-4">
-          <section
-            className={cn(
-              "grid min-w-0 gap-4",
-              isDesktop ? "grid-cols-1 lg:grid-cols-2" : "grid-cols-1"
-            )}
-          >
-            {REPORTS.map((report) => (
-              <ReportCard
-                key={report.id}
-                report={report}
-                isDesktop={isDesktop}
-              />
-            ))}
-          </section>
+        <div className="flex flex-col gap-7">
+          {REPORT_SECTIONS.map((section) => {
+            const reports = section.reportIds
+              .map((id) => REPORTS.find((report) => report.id === id))
+              .filter((report): report is ReportListItem => Boolean(report));
+            return (
+              <section
+                key={section.id}
+                className="flex min-w-0 flex-col gap-3"
+              >
+                <h2 className="min-w-0 text-[22px] font-semibold leading-[23px] tracking-[-0.3px] text-white/95">
+                  {section.title}
+                </h2>
+                <div
+                  className={cn(
+                    "grid min-w-0 gap-4",
+                    isDesktop ? "grid-cols-1 lg:grid-cols-2" : "grid-cols-1"
+                  )}
+                >
+                  {reports.map((report) => (
+                    <ReportCard
+                      key={report.id}
+                      report={report}
+                      isDesktop={isDesktop}
+                    />
+                  ))}
+                </div>
+              </section>
+            );
+          })}
         </div>
       </main>
     </ReportScrollArea>

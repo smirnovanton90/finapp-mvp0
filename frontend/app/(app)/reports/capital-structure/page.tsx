@@ -17,7 +17,6 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import {
-  ReportChartHint,
   ReportEmptyState,
   ReportFilterChipIcon,
   ReportFilterPortal,
@@ -53,6 +52,7 @@ import {
   ASSET_SECTION_GRADIENT,
   LIABILITY_SECTION_GRADIENT,
 } from "@/lib/gradients";
+type CapitalStructureSide = "ASSET" | "LIABILITY";
 import { formatAmount } from "@/lib/item-utils";
 import { ITEM_TYPE_LABELS } from "@/lib/item-types";
 import { todayDateKey } from "@/lib/timezone";
@@ -612,6 +612,7 @@ function CapitalStructureSideCard({
   counterpartiesById,
   selectedTypeCode,
   onSelectTypeCode,
+  hideHeading = false,
 }: {
   kind: "ASSET" | "LIABILITY";
   side: CapitalStructureOut["assets"];
@@ -619,6 +620,7 @@ function CapitalStructureSideCard({
   counterpartiesById: Map<number, CounterpartyOut>;
   selectedTypeCode: string | null;
   onSelectTypeCode: (typeCode: string | null) => void;
+  hideHeading?: boolean;
 }) {
   const [hoveredTypeCode, setHoveredTypeCode] = useState<string | null>(null);
   const groups = useMemo(
@@ -639,19 +641,21 @@ function CapitalStructureSideCard({
 
   return (
     <section className="@container flex min-w-0 flex-col gap-3">
-      <div className="flex min-w-0 items-center gap-2">
-        <span
-          className="size-2.5 shrink-0 rounded-full"
-          style={{ backgroundColor: sideAccent }}
-          aria-hidden
-        />
-        <h2
-          className="min-w-0 text-base font-semibold leading-tight sm:text-lg"
-          style={{ color: ACTIVE_TEXT_DARK }}
-        >
-          {kindLabel}
-        </h2>
-      </div>
+      {!hideHeading ? (
+        <div className="flex min-w-0 items-center gap-2">
+          <span
+            className="size-2.5 shrink-0 rounded-full"
+            style={{ backgroundColor: sideAccent }}
+            aria-hidden
+          />
+          <h2
+            className="min-w-0 text-base font-semibold leading-tight sm:text-lg"
+            style={{ color: ACTIVE_TEXT_DARK }}
+          >
+            {kindLabel}
+          </h2>
+        </div>
+      ) : null}
 
       <div className="flex min-w-0 flex-col gap-4 @[680px]:flex-row @[680px]:items-start @[680px]:gap-6">
         <div className="flex min-w-0 justify-center @[680px]:w-[260px] @[680px]:shrink-0 @[860px]:w-[300px]">
@@ -720,6 +724,7 @@ function CapitalStructureSkeleton() {
       className="flex min-w-0 flex-col gap-4 md:gap-5"
       aria-hidden
     >
+      <Skeleton className="h-11 w-full rounded-lg md:hidden" />
       <div className="flex flex-col gap-6">
         {[0, 1].map((sideIndex) => (
           <div
@@ -749,10 +754,11 @@ function CapitalStructureSkeleton() {
 
 export default function CapitalStructurePage() {
   const { data: session } = useSession();
-  const { openFilters } = useSidebar();
+  const { openFilters, isDesktop } = useSidebar();
   const { accountingStartDate } = useAccountingStart();
   const [dateKey, setDateKey] = useState(() => todayDateKey());
   const [dateSheetOpen, setDateSheetOpen] = useState(false);
+  const [mobileSide, setMobileSide] = useState<CapitalStructureSide>("ASSET");
   const [items, setItems] = useState<ItemOut[]>([]);
   const [counterparties, setCounterparties] = useState<CounterpartyOut[]>([]);
   const [snapshot, setSnapshot] = useState<CapitalStructureOut | null>(null);
@@ -974,7 +980,70 @@ export default function CapitalStructurePage() {
               </div>
             ) : null}
 
-            <div className="flex min-w-0 flex-col gap-6">
+            {!isDesktop ? (
+              <div
+                className="flex min-w-0 gap-2 rounded-[10px] p-1"
+                style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+                role="tablist"
+                aria-label="Структура капитала"
+              >
+                {(["ASSET", "LIABILITY"] as const).map((side) => {
+                  const active = mobileSide === side;
+                  const sideLabel =
+                    side === "ASSET" ? "Активы" : "Обязательства";
+                  const sideAccent =
+                    side === "ASSET" ? "#4FA8DC" : "#C95B7E";
+                  return (
+                    <button
+                      key={side}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setMobileSide(side)}
+                      className="flex min-h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-lg px-3 text-sm font-medium transition-[transform,filter] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+                      style={{
+                        background: active
+                          ? side === "ASSET"
+                            ? ASSET_SECTION_GRADIENT
+                            : LIABILITY_SECTION_GRADIENT
+                          : "transparent",
+                        color: active
+                          ? "rgba(255,255,255,0.95)"
+                          : PLACEHOLDER_COLOR_DARK,
+                      }}
+                    >
+                      <span
+                        className="size-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: sideAccent }}
+                        aria-hidden
+                      />
+                      <span className="truncate">{sideLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+
+            {isDesktop ? (
+              <div className="flex min-w-0 flex-col gap-6">
+                <CapitalStructureSideCard
+                  kind="ASSET"
+                  side={snapshot.assets}
+                  itemsById={itemsById}
+                  counterpartiesById={counterpartiesById}
+                  selectedTypeCode={selectedAssetType}
+                  onSelectTypeCode={setSelectedAssetType}
+                />
+                <CapitalStructureSideCard
+                  kind="LIABILITY"
+                  side={snapshot.liabilities}
+                  itemsById={itemsById}
+                  counterpartiesById={counterpartiesById}
+                  selectedTypeCode={selectedLiabilityType}
+                  onSelectTypeCode={setSelectedLiabilityType}
+                />
+              </div>
+            ) : mobileSide === "ASSET" ? (
               <CapitalStructureSideCard
                 kind="ASSET"
                 side={snapshot.assets}
@@ -982,7 +1051,9 @@ export default function CapitalStructurePage() {
                 counterpartiesById={counterpartiesById}
                 selectedTypeCode={selectedAssetType}
                 onSelectTypeCode={setSelectedAssetType}
+                hideHeading
               />
+            ) : (
               <CapitalStructureSideCard
                 kind="LIABILITY"
                 side={snapshot.liabilities}
@@ -990,13 +1061,9 @@ export default function CapitalStructurePage() {
                 counterpartiesById={counterpartiesById}
                 selectedTypeCode={selectedLiabilityType}
                 onSelectTypeCode={setSelectedLiabilityType}
+                hideHeading
               />
-            </div>
-
-            <ReportChartHint className="px-1">
-              Нажмите на сектор или плашку вида, чтобы раскрыть объекты и их
-              стоимость. Доли считаются внутри активов и обязательств отдельно.
-            </ReportChartHint>
+            )}
           </div>
         ) : null}
       </ReportPage>

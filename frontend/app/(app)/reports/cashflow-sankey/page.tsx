@@ -701,13 +701,11 @@ export default function CashflowSankeyPage() {
           <CashflowMetricCard
             label="Доходы"
             amountRubCents={sankey.incomeRubCents}
-            hint={`${sankey.incomeOperationsCount} ${pluralOperations(sankey.incomeOperationsCount)}`}
             background={INCOME_SECTION_GRADIENT}
           />
           <CashflowMetricCard
             label="Расходы"
             amountRubCents={sankey.expenseRubCents}
-            hint={`${sankey.expenseOperationsCount} ${pluralOperations(sankey.expenseOperationsCount)}`}
             background={LIABILITY_SECTION_GRADIENT}
           />
           <CashflowMetricCard
@@ -728,25 +726,25 @@ export default function CashflowSankeyPage() {
             onSelectNode={handleSelectNode}
             onHoverNode={setHoveredNodeId}
             isDesktop={isDesktop}
+            categoryLookup={categoryLookup}
+            apiBase={API_BASE}
           />
         </ReportPanel>
 
         {selectedNode ? (
           <div ref={detailsRef} className="scroll-mt-4">
-            <ReportPanel className="p-4 sm:p-5">
-              <CashflowSankeyDetails
-                key={selectedNode.id}
-                node={selectedNode}
-                model={sankey}
-                categoryLookup={categoryLookup}
-                itemsById={itemsById}
-                counterpartiesById={counterpartiesById}
-                apiBase={API_BASE}
-                rangeStartKey={rangeStartKey}
-                rangeEndKey={rangeEndKey}
-                onClear={clearSelections}
-              />
-            </ReportPanel>
+            <CashflowSankeyDetails
+              key={selectedNode.id}
+              node={selectedNode}
+              model={sankey}
+              categoryLookup={categoryLookup}
+              itemsById={itemsById}
+              counterpartiesById={counterpartiesById}
+              apiBase={API_BASE}
+              rangeStartKey={rangeStartKey}
+              rangeEndKey={rangeEndKey}
+              onClear={clearSelections}
+            />
           </div>
         ) : null}
       </div>

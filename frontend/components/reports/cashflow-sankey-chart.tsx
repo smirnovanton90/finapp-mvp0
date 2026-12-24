@@ -8,15 +8,15 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { ReportChartReadout } from "@/components/reports/report-ui";
+import { useCategoryImage } from "@/hooks/use-category-icon";
 import {
   CASHFLOW_CENTER_COLOR,
   formatSankeyShare,
-  getCashflowNodeKindLabel,
   type CashflowSankeyModel,
   type CashflowSankeyNode,
 } from "@/lib/cashflow-sankey";
-import { ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
+import type { CategoryLookup } from "@/lib/categories";
+import { ACTIVE_TEXT_DARK } from "@/lib/colors";
 import { formatAmount } from "@/lib/item-utils";
 
 const CENTER_GRADIENT_START = "#4F7CFF";
@@ -70,6 +70,9 @@ type LayoutNode = {
   labelX: number;
   labelY: number;
   labelAnchor: "start" | "end";
+  iconX: number | null;
+  iconY: number | null;
+  iconSize: number;
   hitX: number;
   hitY: number;
   hitWidth: number;
@@ -115,13 +118,15 @@ function buildSankeyLayout(
   const labelGap = isMobile ? 4 : 8;
   const nodeWidth = isMobile ? 6 : 12;
   const labelWidth = isMobile
-    ? Math.max(58, Math.min(104, width * 0.28))
-    : Math.max(110, Math.min(210, width * 0.235));
+    ? Math.max(58, Math.min(112, width * 0.295))
+    : Math.max(110, Math.min(220, width * 0.24));
   const centerWidth = isMobile
     ? Math.max(46, Math.min(64, width * 0.16))
     : Math.min(112, Math.max(84, width * 0.12));
   const nodeGap = isMobile ? 16 : 22;
   const fontSize = isMobile ? 10 : 13;
+  const iconSize = isMobile ? 14 : 19;
+  const iconTextGap = isMobile ? 3 : 6;
   const maxNodes = Math.max(model.leftNodes.length, model.rightNodes.length, 1);
   const minFlowHeight = isMobile ? 210 : 260;
   const perNodeFlow = isMobile ? 24 : 30;
@@ -169,16 +174,30 @@ function buildSankeyLayout(
     const centerSliceBottom = centerSliceTop + nodeHeight;
     const hitHeight = Math.max(nodeHeight, isMobile ? 16 : 18);
     const centerY = y + nodeHeight / 2;
+    const hasIcon = node.categoryId != null;
+    const textWidth = Math.max(
+      36,
+      labelWidth - (hasIcon ? iconSize + iconTextGap : 0)
+    );
+    const iconX = hasIcon
+      ? leftNodeX - labelGap - iconSize
+      : null;
     leftNodes.push({
       node,
       x: leftNodeX,
       y,
       width: nodeWidth,
       height: nodeHeight,
-      label: truncateSvgLabel(node.name, labelWidth, fontSize),
-      labelX: leftNodeX - labelGap,
+      label: truncateSvgLabel(node.name, textWidth, fontSize),
+      labelX:
+        iconX != null
+          ? iconX - iconTextGap
+          : leftNodeX - labelGap,
       labelY: centerY,
       labelAnchor: "end",
+      iconX,
+      iconY: iconX != null ? centerY - iconSize / 2 : null,
+      iconSize,
       hitX: padX,
       hitY: centerY - hitHeight / 2,
       hitWidth: leftNodeX + nodeWidth - padX,
@@ -206,16 +225,30 @@ function buildSankeyLayout(
     const centerSliceBottom = centerSliceTop + nodeHeight;
     const hitHeight = Math.max(nodeHeight, isMobile ? 16 : 18);
     const centerY = y + nodeHeight / 2;
+    const hasIcon = node.categoryId != null;
+    const textWidth = Math.max(
+      36,
+      labelWidth - (hasIcon ? iconSize + iconTextGap : 0)
+    );
+    const iconX = hasIcon
+      ? rightNodeX + nodeWidth + labelGap
+      : null;
     rightNodes.push({
       node,
       x: rightNodeX,
       y,
       width: nodeWidth,
       height: nodeHeight,
-      label: truncateSvgLabel(node.name, labelWidth, fontSize),
-      labelX: rightNodeX + nodeWidth + labelGap,
+      label: truncateSvgLabel(node.name, textWidth, fontSize),
+      labelX:
+        iconX != null
+          ? iconX + iconSize + iconTextGap
+          : rightNodeX + nodeWidth + labelGap,
       labelY: centerY,
       labelAnchor: "start",
+      iconX,
+      iconY: iconX != null ? centerY - iconSize / 2 : null,
+      iconSize,
       hitX: rightNodeX,
       hitY: centerY - hitHeight / 2,
       hitWidth: width - padX - rightNodeX,
@@ -250,6 +283,66 @@ function buildSankeyLayout(
   };
 }
 
+function SankeyCategoryIcon({
+  categoryId,
+  categoryLookup,
+  apiBase,
+  x,
+  y,
+  size,
+  opacity,
+  fallbackColor,
+}: {
+  categoryId: number;
+  categoryLookup: CategoryLookup;
+  apiBase: string;
+  x: number;
+  y: number;
+  size: number;
+  opacity: number;
+  fallbackColor: string;
+}) {
+  const { imageSrc, onError, showFallbackIcon } = useCategoryImage(
+    categoryId,
+    categoryLookup,
+    apiBase
+  );
+  if (!imageSrc || showFallbackIcon) {
+    return (
+      <g opacity={opacity} pointerEvents="none">
+        <rect
+          x={x}
+          y={y}
+          width={size}
+          height={size}
+          rx={size * 0.28}
+          fill={fallbackColor}
+          opacity={0.9}
+        />
+        <circle
+          cx={x + size / 2}
+          cy={y + size / 2}
+          r={size * 0.2}
+          fill="rgba(255,255,255,0.85)"
+        />
+      </g>
+    );
+  }
+  return (
+    <image
+      href={imageSrc}
+      x={x}
+      y={y}
+      width={size}
+      height={size}
+      preserveAspectRatio="xMidYMid meet"
+      opacity={opacity}
+      pointerEvents="none"
+      onError={onError}
+    />
+  );
+}
+
 export function CashflowSankeyChart({
   model,
   selectedNodeId,
@@ -257,6 +350,8 @@ export function CashflowSankeyChart({
   onSelectNode,
   onHoverNode,
   isDesktop,
+  categoryLookup,
+  apiBase,
 }: {
   model: CashflowSankeyModel;
   selectedNodeId: string | null;
@@ -264,6 +359,8 @@ export function CashflowSankeyChart({
   onSelectNode: (nodeId: string) => void;
   onHoverNode: (nodeId: string | null) => void;
   isDesktop: boolean;
+  categoryLookup: CategoryLookup;
+  apiBase: string;
 }) {
   const uid = useId().replace(/:/g, "");
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -292,25 +389,6 @@ export function CashflowSankeyChart({
     () => buildSankeyLayout(containerWidth, isCompact, model),
     [containerWidth, isCompact, model]
   );
-
-  const nodeById = useMemo(() => {
-    const map = new Map<string, CashflowSankeyNode>();
-    [...model.leftNodes, ...model.rightNodes].forEach((node) =>
-      map.set(node.id, node)
-    );
-    return map;
-  }, [model]);
-
-  const selectedNode = selectedNodeId
-    ? nodeById.get(selectedNodeId) ?? null
-    : null;
-  const hoveredNode = hoveredNodeId
-    ? nodeById.get(hoveredNodeId) ?? null
-    : null;
-  const activeNode = hoveredNode ?? selectedNode;
-  const activeShare = activeNode
-    ? formatSankeyShare(activeNode.totalRubCents, model.totalFlowRubCents)
-    : null;
 
   const linkOpacity = (nodeId: string) => {
     const isSelected = selectedNodeId === nodeId;
@@ -447,6 +525,18 @@ export function CashflowSankeyChart({
           strokeWidth={1}
           style={{ transition: "opacity 180ms ease" }}
         />
+        {layoutNode.iconX != null && layoutNode.iconY != null && node.categoryId != null ? (
+          <SankeyCategoryIcon
+            categoryId={node.categoryId}
+            categoryLookup={categoryLookup}
+            apiBase={apiBase}
+            x={layoutNode.iconX}
+            y={layoutNode.iconY}
+            size={layoutNode.iconSize}
+            opacity={nodeOpacity(node.id)}
+            fallbackColor={node.color}
+          />
+        ) : null}
         <text
           x={layoutNode.labelX}
           y={layoutNode.labelY}
@@ -471,122 +561,83 @@ export function CashflowSankeyChart({
   const centerAmountFontSize = isCompact ? 10.5 : 13;
 
   return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <ReportChartReadout
-        dateLabel={
-          activeNode
-            ? activeNode.name
-            : "Общий поток за выбранный период"
-        }
-        sublabel={
-          activeNode
-            ? getCashflowNodeKindLabel(activeNode.kind)
-            : "Нажмите на ленту или категорию, чтобы увидеть сумму, долю и операции"
-        }
-        right={
-          activeNode ? (
-            <span className="inline-flex flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5">
-              <span className="font-semibold">
-                {formatAmount(activeNode.totalRubCents)} ₽
-              </span>
-              <span style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                {activeShare}
-              </span>
-            </span>
-          ) : (
-            <span className="font-semibold">
-              {formatAmount(model.totalFlowRubCents)} ₽
-            </span>
-          )
-        }
-      />
-
-      <div ref={containerRef} className="w-full min-w-0">
-        <svg
-          viewBox={`0 0 ${layout.width} ${layout.height}`}
-          className="block h-auto w-full"
-          role="group"
-          aria-label="Диаграмма Санкей: структура денежных потоков за период"
-        >
-          <defs>
-            <linearGradient
-              id={`cashflow-center-${uid}`}
-              x1="0"
-              y1="0"
-              x2="0"
-              y2="1"
-            >
-              <stop offset="0%" stopColor={CENTER_GRADIENT_START} />
-              <stop offset="100%" stopColor={CASHFLOW_CENTER_COLOR} />
-            </linearGradient>
-          </defs>
-
-          {orderedLeftNodes.map(renderLink)}
-          {orderedRightNodes.map(renderLink)}
-          {layout.leftNodes.map(renderSideNode)}
-          {layout.rightNodes.map(renderSideNode)}
-
-          <g>
-            <rect
-              x={center.x}
-              y={center.y}
-              width={center.width}
-              height={center.height}
-              rx={isCompact ? 5 : 8}
-              fill={`url(#cashflow-center-${uid})`}
-              stroke="rgba(255,255,255,0.22)"
-              strokeWidth={1}
-            />
-            <text
-              x={center.x + center.width / 2}
-              y={center.y + center.height / 2 - (isCompact ? 16 : 19)}
-              textAnchor="middle"
-              dominantBaseline="central"
-              fontSize={centerFontSize}
-              fontWeight={500}
-              fill="rgba(255,255,255,0.82)"
-              pointerEvents="none"
-              className="select-none"
-            >
-              Общий
-            </text>
-            <text
-              x={center.x + center.width / 2}
-              y={center.y + center.height / 2 - 5}
-              textAnchor="middle"
-              dominantBaseline="central"
-              fontSize={centerFontSize}
-              fontWeight={500}
-              fill="rgba(255,255,255,0.82)"
-              pointerEvents="none"
-              className="select-none"
-            >
-              поток
-            </text>
-            <text
-              x={center.x + center.width / 2}
-              y={center.y + center.height / 2 + (isCompact ? 13 : 16)}
-              textAnchor="middle"
-              dominantBaseline="central"
-              fontSize={centerAmountFontSize}
-              fontWeight={600}
-              fill="rgba(255,255,255,0.98)"
-              pointerEvents="none"
-              className="select-none"
-            >
-              {formatCompactRub(model.totalFlowRubCents)}
-            </text>
-          </g>
-        </svg>
-      </div>
-
-      <p
-        className="mt-1 text-xs leading-4"
-        style={{ color: PLACEHOLDER_COLOR_DARK }}
+    <div ref={containerRef} className="w-full min-w-0">
+      <svg
+        viewBox={`0 0 ${layout.width} ${layout.height}`}
+        className="block h-auto w-full"
+        role="group"
+        aria-label="Диаграмма Санкей: структура денежных потоков за период"
       >
-        Ширина ленты пропорциональна сумме. Учитываются только фактические
-        операции, переводы между своими счетами не входят.
-      </p>
+        <defs>
+          <linearGradient
+            id={`cashflow-center-${uid}`}
+            x1="0"
+            y1="0"
+            x2="0"
+            y2="1"
+          >
+            <stop offset="0%" stopColor={CENTER_GRADIENT_START} />
+            <stop offset="100%" stopColor={CASHFLOW_CENTER_COLOR} />
+          </linearGradient>
+        </defs>
+
+        {orderedLeftNodes.map(renderLink)}
+        {orderedRightNodes.map(renderLink)}
+        {layout.leftNodes.map(renderSideNode)}
+        {layout.rightNodes.map(renderSideNode)}
+
+        <g>
+          <rect
+            x={center.x}
+            y={center.y}
+            width={center.width}
+            height={center.height}
+            rx={isCompact ? 5 : 8}
+            fill={`url(#cashflow-center-${uid})`}
+            stroke="rgba(255,255,255,0.22)"
+            strokeWidth={1}
+          />
+          <text
+            x={center.x + center.width / 2}
+            y={center.y + center.height / 2 - (isCompact ? 16 : 19)}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fontSize={centerFontSize}
+            fontWeight={500}
+            fill="rgba(255,255,255,0.82)"
+            pointerEvents="none"
+            className="select-none"
+          >
+            Общий
+          </text>
+          <text
+            x={center.x + center.width / 2}
+            y={center.y + center.height / 2 - 5}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fontSize={centerFontSize}
+            fontWeight={500}
+            fill="rgba(255,255,255,0.82)"
+            pointerEvents="none"
+            className="select-none"
+          >
+            поток
+          </text>
+          <text
+            x={center.x + center.width / 2}
+            y={center.y + center.height / 2 + (isCompact ? 13 : 16)}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fontSize={centerAmountFontSize}
+            fontWeight={600}
+            fill="rgba(255,255,255,0.98)"
+            pointerEvents="none"
+            className="select-none"
+          >
+            {formatCompactRub(model.totalFlowRubCents)}
+          </text>
+        </g>
+      </svg>
     </div>
   );
 }

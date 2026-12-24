@@ -24,6 +24,7 @@ import {
 import { ACCENT_FILL_MEDIUM, ACTIVE_TEXT_DARK, DROPDOWN_BG, PLACEHOLDER_COLOR_DARK, SIDEBAR_TEXT_ACTIVE, SIDEBAR_TEXT_INACTIVE } from "@/lib/colors";
 import { AuthInput } from "@/components/ui/auth-input";
 import { useSelectorDropdownPortalContainer } from "@/components/selector-dropdown-portal-context";
+import { useItemTransactionCounts } from "@/hooks/use-item-transaction-counts";
 
 type ItemSelectorProps = {
   items: ItemOut[];
@@ -86,15 +87,16 @@ export function ItemSelector({
     setOpen(false);
   }, [resetSignal]);
 
+  const fallbackCounts = useItemTransactionCounts(!itemCounts);
   const countById = useMemo(() => {
-    if (!itemCounts) return new Map<number, number>();
+    if (!itemCounts) return fallbackCounts;
     if (itemCounts instanceof Map) return itemCounts;
     const map = new Map<number, number>();
     Object.entries(itemCounts).forEach(([key, value]) => {
       map.set(Number(key), Number(value));
     });
     return map;
-  }, [itemCounts]);
+  }, [itemCounts, fallbackCounts]);
 
   const sortedItems = useMemo(
     () => sortItemsByTransactionCount(items, countById),

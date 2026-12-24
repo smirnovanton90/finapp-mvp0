@@ -501,6 +501,15 @@ class BuildCapitalChangeFactorsTest(unittest.TestCase):
             _factor(only_second, "accounting_composition").amount_rub_cents,
             100_000,
         )
+        composition_objects = _factor(
+            only_second, "accounting_composition"
+        ).objects
+        self.assertEqual(len(composition_objects), 1)
+        self.assertEqual(composition_objects[0].amount_rub_cents, 100_000)
+        self.assertEqual(
+            [op.transaction_id for op in composition_objects[0].operations],
+            [1],
+        )
         self.assertTrue(only_second.reconciled)
 
         both = _build(items, transactions, selected_item_ids=[1, 2])

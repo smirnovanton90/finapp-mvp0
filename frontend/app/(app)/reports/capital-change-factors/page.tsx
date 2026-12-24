@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useAccountingStart } from "@/components/accounting-start-context";
+import { useSortedItemsByTransactionCount } from "@/hooks/use-item-transaction-counts";
 import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CurrencyChip } from "@/components/currency-chip";
 import { FilterSectionTitle } from "@/components/filter-section-title";
@@ -53,7 +54,7 @@ import {
   LIABILITY_SECTION_GRADIENT,
   SIDEBAR_SELECTED_GRADIENT,
 } from "@/lib/gradients";
-import { formatAmount, getItemPrimaryValueCents } from "@/lib/item-utils";
+import { formatAmount, getItemPrimaryValueCents, isItemActive } from "@/lib/item-utils";
 import { todayDateKey } from "@/lib/timezone";
 import { cn } from "@/lib/utils";
 
@@ -328,6 +329,14 @@ export default function CapitalChangeFactorsPage() {
     () => new Map(meta.counterparties.map((item) => [item.id, item])),
     [meta.counterparties]
   );
+  const activeMetaItems = useMemo(
+    () => meta.items.filter(isItemActive),
+    [meta.items]
+  );
+  const {
+    items: sortedFilterItems,
+    getCount: getFilterItemCount,
+  } = useSortedItemsByTransactionCount(activeMetaItems, Boolean(session));
 
   const resetPeriod = useCallback(() => {
     setPreset("last_month");
@@ -434,9 +443,10 @@ export default function CapitalChangeFactorsPage() {
         onReset={() => setSelectedItemIds(new Set())}
       >
         <PopularFilterChips
-          options={meta.items}
+          options={sortedFilterItems}
           getOptionKey={(item) => item.id}
           getOptionLabel={(item) => item.name}
+          getOptionCount={(item) => getFilterItemCount(item.id)}
           selectedKeys={new Set<string | number>(selectedItemIds)}
           onToggleKey={(key) => {
             const id = Number(key);
@@ -521,11 +531,7 @@ export default function CapitalChangeFactorsPage() {
   );
   const unexplainedAmount = unexplainedFactor?.amount_rub_cents ?? 0;
   const visibleFactors = report ? getVisibleFactorCards(report) : [];
-  const showFactors = Boolean(
-    report &&
-      report.change_rub_cents !== 0 &&
-      visibleFactors.length > 0
-  );
+  const showFactors = Boolean(report && visibleFactors.length > 0);
   const effectiveExpandedFactorKey =
     expandedFactorKey === undefined
       ? visibleFactors[0]?.key ?? null
@@ -693,9 +699,10 @@ export default function CapitalChangeFactorsPage() {
       <MobileFilterSearchOverlay
         open={assetFilterOverlayOpen}
         onOpenChange={setAssetFilterOverlayOpen}
-        options={meta.items}
+        options={sortedFilterItems}
         getOptionLabel={(item) => item.name}
         getOptionKey={(item) => item.id}
+        getOptionCount={(item) => getFilterItemCount(item.id)}
         selectedKeys={new Set<string | number>(selectedItemIds)}
         onToggleKey={(key) => {
           const id = Number(key);

@@ -134,7 +134,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { cn } from "@/lib/utils";
 import { formatAmount, getEffectiveItemKind, getItemPrimaryValueCents } from "@/lib/item-utils";
 import { getItemTypeLabel } from "@/lib/item-types";
-import { buildItemTransactionCounts } from "@/lib/item-utils";
+import { useSortedItemsByTransactionCount } from "@/hooks/use-item-transaction-counts";
 import { buildCounterpartyTransactionCounts, getCounterpartyImageUrlCandidates } from "@/lib/counterparty-utils";
 import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CounterpartyIconImage } from "@/components/counterparty-icon-image";
@@ -1819,7 +1819,10 @@ export default function IncomeExpenseDynamicsPage() {
     () => items.filter((item) => !item.archived_at && !item.closed_at),
     [items]
   );
-  const itemsForSelector = useMemo(() => items, [items]);
+  const {
+    items: itemsForSelector,
+    getCount: getFilterItemCount,
+  } = useSortedItemsByTransactionCount(activeItems, Boolean(session));
   const categoryLookup = useMemo(
     () => buildCategoryLookup(categoryNodes),
     [categoryNodes]
@@ -3078,10 +3081,6 @@ export default function IncomeExpenseDynamicsPage() {
     triggerChartRefetch();
   }, [triggerChartRefetch]);
 
-  const itemTxCounts = useMemo(
-    () => buildItemTransactionCounts(visibleChartTxList),
-    [visibleChartTxList]
-  );
   const counterpartyTxCounts = useMemo(
     () => buildCounterpartyTransactionCounts(visibleChartTxList),
     [visibleChartTxList]
@@ -3393,7 +3392,7 @@ export default function IncomeExpenseDynamicsPage() {
           options={itemsForSelector}
           getOptionKey={(item) => item.id}
           getOptionLabel={(item) => item.name}
-          getOptionCount={(item) => itemTxCounts.get(item.id) ?? 0}
+          getOptionCount={(item) => getFilterItemCount(item.id)}
           selectedKeys={new Set<string | number>(selectedItemIds)}
           onToggleKey={(key) => {
             const id = Number(key);

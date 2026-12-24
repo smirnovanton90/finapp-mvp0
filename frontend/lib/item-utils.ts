@@ -107,6 +107,13 @@ export function sortItemsByTransactionCount(
   });
 }
 
+/** Активный объект: не закрыт и не архивирован (его показывают селекторы отчётов). */
+export function isItemActive(
+  item: Pick<ItemOut, "closed_at" | "archived_at">
+) {
+  return !item.closed_at && !item.archived_at;
+}
+
 export function getEffectiveItemKind(
   item: Pick<ItemOut, "kind" | "type_code" | "card_kind">,
   balanceCents: number

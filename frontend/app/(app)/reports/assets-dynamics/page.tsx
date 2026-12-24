@@ -98,11 +98,12 @@ import {
 } from "@/lib/report-period-utils";
 import { ArrowRight } from "lucide-react";
 import {
-  buildItemTransactionCounts,
   getEffectiveItemKind,
   getItemPrimaryValueCents,
+  isItemActive,
   sortItemsByTransactionCount,
 } from "@/lib/item-utils";
+import { useSortedItemsByTransactionCount } from "@/hooks/use-item-transaction-counts";
 
 type ChartPoint = {
   x: number;
@@ -997,13 +998,18 @@ export default function AssetsDynamicsPage() {
     };
   }, [session]);
 
-  const itemTxCounts = useMemo(
-    () => buildItemTransactionCounts(transactions),
-    [transactions]
+  const activeItems = useMemo(
+    () => items.filter(isItemActive),
+    [items]
   );
+  const {
+    items: sortedActiveItems,
+    counts: itemCounts,
+    getCount: getFilterItemCount,
+  } = useSortedItemsByTransactionCount(activeItems, Boolean(session));
   const sortedItems = useMemo(
-    () => sortItemsByTransactionCount(items, itemTxCounts),
-    [items, itemTxCounts]
+    () => sortItemsByTransactionCount(items, itemCounts),
+    [items, itemCounts]
   );
   const itemsById = useMemo(
     () => new Map(items.map((item) => [item.id, item])),
@@ -1087,9 +1093,9 @@ export default function AssetsDynamicsPage() {
     return buildCounterpartyDisplayName(cp);
   };
   useEffect(() => {
-    const itemIds = new Set(sortedItems.map((item) => item.id));
+    const itemIds = new Set(sortedActiveItems.map((item) => item.id));
     setSelectedItemIds((prev) => prev.filter((id) => itemIds.has(id)));
-  }, [sortedItems]);
+  }, [sortedActiveItems]);
 
   const selectedItems = useMemo(() => {
     const selected = new Set(selectedItemIds);
@@ -2698,9 +2704,10 @@ export default function AssetsDynamicsPage() {
     <MobileFilterSearchOverlay
       open={assetsFilterOpen}
       onOpenChange={setAssetsFilterOpen}
-      options={sortedItems}
+      options={sortedActiveItems}
       getOptionLabel={(item) => item.name}
       getOptionKey={(item) => item.id}
+      getOptionCount={(item) => getFilterItemCount(item.id)}
       selectedKeys={new Set<string | number>(selectedItemIds)}
       onToggleKey={(key) => {
         const id = Number(key);
@@ -2732,17 +2739,12 @@ export default function AssetsDynamicsPage() {
     />
   );
 
-  const itemCountFor = (item: ItemOut) =>
-    itemTxCounts instanceof Map
-      ? itemTxCounts.get(item.id) ?? 0
-      : (itemTxCounts as Record<number, number>)[item.id] ?? 0;
-
   const assetFilterChips = (
     <PopularFilterChips
-      options={sortedItems}
+      options={sortedActiveItems}
       getOptionKey={(item) => item.id}
       getOptionLabel={(item) => item.name}
-      getOptionCount={itemCountFor}
+      getOptionCount={(item) => getFilterItemCount(item.id)}
       selectedKeys={new Set<string | number>(selectedItemIds)}
       onToggleKey={(key) => {
         const id = Number(key);

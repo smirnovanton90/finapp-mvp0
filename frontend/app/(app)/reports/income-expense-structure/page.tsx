@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { ChevronDown, ChevronUp, CircleHelp } from "lucide-react";
 import { AssetItemIcon } from "@/components/asset-item-icon";
+import { useSortedItemsByTransactionCount } from "@/hooks/use-item-transaction-counts";
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { CurrencyChip } from "@/components/currency-chip";
 import { FilterSectionTitle } from "@/components/filter-section-title";
@@ -72,7 +73,7 @@ import {
   type StructureSector,
   type StructureSubcategory,
 } from "@/lib/income-expense-structure";
-import { formatAmount, getItemPrimaryValueCents } from "@/lib/item-utils";
+import { formatAmount, getItemPrimaryValueCents, isItemActive } from "@/lib/item-utils";
 import { transactionDateKey, todayDateKey } from "@/lib/timezone";
 import { cn } from "@/lib/utils";
 
@@ -898,6 +899,14 @@ export default function IncomeExpenseStructurePage() {
   const items = useMemo(() => meta?.items ?? [], [meta]);
   const categories = useMemo(() => meta?.categories ?? [], [meta]);
   const counterparties = useMemo(() => meta?.counterparties ?? [], [meta]);
+  const activeItems = useMemo(
+    () => items.filter(isItemActive),
+    [items]
+  );
+  const {
+    items: sortedFilterItems,
+    getCount: getFilterItemCount,
+  } = useSortedItemsByTransactionCount(activeItems, Boolean(session));
 
   const itemsById = useMemo(
     () => new Map(items.map((item) => [item.id, item])),
@@ -1258,9 +1267,10 @@ export default function IncomeExpenseStructurePage() {
         onReset={() => setAccounts(new Set())}
       >
         <PopularFilterChips
-          options={items}
+          options={sortedFilterItems}
           getOptionKey={(item) => item.id}
           getOptionLabel={(item) => item.name}
+          getOptionCount={(item) => getFilterItemCount(item.id)}
           selectedKeys={new Set<string | number>(selectedItemIds)}
           onToggleKey={(key) => {
             const id = Number(key);

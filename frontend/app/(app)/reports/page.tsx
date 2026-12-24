@@ -748,69 +748,32 @@ function CashflowSankeyPreview() {
   const centerTop = 18;
   const flowHeight = 94;
   const nodeWidth = 6;
-  const leftNodeX = 54;
-  const rightNodeX = 360;
-  const iconSize = 14;
-  const labelGap = 4;
+  const leftNodeX = 24;
+  const rightNodeX = 390;
 
   const leftDefs: {
     share: number;
     color: string;
-    icon: string;
   }[] = [
-    {
-      share: 62,
-      color: "#34D399",
-      icon: "/icons-3d/categories/Briefcase.png",
-    },
-    {
-      share: 22,
-      color: "#2FC7A3",
-      icon: "/icons-3d/categories/Percent.png",
-    },
-    {
-      share: 16,
-      color: "#4FA8DC",
-      icon: "/icons-3d/categories/Heart.png",
-    },
+    { share: 62, color: "#34D399" },
+    { share: 22, color: "#2FC7A3" },
+    { share: 16, color: "#4FA8DC" },
   ];
   const rightDefs: {
     share: number;
     color: string;
-    icon: string | null;
   }[] = [
-    {
-      share: 26,
-      color: "#FB4C4F",
-      icon: "/icons-3d/categories/Utensils.png",
-    },
-    {
-      share: 18,
-      color: "#F08A5D",
-      icon: "/icons-3d/categories/Car.png",
-    },
-    {
-      share: 12,
-      color: "#C95B7E",
-      icon: "/icons-3d/categories/Gamepad2.png",
-    },
-    {
-      share: 8,
-      color: "#D9A441",
-      icon: "/icons-3d/categories/HeartPulse.png",
-    },
-    {
-      share: 36,
-      color: "#55C2A3",
-      icon: null,
-    },
+    { share: 26, color: "#FB4C4F" },
+    { share: 18, color: "#F08A5D" },
+    { share: 12, color: "#C95B7E" },
+    { share: 8, color: "#D9A441" },
+    { share: 36, color: "#55C2A3" },
   ];
 
   const buildSide = (
     defs: {
       share: number;
       color: string;
-      icon: string | null;
     }[],
     x: number,
     side: "left" | "right"
@@ -845,24 +808,14 @@ function CashflowSankeyPreview() {
             );
       cursorY += nodeHeight + gap;
       flowCursor += nodeHeight;
-      const centerY = y + nodeHeight / 2;
-      const hasIcon = Boolean(def.icon);
-      const iconX = hasIcon
-        ? side === "left"
-          ? x - labelGap - iconSize
-          : x + nodeWidth + labelGap
-        : null;
       return {
         key: `${side}-${index}`,
         color: def.color,
-        icon: def.icon,
         x,
         y,
         width: nodeWidth,
         height: nodeHeight,
         path,
-        iconX,
-        iconY: centerY - iconSize / 2,
       };
     });
   };
@@ -931,19 +884,6 @@ function CashflowSankeyPreview() {
             opacity="0.96"
           />
         ))}
-        {[...leftNodes, ...rightNodes].map((node) =>
-          node.iconX != null && node.icon ? (
-            <image
-              key={`icon-${node.key}`}
-              href={node.icon}
-              x={node.iconX}
-              y={node.iconY}
-              width={iconSize}
-              height={iconSize}
-              preserveAspectRatio="xMidYMid meet"
-            />
-          ) : null
-        )}
       </svg>
     </div>
   );

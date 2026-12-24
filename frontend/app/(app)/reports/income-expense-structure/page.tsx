@@ -419,7 +419,7 @@ function SubcategoryTree({
                   }}
                 >
                   <span
-                    className="block overflow-hidden whitespace-nowrap text-base font-semibold leading-[18px]"
+                    className="block overflow-hidden whitespace-nowrap text-base font-semibold leading-5 sm:text-lg"
                     style={{ color: ACTIVE_TEXT_DARK }}
                     title={node.name}
                   >
@@ -428,7 +428,7 @@ function SubcategoryTree({
                 </span>
                 <span className="flex shrink-0 flex-nowrap items-center justify-end gap-x-1 sm:gap-x-1.5">
                   <span
-                    className="whitespace-nowrap text-sm font-semibold leading-tight tabular-nums sm:text-base"
+                    className="whitespace-nowrap text-base font-semibold leading-tight tabular-nums"
                     style={{ color: "rgba(255,255,255,0.95)" }}
                   >
                     {formatCategoryValue(node.totalRubCents)}
@@ -580,7 +580,7 @@ function SectorPlate({
           onBlur={() => onHover(null)}
         >
           <span
-            className="size-2.5 shrink-0 rounded-full"
+            className="h-6 w-1 shrink-0 rounded-full"
             style={{ backgroundColor: sector.color }}
             aria-hidden
           />
@@ -611,7 +611,7 @@ function SectorPlate({
             }}
           >
             <span
-              className="block overflow-hidden whitespace-nowrap text-base font-medium leading-tight sm:text-lg"
+              className="block overflow-hidden whitespace-nowrap text-lg font-medium leading-tight sm:text-xl"
               style={{ color: "rgba(255,255,255,0.95)" }}
               title={sector.name}
             >
@@ -620,7 +620,7 @@ function SectorPlate({
           </span>
           <span className="flex shrink-0 flex-nowrap items-center justify-end gap-x-1 sm:gap-x-1.5">
             <span
-              className="whitespace-nowrap text-sm font-semibold leading-tight tabular-nums sm:text-xl md:text-2xl"
+              className="whitespace-nowrap text-base font-semibold leading-tight tabular-nums sm:text-xl md:text-2xl"
               style={{ color: "rgba(255,255,255,0.95)" }}
             >
               {formatAmount(sector.totalRubCents)}
@@ -740,12 +740,12 @@ function StructureSide({
       {!hideHeading ? (
         <div className="flex min-w-0 items-center gap-2">
           <span
-            className="size-2.5 shrink-0 rounded-full"
+            className="h-5 w-1 shrink-0 rounded-full"
             style={{ backgroundColor: sideAccent }}
             aria-hidden
           />
           <h2
-            className="min-w-0 text-base font-semibold leading-tight sm:text-lg"
+            className="min-w-0 text-lg font-semibold leading-tight sm:text-xl"
             style={{ color: ACTIVE_TEXT_DARK }}
           >
             {label}
@@ -788,7 +788,7 @@ function StructureSide({
           ) : (
             <div className="max-w-sm text-center @[680px]:text-left">
               <p
-                className="text-sm font-medium leading-5"
+                className="text-base font-medium leading-5"
                 style={{ color: ACTIVE_TEXT_DARK }}
               >
                 {direction === "INCOME"
@@ -796,7 +796,7 @@ function StructureSide({
                   : "Расходов за период нет"}
               </p>
               <p
-                className="mt-1 text-xs leading-4"
+                className="mt-1.5 text-sm leading-5"
                 style={{ color: PLACEHOLDER_COLOR_DARK }}
               >
                 {direction === "INCOME"
@@ -1338,7 +1338,7 @@ export default function IncomeExpenseStructurePage() {
       <div className="flex min-w-0 flex-col gap-4 md:gap-5">
         {structure.missingRateCount > 0 ? (
           <div
-            className="flex items-start gap-2 rounded-[10px] px-3 py-2 text-xs leading-4"
+            className="flex items-start gap-2 rounded-[10px] px-4 py-3 text-sm leading-5"
             style={{
               backgroundColor: "rgba(255,141,40,0.12)",
               color: ORANGE,
@@ -1384,7 +1384,7 @@ export default function IncomeExpenseStructurePage() {
                   }}
                 >
                   <span
-                    className="size-2.5 shrink-0 rounded-full"
+                    className="h-5 w-1 shrink-0 rounded-full"
                     style={{ backgroundColor: sideAccent }}
                     aria-hidden
                   />

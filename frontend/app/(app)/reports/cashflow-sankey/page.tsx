@@ -95,34 +95,36 @@ function CashflowMetricCard({
   return (
     <div
       className={cn(
-        "flex min-w-0 flex-col justify-center gap-1.5 rounded-[10px] px-3 py-3 sm:px-4",
+        "flex min-w-0 flex-row items-center justify-between gap-3 rounded-[12px] px-4 py-3 sm:flex-col sm:items-stretch sm:justify-center sm:gap-2 sm:px-5 sm:py-4",
         className
       )}
       style={{ background }}
     >
-      <span
-        className="truncate text-[11px] font-medium leading-4 sm:text-xs"
-        style={{ color: "rgba(255,255,255,0.68)" }}
-      >
-        {label}
-      </span>
-      <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:contents">
         <span
-          className="min-w-0 break-words text-[17px] font-semibold leading-tight tabular-nums sm:text-[21px]"
+          className="order-1 min-w-0 truncate text-sm font-medium leading-5"
+          style={{ color: "rgba(255,255,255,0.78)" }}
+        >
+          {label}
+        </span>
+        {hint ? (
+          <span
+            className="order-3 text-xs leading-4 sm:mt-0 sm:text-sm sm:leading-5"
+            style={{ color: "rgba(255,255,255,0.62)" }}
+          >
+            {hint}
+          </span>
+        ) : null}
+      </span>
+      <span className="order-2 flex shrink-0 items-center gap-1.5 sm:min-w-0 sm:flex-wrap sm:items-baseline sm:gap-x-2 sm:gap-y-1">
+        <span
+          className="whitespace-nowrap text-xl font-semibold leading-7 tabular-nums sm:min-w-0 sm:break-words sm:text-2xl sm:leading-8"
           style={{ color: valueColor }}
         >
           {formatAmount(amountRubCents)}
         </span>
         <CurrencyChip code="RUB" className="shrink-0" />
       </span>
-      {hint ? (
-        <span
-          className="text-[10px] leading-3.5 sm:text-[11px]"
-          style={{ color: "rgba(255,255,255,0.55)" }}
-        >
-          {hint}
-        </span>
-      ) : null}
     </div>
   );
 }
@@ -131,10 +133,10 @@ function CashflowSankeySkeleton() {
   return (
     <div className="flex min-w-0 flex-col gap-4 md:gap-5" aria-hidden>
       <Skeleton className="h-11 w-full rounded-lg md:hidden" />
-      <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
-        <Skeleton className="h-[78px] rounded-[10px]" />
-        <Skeleton className="h-[78px] rounded-[10px]" />
-        <Skeleton className="col-span-2 h-[78px] rounded-[10px] sm:col-span-1" />
+      <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-3">
+        <Skeleton className="h-[56px] rounded-[12px] sm:h-[86px]" />
+        <Skeleton className="h-[56px] rounded-[12px] sm:h-[86px]" />
+        <Skeleton className="h-[56px] rounded-[12px] sm:h-[86px]" />
       </div>
       <Skeleton className="h-[430px] w-full rounded-[10px]" />
     </div>
@@ -683,7 +685,7 @@ export default function CashflowSankeyPage() {
       <div className="flex min-w-0 flex-col gap-4 md:gap-5">
         {sankey.missingRateCount > 0 ? (
           <div
-            className="flex items-start gap-2 rounded-[10px] px-3 py-2 text-xs leading-4"
+            className="flex items-start gap-2 rounded-[10px] px-4 py-3 text-sm leading-5"
             style={{
               backgroundColor: "rgba(255,141,40,0.12)",
               color: ORANGE,
@@ -697,7 +699,7 @@ export default function CashflowSankeyPage() {
           </div>
         ) : null}
 
-        <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
+        <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-3">
           <CashflowMetricCard
             label="Доходы"
             amountRubCents={sankey.incomeRubCents}
@@ -714,7 +716,6 @@ export default function CashflowSankeyPage() {
             hint={balanceHint}
             background={ACCENT_FILL_LIGHT_SOLID}
             valueColor={balanceColor}
-            className="col-span-2 sm:col-span-1"
           />
         </div>
 
@@ -741,7 +742,6 @@ export default function CashflowSankeyPage() {
               apiBase={API_BASE}
               rangeStartKey={rangeStartKey}
               rangeEndKey={rangeEndKey}
-              onClear={clearSelections}
             />
           </div>
         ) : null}

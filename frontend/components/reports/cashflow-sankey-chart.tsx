@@ -21,19 +21,6 @@ import { formatAmount } from "@/lib/item-utils";
 
 const CENTER_GRADIENT_START = "#4F7CFF";
 
-function formatCompactRub(valueInCents: number) {
-  const rub = Math.max(0, valueInCents) / 100;
-  const compact = (value: number, maximumFractionDigits: number) =>
-    new Intl.NumberFormat("ru-RU", {
-      minimumFractionDigits: 0,
-      maximumFractionDigits,
-    }).format(value);
-  if (rub >= 1_000_000_000) return `${compact(rub / 1_000_000_000, 1)} млрд`;
-  if (rub >= 1_000_000) return `${compact(rub / 1_000_000, 1)} млн`;
-  if (rub >= 100_000) return `${compact(rub / 1_000, 0)} тыс`;
-  return `${compact(rub, 0)}`;
-}
-
 function truncateSvgLabel(label: string, maxWidth: number, fontSize: number) {
   const normalized = label.trim();
   if (!normalized) return "";
@@ -124,8 +111,8 @@ function buildSankeyLayout(
     ? Math.max(46, Math.min(64, width * 0.16))
     : Math.min(112, Math.max(84, width * 0.12));
   const nodeGap = isMobile ? 16 : 22;
-  const fontSize = isMobile ? 10 : 13;
-  const iconSize = isMobile ? 14 : 19;
+  const fontSize = isMobile ? 13 : 14;
+  const iconSize = isMobile ? 16 : 20;
   const iconTextGap = isMobile ? 3 : 6;
   const maxNodes = Math.max(model.leftNodes.length, model.rightNodes.length, 1);
   const minFlowHeight = isMobile ? 210 : 260;
@@ -559,8 +546,8 @@ export function CashflowSankeyChart({
   const center = layout.center;
   const centerCx = center.x + center.width / 2;
   const centerMiddleY = center.y + center.height / 2;
-  const centerAmountFontSize = isCompact ? 11 : 14;
-  const centerAmountLabel = formatCompactRub(model.totalFlowRubCents);
+  const centerAmountFontSize = isCompact ? 14 : 17;
+  const centerAmountLabel = formatAmount(model.totalFlowRubCents);
   const estimatedCenterTextWidth =
     centerAmountLabel.length * centerAmountFontSize * 0.6;
   const currencyChipWidth = isCompact ? 26 : 34;
@@ -571,7 +558,7 @@ export function CashflowSankeyChart({
   const centerAmountY =
     centerMiddleY + (currencyChipWidth + currencyChipGap) / 2;
   const currencyChipRadius = isCompact ? 3 : 4;
-  const currencyChipFontSize = isCompact ? 6.5 : 8;
+  const currencyChipFontSize = isCompact ? 9 : 9;
 
   return (
     <div ref={containerRef} className="w-full min-w-0">

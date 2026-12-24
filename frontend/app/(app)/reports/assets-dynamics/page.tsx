@@ -347,7 +347,7 @@ function formatTxDateCell(transactionDate: string | null | undefined, txTimezone
     <>
       {dateLabel}
       <br />
-      <span className="text-xs" style={{ color: PLACEHOLDER_COLOR_DARK, fontWeight: 400 }}>{timeLabel}</span>
+      <span className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK, fontWeight: 400 }}>{timeLabel}</span>
     </>
   );
 }
@@ -860,7 +860,7 @@ function buildUnitsDeltasByDate(
 function AssetsDynamicsReportSkeleton() {
   return (
     <Skeleton
-      className="h-[480px] w-full rounded-lg sm:h-[660px]"
+      className="h-[340px] w-full rounded-lg sm:h-[460px]"
       aria-hidden
     />
   );
@@ -2874,6 +2874,7 @@ export default function AssetsDynamicsPage() {
     key: "assets" | "liabilities" | "net";
     title: string;
     gradient: string;
+    legendColor: string;
     positiveIsGood: boolean;
     kind?: "ASSET" | "LIABILITY";
     available: boolean;
@@ -2883,6 +2884,7 @@ export default function AssetsDynamicsPage() {
       key: "assets",
       title: "Активы",
       gradient: ASSET_SECTION_GRADIENT,
+      legendColor: ASSETS_SERIES_COLOR,
       positiveIsGood: true,
       kind: "ASSET",
       available: hasAssets,
@@ -2892,6 +2894,7 @@ export default function AssetsDynamicsPage() {
       key: "liabilities",
       title: "Обязательства",
       gradient: LIABILITY_SECTION_GRADIENT,
+      legendColor: LIABILITIES_SERIES_COLOR,
       positiveIsGood: false,
       kind: "LIABILITY",
       available: hasLiabilities,
@@ -2901,6 +2904,7 @@ export default function AssetsDynamicsPage() {
       key: "net",
       title: "Чистые активы",
       gradient: SIDEBAR_SELECTED_GRADIENT,
+      legendColor: NET_SERIES_COLOR,
       positiveIsGood: true,
       available: showNetSeries,
       getValue: (point) => point.netRubCents,
@@ -3046,7 +3050,7 @@ export default function AssetsDynamicsPage() {
           <>
               <div
                 ref={setChartRef}
-                className="relative h-[480px] w-full min-w-0 sm:h-[660px]"
+                className="relative h-[340px] w-full min-w-0 sm:h-[460px]"
               >
                 <svg
                   ref={svgRef}
@@ -3251,7 +3255,7 @@ export default function AssetsDynamicsPage() {
                         y={m.y}
                         textAnchor="middle"
                         dominantBaseline="central"
-                        fontSize="11"
+                        fontSize="12"
                         fontWeight={600}
                         fill={ACTIVE_TEXT_DARK}
                       >
@@ -3320,7 +3324,7 @@ export default function AssetsDynamicsPage() {
                             ? "end"
                             : "middle"
                       }
-                      fontSize="12"
+                      fontSize="13"
                       fontWeight={400}
                       fill={PLACEHOLDER_COLOR_DARK}
                     >
@@ -3340,7 +3344,7 @@ export default function AssetsDynamicsPage() {
               ) => {
                 const label = formatFullDateLabel(dateKey);
                 const className =
-                  "inline-flex h-10 shrink-0 items-center gap-1.5 rounded-[9px] px-2 text-xs font-medium leading-none text-white/95 transition-transform active:scale-[0.97] max-[350px]:gap-1 max-[350px]:px-1 max-[350px]:text-[10px] min-[380px]:px-2.5 min-[380px]:text-sm min-[460px]:h-11 min-[460px]:gap-2 min-[460px]:px-3.5 min-[460px]:text-base sm:h-12 sm:rounded-[11px] sm:px-5 sm:text-lg";
+                  "inline-flex h-10 shrink-0 items-center gap-1.5 rounded-[9px] px-2 text-sm font-medium leading-none text-white/95 transition-transform active:scale-[0.97] max-[350px]:gap-1 max-[350px]:px-1 max-[350px]:text-xs min-[380px]:px-2.5 min-[380px]:text-sm min-[460px]:h-11 min-[460px]:gap-2 min-[460px]:px-3.5 min-[460px]:text-base sm:h-12 sm:rounded-[11px] sm:px-5 sm:text-lg";
                 const content = (
                   <>
                     <Image
@@ -3442,9 +3446,14 @@ export default function AssetsDynamicsPage() {
               return (
                 <div key={plate.key} className="flex flex-col gap-2">
                   <h3
-                    className="min-w-0 text-base font-medium leading-tight sm:text-lg"
+                    className="flex min-w-0 items-center gap-2 text-lg font-medium leading-tight sm:text-xl"
                     style={{ color: "rgba(255,255,255,0.95)" }}
                   >
+                    <span
+                      className="h-5 w-1 shrink-0 rounded-full"
+                      style={{ backgroundColor: plate.legendColor }}
+                      aria-hidden
+                    />
                     {plate.title}
                   </h3>
                   {isExpandable ? (
@@ -3554,7 +3563,7 @@ export default function AssetsDynamicsPage() {
                                 }}
                               >
                                 <span
-                                  className="block overflow-hidden whitespace-nowrap text-xs font-medium sm:text-sm"
+                                  className="block overflow-hidden whitespace-nowrap text-base font-medium"
                                   style={{ color: ACTIVE_TEXT_DARK }}
                                   title={item.name}
                                 >
@@ -3562,7 +3571,7 @@ export default function AssetsDynamicsPage() {
                                 </span>
                               </div>
                               <div
-                                className="flex min-w-0 shrink flex-wrap items-center justify-end gap-x-1.5 gap-y-1 text-sm font-medium tabular-nums sm:text-base"
+                                className="flex min-w-0 shrink flex-wrap items-center justify-end gap-x-1.5 gap-y-1 text-base font-medium tabular-nums"
                                 style={{ color: ACTIVE_TEXT_DARK }}
                               >
                                 {renderAmountFlow(itemValues, plate.positiveIsGood)}

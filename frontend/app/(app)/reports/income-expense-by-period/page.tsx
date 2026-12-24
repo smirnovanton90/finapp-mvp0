@@ -314,7 +314,7 @@ function formatTxDateCell(transactionDate: string, txTimezone?: string | null) {
     <>
       {dateLabel}
       <br />
-      <span className="text-xs" style={{ color: PLACEHOLDER_COLOR_DARK, fontWeight: 400 }}>{timeLabel}</span>
+      <span className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK, fontWeight: 400 }}>{timeLabel}</span>
     </>
   );
 }
@@ -591,11 +591,11 @@ function ReportCategoryTree({
               className="size-7 shrink-0"
               fallbackIconColor={ACCENT}
             />
-            <span className="min-w-0 flex-1 truncate text-sm leading-4 text-white/55">
+            <span className="min-w-0 flex-1 truncate text-base leading-5 text-white/60">
               {node.name}
             </span>
             <span
-              className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-base font-medium leading-[18px] tabular-nums"
+              className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-base font-medium leading-5 tabular-nums"
               style={{ color: amountColor }}
             >
               {values.length === 2 ? (
@@ -1558,7 +1558,7 @@ function CategoryBreakdownSection({
                                       {tx.comment?.trim() ? (
                                         <div className="flex items-center gap-1.5" style={{ color: PLACEHOLDER_COLOR_DARK }}>
                                           <MessageSquare className="h-3.5 w-3.5 shrink-0" style={{ color: PLACEHOLDER_COLOR_DARK }} />
-                                          <span className="text-xs">{tx.comment.trim()}</span>
+                                          <span className="text-sm">{tx.comment.trim()}</span>
                                         </div>
                                       ) : <span style={{ color: PLACEHOLDER_COLOR_DARK }}>–</span>}
                                     </td>
@@ -3894,7 +3894,7 @@ export default function IncomeExpenseDynamicsPage() {
         {chartBusy ? (
           <>
             <Skeleton
-              className="h-[480px] w-full rounded-lg sm:h-[660px]"
+              className="h-[340px] w-full rounded-lg sm:h-[460px]"
               aria-hidden
             />
             <div className={platesGridClass} aria-hidden>
@@ -3911,7 +3911,7 @@ export default function IncomeExpenseDynamicsPage() {
         <ReportPanel padded>
           {chartMissingRates && (
             <div
-              className="mb-4 rounded-[9px] px-3 py-2 text-xs"
+              className="mb-4 rounded-[10px] px-4 py-3 text-sm leading-5"
               style={{
                 backgroundColor: "rgba(255,141,40,0.16)",
                 color: "#FFB15C",
@@ -3924,16 +3924,16 @@ export default function IncomeExpenseDynamicsPage() {
           <div className="relative w-full min-w-0">
             {!rangeStartKey || !rangeEndKey ? (
               <div
-                className="flex h-[480px] flex-col items-center justify-center gap-2 text-center sm:h-[660px]"
+                className="flex h-[340px] flex-col items-center justify-center gap-2 text-center sm:h-[460px]"
               >
                 <p
-                  className="text-sm font-medium"
+                  className="text-base font-medium sm:text-lg"
                   style={{ color: ACTIVE_TEXT_DARK }}
                 >
                   Выберите период
                 </p>
                 <p
-                  className="max-w-sm text-xs"
+                  className="max-w-sm text-base leading-5"
                   style={{ color: PLACEHOLDER_COLOR_DARK }}
                 >
                   Укажите даты начала и окончания, чтобы построить диаграмму
@@ -3941,15 +3941,15 @@ export default function IncomeExpenseDynamicsPage() {
                 </p>
               </div>
             ) : chartData.length === 0 ? (
-              <div className="flex h-[480px] flex-col items-center justify-center gap-2 text-center sm:h-[660px]">
+              <div className="flex h-[340px] flex-col items-center justify-center gap-2 text-center sm:h-[460px]">
                 <p
-                  className="text-sm font-medium"
+                  className="text-base font-medium sm:text-lg"
                   style={{ color: ACTIVE_TEXT_DARK }}
                 >
                   Нет данных за выбранный период
                 </p>
                 <p
-                  className="max-w-sm text-xs"
+                  className="max-w-sm text-base leading-5"
                   style={{ color: PLACEHOLDER_COLOR_DARK }}
                 >
                   Измените период или фильтры — и здесь появится динамика
@@ -3960,7 +3960,7 @@ export default function IncomeExpenseDynamicsPage() {
               <>
                 <div
                   ref={setChartRef}
-                  className="relative h-[480px] w-full min-w-0 sm:h-[660px]"
+                  className="relative h-[340px] w-full min-w-0 sm:h-[460px]"
                 >
                   <svg
                     ref={svgRef}
@@ -4217,7 +4217,7 @@ export default function IncomeExpenseDynamicsPage() {
                           y={m.y}
                           textAnchor="middle"
                           dominantBaseline="central"
-                          fontSize="11"
+                          fontSize="12"
                           fontWeight={600}
                           fill={ACTIVE_TEXT_DARK}
                         >
@@ -4292,7 +4292,7 @@ export default function IncomeExpenseDynamicsPage() {
                               ? "end"
                               : "middle"
                         }
-                        fontSize="12"
+                        fontSize="13"
                         fontWeight={400}
                         fill={PLACEHOLDER_COLOR_DARK}
                       >
@@ -4308,7 +4308,7 @@ export default function IncomeExpenseDynamicsPage() {
                   ) => {
                     const label = formatFullPeriodLabel(periodKey, granularity);
                     const className =
-                      "inline-flex h-10 shrink-0 items-center gap-1.5 rounded-[9px] px-2 text-xs font-medium leading-none text-white/95 transition-transform active:scale-[0.97] max-[350px]:gap-1 max-[350px]:px-1 max-[350px]:text-[10px] min-[380px]:px-2.5 min-[380px]:text-sm min-[460px]:h-11 min-[460px]:gap-2 min-[460px]:px-3.5 min-[460px]:text-base sm:h-12 sm:rounded-[11px] sm:px-5 sm:text-lg";
+                      "inline-flex h-10 shrink-0 items-center gap-1.5 rounded-[9px] px-2 text-sm font-medium leading-none text-white/95 transition-transform active:scale-[0.97] max-[350px]:gap-1 max-[350px]:px-1 max-[350px]:text-xs min-[380px]:px-2.5 min-[380px]:text-sm min-[460px]:h-11 min-[460px]:gap-2 min-[460px]:px-3.5 min-[460px]:text-base sm:h-12 sm:rounded-[11px] sm:px-5 sm:text-lg";
                     const content = (
                       <>
                         <Image
@@ -4472,7 +4472,7 @@ export default function IncomeExpenseDynamicsPage() {
                       style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
                     >
                       {treeNodes.length === 0 ? (
-                        <p className="text-sm leading-4 text-white/55">
+                        <p className="text-base leading-5 text-white/60">
                           Нет операций
                         </p>
                       ) : (

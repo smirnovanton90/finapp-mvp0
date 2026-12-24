@@ -18,6 +18,7 @@ export const FILTER_PAGES = [
   "/reports/cashflow-sankey",
   "/reports/assets-dynamics",
   "/reports/capital-structure",
+  "/reports/capital-change-factors",
   "/reports/counterparty-settlements",
 ] as const;
 

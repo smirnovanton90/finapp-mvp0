@@ -659,6 +659,73 @@ class CapitalStructureOut(BaseModel):
     unvalued_items: list[CapitalStructureItemOut] = Field(default_factory=list)
 
 
+class CapitalChangeOperationOut(BaseModel):
+    """Операция или элемент переоценки внутри фактора изменения капитала."""
+
+    transaction_id: int | None = None
+    date: str
+    description: str | None = None
+    category_id: int | None = None
+    category_name: str | None = None
+    amount_rub_cents: int
+    direction: str | None = None
+    primary_item_id: int | None = None
+    primary_item_name: str | None = None
+    related_item_id: int | None = None
+    related_item_name: str | None = None
+
+
+class CapitalChangeObjectOut(BaseModel):
+    """Объект (счёт, актив, обязательство), через который раскрыт фактор."""
+
+    item_id: int | None = None
+    name: str
+    kind: ItemKind | None = None
+    type_code: str | None = None
+    currency_code: str | None = None
+    amount_rub_cents: int
+    operations: list[CapitalChangeOperationOut] = Field(default_factory=list)
+
+
+class CapitalChangeFactorOut(BaseModel):
+    """Один фактор изменения чистого капитала."""
+
+    key: str
+    label: str
+    description: str
+    amount_rub_cents: int
+    objects: list[CapitalChangeObjectOut] = Field(default_factory=list)
+
+
+class CapitalChangeUnvaluedOut(BaseModel):
+    """Объект, который не удалось оценить на одну из дат отчёта."""
+
+    id: int
+    name: str
+    kind: ItemKind
+    date: date
+    currency_code: str
+    reason: str
+
+
+class CapitalChangeFactorsOut(BaseModel):
+    """Отчёт «Факторы изменения капитала» — каскадная диаграмма Waterfall."""
+
+    date_from: date
+    date_to: date
+    opening_rub_cents: int
+    closing_rub_cents: int
+    change_rub_cents: int
+    opening_assets_rub_cents: int
+    opening_liabilities_rub_cents: int
+    closing_assets_rub_cents: int
+    closing_liabilities_rub_cents: int
+    factors: list[CapitalChangeFactorOut] = Field(default_factory=list)
+    unvalued_items: list[CapitalChangeUnvaluedOut] = Field(default_factory=list)
+    has_data: bool
+    reconciled: bool
+
+
 CheckpointStatus = Literal["OK", "MISMATCH"]
 
 

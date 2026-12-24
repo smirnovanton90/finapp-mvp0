@@ -457,10 +457,10 @@ function CategorySection({
               className="size-7 shrink-0"
               fallbackIconColor={ACCENT}
             />
-            <span className="min-w-0 flex-1 truncate text-sm leading-4 text-white/55">
+            <span className="min-w-0 flex-1 truncate text-base leading-5 text-white/60">
               {row.category_name}
             </span>
-            <span className="flex shrink-0 items-center gap-1 whitespace-nowrap text-sm font-medium leading-[18px] tabular-nums sm:text-base">
+            <span className="flex shrink-0 items-center gap-1 whitespace-nowrap text-base font-medium leading-5 tabular-nums">
               <span style={{ color: barColor }}>{formatAmount(fact)}</span>
               {!hasNoPlan ? (
                 <>
@@ -487,7 +487,7 @@ function CategorySection({
         </div>
         <div className="flex min-w-0 flex-col gap-1 pl-9">
           {refs.length > 0 ? (
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-4 tabular-nums text-white/45">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-sm leading-5 tabular-nums text-white/55">
               <span className="min-w-0 truncate">
                 Остаток: {refs.join(" · ")}
               </span>

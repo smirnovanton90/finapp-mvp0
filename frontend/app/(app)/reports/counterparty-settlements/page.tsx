@@ -460,13 +460,13 @@ function BalanceSummaryBlock({
         style={{ background: headerGradient }}
       >
         <span
-          className="min-w-0 truncate text-lg font-medium"
+          className="min-w-0 truncate text-lg font-medium sm:text-xl"
           style={{ color: ACTIVE_TEXT_DARK }}
         >
           {title}
         </span>
         <span
-          className="inline-flex shrink-0 flex-wrap items-center justify-end gap-1.5 text-right text-lg font-semibold tabular-nums"
+          className="inline-flex shrink-0 flex-wrap items-center justify-end gap-1.5 text-right text-lg font-semibold tabular-nums sm:text-xl"
           style={{ color }}
         >
           {formatBalanceValue(amount)}
@@ -482,13 +482,13 @@ function BalanceSummaryBlock({
             {breakdown.map((item) => (
               <div
                 key={item.label}
-                className="flex items-center justify-between gap-2 text-sm leading-4"
+                className="flex items-center justify-between gap-2 text-base leading-5"
               >
                 <span className="min-w-0 truncate" style={{ color: PLACEHOLDER_COLOR_DARK }}>
                   {item.label}
                 </span>
                 <span
-                  className="inline-flex shrink-0 items-center gap-1 text-sm tabular-nums"
+                  className="inline-flex shrink-0 items-center gap-1 text-base tabular-nums"
                   style={{
                     color:
                       item.value > 0
@@ -964,13 +964,13 @@ export default function CounterpartySettlementsPage() {
                         style={{ background: group.gradient }}
                       >
                         <span
-                          className="min-w-0 truncate text-lg font-medium"
+                          className="min-w-0 truncate text-lg font-medium sm:text-xl"
                           style={{ color: ACTIVE_TEXT_DARK }}
                         >
                           {group.label}
                         </span>
                         <span
-                          className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-lg font-semibold tabular-nums"
+                          className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-lg font-semibold tabular-nums sm:text-xl"
                           style={{ color: group.tone }}
                         >
                           {group.totalLabel}
@@ -991,7 +991,7 @@ export default function CounterpartySettlementsPage() {
                       {isOpen ? (
                         group.rows.length === 0 ? (
                           <p
-                            className="px-1 text-xs"
+                            className="px-1 text-base"
                             style={{ color: PLACEHOLDER_COLOR_DARK }}
                           >
                             Операций нет

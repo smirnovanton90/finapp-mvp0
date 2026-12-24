@@ -49,6 +49,13 @@ const REPORTS: ReportListItem[] = [
       "Активы и обязательства по видам на выбранную дату: доли и чистый капитал",
   },
   {
+    id: "capital-change-factors",
+    href: "/reports/capital-change-factors",
+    title: "Факторы изменения капитала",
+    description:
+      "Каскадная диаграмма: что изменило капитал между двумя датами и за счёт каких объектов",
+  },
+  {
     id: "income-expense-structure",
     href: "/reports/income-expense-structure",
     title: "Структура доходов и расходов",
@@ -93,7 +100,11 @@ const REPORT_SECTIONS: {
   {
     id: "capital",
     title: "Капитал",
-    reportIds: ["assets-dynamics", "capital-structure"],
+    reportIds: [
+      "assets-dynamics",
+      "capital-structure",
+      "capital-change-factors",
+    ],
   },
   {
     id: "income-expense",
@@ -471,7 +482,7 @@ function PlanFactPreview() {
                 <span style={{ color: ACTIVE_TEXT_DARK }}>{plate.plan}</span>
               </span>
               <span
-                className="rounded-[3px] px-1 py-0.5 text-[8px] font-medium leading-none tabular-nums"
+                className="rounded-[3px] px-1 py-0.5 text-[10px] font-medium leading-none tabular-nums"
                 style={{
                   backgroundColor: "rgba(255,255,255,0.1)",
                   color: plate.totalColor,
@@ -511,11 +522,11 @@ function CounterpartyPreview() {
       className="flex min-w-0 flex-1 flex-col justify-center gap-1.5 overflow-hidden rounded-[8px] px-2.5 py-2"
       style={{ background: ASSET_SECTION_GRADIENT }}
     >
-      <span className="min-w-0 truncate text-[9px] leading-none text-white/70">
+      <span className="min-w-0 truncate text-[11px] leading-none text-white/70">
         {label}
       </span>
       <span
-        className="min-w-0 truncate text-[13px] font-semibold leading-none tabular-nums"
+        className="min-w-0 truncate text-sm font-semibold leading-none tabular-nums"
         style={{ color: ACTIVE_TEXT_DARK }}
       >
         {value}
@@ -530,11 +541,11 @@ function CounterpartyPreview() {
           className="flex min-w-0 flex-1 flex-col justify-center gap-1 overflow-hidden rounded-[8px] px-2.5"
           style={{ background: LIABILITY_SECTION_GRADIENT }}
         >
-          <span className="min-w-0 truncate text-[9px] leading-none text-white/70">
+          <span className="min-w-0 truncate text-[11px] leading-none text-white/70">
             Вы получили
           </span>
           <span
-            className="min-w-0 truncate text-[11px] font-semibold leading-none tabular-nums"
+            className="min-w-0 truncate text-xs font-semibold leading-none tabular-nums"
             style={{ color: RED }}
           >
             − 4 500 ₽
@@ -544,11 +555,11 @@ function CounterpartyPreview() {
           className="flex min-w-0 flex-1 flex-col justify-center gap-1 overflow-hidden rounded-[8px] px-2.5"
           style={{ background: INCOME_SECTION_GRADIENT }}
         >
-          <span className="min-w-0 truncate text-[9px] leading-none text-white/70">
+          <span className="min-w-0 truncate text-[11px] leading-none text-white/70">
             Вы заплатили
           </span>
           <span
-            className="min-w-0 truncate text-[11px] font-semibold leading-none tabular-nums"
+            className="min-w-0 truncate text-xs font-semibold leading-none tabular-nums"
             style={{ color: GREEN }}
           >
             + 1 500 ₽
@@ -611,7 +622,7 @@ function CapitalStructurePreview() {
             );
           })}
         </svg>
-        <span className="min-w-0 truncate text-[10px] leading-tight text-white/75">
+        <span className="min-w-0 truncate text-xs leading-tight text-white/75">
           {label}
         </span>
       </div>
@@ -634,12 +645,144 @@ function CapitalStructurePreview() {
         </div>
       </div>
       <div
-        className="flex items-center justify-center gap-2 rounded-[8px] px-2 py-1.5 text-[10px] font-medium leading-none"
+        className="flex items-center justify-center gap-2 rounded-[8px] px-2 py-1.5 text-xs font-medium leading-none"
         style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID, color: ACTIVE_TEXT_DARK }}
       >
         <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Чистый капитал</span>
         <span className="tabular-nums">+ 7,8 млн ₽</span>
       </div>
+    </div>
+  );
+}
+
+/** Компактный превью «Факторов изменения капитала»: мини-waterfall. */
+function CapitalChangeFactorsPreview() {
+  const uid = useId().replace(/:/g, "");
+  const left = 12;
+  const right = 308;
+  const top = 12;
+  const bottom = 132;
+  // Последовательность колонок: начало, доходы, расходы, переоценка, итог.
+  const steps: {
+    key: string;
+    value: number;
+    cumulative: number;
+    kind: "total" | "positive" | "negative";
+    color: string;
+  }[] = [];
+  let running = 120;
+  const opening = 120;
+  steps.push({
+    key: "opening",
+    value: opening,
+    cumulative: opening,
+    kind: "total",
+    color: "#7F5CFF",
+  });
+  const factors: {
+    key: string;
+    delta: number;
+    kind: "positive" | "negative";
+    color: string;
+  }[] = [
+    { key: "income", delta: 42, kind: "positive", color: "#34D399" },
+    { key: "expenses", delta: -24, kind: "negative", color: "#FB4C4F" },
+    { key: "market", delta: 18, kind: "positive", color: "#A79AFF" },
+    { key: "currency", delta: -9, kind: "negative", color: "#F2B84B" },
+  ];
+  factors.forEach((factor) => {
+    const next = running + factor.delta;
+    steps.push({
+      key: factor.key,
+      value: factor.delta,
+      cumulative: next,
+      kind: factor.kind,
+      color: factor.color,
+    });
+    running = next;
+  });
+  steps.push({
+    key: "closing",
+    value: running,
+    cumulative: running,
+    kind: "total",
+    color: "#6C5DD7",
+  });
+  const values = steps.flatMap((step) =>
+    step.kind === "total" ? [0, step.cumulative] : [step.cumulative - step.value, step.cumulative]
+  );
+  const minValue = Math.min(...values, 0);
+  const maxValue = Math.max(...values, 1);
+  const yAt = (value: number) =>
+    top + ((maxValue - value) / (maxValue - minValue || 1)) * (bottom - top);
+  const slot = (right - left) / steps.length;
+  const barWidth = Math.min(18, slot * 0.54);
+  const zeroY = yAt(0);
+  return (
+    <div className="relative h-full w-full">
+      <svg
+        viewBox="0 0 320 150"
+        preserveAspectRatio="none"
+        className="h-full w-full"
+        aria-hidden
+      >
+        <defs>
+          {steps.map((step, index) => (
+            <linearGradient
+              key={`${step.key}-${index}`}
+              id={`cf-${step.key}-${index}-${uid}`}
+              x1="0"
+              y1="0"
+              x2="0"
+              y2="1"
+            >
+              <stop offset="0%" stopColor={step.color} stopOpacity="0.95" />
+              <stop offset="100%" stopColor={step.color} stopOpacity="0.55" />
+            </linearGradient>
+          ))}
+        </defs>
+        <line
+          x1={left}
+          x2={right}
+          y1={zeroY}
+          y2={zeroY}
+          stroke="rgba(255,255,255,0.12)"
+          strokeWidth="1"
+        />
+        {steps.map((step, index) => {
+          const centerX = left + slot * (index + 0.5);
+          const fromValue =
+            step.kind === "total" ? 0 : step.cumulative - step.value;
+          const toValue = step.cumulative;
+          const y1 = yAt(fromValue);
+          const y2 = yAt(toValue);
+          const y = Math.min(y1, y2);
+          const height = Math.max(2, Math.abs(y2 - y1));
+          return (
+            <g key={`${step.key}-${index}`}>
+              {index > 0 ? (
+                <line
+                  x1={left + slot * (index - 0.5) + barWidth / 2}
+                  x2={centerX - barWidth / 2}
+                  y1={yAt(steps[index - 1]!.cumulative)}
+                  y2={yAt(steps[index - 1]!.cumulative)}
+                  stroke="rgba(255,255,255,0.28)"
+                  strokeWidth="1"
+                  strokeDasharray="3 3"
+                />
+              ) : null}
+              <rect
+                x={centerX - barWidth / 2}
+                y={y}
+                width={barWidth}
+                height={height}
+                rx="3"
+                fill={`url(#cf-${step.key}-${index}-${uid})`}
+              />
+            </g>
+          );
+        })}
+      </svg>
     </div>
   );
 }
@@ -696,7 +839,7 @@ function IncomeExpenseStructurePreview() {
             );
           })}
         </svg>
-        <span className="min-w-0 truncate text-[10px] leading-tight text-white/75">
+        <span className="min-w-0 truncate text-xs leading-tight text-white/75">
           {label}
         </span>
       </div>
@@ -893,6 +1036,9 @@ function CashflowSankeyPreview() {
 function ReportPreview({ id }: { id: ReportId }) {
   if (id === "assets-dynamics") return <AssetsDynamicsPreview />;
   if (id === "capital-structure") return <CapitalStructurePreview />;
+  if (id === "capital-change-factors") {
+    return <CapitalChangeFactorsPreview />;
+  }
   if (id === "income-expense-structure") {
     return <IncomeExpenseStructurePreview />;
   }
@@ -931,14 +1077,14 @@ function ReportCard({
           <h2
             className={cn(
               "font-semibold leading-snug",
-              isDesktop ? "text-[18px]" : "text-[16px]"
+              isDesktop ? "text-xl" : "text-lg"
             )}
             style={{ color: ACTIVE_TEXT_DARK }}
           >
             {report.title}
           </h2>
           <p
-            className="mt-1.5 text-[13px] leading-snug sm:text-sm"
+            className="mt-1.5 text-sm leading-snug sm:text-base"
             style={{ color: PLACEHOLDER_COLOR_DARK }}
           >
             {report.description}

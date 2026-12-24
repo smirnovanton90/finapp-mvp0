@@ -72,6 +72,7 @@ from schemas import (
     CapitalStructureGroupOut,
     CapitalStructureSideOut,
     CapitalStructureOut,
+    CapitalChangeFactorsOut,
     BalanceCheckpointCreate,
     BalanceCheckpointUpdate,
     BalanceCheckpointOut,
@@ -108,6 +109,7 @@ from mcp_server.oauth_ui import router as mcp_oauth_ui_router
 from mcp_server.server import get_mcp_app, get_mcp_oauth_starlette_routes
 from scheduler import start_scheduler, stop_scheduler
 from capital_flow import capital_position_event
+from capital_change import build_capital_change_factors as build_capital_change_factors_impl
 from market_utils import CRYPTO_BOARD_ID, is_crypto_item, is_crypto_type, is_moex_item, is_moex_type
 from timezones import (
     effective_timezone,
@@ -4236,6 +4238,57 @@ def get_capital_structure_report(
     """Графический отчёт «Структура капитала — круговые диаграммы» на дату."""
     report_date = on_date or today_in_timezone(effective_timezone(user)).date()
     return build_capital_structure(db, user, report_date)
+
+
+def build_capital_change_factors(
+    db: Session,
+    user: User,
+    date_from: date_type,
+    date_to: date_type,
+    selected_item_ids: set[int] | list[int] | None = None,
+):
+    """Отчёт «Факторы изменения капитала» между двумя датами."""
+    if date_from > date_to:
+        raise HTTPException(
+            status_code=400,
+            detail="Дата начала не может быть позже даты окончания.",
+        )
+    zone_name = effective_timezone(user)
+    today = today_in_timezone(zone_name).date()
+    return build_capital_change_factors_impl(
+        db,
+        user,
+        date_from,
+        date_to,
+        cost_history_fn=_build_item_cost_history,
+        fx_rate_fn=_get_fx_rate_for_date,
+        today=today,
+        selected_item_ids=selected_item_ids,
+    )
+
+
+@app.get(
+    "/reports/capital-change-factors",
+    response_model=CapitalChangeFactorsOut,
+)
+def get_capital_change_factors_report(
+    date_from: date_type | None = Query(default=None),
+    date_to: date_type | None = Query(default=None),
+    item_ids: list[int] | None = Query(default=None),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Отчёт «Факторы изменения капитала» — каскадная диаграмма Waterfall."""
+    today = today_in_timezone(effective_timezone(user)).date()
+    end_date = date_to or today
+    start_date = date_from or end_date.replace(day=1)
+    return build_capital_change_factors(
+        db,
+        user,
+        start_date,
+        end_date,
+        selected_item_ids=item_ids,
+    )
 
 
 @app.get("/items/{item_id}/balance-checkpoints", response_model=list[BalanceCheckpointOut])

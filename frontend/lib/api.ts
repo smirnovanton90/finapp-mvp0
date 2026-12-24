@@ -3730,6 +3730,79 @@ export async function fetchCapitalStructure(
   return res.json() as Promise<CapitalStructureOut>;
 }
 
+export type CapitalChangeOperationOut = {
+  transaction_id: number | null;
+  date: string;
+  description: string | null;
+  category_id: number | null;
+  category_name: string | null;
+  amount_rub_cents: number;
+  direction: string | null;
+  primary_item_id: number | null;
+  primary_item_name: string | null;
+  related_item_id: number | null;
+  related_item_name: string | null;
+};
+
+export type CapitalChangeObjectOut = {
+  item_id: number | null;
+  name: string;
+  kind: ItemKind | null;
+  type_code: string | null;
+  currency_code: string | null;
+  amount_rub_cents: number;
+  operations: CapitalChangeOperationOut[];
+};
+
+export type CapitalChangeFactorOut = {
+  key: string;
+  label: string;
+  description: string;
+  amount_rub_cents: number;
+  objects: CapitalChangeObjectOut[];
+};
+
+export type CapitalChangeUnvaluedOut = {
+  id: number;
+  name: string;
+  kind: ItemKind;
+  date: string;
+  currency_code: string;
+  reason: string;
+};
+
+export type CapitalChangeFactorsOut = {
+  date_from: string;
+  date_to: string;
+  opening_rub_cents: number;
+  closing_rub_cents: number;
+  change_rub_cents: number;
+  opening_assets_rub_cents: number;
+  opening_liabilities_rub_cents: number;
+  closing_assets_rub_cents: number;
+  closing_liabilities_rub_cents: number;
+  factors: CapitalChangeFactorOut[];
+  unvalued_items: CapitalChangeUnvaluedOut[];
+  has_data: boolean;
+  reconciled: boolean;
+};
+
+/** Факторы изменения капитала между двумя датами (Waterfall). */
+export async function fetchCapitalChangeFactors(
+  dateFromKey: string,
+  dateToKey: string,
+  itemIds?: number[]
+): Promise<CapitalChangeFactorsOut> {
+  const qs = new URLSearchParams({
+    date_from: dateFromKey,
+    date_to: dateToKey,
+  });
+  (itemIds ?? []).forEach((id) => qs.append("item_ids", String(id)));
+  const res = await authFetch(`${API_BASE}/reports/capital-change-factors?${qs}`);
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json() as Promise<CapitalChangeFactorsOut>;
+}
+
 /** Совет ИИ-помощника на дашборде. Суммы — в рублях. */
 export async function fetchAiDashboardBrief(payload: {
   net_worth_rub?: number | null;

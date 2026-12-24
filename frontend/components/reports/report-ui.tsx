@@ -310,7 +310,7 @@ export function ReportGroupLabel({
 }) {
   return (
     <span
-      className={cn("block text-xs font-medium leading-4", className)}
+      className={cn("block text-sm font-medium leading-5", className)}
       style={{ color: PLACEHOLDER_COLOR_DARK }}
     >
       {children}
@@ -338,7 +338,7 @@ export function ReportTypeBadge({
   return (
     <span
       className={cn(
-        "inline-flex h-6 max-w-full items-center gap-1 rounded-full px-2 text-[11px] font-medium tabular-nums",
+        "inline-flex h-6 max-w-full items-center gap-1 rounded-full px-2 text-xs font-medium tabular-nums",
         className
       )}
       style={toneStyle}
@@ -365,14 +365,14 @@ export function ReportChartReadout({
     >
       <div className="min-w-0">
         <div
-          className="truncate text-sm leading-5"
+          className="truncate text-base font-medium leading-6"
           style={{ color: PLACEHOLDER_COLOR_DARK }}
         >
           {dateLabel}
         </div>
         {sublabel ? (
           <div
-            className="mt-0.5 truncate text-xs leading-4"
+            className="mt-0.5 truncate text-sm leading-5"
             style={{ color: PLACEHOLDER_COLOR_DARK }}
           >
             {sublabel}
@@ -381,7 +381,7 @@ export function ReportChartReadout({
       </div>
       {right ? (
         <div
-          className="min-w-0 shrink-0 text-right text-sm leading-5 tabular-nums"
+          className="min-w-0 shrink-0 text-right text-base font-semibold leading-6 tabular-nums"
           style={{ color: ACTIVE_TEXT_DARK }}
         >
           {right}
@@ -405,7 +405,7 @@ export function ReportChartLegend({
       {items.map((item) => (
         <span
           key={item.label}
-          className="inline-flex items-center gap-1.5 text-xs leading-4"
+          className="inline-flex items-center gap-1.5 text-sm leading-5"
           style={{ color: PLACEHOLDER_COLOR_DARK }}
         >
           {item.dashed ? (
@@ -417,7 +417,7 @@ export function ReportChartLegend({
           ) : (
             <span
               aria-hidden
-              className="inline-block size-2 rounded-full"
+              className="inline-block h-3.5 w-1 rounded-full"
               style={{ backgroundColor: item.color }}
             />
           )}
@@ -437,7 +437,7 @@ export function ReportChartHint({
 }) {
   return (
     <p
-      className={cn("mt-1 text-xs leading-4", className)}
+      className={cn("mt-1.5 text-sm leading-5", className)}
       style={{ color: PLACEHOLDER_COLOR_DARK }}
     >
       {children}
@@ -469,14 +469,14 @@ export function ReportEmptyState({
       {report ? <ReportIconBadge report={report} size={56} /> : null}
       <div className="max-w-md">
         <p
-          className="text-[15px] font-medium leading-snug"
+          className="text-base font-medium leading-6 sm:text-lg"
           style={{ color: ACTIVE_TEXT_DARK }}
         >
           {title}
         </p>
         {description ? (
           <p
-            className="mt-1.5 text-sm leading-snug"
+            className="mt-2 text-sm leading-5 sm:text-base sm:leading-6"
             style={{ color: PLACEHOLDER_COLOR_DARK }}
           >
             {description}
@@ -517,13 +517,13 @@ export function ReportStatTile({
       style={{ backgroundColor: BACKGROUND_DT }}
     >
       <span
-        className="truncate text-[11px] font-medium leading-4"
+        className="truncate text-xs font-medium leading-4 sm:text-sm"
         style={{ color: PLACEHOLDER_COLOR_DARK }}
       >
         {label}
       </span>
       <span
-        className="min-w-0 break-words text-sm font-medium leading-5 tabular-nums"
+        className="min-w-0 break-words text-base font-medium leading-5 tabular-nums"
         style={{ color: valueColor }}
       >
         {value}
@@ -550,7 +550,7 @@ export function ReportGhostButton({
       onClick={onClick}
       aria-label={ariaLabel}
       className={cn(
-        "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[9px] px-2.5 text-xs font-medium transition-colors hover:bg-white/10 active:scale-95",
+        "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[9px] px-3 text-sm font-medium transition-colors hover:bg-white/10 active:scale-95",
         className
       )}
       style={{ color: PLACEHOLDER_COLOR_DARK }}

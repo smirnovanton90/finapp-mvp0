@@ -303,7 +303,7 @@ function GroupPlate({
       >
         <div className="flex min-w-0 items-center gap-2 sm:gap-3">
           <span
-            className="size-2.5 shrink-0 rounded-full"
+            className="h-6 w-1 shrink-0 rounded-full"
             style={{ backgroundColor: group.color }}
             aria-hidden
           />
@@ -317,7 +317,7 @@ function GroupPlate({
             }}
           >
             <span
-              className="block overflow-hidden whitespace-nowrap text-base font-medium leading-tight sm:text-lg"
+              className="block overflow-hidden whitespace-nowrap text-lg font-medium leading-tight sm:text-xl"
               style={{ color: "rgba(255,255,255,0.95)" }}
               title={label}
             >
@@ -326,7 +326,7 @@ function GroupPlate({
           </span>
           <div className="flex shrink-0 flex-nowrap items-center justify-end gap-x-1 sm:gap-x-1.5">
             <span
-              className="whitespace-nowrap text-sm font-semibold leading-tight tabular-nums sm:text-xl md:text-2xl"
+              className="whitespace-nowrap text-base font-semibold leading-tight tabular-nums sm:text-xl md:text-2xl"
               style={{ color: "rgba(255,255,255,0.95)" }}
             >
               {formatAmount(group.total_rub_cents)}
@@ -567,7 +567,7 @@ function ItemDetailsRow({
           }}
         >
           <span
-            className="block overflow-hidden whitespace-nowrap text-xs font-medium sm:text-sm"
+            className="block overflow-hidden whitespace-nowrap text-base font-medium"
             style={{ color: ACTIVE_TEXT_DARK }}
             title={item.name}
           >
@@ -575,7 +575,7 @@ function ItemDetailsRow({
           </span>
         </div>
         <div
-          className="flex min-w-0 shrink flex-wrap items-center justify-end gap-x-1.5 gap-y-1 text-sm font-medium tabular-nums sm:text-base"
+          className="flex min-w-0 shrink flex-wrap items-center justify-end gap-x-1.5 gap-y-1 text-base font-medium tabular-nums"
           style={{ color: ACTIVE_TEXT_DARK }}
         >
           <span className="whitespace-nowrap">
@@ -644,12 +644,12 @@ function CapitalStructureSideCard({
       {!hideHeading ? (
         <div className="flex min-w-0 items-center gap-2">
           <span
-            className="size-2.5 shrink-0 rounded-full"
+            className="h-5 w-1 shrink-0 rounded-full"
             style={{ backgroundColor: sideAccent }}
             aria-hidden
           />
           <h2
-            className="min-w-0 text-base font-semibold leading-tight sm:text-lg"
+            className="min-w-0 text-lg font-semibold leading-tight sm:text-xl"
             style={{ color: ACTIVE_TEXT_DARK }}
           >
             {kindLabel}
@@ -695,7 +695,7 @@ function CapitalStructureSideCard({
           ) : (
             <div className="max-w-sm text-center @[680px]:text-left">
               <p
-                className="text-sm font-medium leading-5"
+                className="text-base font-medium leading-5"
                 style={{ color: ACTIVE_TEXT_DARK }}
               >
                 {kind === "ASSET"
@@ -703,7 +703,7 @@ function CapitalStructureSideCard({
                   : "На эту дату обязательств нет"}
               </p>
               <p
-                className="mt-1 text-xs leading-4"
+                className="mt-1.5 text-sm leading-5"
                 style={{ color: PLACEHOLDER_COLOR_DARK }}
               >
                 {kind === "ASSET"
@@ -965,7 +965,7 @@ export default function CapitalStructurePage() {
           <div className="flex min-w-0 flex-col gap-4 md:gap-5">
             {snapshot.unvalued_items.length > 0 ? (
               <div
-                className="flex items-start gap-2 rounded-[10px] px-3 py-2 text-xs leading-4"
+                className="flex items-start gap-2 rounded-[10px] px-4 py-3 text-sm leading-5"
                 style={{
                   backgroundColor: "rgba(255,141,40,0.12)",
                   color: ORANGE,
@@ -1013,7 +1013,7 @@ export default function CapitalStructurePage() {
                       }}
                     >
                       <span
-                        className="size-2.5 shrink-0 rounded-full"
+                        className="h-5 w-1 shrink-0 rounded-full"
                         style={{ backgroundColor: sideAccent }}
                         aria-hidden
                       />

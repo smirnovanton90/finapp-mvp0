@@ -1,13 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import Link from "next/link";
-import {
-  ChevronDown,
-  ChevronUp,
-  CircleHelp,
-  X,
-} from "lucide-react";
+import { CircleHelp } from "lucide-react";
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { CurrencyChip } from "@/components/currency-chip";
 import { CHIP_SHELL_CLASS } from "@/components/selection-chip";
@@ -58,8 +53,6 @@ function BreakdownTree({
   direction,
   categoryLookup,
   apiBase,
-  expandedKeys,
-  onToggleKey,
   rangeStartKey,
   rangeEndKey,
 }: {
@@ -68,8 +61,6 @@ function BreakdownTree({
   direction: "INCOME" | "EXPENSE";
   categoryLookup: CategoryLookup;
   apiBase: string;
-  expandedKeys: Set<string>;
-  onToggleKey: (key: string) => void;
   rangeStartKey: string;
   rangeEndKey: string;
 }) {
@@ -86,7 +77,6 @@ function BreakdownTree({
     <div className="flex min-w-0 flex-col gap-3">
       {nodes.map((node) => {
         const hasChildren = node.children.length > 0;
-        const isExpanded = expandedKeys.has(node.key);
         const href = buildCashflowTransactionsHref({
           direction,
           bucket: "actual",
@@ -147,7 +137,7 @@ function BreakdownTree({
                 </span>
                 <span className="flex shrink-0 flex-nowrap items-center justify-end gap-x-1 sm:gap-x-1.5">
                   <span
-                    className="whitespace-nowrap text-sm font-semibold leading-tight tabular-nums sm:text-base"
+                    className="whitespace-nowrap text-base font-semibold leading-tight tabular-nums"
                     style={{ color: "rgba(255,255,255,0.95)" }}
                   >
                     {formatCategoryValue(node.totalRubCents)}
@@ -164,38 +154,8 @@ function BreakdownTree({
                   </span>
                 </span>
               </Link>
-              {hasChildren ? (
-                <button
-                  type="button"
-                  aria-expanded={isExpanded}
-                  aria-label={
-                    isExpanded
-                      ? "Свернуть подкатегории"
-                      : "Развернуть подкатегории"
-                  }
-                  className="grid size-9 shrink-0 place-items-center rounded-[9px] active:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onToggleKey(node.key);
-                  }}
-                >
-                  {isExpanded ? (
-                    <ChevronUp
-                      className="size-5"
-                      style={{ color: ACTIVE_TEXT_DARK }}
-                      aria-hidden
-                    />
-                  ) : (
-                    <ChevronDown
-                      className="size-5"
-                      style={{ color: ACTIVE_TEXT_DARK }}
-                      aria-hidden
-                    />
-                  )}
-                </button>
-              ) : null}
             </div>
-            {hasChildren && isExpanded ? (
+            {hasChildren ? (
               <div
                 className="flex min-w-0 flex-col gap-3 px-4 py-3"
                 style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
@@ -206,8 +166,6 @@ function BreakdownTree({
                   direction={direction}
                   categoryLookup={categoryLookup}
                   apiBase={apiBase}
-                  expandedKeys={expandedKeys}
-                  onToggleKey={onToggleKey}
                   rangeStartKey={rangeStartKey}
                   rangeEndKey={rangeEndKey}
                 />
@@ -227,7 +185,6 @@ export function CashflowSankeyDetails({
   apiBase,
   rangeStartKey,
   rangeEndKey,
-  onClear,
 }: {
   node: CashflowSankeyNode;
   model: CashflowSankeyModel;
@@ -235,12 +192,8 @@ export function CashflowSankeyDetails({
   apiBase: string;
   rangeStartKey: string;
   rangeEndKey: string;
-  onClear: () => void;
 }) {
   const isDerived = node.kind === "remainder" || node.kind === "deficit";
-  const [expandedKeys, setExpandedKeys] = useState<Set<string>>(
-    () => new Set()
-  );
   const share = formatSankeyShare(node.totalRubCents, model.totalFlowRubCents);
   const headerGradient =
     node.kind === "income"
@@ -248,15 +201,6 @@ export function CashflowSankeyDetails({
       : node.kind === "remainder"
         ? ASSET_SECTION_GRADIENT
         : LIABILITY_SECTION_GRADIENT;
-
-  const toggleKey = (key: string) => {
-    setExpandedKeys((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  };
 
   const categorySubcategories = useMemo(
     () => (isDerived ? [] : mapSubcategories(node.subcategories)),
@@ -278,7 +222,7 @@ export function CashflowSankeyDetails({
   const headerContent = (
     <>
       <span
-        className="size-2.5 shrink-0 rounded-full"
+        className="h-6 w-1 shrink-0 rounded-full"
         style={{ backgroundColor: node.color }}
         aria-hidden
       />
@@ -320,7 +264,7 @@ export function CashflowSankeyDetails({
         </span>
         <span className="flex shrink-0 flex-nowrap items-center gap-x-1 sm:justify-end sm:gap-x-1.5">
           <span
-            className="whitespace-nowrap text-sm font-semibold leading-tight tabular-nums sm:text-xl md:text-2xl"
+            className="whitespace-nowrap text-base font-semibold leading-tight tabular-nums sm:text-xl md:text-2xl"
             style={{ color: "rgba(255,255,255,0.95)" }}
           >
             {formatAmount(node.totalRubCents)}
@@ -359,18 +303,6 @@ export function CashflowSankeyDetails({
             {headerContent}
           </div>
         )}
-        <button
-          type="button"
-          onClick={onClear}
-          aria-label="Скрыть детали"
-          className="grid size-9 shrink-0 place-items-center rounded-[9px] active:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
-        >
-          <X
-            className="size-5"
-            style={{ color: "rgba(255,255,255,0.85)" }}
-            aria-hidden
-          />
-        </button>
       </div>
 
       {!isDerived && categorySubcategories.length > 0 ? (
@@ -388,8 +320,6 @@ export function CashflowSankeyDetails({
             direction={node.kind === "income" ? "INCOME" : "EXPENSE"}
             categoryLookup={categoryLookup}
             apiBase={apiBase}
-            expandedKeys={expandedKeys}
-            onToggleKey={toggleKey}
             rangeStartKey={rangeStartKey}
             rangeEndKey={rangeEndKey}
           />

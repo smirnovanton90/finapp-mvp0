@@ -76,25 +76,20 @@ def _normalize_tx_payload(raw: Any) -> dict[str, Any]:
                 tx["primary_item_id"] = tx.pop(alias)
                 break
 
-    # Prefer explicit minor-unit fields; LLMs often send amount=100 meaning 100 RUB.
+    # Amounts are always minor units by contract (100 RUB = 10000, 2.12 USD = 212).
+    # Integer values are already kopecks/cents and must never be multiplied by 100.
     minor = tx.pop("amount_minor", None)
     if minor is None:
         minor = tx.pop("amount_primary_minor", None)
     amount_rub = tx.pop("amount_rub", None)
     amount = tx.pop("amount", None)
     if minor is not None:
-        tx["amount"] = int(minor)
+        tx["amount"] = services.coerce_amount_minor(minor)
     elif amount_rub is not None:
-        # amount_rub in Finatic API is already minor units (kopecks).
-        tx["amount"] = int(amount_rub)
+        # amount_rub in Finatic API is historical alias for minor units (kopecks).
+        tx["amount"] = services.coerce_amount_minor(amount_rub)
     elif amount is not None:
-        amount_f = float(amount)
-        # LLMs often send major units (100 = 100 RUB). Values < 1000 → ×100 to kopecks.
-        # Larger integers are treated as already-minor (e.g. 10000).
-        if abs(amount_f) < 1000:
-            tx["amount"] = int(round(amount_f * 100))
-        else:
-            tx["amount"] = int(round(amount_f))
+        tx["amount"] = services.coerce_amount_minor(amount)
 
     if "transaction_date" not in tx:
         for alias in ("date", "occurred_at", "datetime"):
@@ -543,7 +538,8 @@ def _legacy_openai_tool_definitions(*, include_web: bool = False) -> list[dict[s
             "create_transactions",
             "Create UNCONFIRMED transactions (AI import). Max 200. "
             "Resolve primary_item_id and category_id via get_items / get_categories first. "
-            "amount is ALWAYS minor units: 100 RUB = 10000. "
+            "amount is ALWAYS integer minor units: 100 RUB = 10000, 2.12 USD = 212. "
+            "Never send major units with decimals and never multiply a minor amount by 100. "
             "Required per item: primary_item_id, direction, amount, transaction_date. "
             "transaction_type defaults to ACTUAL (not EXPENSE). "
             "Optional parts=[{amount, category_id, comment?}] splits ACTUAL or PLANNED "
@@ -566,7 +562,10 @@ def _legacy_openai_tool_definitions(*, include_web: bool = False) -> list[dict[s
                             },
                             "amount": {
                                 "type": "integer",
-                                "description": "Minor units / kopecks. 100 RUB → 10000",
+                                "description": (
+                                    "Integer minor units / kopecks/cents: "
+                                    "100 RUB → 10000, 2.12 USD → 212"
+                                ),
                             },
                             "transaction_date": {
                                 "type": "string",

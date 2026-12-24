@@ -759,10 +759,13 @@ def register_tools(mcp: FastMCP) -> None:
             "transaction_type: ACTUAL (default, statement/fact) or PLANNED (future payment). "
             "Each item needs resolved IDs: primary_item_id, category_id (scope must match "
             "direction: INCOME/BOTH or EXPENSE/BOTH), counterparty_id or counterparty_item_id "
-            "for TRANSFER, amount in minor units, direction, transaction_date (ISO-8601). "
+            "for TRANSFER, amount in minor units (integer kopecks/cents: 100 RUB = 10000, "
+            "2.12 USD = 212 — never send major units with decimals and never multiply by 100), "
+            "direction, transaction_date (ISO-8601). "
             "Optional parts=[{amount, category_id, comment?}] splits an ACTUAL or PLANNED parent "
             "by category and attaches the parts to it (receipt: parent.comment=store; "
-            "part.comment=items). Sum of parts must not exceed the parent amount. "
+            "part.comment=items; part amounts are also integer minor units). "
+            "Sum of parts must not exceed the parent amount. "
             "related_item_id and asset_link_type work on both ACTUAL and PLANNED "
             "(ASSET_EXPENSE = расход по активу, also ASSET_PURCHASE, ASSET_INVESTMENT, "
             "ASSET_SALE, ASSET_INCOME). "
@@ -804,9 +807,11 @@ def register_tools(mcp: FastMCP) -> None:
             "plan={name, direction?, comment?, source?} "
             "(direction=INCOME|EXPENSE, defaults from tx majority or EXPENSE; source defaults to AI). "
             "transactions=[] of PLANNED (preferred) or ACTUAL rows with primary_item_id, "
-            "amount, direction, transaction_date, category_id for INCOME/EXPENSE, etc. "
+            "amount (integer minor units: 100 RUB = 10000, 2.12 USD = 212; never multiply by 100), "
+            "direction, transaction_date, category_id for INCOME/EXPENSE, etc. "
             "Optional parts=[{amount, category_id, comment?}] on a row splits that PLANNED or ACTUAL "
-            "into category parts attached to the parent (sum must not exceed the row amount). "
+            "into category parts attached to the parent (sum must not exceed the row amount; "
+            "part amounts are also integer minor units). "
             "Example: rent every 1st — one plan 'Аренда' direction=EXPENSE + N monthly PLANNED expenses. "
             "Salary — plan direction=INCOME + PLANNED incomes. "
             "Mortgage schedule photo — one plan + one PLANNED per installment. "
@@ -944,7 +949,8 @@ def register_tools(mcp: FastMCP) -> None:
         name="split_transaction",
         description=(
             "Split an existing ACTUAL or PLANNED transaction into category parts attached to it. "
-            "parts=[{amount|amount_rub, category_id, comment?}]. "
+            "parts=[{amount|amount_rub, category_id, comment?}] with amounts in integer minor units "
+            "(100 RUB = 10000, 2.12 USD = 212; never multiply by 100). "
             "Sum of parts must not exceed parent amount. "
             "PLANNED parts stay PLANNED and keep the parent's plan."
         ),
@@ -969,7 +975,8 @@ def register_tools(mcp: FastMCP) -> None:
         description=(
             "Create a debt / взаиморасчёты TRANSFER like the app Debts wizard. "
             "debt_direction: I_PAID (you paid / lent) or THEY_PAID (they paid / you borrowed). "
-            "Requires counterparty_id, primary_item_id (cash account), amount, transaction_date, "
+            "Requires counterparty_id, primary_item_id (cash account), amount in integer minor units "
+            "(100 RUB = 10000, 2.12 USD = 212; never multiply by 100), transaction_date, "
             "and xor counterparty_settlements_item_id | new_settlement_name. "
             "Creates UNCONFIRMED with source AI_MCP_IMPORT."
         ),
@@ -993,7 +1000,8 @@ def register_tools(mcp: FastMCP) -> None:
         name="create_they_paid_for_me",
         description=(
             "Create «someone paid for me»: EXPENSE from взаиморасчёты of who_paid to where_paid. "
-            "Requires who_paid_counterparty_id, where_paid_counterparty_id, amount, and xor "
+            "Requires who_paid_counterparty_id, where_paid_counterparty_id, amount in integer minor "
+            "units (100 RUB = 10000, 2.12 USD = 212; never multiply by 100), and xor "
             "counterparty_settlements_item_id | new_settlement_name. Optional category_id, comment."
         ),
     )
@@ -1136,7 +1144,8 @@ def register_tools(mcp: FastMCP) -> None:
         name="update_transaction",
         description=(
             "Update one transaction by id with a partial patch "
-            "(comment, category_id, amounts, accounts, direction, dates, asset_link_type, status, "
+            "(comment, category_id, amounts in integer minor units — same as create_transactions, "
+            "never multiply by 100 — accounts, direction, dates, asset_link_type, status, "
             "plan_id, realizes_planned_id, …). "
             "To link plan↔fact prefer link_actual_to_planned / unlink_actual_from_planned. "
             "Uses the same validation as the app edit form."

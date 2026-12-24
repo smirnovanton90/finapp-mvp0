@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, time, timezone
+from decimal import Decimal
 from typing import Any
 
 from fastapi import HTTPException
@@ -1543,7 +1544,9 @@ def get_user_context(db: Session, user: User) -> dict[str, Any]:
         "categories": categories,
         "recent_transaction_examples": examples,
         "rules": [
-            "Amounts are non-negative integers in minor currency units (kopecks/cents).",
+            "Amounts are non-negative integers in minor currency units (kopecks/cents): "
+            "100 RUB = 10000, 2.12 USD = 212. Never send major units with decimals and "
+            "never multiply an already-minor amount by 100.",
             "Direction is INCOME, EXPENSE or TRANSFER — never encode direction in the amount sign.",
             "transaction_type is ACTUAL (default) or PLANNED. MCP writes status=UNCONFIRMED.",
             "Optional parts=[{amount, category_id, comment?}] splits ACTUAL or PLANNED into "
@@ -1651,12 +1654,50 @@ def _normalize_mcp_error(detail: Any, fallback: str | None = None) -> dict[str, 
     return {"error_code": code, "error": text}
 
 
+def coerce_amount_minor(value: Any) -> int:
+    """Convert an LLM/client amount to integer minor units (kopecks/cents).
+
+    The API contract is always minor units: 100 RUB = 10000, 2.12 USD = 212.
+    Integer values are therefore already valid minor units and must never be
+    multiplied by 100 — otherwise any amount below 10 currency units
+    (e.g. 212 cents = $2.12) becomes 100x larger. Only fractional numbers or
+    decimal strings (2.12, "2,12") are treated as major units and converted once.
+    """
+    if isinstance(value, bool):
+        raise ValueError("amount must be a number")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, (float, Decimal)):
+        number = float(value)
+        if number.is_integer():
+            return int(round(number))
+        return int(round(number * 100))
+    if isinstance(value, str):
+        text = value.strip().replace("\u00a0", "").replace(" ", "").replace(",", ".")
+        if not text:
+            raise ValueError("amount is empty")
+        number = float(text)
+        if number.is_integer():
+            return int(round(number))
+        return int(round(number * 100))
+    return int(value)
+
+
 def _parse_parts(raw_parts: Any) -> list[TransactionSplitPartCreate] | None:
     if raw_parts is None:
         return None
     if not isinstance(raw_parts, list) or not raw_parts:
         raise HTTPException(status_code=400, detail="parts must be a non-empty list")
-    return [TransactionSplitPartCreate.model_validate(p) for p in raw_parts]
+    normalized: list[Any] = []
+    for raw_part in raw_parts:
+        if isinstance(raw_part, dict):
+            part = dict(raw_part)
+            for key in ("amount", "amount_rub", "amount_minor", "amount_primary_minor"):
+                if part.get(key) is not None:
+                    part[key] = coerce_amount_minor(part[key])
+            raw_part = part
+        normalized.append(raw_part)
+    return [TransactionSplitPartCreate.model_validate(p) for p in normalized]
 
 
 def _coerce_ai_transaction_payload(raw: dict[str, Any]) -> dict[str, Any]:
@@ -1668,25 +1709,18 @@ def _coerce_ai_transaction_payload(raw: dict[str, Any]) -> dict[str, Any]:
                 payload["primary_item_id"] = payload.pop(alias)
                 break
     minor = payload.pop("amount_minor", None)
+    primary_minor = payload.pop("amount_primary_minor", None)
     if minor is None:
-        minor = payload.get("amount_primary_minor")
-    amount = payload.get("amount")
-    amount_rub = payload.get("amount_rub")
+        minor = primary_minor
+    amount = payload.pop("amount", None)
+    amount_rub = payload.pop("amount_rub", None)
     if minor is not None:
-        payload["amount"] = int(minor)
-        payload.pop("amount_rub", None)
-        payload.pop("amount_primary_minor", None)
+        payload["amount"] = coerce_amount_minor(minor)
     elif amount is not None:
-        try:
-            amount_f = float(amount)
-            if abs(amount_f) < 1000:
-                payload["amount"] = int(round(amount_f * 100))
-            else:
-                payload["amount"] = int(round(amount_f))
-        except (TypeError, ValueError):
-            pass
+        payload["amount"] = coerce_amount_minor(amount)
     elif amount_rub is not None:
-        payload["amount"] = int(amount_rub)
+        # amount_rub in Finatic API is historical alias for minor units (kopecks).
+        payload["amount"] = coerce_amount_minor(amount_rub)
 
     if "transaction_date" not in payload:
         for alias in ("date", "occurred_at", "datetime"):
@@ -1920,15 +1954,25 @@ def _mark_ai_source(db: Session, tx: Transaction) -> Transaction:
     return tx
 
 
+def _coerce_amount_fields(payload: dict[str, Any]) -> dict[str, Any]:
+    out = dict(payload or {})
+    for key in ("amount", "amount_rub", "amount_minor", "amount_primary_minor"):
+        if out.get(key) is not None:
+            out[key] = coerce_amount_minor(out[key])
+    return out
+
+
 def create_debt_transaction_mcp(db: Session, user: User, payload: dict[str, Any]) -> dict[str, Any]:
-    data = TransactionDebtsCreate.model_validate({**payload, "status": "UNCONFIRMED"})
+    data = TransactionDebtsCreate.model_validate(
+        {**_coerce_amount_fields(payload), "status": "UNCONFIRMED"}
+    )
     tx = create_debts_transaction(data, db, user)
     tx = _mark_ai_source(db, tx)
     return {"ok": True, "id": tx.id, "status": tx.status, "source": tx.source, "direction": tx.direction}
 
 
 def create_they_paid_for_me_mcp(db: Session, user: User, payload: dict[str, Any]) -> dict[str, Any]:
-    data = TransactionTheyPaidForMeCreate.model_validate(payload)
+    data = TransactionTheyPaidForMeCreate.model_validate(_coerce_amount_fields(payload))
     tx = create_they_paid_for_me_transaction(data, db, user)
     tx = _mark_ai_source(db, tx)
     return {"ok": True, "id": tx.id, "status": tx.status, "source": tx.source, "direction": tx.direction}

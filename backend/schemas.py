@@ -749,7 +749,9 @@ class TransactionDebtsCreate(BaseModel):
     # Сумма в валюте счёта primary (минорные единицы). В API — amount_rub или amount.
     amount_primary_minor: int = Field(
         ..., ge=1,
-        validation_alias=AliasChoices("amount_rub", "amount", "amount_primary_minor"),
+        validation_alias=AliasChoices(
+            "amount_rub", "amount", "amount_primary_minor", "amount_minor"
+        ),
         serialization_alias="amount_rub",
     )
     amount_counterparty: int | None = Field(default=None, ge=0)
@@ -771,7 +773,9 @@ class TransactionTheyPaidForMeCreate(BaseModel):
     # Сумма в валюте счёта (минорные единицы). В API — amount_rub или amount.
     amount_primary_minor: int = Field(
         ..., ge=1,
-        validation_alias=AliasChoices("amount_rub", "amount"),
+        validation_alias=AliasChoices(
+            "amount_rub", "amount", "amount_primary_minor", "amount_minor"
+        ),
         serialization_alias="amount_rub",
     )
     transaction_date: datetime | None = None
@@ -864,7 +868,9 @@ class TransactionSplitPartCreate(BaseModel):
     amount_rub: int = Field(
         ...,
         ge=0,
-        validation_alias=AliasChoices("amount_rub", "amount", "amount_primary_minor"),
+        validation_alias=AliasChoices(
+            "amount_rub", "amount", "amount_primary_minor", "amount_minor"
+        ),
     )
     category_id: int | None = None
     comment: str | None = None

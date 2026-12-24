@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from fastapi.responses import HTMLResponse
 
 from ai_chat import memory as ai_memory
+from ai_chat.credits import credits_micro_for_usage
 from ai_chat.credentials import platform_available, resolve_credentials
 from ai_chat.chat_onboarding import start_chat_onboarding
 from ai_chat.orchestrator import infer_provider, run_chat_turn
@@ -27,6 +28,7 @@ from ai_chat.schemas import (
     AiMessageCreate,
     AiMessageOut,
     AiMessageSendResponse,
+    AiMessageUsageOut,
     AiMessagesPageOut,
     AiPersonaOut,
     AiThreadCreate,
@@ -184,6 +186,36 @@ def _quick_replies_out(raw: Any) -> list[str]:
     return out[:6]
 
 
+def _usage_out(raw: Any) -> AiMessageUsageOut | None:
+    if not isinstance(raw, dict):
+        return None
+    try:
+        cache_hit = max(0, int(raw.get("input_cache_tokens") or 0))
+        cache_miss = max(0, int(raw.get("input_cache_miss_tokens") or 0))
+        output = max(0, int(raw.get("output_tokens") or 0))
+        credits_micro = max(0, int(raw.get("credits_micro") or 0))
+        if credits_micro == 0 and (cache_hit or cache_miss or output):
+            # Legacy messages saved before credits_micro existed: estimate with
+            # the current Flash tariff so the chat still shows a credit cost.
+            credits_micro = credits_micro_for_usage(
+                "deepseek",
+                "deepseek-flash",
+                cache_hit_tokens=cache_hit,
+                cache_miss_tokens=cache_miss,
+                output_tokens=output,
+            )
+        return AiMessageUsageOut(
+            input_cache_tokens=cache_hit,
+            input_cache_miss_tokens=cache_miss,
+            output_tokens=output,
+            total_tokens=max(0, int(raw.get("total_tokens") or 0)),
+            credits_micro=credits_micro,
+            calls=max(0, int(raw.get("calls") or 0)),
+        )
+    except (TypeError, ValueError):
+        return None
+
+
 def _message_out(m: AiChatMessage) -> AiMessageOut:
     cards = m.ui_cards_json if isinstance(m.ui_cards_json, list) else []
     return AiMessageOut(
@@ -197,6 +229,7 @@ def _message_out(m: AiChatMessage) -> AiMessageOut:
         quick_replies=_quick_replies_out(m.quick_replies_json),
         attachments=_attachments_out(m.attachments_json),
         persona_id=m.persona_id,
+        usage=_usage_out(getattr(m, "usage_json", None)),
         created_at=m.created_at,
     )
 

@@ -126,21 +126,25 @@ def _minor_to_major(value: Any) -> float | None:
     return None
 
 
-def humanize_money_for_model(result: Any) -> Any:
-    """Для LLM: рядом с копейками добавить *_major (уже /100) и явную пометку единиц.
-
-    Не меняет write-контракт tools — только копию ответа, которую видит модель.
-    """
+def _humanize_money_tree(result: Any) -> tuple[Any, bool]:
     if isinstance(result, list):
-        return [humanize_money_for_model(item) for item in result]
+        items: list[Any] = []
+        saw = False
+        for item in result:
+            processed, item_saw = _humanize_money_tree(item)
+            items.append(processed)
+            saw = saw or item_saw
+        return items, saw
     if not isinstance(result, dict):
-        return result
+        return result, False
 
     out: dict[str, Any] = {}
     saw_money = False
     for key, value in result.items():
         if isinstance(value, (dict, list)):
-            out[key] = humanize_money_for_model(value)
+            processed, nested_saw = _humanize_money_tree(value)
+            out[key] = processed
+            saw_money = saw_money or nested_saw
             continue
         out[key] = value
         if key in _MONEY_MINOR_KEYS:
@@ -148,14 +152,23 @@ def humanize_money_for_model(result: Any) -> Any:
             if major is not None:
                 saw_money = True
                 out[f"{key}_major"] = major
+    return out, saw_money
 
-    if saw_money:
-        out["_money_units"] = (
+
+def humanize_money_for_model(result: Any) -> Any:
+    """Для LLM: рядом с копейками добавить *_major (уже /100) и явную пометку единиц.
+
+    Пояснение единиц добавляется один раз в корень ответа, а не в каждый
+    вложенный объект — данные те же, лишних повторов в контексте нет.
+    """
+    processed, saw_money = _humanize_money_tree(result)
+    if saw_money and isinstance(processed, dict):
+        processed["_money_units"] = (
             "kopecks_or_cents: поля без суффикса _major — минорные единицы; "
             "для текста пользователю бери *_major или дели на 100 "
             "(1500000 → 15000.0 = 15 000 RUB)"
         )
-    return out
+    return processed
 
 
 def _looks_like_error(result: dict[str, Any]) -> bool:

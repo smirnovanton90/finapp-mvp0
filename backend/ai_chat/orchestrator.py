@@ -22,7 +22,13 @@ from ai_chat.providers import deepseek as deepseek_provider
 from ai_chat.providers import yandex as yandex_provider
 from ai_chat.schemas import AiEntityCard, AiToolTraceItem
 from ai_chat.tool_bridge import WEB_TOOL_NAMES, _truncate, dispatch_tool, openai_tool_definitions
-from ai_chat.usage import SOURCE_CHAT, assert_platform_quota, record_usage
+from ai_chat.usage import (
+    SOURCE_CHAT,
+    UsageBreakdown,
+    assert_platform_quota,
+    extract_usage_details,
+    record_usage_detailed,
+)
 from ai_chat.widgets import humanize_money_for_model, strip_images_for_model
 from models import AiChatMessage, AiChatThread, User
 
@@ -262,6 +268,14 @@ MEMORY_RULES = (
     "Сжатое прошлое диалога: get_conversation_summary."
 )
 
+AGENT_EFFICIENCY_RULES = (
+    "Эффективность вызовов: независимые read-only инструменты (например, get_items и "
+    "get_categories) вызывай параллельно несколькими tool_calls в одном ответе, а не по очереди. "
+    "Не повторяй один и тот же вызов инструмента с теми же аргументами в одном ходе и не "
+    "запрашивай данные, которые уже есть в контексте. Когда данных достаточно для ответа "
+    "или записи — не делай лишних проверок."
+)
+
 
 def _public_tool_result(name: str, result: Any) -> Any:
     """В контекст модели не кладём сырой undo: для отката хватает id записи журнала."""
@@ -380,6 +394,8 @@ def _attachments_have_images(attachments: list[dict[str, Any]] | None) -> bool:
 def _format_user_content_for_model(
     content: str | None,
     attachments: list[dict[str, Any]] | None,
+    *,
+    allow_images: bool = True,
 ) -> str | list[dict[str, Any]]:
     text_parts: list[str] = []
     image_parts: list[dict[str, Any]] = []
@@ -391,19 +407,28 @@ def _format_user_content_for_model(
         name = str(att.get("filename") or "file")
         kind = str(att.get("kind") or "text")
         if kind == "image" and att.get("data_base64"):
-            mime = str(att.get("mime") or "image/jpeg")
-            if not mime.startswith("image/"):
-                mime = "image/jpeg"
-            text_parts.append(f"[Изображение: {name}]")
-            image_parts.append(
-                {
-                    "type": "image_url",
-                    "image_url": {
-                        "url": f"data:{mime};base64,{att['data_base64']}",
-                        "detail": "high",
-                    },
-                }
-            )
+            if allow_images:
+                mime = str(att.get("mime") or "image/jpeg")
+                if not mime.startswith("image/"):
+                    mime = "image/jpeg"
+                text_parts.append(f"[Изображение: {name}]")
+                image_parts.append(
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": f"data:{mime};base64,{att['data_base64']}",
+                            "detail": "high",
+                        },
+                    }
+                )
+            else:
+                extracted = str(att.get("extracted_text") or "").strip()
+                if extracted:
+                    text_parts.append(
+                        f"--- Распознанный текст изображения: {name} ---\n{extracted}"
+                    )
+                else:
+                    text_parts.append(f"[Ранее приложенное изображение: {name}]")
             continue
         body = str(att.get("text") or "").strip()
         if body:
@@ -434,11 +459,18 @@ def _format_user_content_for_model(
     return blocks
 
 
-def _msg_to_openai(m: AiChatMessage) -> dict[str, Any]:
+def _msg_to_openai(
+    m: AiChatMessage,
+    *,
+    allow_images: bool = True,
+    include_reasoning: bool = True,
+) -> dict[str, Any]:
     out: dict[str, Any] = {"role": m.role}
     if m.role == "user":
         attachments = _normalize_attachments(m.attachments_json)
-        model_content = _format_user_content_for_model(m.content, attachments)
+        model_content = _format_user_content_for_model(
+            m.content, attachments, allow_images=allow_images
+        )
         if isinstance(model_content, list):
             out["content"] = model_content
         else:
@@ -449,7 +481,12 @@ def _msg_to_openai(m: AiChatMessage) -> dict[str, Any]:
         out["tool_calls"] = m.tool_calls_json
         if "content" not in out:
             out["content"] = None
-    if m.role == "assistant" and isinstance(m.reasoning_content, str) and m.reasoning_content.strip():
+    if (
+        include_reasoning
+        and m.role == "assistant"
+        and isinstance(m.reasoning_content, str)
+        and m.reasoning_content.strip()
+    ):
         out["reasoning_content"] = m.reasoning_content
     if m.role == "tool":
         out["tool_call_id"] = m.tool_call_id
@@ -469,14 +506,10 @@ def _turn_needs_vision(
     current_attachments: list[dict[str, Any]],
     history: list[AiChatMessage],
 ) -> bool:
-    if _attachments_have_images(current_attachments):
-        return True
-    for m in history:
-        if m.role != "user":
-            continue
-        if _attachments_have_images(_normalize_attachments(m.attachments_json)):
-            return True
-    return False
+    # Only images attached to the current message are sent to the model;
+    # older images from history are represented by a text placeholder.
+    _ = history
+    return _attachments_have_images(current_attachments)
 
 
 def _resolve_model_for_turn(
@@ -520,6 +553,7 @@ def _persist(
     attachments_json: Any = None,
     persona_id: str | None = None,
     reasoning_content: str | None = None,
+    usage_json: dict[str, int] | None = None,
 ) -> AiChatMessage:
     row = AiChatMessage(
         thread_id=thread.id,
@@ -533,6 +567,7 @@ def _persist(
         attachments_json=attachments_json,
         persona_id=persona_id,
         reasoning_content=reasoning_content,
+        usage_json=usage_json,
     )
     db.add(row)
     db.commit()
@@ -601,6 +636,8 @@ def _run_chat_turn_locked(
         )
     )
     requested_model = (model or thread.model or default_model).strip()
+    turn_id = uuid.uuid4().hex
+    turn_usage = UsageBreakdown()
     assert_platform_quota(db, user, billed_to=creds.source)
 
     # Веб-поиск: DeepSeek Search/Fetch и/или Yandex Search API (отдельно от chat).
@@ -660,7 +697,9 @@ def _run_chat_turn_locked(
         display_text,
         has_attachments=bool(normalized_attachments),
     )
-    system_content = f"{SYSTEM_PROMPT}\n\n{MEMORY_RULES}\n\n{persona.system_addon}"
+    system_content = (
+        f"{SYSTEM_PROMPT}\n\n{MEMORY_RULES}\n\n{AGENT_EFFICIENCY_RULES}\n\n{persona.system_addon}"
+    )
     if onboarding_turn:
         system_content = f"{system_content}\n\n{onboarding_turn.prompt}"
     if include_web:
@@ -692,8 +731,14 @@ def _run_chat_turn_locked(
         logger.exception("ai_chat journal preamble failed user=%s", user.id)
     messages: list[dict[str, Any]] = [{"role": "system", "content": system_content}]
     for m in history:
-        if m.role in ("user", "assistant", "tool"):
-            messages.append(_msg_to_openai(m))
+        if m.role in ("user", "assistant"):
+            messages.append(
+                _msg_to_openai(
+                    m,
+                    allow_images=(m.id == user_msg.id),
+                    include_reasoning=False,
+                )
+            )
 
     tools = openai_tool_definitions(include_web=include_web)
     tool_trace: list[AiToolTraceItem] = []
@@ -711,7 +756,8 @@ def _run_chat_turn_locked(
         include_web,
     )
 
-    def _call_model(msgs: list[dict[str, Any]]) -> dict[str, Any]:
+    def _call_model(msgs: list[dict[str, Any]], round_index: int = 0) -> dict[str, Any]:
+        nonlocal turn_usage
         assert_platform_quota(db, user, billed_to=creds.source)
         if use_provider == PROVIDER_YANDEX:
             raw = yandex_provider.chat_completions(
@@ -731,7 +777,7 @@ def _run_chat_turn_locked(
                 base_url=creds.base_url,
             )
         try:
-            record_usage(
+            details = record_usage_detailed(
                 db,
                 user,
                 raw=raw,
@@ -740,13 +786,19 @@ def _run_chat_turn_locked(
                 billed_to=creds.source,
                 source=SOURCE_CHAT,
                 messages=msgs,
+                thread_id=thread.id,
+                turn_id=turn_id,
+                round_index=round_index,
+                stage="tool_loop",
             )
+            turn_usage.add(details)
         except Exception:
             logger.exception("ai_chat usage record failed user=%s", user.id)
             try:
                 db.rollback()
             except Exception:
                 pass
+            turn_usage.add(extract_usage_details(raw))
         return raw
 
     def _run_one_tool(
@@ -849,7 +901,7 @@ def _run_chat_turn_locked(
                 logger.exception("ai_chat category learn failed tool=%s", name)
 
     for _round in range(MAX_TOOL_ROUNDS):
-        raw = _call_model(messages)
+        raw = _call_model(messages, round_index=_round)
         choice = (raw.get("choices") or [{}])[0]
         msg = choice.get("message") or {}
         tool_calls = msg.get("tool_calls") or []
@@ -992,6 +1044,7 @@ def _run_chat_turn_locked(
             reasoning_content=reasoning,
             quick_replies_json=quick_replies or None,
             ui_cards_json=ui_cards or None,
+            usage_json=turn_usage.as_message_usage() if turn_usage.calls else None,
         )
         break
     else:
@@ -1003,6 +1056,7 @@ def _run_chat_turn_locked(
             content="Слишком долго копался в данных и упёрся в лимит шагов. Уточните запрос или повторите.",
             persona_id=persona_id,
             ui_cards_json=ui_cards or None,
+            usage_json=turn_usage.as_message_usage() if turn_usage.calls else None,
         )
 
     if not thread.title or thread.title in ("Новый чат",):

@@ -299,6 +299,8 @@ class AiChatMessage(Base):
     ui_cards_json: Mapped[list | dict | None] = mapped_column(JSONB, nullable=True)
     quick_replies_json: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     attachments_json: Mapped[list | dict | None] = mapped_column(JSONB, nullable=True)
+    # Aggregated token usage of the AI turn that produced this assistant message.
+    usage_json: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     persona_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -384,6 +386,14 @@ class AiTokenUsageEvent(Base):
     prompt_tokens: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     completion_tokens: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     total_tokens: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    cache_hit_tokens: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    cache_miss_tokens: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    reasoning_tokens: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    credits_micro: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    thread_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    turn_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    round_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    stage: Mapped[str | None] = mapped_column(String(30), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -392,6 +402,12 @@ class AiTokenUsageEvent(Base):
 
     __table_args__ = (
         Index("ix_ai_token_usage_events_user_created", "user_id", "created_at", "id"),
+        Index(
+            "ix_ai_token_usage_events_thread_created",
+            "thread_id",
+            "created_at",
+            "id",
+        ),
     )
 
 

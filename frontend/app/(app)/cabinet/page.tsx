@@ -168,6 +168,13 @@ function formatTokenCount(value: number) {
   return new Intl.NumberFormat("ru-RU").format(Math.max(0, Math.round(value)));
 }
 
+function formatCreditCountMicro(micro: number) {
+  return new Intl.NumberFormat("ru-RU", {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  }).format(Math.max(0, (micro || 0) / 1_000_000));
+}
+
 function CabinetCard({
   title,
   children,
@@ -1109,7 +1116,7 @@ export default function CabinetPage() {
               }}
             >
               <p className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                Расход токенов AI
+                Расход кредитов AI за месяц
               </p>
               {aiUsageError ? (
                 <p className="text-sm font-normal" style={{ color: "#FB4C4F" }}>
@@ -1125,35 +1132,37 @@ export default function CabinetPage() {
                     className="text-2xl font-semibold leading-tight tracking-tight md:text-3xl"
                     style={{ color: ACTIVE_TEXT_DARK }}
                   >
-                    {formatTokenCount(aiUsage?.used_tokens ?? 0)}
+                    {formatCreditCountMicro(aiUsage?.used_credits_micro ?? 0)} кр.
                   </p>
                   <p className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                    {aiUsage && aiUsage.quota_tokens > 0
-                      ? `По ключу приложения: ${formatTokenCount(aiUsage.platform_used_tokens)} из ${formatTokenCount(aiUsage.quota_tokens)}`
-                      : "Лимит ключа приложения не задан"}
-                    {aiUsage && aiUsage.byok_used_tokens > 0
-                      ? ` · своим ключом: ${formatTokenCount(aiUsage.byok_used_tokens)}`
+                    {aiUsage && aiUsage.monthly_limit_credits_micro > 0
+                      ? `По ключу приложения: ${formatCreditCountMicro(aiUsage.platform_used_credits_micro)} из ${formatCreditCountMicro(aiUsage.monthly_limit_credits_micro)} кредитов`
+                      : "Месячный лимит кредитов не задан"}
+                    {aiUsage && aiUsage.byok_used_credits_micro > 0
+                      ? ` · своим ключом: ${formatCreditCountMicro(aiUsage.byok_used_credits_micro)} кредитов`
                       : ""}
                   </p>
-                  {aiUsage && aiUsage.quota_tokens > 0 ? (
+                  {aiUsage && aiUsage.monthly_limit_credits_micro > 0 ? (
                     <div
                       className="h-2 overflow-hidden rounded-full"
                       style={{ backgroundColor: "rgba(108, 93, 215, 0.22)" }}
                       role="progressbar"
                       aria-valuemin={0}
-                      aria-valuemax={aiUsage.quota_tokens}
+                      aria-valuemax={aiUsage.monthly_limit_credits_micro}
                       aria-valuenow={Math.min(
-                        aiUsage.platform_used_tokens,
-                        aiUsage.quota_tokens
+                        aiUsage.platform_used_credits_micro,
+                        aiUsage.monthly_limit_credits_micro
                       )}
-                      aria-label="Расход лимита токенов"
+                      aria-label="Расход месячного лимита кредитов"
                     >
                       <div
                         className="h-full rounded-full"
                         style={{
                           width: `${Math.min(
                             100,
-                            (aiUsage.platform_used_tokens / aiUsage.quota_tokens) * 100
+                            (aiUsage.platform_used_credits_micro /
+                              aiUsage.monthly_limit_credits_micro) *
+                              100
                           )}%`,
                           backgroundColor: aiUsage.quota_exhausted ? "#FB4C4F" : ACCENT,
                         }}
@@ -1162,12 +1171,11 @@ export default function CabinetPage() {
                   ) : null}
                   {aiUsage?.quota_exhausted ? (
                     <p className="text-sm font-normal" style={{ color: "#FB4C4F" }}>
-                      Лимит токенов ключа приложения исчерпан. Можно сохранить свой
-                      API-ключ ниже.
+                      Месячный лимит кредитов исчерпан. Можно сохранить свой API-ключ ниже.
                     </p>
-                  ) : aiUsage?.remaining_tokens != null ? (
+                  ) : aiUsage?.remaining_credits_micro != null ? (
                     <p className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                      Осталось {formatTokenCount(aiUsage.remaining_tokens)} токенов
+                      Осталось {formatCreditCountMicro(aiUsage.remaining_credits_micro)} кредитов
                     </p>
                   ) : null}
                 </>

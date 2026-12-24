@@ -26,6 +26,14 @@ class AiTokenUsageOut(BaseModel):
     quota_tokens: int = 0
     remaining_tokens: int | None = None
     quota_exhausted: bool = False
+    # Monthly credits: 1 credit = 0.01 RUB, limit 5000 credits (50 RUB).
+    used_credits_micro: int = 0
+    platform_used_credits_micro: int = 0
+    byok_used_credits_micro: int = 0
+    monthly_limit_credits_micro: int = 0
+    remaining_credits_micro: int | None = None
+    period_start: datetime | None = None
+    period_end: datetime | None = None
 
 
 class AiConnectionPut(BaseModel):
@@ -163,6 +171,15 @@ class AiAttachmentOut(BaseModel):
     data_base64: str | None = None
 
 
+class AiMessageUsageOut(BaseModel):
+    input_cache_tokens: int = 0
+    input_cache_miss_tokens: int = 0
+    output_tokens: int = 0
+    total_tokens: int = 0
+    credits_micro: int = 0
+    calls: int = 0
+
+
 class AiMessageOut(BaseModel):
     id: int
     role: str
@@ -174,6 +191,7 @@ class AiMessageOut(BaseModel):
     quick_replies: list[str] = Field(default_factory=list)
     attachments: list[AiAttachmentOut] = Field(default_factory=list)
     persona_id: str | None = None
+    usage: AiMessageUsageOut | None = None
     created_at: datetime
 
 

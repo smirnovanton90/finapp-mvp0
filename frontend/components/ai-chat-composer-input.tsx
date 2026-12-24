@@ -986,7 +986,7 @@ export function AiChatComposerInput({
                     </button>
                   )}
                 />
-                {tokenUsage && tokenUsage.quota_tokens > 0 ? (
+                {tokenUsage && tokenUsage.monthly_limit_credits_micro > 0 ? (
                   <AiChatTokenRemainder usage={tokenUsage} />
                 ) : (
                   <div className="min-w-0 flex-1" />

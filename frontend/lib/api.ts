@@ -2996,6 +2996,13 @@ export type AiTokenUsageOut = {
   quota_tokens: number;
   remaining_tokens: number | null;
   quota_exhausted: boolean;
+  used_credits_micro: number;
+  platform_used_credits_micro: number;
+  byok_used_credits_micro: number;
+  monthly_limit_credits_micro: number;
+  remaining_credits_micro: number | null;
+  period_start?: string | null;
+  period_end?: string | null;
 };
 
 export function isAiConnectionReady(
@@ -3053,6 +3060,15 @@ export type AiAttachmentIn = {
   char_count?: number;
 };
 
+export type AiMessageUsage = {
+  input_cache_tokens: number;
+  input_cache_miss_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  credits_micro?: number;
+  calls?: number;
+};
+
 export type AiMessageOut = {
   id: number;
   role: string;
@@ -3064,6 +3080,7 @@ export type AiMessageOut = {
   quick_replies?: string[];
   attachments?: AiAttachmentOut[];
   persona_id?: string | null;
+  usage?: AiMessageUsage | null;
   created_at: string;
 };
 

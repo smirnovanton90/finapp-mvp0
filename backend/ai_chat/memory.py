@@ -180,10 +180,15 @@ def load_recent_messages(
     *,
     limit: int = RECENT_MESSAGE_LIMIT,
 ) -> list[AiChatMessage]:
-    """Newest `limit` messages, returned oldest→newest for the model."""
+    """Newest `limit` public messages (user + final assistant), oldest→newest.
+
+    Tool calls, tool results and replayed reasoning from completed turns are
+    not sent to the model again. Inside the current turn the full tool
+    transcript stays in memory and is used normally.
+    """
     rows = (
         db.query(AiChatMessage)
-        .filter(AiChatMessage.thread_id == thread.id)
+        .filter(AiChatMessage.thread_id == thread.id, *_public_role_filter())
         .order_by(AiChatMessage.created_at.desc(), AiChatMessage.id.desc())
         .limit(limit)
         .all()

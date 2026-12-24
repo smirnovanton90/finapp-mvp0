@@ -23,7 +23,7 @@ import {
 import { AiChatRevealMarkdown } from "@/components/ai-chat-reveal-markdown";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { useCurrentUserPortrait } from "@/hooks/use-current-user-portrait";
-import type { AiMessageOut, AiPersonaOut } from "@/lib/api";
+import type { AiMessageOut, AiMessageUsage, AiPersonaOut } from "@/lib/api";
 import { personaById } from "@/lib/ai-chat-personas";
 import {
   ACCENT,
@@ -95,23 +95,74 @@ function ScrollDayChip({
   );
 }
 
+function formatTokenCount(value: number): string {
+  return Math.max(0, Math.round(value || 0)).toLocaleString("ru-RU");
+}
+
+function formatCreditsMicro(micro: number): string {
+  const value = Math.max(0, (micro || 0) / 1_000_000);
+  return value.toLocaleString("ru-RU", {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  });
+}
+
+function formatCreditWord(micro: number): string {
+  const value = Math.max(0, (micro || 0) / 1_000_000);
+  if (!Number.isInteger(value)) return "кредита";
+  const mod100 = Math.abs(value) % 100;
+  const mod10 = Math.abs(value) % 10;
+  if (mod100 >= 11 && mod100 <= 14) return "кредитов";
+  if (mod10 === 1) return "кредит";
+  if (mod10 >= 2 && mod10 <= 4) return "кредита";
+  return "кредитов";
+}
+
+function MessageTokenUsage({ usage }: { usage: AiMessageUsage }) {
+  const creditsMicro = usage.credits_micro || 0;
+  if (!creditsMicro) return null;
+  const total =
+    usage.total_tokens ||
+    usage.input_cache_tokens + usage.input_cache_miss_tokens + usage.output_tokens;
+  const creditsText = `${formatCreditsMicro(creditsMicro)} ${formatCreditWord(creditsMicro)}`;
+  const title = [
+    `Стоимость ответа: ${creditsText}`,
+    `input cache: ${formatTokenCount(usage.input_cache_tokens)}`,
+    `input cache miss: ${formatTokenCount(usage.input_cache_miss_tokens)}`,
+    `output: ${formatTokenCount(usage.output_tokens)}`,
+    `всего токенов: ${formatTokenCount(total)}`,
+  ].join("\n");
+  return (
+    <span
+      className="text-[11px] font-normal leading-tight tabular-nums"
+      style={{ color: PLACEHOLDER_COLOR_DARK }}
+      title={title}
+      data-testid="ai-message-credit-usage"
+    >
+      Стоимость: {creditsText}
+    </span>
+  );
+}
+
 function ChatMessageHeader({
   avatar,
   name,
   time,
   dateTime,
   align = "start",
+  usage,
 }: {
   avatar: ReactNode;
   name: string;
   time: string;
   dateTime: string;
   align?: "start" | "end";
+  usage?: AiMessageUsage | null;
 }) {
   return (
     <div
       className={cn(
-        "flex h-7 items-center gap-2",
+        "flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1",
         align === "end" && "justify-end"
       )}
     >
@@ -130,6 +181,7 @@ function ChatMessageHeader({
           {time}
         </time>
       ) : null}
+      {usage ? <MessageTokenUsage usage={usage} /> : null}
     </div>
   );
 }
@@ -315,6 +367,7 @@ function AssistantChatMessage({
         name={persona.display_name}
         time={time}
         dateTime={message.created_at}
+        usage={message.usage}
         avatar={
           <Image
             src={chatPersonaAvatarPath(persona.id)}

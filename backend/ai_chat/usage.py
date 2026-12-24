@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import json
 import logging
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from config import settings
+from ai_chat.credits import (
+    credits_micro_for_usage,
+    format_credits,
+    monthly_credit_limit_micro,
+)
 from models import AiTokenUsageEvent, AiUserTokenBalance, User
 
 logger = logging.getLogger(__name__)
@@ -16,6 +24,43 @@ SOURCE_CHAT = "chat"
 SOURCE_DASHBOARD_BRIEF = "dashboard_brief"
 BILLED_PLATFORM = "platform"
 BILLED_BYOK = "byok"
+
+
+@dataclass
+class UsageBreakdown:
+    """Per-call / per-turn token usage with cache and reasoning details."""
+
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    cache_hit_tokens: int = 0
+    cache_miss_tokens: int = 0
+    reasoning_tokens: int = 0
+    credits_micro: int = 0
+    calls: int = 0
+
+    def add(self, other: "UsageBreakdown") -> None:
+        self.prompt_tokens += other.prompt_tokens
+        self.completion_tokens += other.completion_tokens
+        self.total_tokens += other.total_tokens
+        self.cache_hit_tokens += other.cache_hit_tokens
+        self.cache_miss_tokens += other.cache_miss_tokens
+        self.reasoning_tokens += other.reasoning_tokens
+        self.credits_micro += int(other.credits_micro or 0)
+        self.calls += int(other.calls or 0)
+
+    def as_message_usage(self) -> dict[str, int]:
+        return {
+            "input_cache_tokens": int(self.cache_hit_tokens),
+            "input_cache_miss_tokens": int(self.cache_miss_tokens),
+            "output_tokens": int(self.completion_tokens),
+            "total_tokens": int(self.total_tokens),
+            "credits_micro": int(self.credits_micro),
+            "calls": int(self.calls),
+        }
+
+    def as_dict(self) -> dict[str, int]:
+        return asdict(self)
 
 
 def platform_quota() -> int:
@@ -33,11 +78,24 @@ def _as_int(value: Any) -> int:
     return n if n > 0 else 0
 
 
-def extract_usage(raw: dict[str, Any] | None) -> tuple[int, int, int]:
-    """Return (prompt, completion, total) from an OpenAI-style completion payload."""
+def _nested_int(usage: dict[str, Any], key: str, nested_key: str) -> int:
+    nested = usage.get(key)
+    if isinstance(nested, dict):
+        return _as_int(nested.get(nested_key))
+    return 0
+
+
+def extract_usage_details(raw: dict[str, Any] | None) -> UsageBreakdown:
+    """Return detailed token usage from an OpenAI-style completion payload.
+
+    DeepSeek reports cache breakdown via ``prompt_cache_hit_tokens`` and
+    ``prompt_cache_miss_tokens``; OpenAI-style providers may report
+    ``prompt_tokens_details.cached_tokens``. We normalize both.
+    """
     usage = raw.get("usage") if isinstance(raw, dict) else None
     if not isinstance(usage, dict):
-        return 0, 0, 0
+        return UsageBreakdown()
+
     prompt = _as_int(
         usage.get("prompt_tokens")
         or usage.get("input_tokens")
@@ -52,10 +110,47 @@ def extract_usage(raw: dict[str, Any] | None) -> tuple[int, int, int]:
     if total <= 0:
         total = prompt + completion
     if total <= 0:
-        return 0, 0, 0
+        return UsageBreakdown()
+
+    cache_hit = _as_int(
+        usage.get("prompt_cache_hit_tokens")
+        or usage.get("cache_read_input_tokens")
+        or usage.get("cached_tokens")
+        or _nested_int(usage, "prompt_tokens_details", "cached_tokens")
+        or _nested_int(usage, "input_tokens_details", "cached_tokens")
+    )
+    cache_miss_raw = usage.get("prompt_cache_miss_tokens")
+    if cache_miss_raw is None:
+        cache_miss_raw = usage.get("cache_creation_input_tokens")
+    if cache_miss_raw is not None:
+        cache_miss = _as_int(cache_miss_raw)
+    else:
+        cache_miss = max(prompt - cache_hit, 0) if prompt > 0 else 0
+    if cache_hit + cache_miss == 0 and prompt > 0:
+        cache_miss = prompt
+    reasoning = _as_int(
+        usage.get("reasoning_tokens")
+        or _nested_int(usage, "completion_tokens_details", "reasoning_tokens")
+        or _nested_int(usage, "output_tokens_details", "reasoning_tokens")
+    )
     if prompt + completion <= 0:
         prompt = total
-    return prompt, completion, total
+
+    return UsageBreakdown(
+        prompt_tokens=prompt,
+        completion_tokens=completion,
+        total_tokens=total,
+        cache_hit_tokens=cache_hit,
+        cache_miss_tokens=cache_miss,
+        reasoning_tokens=reasoning,
+        calls=1,
+    )
+
+
+def extract_usage(raw: dict[str, Any] | None) -> tuple[int, int, int]:
+    """Return (prompt, completion, total) from an OpenAI-style completion payload."""
+    details = extract_usage_details(raw)
+    return details.prompt_tokens, details.completion_tokens, details.total_tokens
 
 
 def estimate_usage_from_messages(messages: list[dict[str, Any]] | None) -> tuple[int, int, int]:
@@ -66,10 +161,66 @@ def estimate_usage_from_messages(messages: list[dict[str, Any]] | None) -> tuple
         content = msg.get("content")
         if isinstance(content, str):
             chars += len(content)
+        elif isinstance(content, list):
+            for part in content:
+                if not isinstance(part, dict):
+                    chars += len(str(part))
+                    continue
+                if part.get("type") in ("image_url", "image", "file"):
+                    # Approximate compressed screenshot cost instead of
+                    # counting its base64 payload as text tokens.
+                    chars += 6_000
+                else:
+                    chars += len(str(part.get("text") or part))
         elif content is not None:
             chars += len(str(content))
     total = max(1, chars // 4) if chars else 1
     return total, 0, total
+
+
+def estimate_usage_details_from_messages(
+    messages: list[dict[str, Any]] | None,
+) -> UsageBreakdown:
+    prompt, completion, total = estimate_usage_from_messages(messages)
+    return UsageBreakdown(
+        prompt_tokens=prompt,
+        completion_tokens=completion,
+        total_tokens=total,
+        cache_hit_tokens=0,
+        cache_miss_tokens=prompt,
+        calls=1,
+    )
+
+
+def estimate_prompt_tokens(
+    messages: list[dict[str, Any]] | None,
+    tools: list[dict[str, Any]] | None = None,
+) -> int:
+    """Conservative prompt-size estimate used for budget/quota pre-checks."""
+    chars = 0
+    for msg in messages or []:
+        if not isinstance(msg, dict):
+            continue
+        content = msg.get("content")
+        if isinstance(content, str):
+            chars += len(content)
+        elif isinstance(content, list):
+            for part in content:
+                if not isinstance(part, dict):
+                    chars += len(str(part))
+                    continue
+                if part.get("type") in ("image_url", "image", "file"):
+                    # A compressed screenshot is roughly 1-2k vision tokens.
+                    chars += 6_000
+                else:
+                    chars += len(str(part.get("text") or part))
+        elif content is not None:
+            chars += len(str(content))
+        if msg.get("tool_calls"):
+            chars += len(json.dumps(msg.get("tool_calls"), ensure_ascii=False, default=str))
+    if tools:
+        chars += len(json.dumps(tools, ensure_ascii=False, default=str))
+    return max(1, chars // 3) if chars else 1
 
 
 def get_or_create_balance(
@@ -102,19 +253,147 @@ def get_or_create_balance(
     return row
 
 
-def assert_platform_quota(db: Session, user: User, *, billed_to: str) -> None:
+def month_bounds_utc(now: datetime | None = None) -> tuple[datetime, datetime]:
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    current = current.astimezone(timezone.utc)
+    start = current.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    if start.month == 12:
+        end = start.replace(year=start.year + 1, month=1)
+    else:
+        end = start.replace(month=start.month + 1)
+    return start, end
+
+
+def _event_credits_micro(event: AiTokenUsageEvent) -> int:
+    stored = int(getattr(event, "credits_micro", 0) or 0)
+    if stored > 0:
+        return stored
+    cache_hit = int(event.cache_hit_tokens or 0)
+    cache_miss = int(event.cache_miss_tokens or 0)
+    if cache_hit == 0 and cache_miss == 0:
+        cache_miss = max(int(event.prompt_tokens or 0), int(event.total_tokens or 0) - int(event.completion_tokens or 0))
+    return credits_micro_for_usage(
+        event.provider,
+        event.model,
+        cache_hit_tokens=cache_hit,
+        cache_miss_tokens=cache_miss,
+        output_tokens=int(event.completion_tokens or 0),
+        at=event.created_at,
+    )
+
+
+def monthly_credits_micro(
+    db: Session,
+    user: User,
+    *,
+    billed_to: str | None = None,
+    now: datetime | None = None,
+) -> int:
+    start, end = month_bounds_utc(now)
+    q = db.query(AiTokenUsageEvent).filter(
+        AiTokenUsageEvent.user_id == user.id,
+        AiTokenUsageEvent.created_at >= start,
+        AiTokenUsageEvent.created_at < end,
+    )
+    if billed_to:
+        q = q.filter(AiTokenUsageEvent.billed_to == billed_to)
+    total = 0
+    for event in q.all():
+        total += _event_credits_micro(event)
+    return total
+
+
+def assert_platform_quota(
+    db: Session,
+    user: User,
+    *,
+    billed_to: str,
+    projected_tokens: int = 0,
+) -> None:
     if billed_to != BILLED_PLATFORM:
         return
-    quota = platform_quota()
-    if quota <= 0:
+    limit = monthly_credit_limit_micro()
+    if limit <= 0:
         return
-    balance = get_or_create_balance(db, user.id, for_update=False)
-    used = int(balance.platform_used_tokens or 0)
-    if used >= quota:
-        raise RuntimeError(
-            f"Лимит токенов исчерпан: потрачено {used} из {quota}. "
-            "Можно сохранить свой API-ключ в личном кабинете."
+    used = monthly_credits_micro(db, user, billed_to=BILLED_PLATFORM)
+    projected = 0
+    if projected_tokens and projected_tokens > 0:
+        projected = credits_micro_for_usage(
+            "deepseek",
+            "deepseek-flash",
+            cache_miss_tokens=int(projected_tokens),
         )
+    if used >= limit or (projected > 0 and used + projected > limit):
+        raise RuntimeError(
+            f"Месячный лимит кредитов исчерпан: потрачено {format_credits(used)} "
+            f"из {format_credits(limit)} кредитов. Можно сохранить свой API-ключ "
+            "в личном кабинете."
+        )
+
+
+def record_usage_detailed(
+    db: Session,
+    user: User,
+    *,
+    raw: dict[str, Any] | None,
+    provider: str,
+    model: str | None,
+    billed_to: str,
+    source: str,
+    messages: list[dict[str, Any]] | None = None,
+    thread_id: int | None = None,
+    turn_id: str | None = None,
+    round_index: int | None = None,
+    stage: str | None = None,
+) -> UsageBreakdown:
+    details = extract_usage_details(raw)
+    if details.total_tokens <= 0:
+        details = estimate_usage_details_from_messages(messages)
+        logger.info(
+            "ai usage estimated user=%s provider=%s source=%s total=%s",
+            user.id,
+            provider,
+            source,
+            details.total_tokens,
+        )
+    details.calls = 1
+    details.credits_micro = credits_micro_for_usage(
+        provider,
+        model,
+        cache_hit_tokens=details.cache_hit_tokens,
+        cache_miss_tokens=details.cache_miss_tokens,
+        output_tokens=details.completion_tokens,
+    )
+    event = AiTokenUsageEvent(
+        user_id=user.id,
+        provider=provider,
+        model=(model or "")[:120] or None,
+        source=source,
+        billed_to=billed_to if billed_to in (BILLED_PLATFORM, BILLED_BYOK) else BILLED_PLATFORM,
+        prompt_tokens=details.prompt_tokens,
+        completion_tokens=details.completion_tokens,
+        total_tokens=details.total_tokens,
+        cache_hit_tokens=details.cache_hit_tokens,
+        cache_miss_tokens=details.cache_miss_tokens,
+        reasoning_tokens=details.reasoning_tokens,
+        credits_micro=details.credits_micro,
+        thread_id=thread_id,
+        turn_id=turn_id,
+        round_index=round_index,
+        stage=stage,
+    )
+    db.add(event)
+    balance = get_or_create_balance(db, user.id, for_update=True)
+    balance.used_tokens = int(balance.used_tokens or 0) + details.total_tokens
+    balance.prompt_tokens = int(balance.prompt_tokens or 0) + details.prompt_tokens
+    balance.completion_tokens = int(balance.completion_tokens or 0) + details.completion_tokens
+    if event.billed_to == BILLED_PLATFORM:
+        balance.platform_used_tokens = int(balance.platform_used_tokens or 0) + details.total_tokens
+    db.add(balance)
+    db.commit()
+    return details
 
 
 def record_usage(
@@ -127,37 +406,26 @@ def record_usage(
     billed_to: str,
     source: str,
     messages: list[dict[str, Any]] | None = None,
+    thread_id: int | None = None,
+    turn_id: str | None = None,
+    round_index: int | None = None,
+    stage: str | None = None,
 ) -> int:
-    prompt, completion, total = extract_usage(raw)
-    if total <= 0:
-        prompt, completion, total = estimate_usage_from_messages(messages)
-        logger.info(
-            "ai usage estimated user=%s provider=%s source=%s total=%s",
-            user.id,
-            provider,
-            source,
-            total,
-        )
-    event = AiTokenUsageEvent(
-        user_id=user.id,
+    details = record_usage_detailed(
+        db,
+        user,
+        raw=raw,
         provider=provider,
-        model=(model or "")[:120] or None,
+        model=model,
+        billed_to=billed_to,
         source=source,
-        billed_to=billed_to if billed_to in (BILLED_PLATFORM, BILLED_BYOK) else BILLED_PLATFORM,
-        prompt_tokens=prompt,
-        completion_tokens=completion,
-        total_tokens=total,
+        messages=messages,
+        thread_id=thread_id,
+        turn_id=turn_id,
+        round_index=round_index,
+        stage=stage,
     )
-    db.add(event)
-    balance = get_or_create_balance(db, user.id, for_update=True)
-    balance.used_tokens = int(balance.used_tokens or 0) + total
-    balance.prompt_tokens = int(balance.prompt_tokens or 0) + prompt
-    balance.completion_tokens = int(balance.completion_tokens or 0) + completion
-    if event.billed_to == BILLED_PLATFORM:
-        balance.platform_used_tokens = int(balance.platform_used_tokens or 0) + total
-    db.add(balance)
-    db.commit()
-    return total
+    return details.total_tokens
 
 
 def usage_summary(db: Session, user: User) -> dict[str, Any]:
@@ -172,7 +440,17 @@ def usage_summary(db: Session, user: User) -> dict[str, Any]:
     completion = int(balance.completion_tokens or 0) if balance else 0
     quota = platform_quota()
     remaining = None if quota <= 0 else max(0, quota - platform_used)
+    period_start, period_end = month_bounds_utc()
+    platform_credits = monthly_credits_micro(
+        db, user, billed_to=BILLED_PLATFORM, now=period_start
+    )
+    byok_credits = monthly_credits_micro(db, user, billed_to=BILLED_BYOK, now=period_start)
+    limit_credits = monthly_credit_limit_micro()
+    remaining_credits = (
+        None if limit_credits <= 0 else max(0, limit_credits - platform_credits)
+    )
     return {
+        # Legacy lifetime token counters (kept for compatibility).
         "used_tokens": used,
         "platform_used_tokens": platform_used,
         "byok_used_tokens": max(0, used - platform_used),
@@ -180,5 +458,13 @@ def usage_summary(db: Session, user: User) -> dict[str, Any]:
         "completion_tokens": completion,
         "quota_tokens": quota,
         "remaining_tokens": remaining,
-        "quota_exhausted": bool(quota > 0 and platform_used >= quota),
+        # Monthly credits (current billing month).
+        "used_credits_micro": platform_credits + byok_credits,
+        "platform_used_credits_micro": platform_credits,
+        "byok_used_credits_micro": byok_credits,
+        "monthly_limit_credits_micro": limit_credits,
+        "remaining_credits_micro": remaining_credits,
+        "period_start": period_start,
+        "period_end": period_end,
+        "quota_exhausted": bool(limit_credits > 0 and platform_credits >= limit_credits),
     }

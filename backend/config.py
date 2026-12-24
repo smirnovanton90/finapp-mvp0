@@ -90,8 +90,17 @@ class Settings(BaseSettings):
     deepseek_api_key: str | None = None
     yandex_ai_api_key: str | None = None
     yandex_ai_folder_id: str | None = None
-    # Lifetime token cap per user for platform-key usage. 0 = unlimited.
-    ai_platform_token_quota: int = 500_000
+    # Legacy lifetime token cap (kept for compatibility; credits limit is used).
+    ai_platform_token_quota: int = 0
+    # AI credits financial model: monthly ruble limit per user, 1 credit = 0.01 RUB.
+    ai_monthly_limit_rub: float = 50.0
+    ai_credit_rub: float = 0.01
+    # DeepSeek API pricing conversion: CBR USD rate + margin, VAT 6%.
+    ai_usd_rub_margin: float = 2.0
+    ai_usd_rub_fallback_rate: float = 82.3316
+    ai_vat_rate: float = 0.06
+    ai_cbr_rate_url: str = "https://www.cbr.ru/scripts/XML_daily.asp"
+    ai_cbr_refresh_seconds: int = 21600
 
     @field_validator("mcp_auth_disabled", mode="before")
     @classmethod

@@ -133,12 +133,15 @@ from counterparty_settlements import (
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     from mcp_server.server import mcp_lifespan
+    from ai_chat.exchange_rate import start_rate_refresher, stop_rate_refresher
 
     # startup
     start_scheduler()
+    start_rate_refresher()
     async with mcp_lifespan():
         yield
     # shutdown
+    stop_rate_refresher()
     stop_scheduler()
 
 

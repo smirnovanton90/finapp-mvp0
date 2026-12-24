@@ -6,12 +6,20 @@ import {
   isOpenPlannedTransaction,
   resolveOpenPlanForecastPeriodKey,
 } from "@/lib/forecast-plan";
-import { CASHFLOW_LAYER_FILTER_OPTIONS } from "@/lib/dashboard-layers";
+import {
+  CASHFLOW_LAYER_FILTER_OPTIONS,
+  buildBudgetGapsByLabel,
+  rangesExactlyMatch,
+  type BudgetLayerInput,
+} from "@/lib/dashboard-layers";
 import {
   buildCashflowTransactionsHref,
   type CashflowPresetBucket,
 } from "@/lib/cashflow-buckets";
-import { buildCurrentBudgetGapEntries } from "@/lib/report-budget-layers";
+import {
+  getCurrentBudgetRange,
+  type CurrentBudgetGapEntry,
+} from "@/lib/report-budget-layers";
 import {
   WidgetFilterDialog,
   type WidgetFilterOption,
@@ -407,12 +415,22 @@ function buildCategoryBreakdownByPeriod(
   itemsById: Map<number, ItemOut>,
   ratesByDate: Record<string, FxRateOut[]>,
   categoryById: Map<number, CategoryNode>,
-  todayKey?: string
+  todayKey?: string,
+  budgetGapEntries: CurrentBudgetGapEntry[] = []
 ): { rows: CategoryRow[]; totals: Map<number, Record<string, number>> } {
   const filteredTxs = txs.filter(
     (tx) => tx.direction === direction && tx.is_split_parent !== true
   );
-  const rows = buildCategoryRows(filteredTxs, categoryById);
+  const relevantBudgetEntries = budgetGapEntries.filter(
+    (entry) =>
+      entry.direction === direction &&
+      periodKeys.includes(getPeriodKey(entry.endKey, granularity))
+  );
+  const rows = buildCategoryRows(
+    filteredTxs,
+    categoryById,
+    relevantBudgetEntries.map((entry) => entry.categoryId)
+  );
   const totals = new Map<number, Record<string, number>>();
   rows.forEach((row) => {
     totals.set(row.id, Object.fromEntries(periodKeys.map((pk) => [pk, 0])));
@@ -449,6 +467,23 @@ function buildCategoryBreakdownByPeriod(
     if (rubCents === null) return;
     const sign = direction === "EXPENSE" ? -1 : 1;
     const value = Math.abs(rubCents) * sign;
+    addValue(l1.id, periodKey, value);
+    if (l2) {
+      addValue(l2.id, periodKey, value);
+      if (l3) addValue(l3.id, periodKey, value);
+    }
+  });
+
+  // Остатки бюджетов за период (слой «Бюджеты») — те же суммы, что в шапке плашки.
+  const gapSign = direction === "EXPENSE" ? -1 : 1;
+  relevantBudgetEntries.forEach((entry) => {
+    const periodKey = getPeriodKey(entry.endKey, granularity);
+    if (!periodKey || !periodKeys.includes(periodKey)) return;
+    const trail = resolveTrail(entry.categoryId);
+    if (trail.length === 0) return;
+    const [l1, l2, l3] = trail;
+    if (!l1) return;
+    const value = Math.abs(entry.gapCents) * gapSign;
     addValue(l1.id, periodKey, value);
     if (l2) {
       addValue(l2.id, periodKey, value);
@@ -752,14 +787,14 @@ function buildPeriodMarks(
 
 function buildCategoryRows(
   txs: TransactionOut[],
-  categoryById: Map<number, CategoryNode>
+  categoryById: Map<number, CategoryNode>,
+  extraCategoryIds: number[] = []
 ) {
   const tree = new Map<number, Map<number, Set<number>>>();
   const labels = new Map<number, string>();
   const resolveTrail = buildCategoryTrailResolver(categoryById);
 
-  txs.forEach((tx) => {
-    const categoryId = tx.category_id;
+  const registerCategory = (categoryId: number | null | undefined) => {
     if (!categoryId) return;
     const trail = resolveTrail(categoryId);
     if (trail.length === 0) return;
@@ -778,7 +813,10 @@ function buildCategoryRows(
         l2Map.get(l2.id)?.add(l3.id);
       }
     }
-  });
+  };
+
+  txs.forEach((tx) => registerCategory(tx.category_id));
+  extraCategoryIds.forEach((categoryId) => registerCategory(categoryId));
 
   const rows: CategoryRow[] = [];
   const l1Ids = Array.from(tree.keys()).sort((a, b) =>
@@ -2257,26 +2295,143 @@ export default function IncomeExpenseDynamicsPage() {
     [itemsById, chartRatesByDate]
   );
 
-  const budgetGapEntries = useMemo(() => {
-    if (!reportLayers.budgets) return [];
-    return buildCurrentBudgetGapEntries({
-      budgets,
-      progress: budgetProgress,
-      layers: reportLayers,
-      todayKey,
-      categoryLookup,
-      categoryDescendantsMap,
-      transactions: visibleChartTxList,
-      toRubCents: sumTxToRubCents,
+  /**
+   * Слой «Бюджеты» — та же логика, что у виджета «Доходы и расходы» на дашборде:
+   * бюджет попадает в период, только если его текущий период точно совпадает
+   * с периодом графика; остаток считается по top-level категории.
+   */
+  const budgetGapEntries = useMemo((): CurrentBudgetGapEntry[] => {
+    if (!reportLayers.budgets || chartPeriodPoints.length === 0) return [];
+    const progressById = new Map(
+      budgetProgress.map((row) => [row.goal_id, row.rub_cents])
+    );
+    const periodKeys = chartPeriodPoints.map((p) => p.periodKey);
+    const topLabelOf = (categoryId: number | null | undefined) => {
+      if (!categoryId) return "Без категории";
+      return categoryLookup.idToPath.get(categoryId)?.[0]?.trim() || "Без категории";
+    };
+
+    const plannedByPeriod = new Map<
+      string,
+      { planned: Map<string, number>; overdue: Map<string, number> }
+    >();
+    periodKeys.forEach((periodKey) => {
+      plannedByPeriod.set(`${periodKey}|INCOME`, {
+        planned: new Map(),
+        overdue: new Map(),
+      });
+      plannedByPeriod.set(`${periodKey}|EXPENSE`, {
+        planned: new Map(),
+        overdue: new Map(),
+      });
     });
+
+    visibleChartTxList.forEach((tx) => {
+      if (tx.is_split_parent || !isOpenPlannedTransaction(tx)) return;
+      if (tx.direction !== "INCOME" && tx.direction !== "EXPENSE") return;
+      if (tx.category_id == null) return;
+      const dateKey = toTxDateKey(tx.transaction_date, tx.timezone);
+      if (!dateKey) return;
+      const periodKey = resolveOpenPlanForecastPeriodKey({
+        planDateKey: dateKey,
+        todayKey,
+        granularity,
+        chartPeriodKeys: periodKeys,
+      });
+      if (!periodKey) return;
+      const cents = sumTxToRubCents(tx);
+      if (cents <= 0) return;
+      const bucket = plannedByPeriod.get(`${periodKey}|${tx.direction}`);
+      if (!bucket) return;
+      const label = topLabelOf(tx.category_id);
+      const target = dateKey < todayKey ? bucket.overdue : bucket.planned;
+      target.set(label, (target.get(label) ?? 0) + cents);
+    });
+
+    const inputsByPeriod = new Map<string, BudgetLayerInput[]>();
+    budgets.forEach((budget) => {
+      if (budget.deleted_at) return;
+      const range = getCurrentBudgetRange(budget, todayKey);
+      if (!range) return;
+      const matchedPeriod = chartPeriodPoints.find((point) => {
+        const periodRange = getPeriodDateRange(point.periodKey, granularity);
+        return (
+          periodRange != null &&
+          rangesExactlyMatch(
+            range.startKey,
+            range.endKey,
+            periodRange.startKey,
+            periodRange.endKey
+          )
+        );
+      });
+      if (!matchedPeriod) return;
+      const direction: "INCOME" | "EXPENSE" =
+        categoryLookup.idToScope.get(budget.category_id) === "INCOME"
+          ? "INCOME"
+          : "EXPENSE";
+      const list = inputsByPeriod.get(matchedPeriod.periodKey) ?? [];
+      list.push({
+        id: budget.id,
+        amount: budget.amount,
+        factRubCents: progressById.get(budget.id) ?? 0,
+        topLevelLabel: topLabelOf(budget.category_id),
+        direction,
+        overlapsDashboardPeriod: true,
+      });
+      inputsByPeriod.set(matchedPeriod.periodKey, list);
+    });
+
+    const rootCategoryIdByLabel = new Map<string, number>();
+    categoryLookup.idToPath.forEach((path, id) => {
+      if (path.length !== 1) return;
+      const name = path[0]?.trim();
+      if (name && !rootCategoryIdByLabel.has(name)) {
+        rootCategoryIdByLabel.set(name, id);
+      }
+    });
+
+    const entries: CurrentBudgetGapEntry[] = [];
+    chartPeriodPoints.forEach((point) => {
+      const inputs = inputsByPeriod.get(point.periodKey);
+      if (!inputs?.length) return;
+      const periodRange = getPeriodDateRange(point.periodKey, granularity);
+      if (!periodRange) return;
+      (["INCOME", "EXPENSE"] as const).forEach((direction) => {
+        const directionInputs = inputs.filter((item) => item.direction === direction);
+        if (directionInputs.length === 0) return;
+        const plannedMaps = plannedByPeriod.get(`${point.periodKey}|${direction}`);
+        const gaps = buildBudgetGapsByLabel({
+          budgets: directionInputs,
+          plannedByLabel: plannedMaps?.planned ?? new Map(),
+          overdueByLabel: plannedMaps?.overdue ?? new Map(),
+          layers: reportLayers,
+        });
+        gaps.gapByLabel.forEach((gapCents, label) => {
+          const categoryId = rootCategoryIdByLabel.get(label);
+          if (categoryId == null || gapCents <= 0) return;
+          entries.push({
+            budgetId: directionInputs.find((item) => item.topLevelLabel === label)?.id ?? 0,
+            budgetName: label,
+            categoryId,
+            direction,
+            gapCents,
+            startKey: periodRange.startKey,
+            endKey: periodRange.endKey,
+          });
+        });
+      });
+    });
+    return entries;
   }, [
     budgets,
     budgetProgress,
     reportLayers,
     todayKey,
     categoryLookup,
-    categoryDescendantsMap,
     visibleChartTxList,
+    chartPeriodPoints,
+    granularity,
     sumTxToRubCents,
   ]);
 
@@ -3570,6 +3725,12 @@ export default function IncomeExpenseDynamicsPage() {
       }
       ids.add(tx.category_id);
     });
+    budgetGapEntries.forEach((entry) => {
+      if (entry.direction !== direction) return;
+      const periodKey = getPeriodKey(entry.endKey, granularity);
+      if (!periodKey || !periodKeySet.has(periodKey)) return;
+      ids.add(entry.categoryId);
+    });
     return ids;
   };
 
@@ -3588,7 +3749,8 @@ export default function IncomeExpenseDynamicsPage() {
       itemsById,
       chartRatesByDate,
       categoryById,
-      todayKey
+      todayKey,
+      budgetGapEntries
     );
   }, [
     platePeriodKeys,
@@ -3598,6 +3760,7 @@ export default function IncomeExpenseDynamicsPage() {
     chartRatesByDate,
     categoryById,
     todayKey,
+    budgetGapEntries,
   ]);
   const plateCategoryBreakdownExpense = useMemo(() => {
     if (platePeriodKeys.length === 0) {
@@ -3614,7 +3777,8 @@ export default function IncomeExpenseDynamicsPage() {
       itemsById,
       chartRatesByDate,
       categoryById,
-      todayKey
+      todayKey,
+      budgetGapEntries
     );
   }, [
     platePeriodKeys,
@@ -3624,6 +3788,7 @@ export default function IncomeExpenseDynamicsPage() {
     chartRatesByDate,
     categoryById,
     todayKey,
+    budgetGapEntries,
   ]);
   const incomeCategoryTree = filterCategoryNodesByActiveIds(
     categoryNodes,

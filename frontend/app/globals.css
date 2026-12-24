@@ -1837,18 +1837,7 @@
   }
 }
 
-/* Плашка «Итоги месяца» на странице отчётов: живой градиент и пробегающий блик. */
-@keyframes reports-monthly-summary-flow {
-  0% {
-    background-position: 0% 50%;
-  }
-  50% {
-    background-position: 100% 50%;
-  }
-  100% {
-    background-position: 0% 50%;
-  }
-}
+/* Плашка «Итоги месяца» на странице отчётов: градиент и пробегающий блик. */
 @keyframes reports-monthly-summary-shine {
   0% {
     transform: translateX(-180%) skewX(-18deg);
@@ -1878,8 +1867,7 @@
     #20b59d 72%,
     #5b3cc9 100%
   );
-  background-size: 220% 220%;
-  animation: reports-monthly-summary-flow 12s ease-in-out infinite;
+  background-size: 100% 100%;
   box-shadow:
     0 18px 42px -22px rgba(86, 58, 206, 0.95),
     inset 0 1px 0 rgba(255, 255, 255, 0.16);
@@ -1928,7 +1916,6 @@
   z-index: 1;
 }
 @media (prefers-reduced-motion: reduce) {
-  .reports-monthly-summary-banner,
   .reports-monthly-summary-banner::after {
     animation: none;
   }

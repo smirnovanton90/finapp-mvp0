@@ -104,16 +104,12 @@ export function ReportIconBadge({
   );
 }
 
-/** Высота градиента исчезновения у краёв прокручиваемой области (как в ИИ-чате). */
-const REPORT_SCROLL_FADE_PX = 28;
-const REPORT_SCROLL_FADE_STYLE: CSSProperties = {
-  WebkitMaskImage: `linear-gradient(to bottom, transparent 0%, #000 ${REPORT_SCROLL_FADE_PX}px, #000 calc(100% - ${REPORT_SCROLL_FADE_PX}px), transparent 100%)`,
-  maskImage: `linear-gradient(to bottom, transparent 0%, #000 ${REPORT_SCROLL_FADE_PX}px, #000 calc(100% - ${REPORT_SCROLL_FADE_PX}px), transparent 100%)`,
-};
-
 /**
- * Прокручиваемая область страниц отчётов: шапка профиля остаётся над скроллом,
- * контент плавно исчезает у верхнего и нижнего края (как лента ИИ-чата).
+ * Прокручиваемая область страниц отчётов: шапка профиля остаётся над скроллом.
+ *
+ * Раньше на скролл-контейнере висела CSS-маска для затухания краёв, но маска
+ * большого прокручиваемого слоя заметно нагружает композитинг и вызывает
+ * подтормаживание при скролле — убрали её ради плавности.
  */
 export function ReportScrollArea({
   header,
@@ -140,7 +136,6 @@ export function ReportScrollArea({
           className
         )}
         style={{
-          ...REPORT_SCROLL_FADE_STYLE,
           paddingBottom: isDesktop
             ? 32
             : "calc(7.25rem + env(safe-area-inset-bottom, 0px))",

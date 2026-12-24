@@ -23,7 +23,6 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
-from capital_flow import CONSUMPTION_TYPE_CODES
 from item_lifecycle import item_closed_date, item_is_archived
 from market_utils import MOEX_TYPE_CODES
 from models import Category, Item, Transaction, User
@@ -741,8 +740,6 @@ def build_capital_change_factors(
             return False
         if related_item is None:
             return False
-        if getattr(related_item, "type_code", None) in CONSUMPTION_TYPE_CODES:
-            return False
         return True
 
     def process_transaction(tx: Any) -> None:
@@ -1041,6 +1038,19 @@ def build_capital_change_factors(
             flow_asset = flow_rub / safe_rate
             flows_asset += flow_asset
             currency_effect += flow_asset * (fx_close - safe_rate)
+
+        # Объект появился в периоде и не имеет входящего потока (стоимости
+        # приобретения/перевода) — его первая оценка является первичным
+        # признанием, а не рыночной переоценкой.
+        if not active_open and not flows and v_close:
+            add_factor_op(
+                "accounting_composition",
+                item,
+                amount_rub_cents=v_close,
+                date_value=valuation_close_date.isoformat(),
+                description="Первичное признание объекта учёта",
+            )
+            continue
 
         if market_valued:
             market_effect = (m_close - m_open - flows_asset) * fx_close

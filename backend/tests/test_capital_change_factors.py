@@ -289,6 +289,124 @@ class BuildCapitalChangeFactorsTest(unittest.TestCase):
         self.assertEqual(report.change_rub_cents, -5_000_000)
         self.assertTrue(report.reconciled)
 
+    def test_consumption_asset_purchase_revalues_to_first_market_value(self):
+        items = [
+            _item(1, "ASSET", "bank_account", "Счёт", initial_balance_minor=1_000_000),
+            _item(
+                2,
+                "ASSET",
+                "electronics",
+                "Ноутбук",
+                open_date=date(2026, 12, 1),
+                history_status="NEW",
+                initial_balance_minor=0,
+            ),
+        ]
+        categories = [_cat(10, "Прочие расходы")]
+        transactions = [
+            _tx(
+                1,
+                "EXPENSE",
+                1,
+                100_000,
+                date(2026, 12, 1),
+                category_id=10,
+                related_item_id=2,
+                asset_link_type="ASSET_PURCHASE",
+                source="AUTO_ITEM_OPENING",
+            )
+        ]
+        points = {2: {D1: _point(D1, balance=0, market=70_000)}}
+
+        report = _build(items, transactions, categories, points=points)
+
+        self.assertEqual(report.opening_rub_cents, 1_000_000)
+        self.assertEqual(report.closing_rub_cents, 970_000)
+        self.assertEqual(report.change_rub_cents, 70_000 - 100_000)
+        self.assertEqual(
+            _factor(report, "market_revaluation").amount_rub_cents,
+            -30_000,
+        )
+        self.assertEqual(
+            _factor(report, "accounting_composition").amount_rub_cents,
+            0,
+        )
+        self.assertEqual(_factor(report, "expenses").amount_rub_cents, 0)
+        self.assertEqual(_factor(report, "unexplained").amount_rub_cents, 0)
+        self.assertTrue(report.reconciled)
+
+    def test_first_market_value_without_inflow_is_accounting_composition(self):
+        items = [
+            _item(1, "ASSET", "bank_account", "Счёт", initial_balance_minor=1_000_000),
+            _item(
+                2,
+                "ASSET",
+                "electronics",
+                "Ноутбук",
+                open_date=date(2026, 12, 5),
+                history_status="NEW",
+                initial_balance_minor=0,
+            ),
+        ]
+        points = {2: {D1: _point(D1, balance=0, market=70_000)}}
+
+        report = _build(items, [], points=points)
+
+        self.assertEqual(report.opening_rub_cents, 1_000_000)
+        self.assertEqual(report.closing_rub_cents, 1_070_000)
+        self.assertEqual(report.change_rub_cents, 70_000)
+        self.assertEqual(
+            _factor(report, "accounting_composition").amount_rub_cents,
+            70_000,
+        )
+        self.assertEqual(_factor(report, "market_revaluation").amount_rub_cents, 0)
+        self.assertEqual(_factor(report, "unexplained").amount_rub_cents, 0)
+        self.assertTrue(report.reconciled)
+
+    def test_consumption_asset_sale_revalues_to_sale_proceeds(self):
+        items = [
+            _item(1, "ASSET", "bank_account", "Счёт", initial_balance_minor=1_000_000),
+            _item(
+                2,
+                "ASSET",
+                "electronics",
+                "Ноутбук",
+                initial_balance_minor=0,
+            ),
+        ]
+        categories = [_cat(10, "Прочие доходы")]
+        transactions = [
+            _tx(
+                1,
+                "INCOME",
+                1,
+                50_000,
+                date(2026, 12, 5),
+                category_id=10,
+                related_item_id=2,
+                asset_link_type="ASSET_SALE",
+            )
+        ]
+        points = {
+            2: {
+                D0: _point(D0, balance=0, market=70_000),
+                D1: _point(D1, balance=0, market=0),
+            }
+        }
+
+        report = _build(items, transactions, categories, points=points)
+
+        self.assertEqual(report.opening_rub_cents, 1_070_000)
+        self.assertEqual(report.closing_rub_cents, 1_050_000)
+        self.assertEqual(report.change_rub_cents, -20_000)
+        self.assertEqual(
+            _factor(report, "market_revaluation").amount_rub_cents,
+            -20_000,
+        )
+        self.assertEqual(_factor(report, "income").amount_rub_cents, 0)
+        self.assertEqual(_factor(report, "unexplained").amount_rub_cents, 0)
+        self.assertTrue(report.reconciled)
+
     def test_purchase_with_market_difference_creates_market_revaluation(self):
         items = [
             _item(1, "ASSET", "bank_account", "Счёт", initial_balance_minor=1_000_000),

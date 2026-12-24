@@ -19,6 +19,8 @@ export type PopularFilterChipsProps<T> = {
   onToggleKey: (key: string | number) => void;
   topN?: number;
   otherLabel: string;
+  /** 3D-иконка для чипа «Другие…». */
+  otherIconSrc?: string;
   searchPlaceholder?: string;
   emptyMessage?: string;
   noResultsMessage?: string;
@@ -40,6 +42,7 @@ export function PopularFilterChips<T>({
   onToggleKey,
   topN = DEFAULT_TOP_N,
   otherLabel,
+  otherIconSrc,
   searchPlaceholder = "Поиск",
   emptyMessage = "Нет вариантов",
   noResultsMessage = "Ничего не найдено",
@@ -90,6 +93,7 @@ export function PopularFilterChips<T>({
         <QuickFilterChip
           label={otherLabel}
           showChevron
+          iconSrc={otherIconSrc}
           onClick={() => {
             flushSync(() => setSearchOpen(true));
           }}

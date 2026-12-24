@@ -19,7 +19,7 @@ import { CategoriesMobileFiltersForm } from "@/components/categories-mobile-filt
 import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
 import { MobileProfileHeader } from "@/components/mobile-profile-header";
 import { DIRECTION_CHIP_ACTIVE_COLORS } from "@/components/mobile-filter-chips";
-import { QuickFilterChip } from "@/components/quick-filter-chip";
+import { FILTER_CHIP_ICON_SRC, QuickFilterChip } from "@/components/quick-filter-chip";
 import { usePageFiltersReset } from "@/hooks/use-page-filters-reset";
 import { clearPageFilters, loadPageFilters, savePageFilters } from "@/lib/page-filters-persistence";
 import {
@@ -849,22 +849,26 @@ export default function CategoriesPage() {
               active={scopeFilter.has("INCOME")}
               activeColor={DIRECTION_CHIP_ACTIVE_COLORS.INCOME}
               onClick={() => toggleScopeFilter("INCOME")}
+              iconSrc={FILTER_CHIP_ICON_SRC.income}
             />
             <QuickFilterChip
               label="Расход"
               active={scopeFilter.has("EXPENSE")}
               activeColor={DIRECTION_CHIP_ACTIVE_COLORS.EXPENSE}
               onClick={() => toggleScopeFilter("EXPENSE")}
+              iconSrc={FILTER_CHIP_ICON_SRC.expense}
             />
             <QuickFilterChip
               label="Мои"
               active={onlyMineActive}
               onClick={toggleOnlyMine}
+              iconSrc={FILTER_CHIP_ICON_SRC.creator}
             />
             <QuickFilterChip
               label="Финатик"
               active={onlyFinatikActive}
               onClick={toggleOnlyFinatik}
+              iconSrc={FILTER_CHIP_ICON_SRC.finatik}
             />
           </SimpleMobileFilterBar>
           {error && (

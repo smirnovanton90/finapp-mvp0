@@ -51,7 +51,7 @@ import {
   type BudgetDirectionFilter,
 } from "@/components/goals-mobile-filters-form";
 import { DIRECTION_CHIP_ACTIVE_COLORS } from "@/components/mobile-filter-chips";
-import { QuickFilterChip } from "@/components/quick-filter-chip";
+import { FILTER_CHIP_ICON_SRC, QuickFilterChip } from "@/components/quick-filter-chip";
 import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
 import { MobileProfileHeader } from "@/components/mobile-profile-header";
 import { usePageFiltersReset } from "@/hooks/use-page-filters-reset";
@@ -889,24 +889,28 @@ export default function BudgetsPage() {
               active={filterDirection.has("INCOME")}
               activeColor={DIRECTION_CHIP_ACTIVE_COLORS.INCOME}
               onClick={() => toggleQuickDirection("INCOME")}
+              iconSrc={FILTER_CHIP_ICON_SRC.income}
             />
             <QuickFilterChip
               label="Расход"
               active={filterDirection.has("EXPENSE")}
               activeColor={DIRECTION_CHIP_ACTIVE_COLORS.EXPENSE}
               onClick={() => toggleQuickDirection("EXPENSE")}
+              iconSrc={FILTER_CHIP_ICON_SRC.expense}
             />
             <QuickFilterChip
               label="Месяц"
               ariaLabel="Ежемесячный"
               active={filterPeriod.has("MONTHLY")}
               onClick={() => toggleQuickPeriod("MONTHLY")}
+              iconSrc={FILTER_CHIP_ICON_SRC.period}
             />
             <QuickFilterChip
               label="Год"
               ariaLabel="Ежегодный"
               active={filterPeriod.has("YEARLY")}
               onClick={() => toggleQuickPeriod("YEARLY")}
+              iconSrc={FILTER_CHIP_ICON_SRC.period}
             />
             <QuickFilterChip
               label="Мои"
@@ -916,6 +920,7 @@ export default function BudgetsPage() {
                   prev.size === 1 && prev.has("mine") ? new Set() : new Set(["mine"])
                 )
               }
+              iconSrc={FILTER_CHIP_ICON_SRC.creator}
             />
             <QuickFilterChip
               label="Финатик"
@@ -925,6 +930,7 @@ export default function BudgetsPage() {
                   prev.size === 1 && prev.has("finatik") ? new Set() : new Set(["finatik"])
                 )
               }
+              iconSrc={FILTER_CHIP_ICON_SRC.finatik}
             />
           </SimpleMobileFilterBar>
           {error && (

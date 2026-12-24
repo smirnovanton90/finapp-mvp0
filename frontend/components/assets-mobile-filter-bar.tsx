@@ -3,30 +3,21 @@
 import { useMemo, useState } from "react";
 import Image from "next/image";
 import { flushSync } from "react-dom";
+import { HorizontalScrollFade } from "@/components/horizontal-scroll-fade";
 import { PeriodRangeSheet } from "@/components/period-range-sheet";
 import { MobileFilterSearchOverlay } from "@/components/mobile-filter-search-overlay";
 import { DIRECTION_CHIP_ACTIVE_COLORS } from "@/components/mobile-filter-chips";
-import { QuickFilterChip } from "@/components/quick-filter-chip";
+import { FILTER_CHIP_ICON_SRC, QuickFilterChip } from "@/components/quick-filter-chip";
 import { CounterpartyIconImage } from "@/components/counterparty-icon-image";
-import { ACCENT, ACCENT_FILL_LIGHT, ACTIVE_TEXT_DARK } from "@/lib/colors";
+import { ACCENT2, ACCENT_FILL_LIGHT, ACTIVE_TEXT_DARK } from "@/lib/colors";
 import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
+import { formatFilterDateChipLabel } from "@/lib/date-chip-label";
 import { ITEM_TYPE_LABELS } from "@/lib/item-types";
 import { assetIconPath, filterIconPath } from "@/lib/image-paths";
 import type { CounterpartyOut } from "@/lib/api";
 
 function formatDateChipLabel(dateFrom: string, dateTo: string): string {
-  if (!dateFrom && !dateTo) return "Дата";
-  const fmt = (iso: string) => {
-    const [y, m, d] = iso.split("-");
-    if (!y || !m || !d) return iso;
-    return `${d}.${m}`;
-  };
-  if (dateFrom && dateTo) {
-    if (dateFrom === dateTo) return fmt(dateFrom);
-    return `${fmt(dateFrom)}–${fmt(dateTo)}`;
-  }
-  if (dateFrom) return `с ${fmt(dateFrom)}`;
-  return `до ${fmt(dateTo)}`;
+  return formatFilterDateChipLabel(dateFrom, dateTo, { emptyLabel: "Дата" });
 }
 
 function countFromMap(
@@ -133,15 +124,14 @@ export function AssetsMobileFilterBar({
   return (
     <>
       <div className="-mx-4 mb-1 mt-1 md:mx-0">
-        <div className="overflow-x-auto scrollbar-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          <div className="flex w-max min-w-full items-center gap-2 px-4 md:px-0">
+        <HorizontalScrollFade>
             <button
               type="button"
               onClick={onOpenFilters}
               aria-label="Все фильтры"
               aria-pressed={filtersActive}
               className="inline-flex size-9 shrink-0 items-center justify-center rounded-[9px] text-white/85 active:scale-95"
-              style={{ backgroundColor: filtersActive ? ACCENT : ACCENT_FILL_LIGHT }}
+              style={{ backgroundColor: filtersActive ? ACCENT2 : ACCENT_FILL_LIGHT }}
             >
               <Image
                 src={filterIconPath()}
@@ -158,12 +148,14 @@ export function AssetsMobileFilterBar({
               active={filterType.has("ASSET")}
               activeColor={DIRECTION_CHIP_ACTIVE_COLORS.INCOME}
               onClick={() => onToggleType("ASSET")}
+              iconSrc={FILTER_CHIP_ICON_SRC.income}
             />
             <QuickFilterChip
               label="Пассив"
               active={filterType.has("LIABILITY")}
               activeColor={DIRECTION_CHIP_ACTIVE_COLORS.EXPENSE}
               onClick={() => onToggleType("LIABILITY")}
+              iconSrc={FILTER_CHIP_ICON_SRC.expense}
             />
             <QuickFilterChip
               label={formatDateChipLabel(filterDateFrom, filterDateTo)}
@@ -171,6 +163,7 @@ export function AssetsMobileFilterBar({
               showChevron
               onClick={() => setDatesOpen(true)}
               ariaLabel="Фильтр по дате появления"
+              iconSrc={FILTER_CHIP_ICON_SRC.period}
             />
             <QuickFilterChip
               label="Вид"
@@ -180,6 +173,7 @@ export function AssetsMobileFilterBar({
                 flushSync(() => setTypeOpen(true));
               }}
               ariaLabel="Фильтр по виду"
+              iconSrc={FILTER_CHIP_ICON_SRC.assets}
             />
             <QuickFilterChip
               label="Контрагент"
@@ -189,19 +183,21 @@ export function AssetsMobileFilterBar({
                 flushSync(() => setCounterpartyOpen(true));
               }}
               ariaLabel="Фильтр по контрагенту"
+              iconSrc={FILTER_CHIP_ICON_SRC.contacts}
             />
             <QuickFilterChip
               label="Мои"
               active={creatorFilter.size === 1 && creatorFilter.has("mine")}
               onClick={() => onToggleCreator("mine")}
+              iconSrc={FILTER_CHIP_ICON_SRC.creator}
             />
             <QuickFilterChip
               label="Финатик"
               active={creatorFilter.size === 1 && creatorFilter.has("finatik")}
               onClick={() => onToggleCreator("finatik")}
+              iconSrc={FILTER_CHIP_ICON_SRC.finatik}
             />
-          </div>
-        </div>
+        </HorizontalScrollFade>
       </div>
 
       <PeriodRangeSheet

@@ -1144,6 +1144,8 @@ def _budget_multiplier(
 ) -> int:
     """Сколько раз бюджет меньшей нарезки входит в выбранный период."""
     if budget_period == view_period:
+        if budget_period == "MONTHLY":
+            return max(1, _count_months_overlapping(start, end))
         return 1
     if _PERIOD_RANK.get(budget_period, 99) > _PERIOD_RANK.get(view_period, -1):
         return 0
@@ -1179,8 +1181,9 @@ def _rub_by_l1_in_window(
     transaction_type: str,
     parent_of: dict[int, int | None],
     series: dict[str, list[tuple[date, float]]],
+    resolve_l1: bool = True,
 ) -> dict[int, dict[str, int]]:
-    """category_l1_id -> {INCOME|EXPENSE -> rub_cents}."""
+    """category_l1_id (or exact category_id) -> {INCOME|EXPENSE -> rub_cents}."""
     zone = ZoneInfo(effective_timezone(user))
     start_dt = datetime.combine(start, time.min, tzinfo=zone)
     end_dt = datetime.combine(end + timedelta(days=1), time.min, tzinfo=zone)
@@ -1216,8 +1219,12 @@ def _rub_by_l1_in_window(
         rub = _amount_to_rub(int(amount or 0), currency_code or "RUB", day, series)
         if rub is None or rub == 0:
             continue
-        l1 = _resolve_l1_id(int(category_id), parent_of)
-        bucket = out.setdefault(l1, {"INCOME": 0, "EXPENSE": 0})
+        key = (
+            _resolve_l1_id(int(category_id), parent_of)
+            if resolve_l1
+            else int(category_id)
+        )
+        bucket = out.setdefault(key, {"INCOME": 0, "EXPENSE": 0})
         if direction in ("INCOME", "EXPENSE"):
             bucket[direction] = bucket.get(direction, 0) + rub
     return out
@@ -1230,8 +1237,9 @@ def _planned_by_l1_from_snapshot(
     *,
     parent_of: dict[int, int | None],
     series: dict[str, list[tuple[date, float]]],
+    resolve_l1: bool = True,
 ) -> dict[int, dict[str, int]]:
-    """Плановые из среза → L1 → {INCOME|EXPENSE -> rub}."""
+    """Плановые из среза → L1 (или точная категория) → {INCOME|EXPENSE -> rub}."""
     out: dict[int, dict[str, int]] = {}
     rows = list((payload.get("sections") or {}).get("planned_transactions") or [])
     for row in rows:
@@ -1258,8 +1266,12 @@ def _planned_by_l1_from_snapshot(
         direction = str(row.get("direction") or "")
         if direction not in ("INCOME", "EXPENSE"):
             continue
-        l1 = _resolve_l1_id(int(cat_raw), parent_of)
-        bucket = out.setdefault(l1, {"INCOME": 0, "EXPENSE": 0})
+        key = (
+            _resolve_l1_id(int(cat_raw), parent_of)
+            if resolve_l1
+            else int(cat_raw)
+        )
+        bucket = out.setdefault(key, {"INCOME": 0, "EXPENSE": 0})
         bucket[direction] = bucket.get(direction, 0) + rub
     return out
 
@@ -1273,8 +1285,9 @@ def _budget_maps_from_entries(
     parent_of: dict[int, int | None],
     need_month: bool,
     need_year: bool,
+    resolve_l1: bool = True,
 ) -> tuple[dict[int, int], dict[int, int], dict[int, int]]:
-    """entries: (period, category_id, amount_rub)."""
+    """entries: (period, category_id, amount_rub) → по L1 или точным категориям."""
     period_budget_by_l1: dict[int, int] = {}
     month_budget_by_l1: dict[int, int] = {}
     year_budget_by_l1: dict[int, int] = {}
@@ -1283,15 +1296,59 @@ def _budget_maps_from_entries(
     for g_period, category_id, amount in entries:
         if g_period not in _PERIOD_RANK:
             continue
-        l1 = _resolve_l1_id(int(category_id), parent_of)
+        key = (
+            _resolve_l1_id(int(category_id), parent_of)
+            if resolve_l1
+            else int(category_id)
+        )
         if _PERIOD_RANK[g_period] <= view_rank:
             mult = _budget_multiplier(g_period, period_type, start, end)
-            period_budget_by_l1[l1] = period_budget_by_l1.get(l1, 0) + amount * mult
+            period_budget_by_l1[key] = period_budget_by_l1.get(key, 0) + amount * mult
         if need_month and g_period == "MONTHLY":
-            month_budget_by_l1[l1] = month_budget_by_l1.get(l1, 0) + amount
+            month_budget_by_l1[key] = month_budget_by_l1.get(key, 0) + amount
         if need_year and g_period == "YEARLY":
-            year_budget_by_l1[l1] = year_budget_by_l1.get(l1, 0) + amount
+            year_budget_by_l1[key] = year_budget_by_l1.get(key, 0) + amount
     return period_budget_by_l1, month_budget_by_l1, year_budget_by_l1
+
+
+def _resolve_plan_fact_range(
+    date_from: date, date_to: date
+) -> tuple[PlanSnapshotPeriodType, str, date, date]:
+    """Ограничение периода план-факта: неделя, месяц, несколько полных месяцев или год."""
+    if date_from > date_to:
+        date_from, date_to = date_to, date_from
+    if (
+        date_from == date(date_from.year, 1, 1)
+        and date_to == date(date_from.year, 12, 31)
+    ):
+        return "YEARLY", str(date_from.year), date_from, date_to
+    is_month_end = (date_to + timedelta(days=1)).month != date_to.month
+    if date_from.day == 1 and is_month_end:
+        if (date_from.year, date_from.month) == (date_to.year, date_to.month):
+            key = f"{date_from.year:04d}-{date_from.month:02d}"
+        else:
+            key = (
+                f"{date_from.year:04d}-{date_from.month:02d}"
+                f"..{date_to.year:04d}-{date_to.month:02d}"
+            )
+        return "MONTHLY", key, date_from, date_to
+    iso_from = date_from.isocalendar()
+    iso_to = date_to.isocalendar()
+    if (
+        date_from.weekday() == 0
+        and date_to == date_from + timedelta(days=6)
+        and (iso_from.year, iso_from.week) == (iso_to.year, iso_to.week)
+    ):
+        return (
+            "WEEKLY",
+            f"{iso_from.year}-W{iso_from.week:02d}",
+            date_from,
+            date_to,
+        )
+    raise HTTPException(
+        status_code=400,
+        detail="Период должен быть неделей, месяцем, несколькими полными месяцами или годом",
+    )
 
 
 def _build_plan_fact_table(
@@ -1301,8 +1358,13 @@ def _build_plan_fact_table(
     period_key: str,
     *,
     snapshot_id: int | None = None,
+    range_start: date | None = None,
+    range_end: date | None = None,
 ) -> PlanFactTableOut:
-    start, end = period_bounds(period_type, period_key)
+    if range_start is not None and range_end is not None:
+        start, end = range_start, range_end
+    else:
+        start, end = period_bounds(period_type, period_key)
     zone = ZoneInfo(effective_timezone(user))
     today = datetime.now(zone).date()
     # Для среза плановый период (в т.ч. будущий) допустим: смотрим план/бюджеты среза.
@@ -1442,6 +1504,175 @@ def _build_plan_fact_table(
     show_month_remainder = need_month and bool(month_budget_by_l1)
     show_year_remainder = need_year and bool(year_budget_by_l1)
 
+    # Точные суммы по категориям — для дочерних строк дерева категорий.
+    if snapshot_payload is not None:
+        planned_exact = _planned_by_l1_from_snapshot(
+            snapshot_payload,
+            start,
+            end,
+            parent_of=parent_of,
+            series=series,
+            resolve_l1=False,
+        )
+    else:
+        planned_exact = _rub_by_l1_in_window(
+            db,
+            user,
+            start,
+            end,
+            transaction_type="PLANNED",
+            parent_of=parent_of,
+            series=series,
+            resolve_l1=False,
+        )
+    fact_exact = _rub_by_l1_in_window(
+        db,
+        user,
+        start,
+        fact_end,
+        transaction_type="ACTUAL",
+        parent_of=parent_of,
+        series=series,
+        resolve_l1=False,
+    )
+    month_fact_exact = (
+        _rub_by_l1_in_window(
+            db,
+            user,
+            month_start,
+            month_fact_end,
+            transaction_type="ACTUAL",
+            parent_of=parent_of,
+            series=series,
+            resolve_l1=False,
+        )
+        if need_month
+        else {}
+    )
+    year_fact_exact = (
+        _rub_by_l1_in_window(
+            db,
+            user,
+            year_start,
+            year_fact_end,
+            transaction_type="ACTUAL",
+            parent_of=parent_of,
+            series=series,
+            resolve_l1=False,
+        )
+        if need_year
+        else {}
+    )
+    period_budget_exact, month_budget_exact, year_budget_exact = (
+        _budget_maps_from_entries(
+            budget_entries,
+            period_type=period_type,
+            start=start,
+            end=end,
+            parent_of=parent_of,
+            need_month=need_month,
+            need_year=need_year,
+            resolve_l1=False,
+        )
+    )
+    children_by_parent: dict[int, list[Category]] = {}
+    for category in categories:
+        if (
+            category.parent_id is not None
+            and category.parent_id in cat_by_id
+            and _is_enabled(category.id)
+        ):
+            children_by_parent.setdefault(category.parent_id, []).append(category)
+    for child_list in children_by_parent.values():
+        child_list.sort(key=lambda c: c.name.lower())
+
+    def collect_child(
+        category: Category, direction: Literal["INCOME", "EXPENSE"]
+    ) -> tuple[PlanFactTableRow, dict[str, int | bool]] | None:
+        totals: dict[str, int | bool] = {
+            "planned": int(planned_exact.get(category.id, {}).get(direction, 0)),
+            "fact": int(fact_exact.get(category.id, {}).get(direction, 0)),
+            "budget": int(period_budget_exact.get(category.id, 0)),
+            "month_budget": int(month_budget_exact.get(category.id, 0)),
+            "month_fact": int(
+                month_fact_exact.get(category.id, {}).get(direction, 0)
+            ),
+            "year_budget": int(year_budget_exact.get(category.id, 0)),
+            "year_fact": int(
+                year_fact_exact.get(category.id, {}).get(direction, 0)
+            ),
+            "has_month_budget": category.id in month_budget_exact,
+            "has_year_budget": category.id in year_budget_exact,
+        }
+        child_rows: list[PlanFactTableRow] = []
+        for child in children_by_parent.get(category.id, []):
+            child_result = collect_child(child, direction)
+            if not child_result:
+                continue
+            child_row, child_totals = child_result
+            child_rows.append(child_row)
+            for numeric_key in (
+                "planned",
+                "fact",
+                "budget",
+                "month_budget",
+                "month_fact",
+                "year_budget",
+                "year_fact",
+            ):
+                totals[numeric_key] = int(totals[numeric_key]) + int(
+                    child_totals[numeric_key]
+                )
+            totals["has_month_budget"] = bool(
+                totals["has_month_budget"]
+            ) or bool(child_totals["has_month_budget"])
+            totals["has_year_budget"] = bool(
+                totals["has_year_budget"]
+            ) or bool(child_totals["has_year_budget"])
+
+        has_values = (
+            int(totals["planned"]) != 0
+            or int(totals["fact"]) != 0
+            or int(totals["budget"]) != 0
+            or bool(totals["has_month_budget"])
+            or bool(totals["has_year_budget"])
+        )
+        if not has_values and not child_rows:
+            return None
+
+        month_rem = (
+            int(totals["month_budget"]) - int(totals["month_fact"])
+            if show_month_remainder and bool(totals["has_month_budget"])
+            else None
+        )
+        year_rem = (
+            int(totals["year_budget"]) - int(totals["year_fact"])
+            if show_year_remainder and bool(totals["has_year_budget"])
+            else None
+        )
+        row = PlanFactTableRow(
+            category_id=category.id,
+            category_name=category.name,
+            direction=direction,
+            planned_rub=int(totals["planned"]),
+            budget_rub=int(totals["budget"]),
+            month_budget_remaining_rub=month_rem,
+            year_budget_remaining_rub=year_rem,
+            fact_rub=int(totals["fact"]),
+            children=child_rows,
+        )
+        return row, totals
+
+    def build_child_rows(
+        parent_id: int, direction: Literal["INCOME", "EXPENSE"]
+    ) -> list[PlanFactTableRow]:
+        result: list[PlanFactTableRow] = []
+        for child in children_by_parent.get(parent_id, []):
+            child_result = collect_child(child, direction)
+            if child_result:
+                result.append(child_result[0])
+        return result
+
     rows: list[PlanFactTableRow] = []
     tot_planned = tot_budget = tot_fact = 0
     tot_month_rem = 0
@@ -1496,6 +1727,7 @@ def _build_plan_fact_table(
                 month_budget_remaining_rub=month_rem,
                 year_budget_remaining_rub=year_rem,
                 fact_rub=fact,
+                children=build_child_rows(cat.id, direction),
             )
         )
         tot_planned += planned
@@ -1740,13 +1972,21 @@ def diff_plan_snapshots(
 
 @router.get("/plan-fact-table", response_model=PlanFactTableOut)
 def plan_fact_table(
-    period_type: PlanSnapshotPeriodType = Query(
-        ...,
+    period_type: PlanSnapshotPeriodType | None = Query(
+        default=None,
         description="Целый период: WEEKLY / MONTHLY / YEARLY",
     ),
-    period_key: str = Query(
-        ...,
+    period_key: str | None = Query(
+        default=None,
         description="Ключ периода: 2026-W12 / 2026-03 / 2026",
+    ),
+    date_from: date | None = Query(
+        default=None,
+        description="Начало диапазона полных месяцев / недели / года",
+    ),
+    date_to: date | None = Query(
+        default=None,
+        description="Конец диапазона полных месяцев / недели / года",
     ),
     snapshot_id: int | None = Query(
         default=None,
@@ -1756,6 +1996,27 @@ def plan_fact_table(
     user: User = Depends(get_current_user),
 ):
     """Таблица факт-план по категориям за целый исторический период."""
+    if date_from is not None or date_to is not None:
+        if date_from is None or date_to is None:
+            raise HTTPException(
+                status_code=400, detail="Укажите обе даты периода"
+            )
+        resolved_type, resolved_key, start, end = _resolve_plan_fact_range(
+            date_from, date_to
+        )
+        return _build_plan_fact_table(
+            db,
+            user,
+            resolved_type,
+            resolved_key,
+            snapshot_id=snapshot_id,
+            range_start=start,
+            range_end=end,
+        )
+    if period_type is None or period_key is None:
+        raise HTTPException(
+            status_code=400, detail="Укажите period_type и period_key или date_from и date_to"
+        )
     return _build_plan_fact_table(
         db, user, period_type, period_key, snapshot_id=snapshot_id
     )

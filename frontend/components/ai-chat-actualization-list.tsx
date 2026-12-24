@@ -221,12 +221,36 @@ function ActualizationBlock({
   );
 }
 
+type ActualizationCache = {
+  itemsById: Map<number, ItemOut>;
+  counterpartiesById: Map<number, CounterpartyOut>;
+};
+
+const actualizationCache = new Map<string, ActualizationCache>();
+
+/** Прогревает данные списка актуализации до показа ленты. */
+export async function preloadAiChatActualization(payload: ActualizationPayload) {
+  const idsKey = [...payload.today, ...payload.overdue]
+    .map((item) => item.id)
+    .sort((a, b) => a - b)
+    .join(",");
+  if (actualizationCache.has(idsKey)) return;
+  try {
+    const [items, counterparties] = await Promise.all([
+      fetchItems({ includeClosed: true }),
+      fetchCounterparties(),
+    ]);
+    actualizationCache.set(idsKey, {
+      itemsById: new Map(items.map((item) => [item.id, item])),
+      counterpartiesById: new Map(counterparties.map((row) => [row.id, row])),
+    });
+  } catch {
+    /* ошибки игнорируем */
+  }
+}
+
 export function AiChatActualizationList({ payload }: { payload: ActualizationPayload }) {
   const { timezone } = useDisplayTimezone();
-  const [itemsById, setItemsById] = useState<Map<number, ItemOut>>(new Map());
-  const [counterpartiesById, setCounterpartiesById] = useState<Map<number, CounterpartyOut>>(
-    new Map()
-  );
   const idsKey = useMemo(
     () =>
       [...payload.today, ...payload.overdue]
@@ -235,6 +259,12 @@ export function AiChatActualizationList({ payload }: { payload: ActualizationPay
         .join(","),
     [payload]
   );
+  const [itemsById, setItemsById] = useState<Map<number, ItemOut>>(
+    () => actualizationCache.get(idsKey)?.itemsById ?? new Map()
+  );
+  const [counterpartiesById, setCounterpartiesById] = useState<
+    Map<number, CounterpartyOut>
+  >(() => actualizationCache.get(idsKey)?.counterpartiesById ?? new Map());
   useEffect(() => {
     let cancelled = false;
     void (async () => {
@@ -244,8 +274,13 @@ export function AiChatActualizationList({ payload }: { payload: ActualizationPay
           fetchCounterparties(),
         ]);
         if (cancelled) return;
-        setItemsById(new Map(items.map((item) => [item.id, item])));
-        setCounterpartiesById(new Map(counterparties.map((row) => [row.id, row])));
+        const next: ActualizationCache = {
+          itemsById: new Map(items.map((item) => [item.id, item])),
+          counterpartiesById: new Map(counterparties.map((row) => [row.id, row])),
+        };
+        actualizationCache.set(idsKey, next);
+        setItemsById(next.itemsById);
+        setCounterpartiesById(next.counterpartiesById);
       } catch {
         // Иконка типа остаётся запасным вариантом, если карточки не загрузились.
       }

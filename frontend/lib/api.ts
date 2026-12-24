@@ -3649,6 +3649,7 @@ export type PlanFactTableRow = {
   month_budget_remaining_rub: number | null;
   year_budget_remaining_rub: number | null;
   fact_rub: number;
+  children?: PlanFactTableRow[];
 };
 
 export type PlanFactTableOut = {
@@ -3667,14 +3668,20 @@ export type PlanFactTableOut = {
 
 /** Таблица факт-план по категориям за целый период (неделя / месяц / год). */
 export async function fetchPlanFactTable(params: {
-  periodType: PlanSnapshotPeriodType;
-  periodKey: string;
+  periodType?: PlanSnapshotPeriodType;
+  periodKey?: string;
+  dateFrom?: string;
+  dateTo?: string;
   snapshotId?: number | null;
 }): Promise<PlanFactTableOut> {
-  const qs = new URLSearchParams({
-    period_type: params.periodType,
-    period_key: params.periodKey,
-  });
+  const qs = new URLSearchParams();
+  if (params.dateFrom && params.dateTo) {
+    qs.set("date_from", params.dateFrom);
+    qs.set("date_to", params.dateTo);
+  } else if (params.periodType && params.periodKey) {
+    qs.set("period_type", params.periodType);
+    qs.set("period_key", params.periodKey);
+  }
   if (params.snapshotId != null) qs.set("snapshot_id", String(params.snapshotId));
   const res = await authFetch(`${API_BASE}/plan-snapshots/plan-fact-table?${qs}`);
   if (!res.ok) throw new Error(await readError(res));

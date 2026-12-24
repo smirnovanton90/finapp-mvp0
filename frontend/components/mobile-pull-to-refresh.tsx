@@ -294,15 +294,21 @@ export function MobilePullToRefreshScroll({
   className,
   style,
   children,
+  trackScroll = true,
   ...rest
-}: React.HTMLAttributes<HTMLDivElement>) {
+}: React.HTMLAttributes<HTMLDivElement> & { trackScroll?: boolean }) {
   const api = useContext(PullToRefreshContext);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    api?.setScrollElement(ref.current);
-    return () => api?.setScrollElement(null);
-  }, [api]);
+    if (!api || !trackScroll) return;
+    const el = ref.current;
+    if (!el) return;
+    api.setScrollElement(el);
+    return () => {
+      if (api.getScrollElement() === el) api.setScrollElement(null);
+    };
+  }, [api, trackScroll]);
 
   return (
     <div ref={ref} className={className} style={style} {...rest}>
@@ -312,10 +318,33 @@ export function MobilePullToRefreshScroll({
   );
 }
 
+/**
+ * Регистрирует вложенный скролл-контейнер как цель pull-to-refresh
+ * (для страниц с собственным скроллом, например отчётов).
+ */
+export function usePullToRefreshScrollTarget<T extends HTMLElement>() {
+  const api = useContext(PullToRefreshContext);
+  const ref = useRef<T>(null);
+
+  useEffect(() => {
+    if (!api) return;
+    const el = ref.current;
+    if (!el) return;
+    const previous = api.getScrollElement();
+    api.setScrollElement(el);
+    return () => {
+      if (api.getScrollElement() === el) api.setScrollElement(previous);
+    };
+  }, [api]);
+
+  return ref;
+}
+
 const CONTENT_TRANSITION = "transform 240ms ease";
 
 function screenHeaders(root: HTMLElement) {
-  return Array.from(root.querySelectorAll<HTMLElement>("[data-screen-header]")).filter(
+  const scope = root.closest("[data-mobile-app-shell]") ?? root;
+  return Array.from(scope.querySelectorAll<HTMLElement>("[data-screen-header]")).filter(
     (header) => header.getClientRects().length > 0
   );
 }

@@ -15,9 +15,7 @@ import { dateKeyInTimezone, hasTransactionOccurred, todayDateKey, transactionDat
 import Image from "next/image";
 import Link from "next/link";
 import {
-  ArrowDown,
   ArrowRight,
-  ArrowUp,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -71,10 +69,12 @@ import { CategoryIconImage } from "@/components/category-icon-image";
 import { CurrencyChip, type CurrencyChipTone } from "@/components/currency-chip";
 import { GoalProgressBar } from "@/components/goal-progress-bar";
 import { MobileWidgetStack, WidgetDragHandle } from "@/components/mobile-widget-stack";
+import { MobileCardPress } from "@/components/mobile-card-press";
 import { MobileProfileHeader } from "@/components/mobile-profile-header";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { ITEM_TYPE_LABELS } from "@/lib/item-types";
+import { minorToRubCents } from "@/lib/amount-rub";
 import { getEffectiveItemKind, formatAmount, getItemPrimaryValueCents } from "@/lib/item-utils";
 import { getGoalProgressColor } from "@/lib/goal-progress-color";
 import {
@@ -84,6 +84,7 @@ import {
   transferIconPath,
 } from "@/lib/image-paths";
 import { ACCENT, ACCENT_FILL_LIGHT_SOLID, ACTIVE_TEXT_DARK, BURGUNDY, GREEN, GREEN_TRANSACTION, MODAL_BG, ORANGE, ORANGE_FILL, OVERDUE_FILL, RED, TX_HEADER_EXPENSE_BG, TX_HEADER_INCOME_BG } from "@/lib/colors";
+import { INCOME_SECTION_GRADIENT, LIABILITY_SECTION_GRADIENT } from "@/lib/gradients";
 import { cn } from "@/lib/utils";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import {
@@ -144,273 +145,8 @@ function toggleBudgetPeriodFilter(
 const assetCardSurfaceClass =
   "relative rounded-lg overflow-hidden border-0 outline-none";
 
-const TAP_MOVE_PX = 10;
-const PRESS_DELAY_MS = 80;
-
-/** Уменьшение карточки только на тап. Сдвиг пальца считается скроллом и анимацию отменяет. */
-function MobileCardPress({
-  className,
-  children,
-}: {
-  className?: string;
-  children: React.ReactNode;
-}) {
-  const [pressed, setPressed] = useState(false);
-  const pointRef = useRef<{ x: number; y: number; id: number } | null>(null);
-  const movedRef = useRef(false);
-  const pressTimerRef = useRef<number | null>(null);
-  const releaseTimerRef = useRef<number | null>(null);
-
-  const clearPressTimer = () => {
-    if (pressTimerRef.current != null) {
-      window.clearTimeout(pressTimerRef.current);
-      pressTimerRef.current = null;
-    }
-  };
-
-  return (
-    <div
-      className={cn(
-        "origin-center touch-manipulation transition-transform duration-75 ease-out motion-reduce:transition-none",
-        pressed && "scale-[0.97] motion-reduce:scale-100",
-        className
-      )}
-      onPointerDown={(event) => {
-        if (event.pointerType === "mouse" && event.button !== 0) return;
-        if ((event.target as HTMLElement | null)?.closest("[data-card-press-ignore]")) return;
-        pointRef.current = { x: event.clientX, y: event.clientY, id: event.pointerId };
-        movedRef.current = false;
-        clearPressTimer();
-        if (releaseTimerRef.current != null) {
-          window.clearTimeout(releaseTimerRef.current);
-          releaseTimerRef.current = null;
-        }
-        pressTimerRef.current = window.setTimeout(() => {
-          if (!movedRef.current) setPressed(true);
-        }, PRESS_DELAY_MS);
-      }}
-      onPointerMove={(event) => {
-        const start = pointRef.current;
-        if (!start || event.pointerId !== start.id || movedRef.current) return;
-        const distance = Math.hypot(event.clientX - start.x, event.clientY - start.y);
-        if (distance > TAP_MOVE_PX) {
-          movedRef.current = true;
-          clearPressTimer();
-          setPressed(false);
-        }
-      }}
-      onPointerUp={(event) => {
-        if (pointRef.current && event.pointerId !== pointRef.current.id) return;
-        clearPressTimer();
-        pointRef.current = null;
-        if (!movedRef.current) {
-          setPressed(true);
-          releaseTimerRef.current = window.setTimeout(() => setPressed(false), 90);
-        } else {
-          setPressed(false);
-        }
-        movedRef.current = false;
-      }}
-      onPointerCancel={() => {
-        clearPressTimer();
-        pointRef.current = null;
-        movedRef.current = true;
-        setPressed(false);
-      }}
-    >
-      {children}
-    </div>
-  );
-}
-
 function MobileNumberSkeleton({ className }: { className?: string }) {
   return <Skeleton aria-hidden className={cn("rounded-[4px]", className)} />;
-}
-
-function excludedCategoryNote(count: number) {
-  const mod10 = count % 10;
-  const mod100 = count % 100;
-  const noun =
-    mod10 === 1 && mod100 !== 11
-      ? "категория"
-      : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)
-        ? "категории"
-        : "категорий";
-  return `${count} ${noun} не в сумме`;
-}
-
-const CASHFLOW_SWIPE_EXCLUDE_THRESHOLD_PX = 64;
-const CASHFLOW_SWIPE_MAX_PX = 88;
-const CASHFLOW_SWIPE_DIRECTION_LOCK_PX = 10;
-
-/**
- * Свайп влево — исключить/вернуть категорию в сумме.
- * На десктопе: кнопка по ховеру (свайп мышкой тоже работает).
- * Короткий тап без горизонтального сдвига — переход по href (фильтр транзакций).
- */
-function CashflowCategorySwipeRow({
-  href,
-  isExcluded,
-  onExcludeToggle,
-  children,
-}: {
-  href: string;
-  isExcluded: boolean;
-  onExcludeToggle: () => void;
-  children: React.ReactNode;
-}) {
-  const [offsetX, setOffsetX] = useState(0);
-  const [dragging, setDragging] = useState(false);
-  const startRef = useRef<{ x: number; y: number; id: number } | null>(null);
-  const offsetRef = useRef(0);
-  const axisRef = useRef<"pending" | "h" | "v">("pending");
-  const suppressClickRef = useRef(false);
-
-  const setOffset = (value: number) => {
-    offsetRef.current = value;
-    setOffsetX(value);
-  };
-
-  const resetOffset = () => {
-    setDragging(false);
-    setOffset(0);
-  };
-
-  const actionLabel = isExcluded ? "Вернуть" : "Исключить";
-
-  return (
-    <div className="group/cashflow relative overflow-hidden rounded-[6px]">
-      <div
-        className="pointer-events-none absolute inset-y-0 right-0 flex w-[88px] items-center justify-center md:hidden"
-        aria-hidden
-      >
-        <span
-          className={cn(
-            "text-[11px] font-medium leading-3 tracking-[-0.1px]",
-            isExcluded ? "text-white/70" : "text-[#F87171]"
-          )}
-          style={{
-            opacity: Math.min(1, Math.abs(offsetX) / CASHFLOW_SWIPE_EXCLUDE_THRESHOLD_PX),
-          }}
-        >
-          {actionLabel}
-        </span>
-      </div>
-      <Link
-        href={href}
-        draggable={false}
-        data-card-press-ignore=""
-        aria-pressed={isExcluded}
-        onDragStart={(event) => {
-          // Без этого браузер начинает drag ссылки и срывает свайп мышкой.
-          event.preventDefault();
-        }}
-        onClick={(event) => {
-          if (suppressClickRef.current) {
-            event.preventDefault();
-            suppressClickRef.current = false;
-          }
-        }}
-        onPointerDown={(event) => {
-          if (event.pointerType === "mouse" && event.button !== 0) return;
-          startRef.current = { x: event.clientX, y: event.clientY, id: event.pointerId };
-          axisRef.current = "pending";
-          setDragging(true);
-        }}
-        onPointerMove={(event) => {
-          const start = startRef.current;
-          if (!start || event.pointerId !== start.id) return;
-          const dx = event.clientX - start.x;
-          const dy = event.clientY - start.y;
-          if (axisRef.current === "pending") {
-            if (Math.hypot(dx, dy) < CASHFLOW_SWIPE_DIRECTION_LOCK_PX) return;
-            axisRef.current = Math.abs(dx) > Math.abs(dy) ? "h" : "v";
-            if (axisRef.current === "h") {
-              try {
-                event.currentTarget.setPointerCapture(event.pointerId);
-              } catch {
-                /* ignore */
-              }
-            }
-          }
-          if (axisRef.current !== "h") return;
-          // Только свайп справа налево.
-          const next = Math.max(-CASHFLOW_SWIPE_MAX_PX, Math.min(0, dx));
-          setOffset(next);
-          if (event.cancelable) event.preventDefault();
-        }}
-        onPointerUp={(event) => {
-          const start = startRef.current;
-          if (!start || event.pointerId !== start.id) return;
-          const swiped = axisRef.current === "h" && offsetRef.current <= -CASHFLOW_SWIPE_EXCLUDE_THRESHOLD_PX;
-          const movedHorizontally =
-            axisRef.current === "h" && Math.abs(offsetRef.current) > CASHFLOW_SWIPE_DIRECTION_LOCK_PX;
-          startRef.current = null;
-          axisRef.current = "pending";
-          if (swiped) {
-            suppressClickRef.current = true;
-            onExcludeToggle();
-          } else if (movedHorizontally) {
-            suppressClickRef.current = true;
-          }
-          resetOffset();
-        }}
-        onPointerCancel={() => {
-          startRef.current = null;
-          axisRef.current = "pending";
-          suppressClickRef.current = true;
-          resetOffset();
-        }}
-        className={cn(
-          "relative z-[1] flex min-h-11 w-full items-center gap-2 rounded-[6px] text-left touch-pan-y select-none",
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7F5CFF] active:bg-white/5",
-          dragging ? "transition-none" : "transition-transform duration-200 ease-out motion-reduce:transition-none"
-        )}
-        style={{ transform: `translate3d(${offsetX}px, 0, 0)` }}
-      >
-        {children}
-      </Link>
-      <button
-        type="button"
-        data-card-press-ignore=""
-        aria-label={isExcluded ? "Вернуть в сумму" : "Исключить из суммы"}
-        onClick={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          onExcludeToggle();
-        }}
-        className={cn(
-          "pointer-events-none absolute inset-y-0 right-0 z-[2] hidden items-center pl-6 pr-1",
-          "bg-gradient-to-l from-[#14152F] from-60% to-transparent",
-          "text-[11px] font-medium leading-3 tracking-[-0.1px]",
-          "opacity-0 transition-opacity duration-150",
-          "md:flex md:group-hover/cashflow:opacity-100 md:focus-visible:opacity-100",
-          "focus-visible:outline-none",
-          isExcluded ? "text-white/70" : "text-[#F87171]"
-        )}
-      >
-        <span className="pointer-events-none rounded-[6px] px-2 py-1.5 hover:bg-white/5 focus-visible:ring-2 focus-visible:ring-[#7F5CFF] md:group-hover/cashflow:pointer-events-auto md:focus-visible:pointer-events-auto">
-          {actionLabel}
-        </span>
-      </button>
-    </div>
-  );
-}
-
-function CashflowStrike({
-  on,
-  delay = false,
-}: {
-  on: boolean;
-  delay?: boolean;
-}) {
-  return (
-    <span
-      aria-hidden
-      data-on={on ? "true" : "false"}
-      className={delay ? "cashflow-strike cashflow-strike-late" : "cashflow-strike"}
-    />
-  );
 }
 
 function MobileAdvisorRefreshButton({
@@ -1070,6 +806,7 @@ function buildCashflowBucketGroups(
 
 type CategoryBreakdownRow = {
   label: string;
+  categoryId?: number | null;
   value: number;
   /** Текущий открытый план по категории (сегодня и позже в периоде). */
   planned?: number;
@@ -1077,6 +814,13 @@ type CategoryBreakdownRow = {
   overdue?: number;
   /** Остаток бюджетов по top-level категории. */
   budgetGap?: number;
+};
+
+type CashflowTreeCategory = {
+  id: number;
+  name: string;
+  value: number;
+  children: CashflowTreeCategory[];
 };
 
 type CategoryBreakdown = {
@@ -1124,6 +868,7 @@ function categoryRows(
 ): CategoryBreakdownRow[] {
   const rows = (direction?.categories ?? []).map((category) => ({
     label: category.name,
+    categoryId: category.category_id,
     value: category.rub_cents,
     ...splitCategoryPlanned(category),
     budgetGap: budgetGapByLabel?.get(category.name) ?? 0,
@@ -1132,7 +877,14 @@ function categoryRows(
     for (const [label, gap] of budgetGapByLabel) {
       if (gap <= 0) continue;
       if (rows.some((row) => row.label === label)) continue;
-      rows.push({ label, value: 0, planned: 0, overdue: 0, budgetGap: gap });
+      rows.push({
+        label,
+        categoryId: null,
+        value: 0,
+        planned: 0,
+        overdue: 0,
+        budgetGap: gap,
+      });
     }
   }
   return rows.filter(
@@ -1863,10 +1615,8 @@ export default function DashboardPage() {
     income: false,
     expense: false,
   });
-  const [excludedCashflowLabels, setExcludedCashflowLabels] = useState<{
-    income: Record<string, boolean>;
-    expense: Record<string, boolean>;
-  }>({ income: {}, expense: {} });
+  const [expandedCashflowCategoryIds, setExpandedCashflowCategoryIds] =
+    useState<Set<number>>(() => new Set());
   const [periodStartKey, setPeriodStartKey] = useState(
     () => getMonthRangeKeysForDateKey(todayDateKey(displayTimezone)).startKey
   );
@@ -2043,6 +1793,10 @@ export default function DashboardPage() {
     return map;
   }, [fxRates]);
 
+  const itemsById = useMemo(
+    () => new Map(items.map((item) => [item.id, item])),
+    [items]
+  );
   const categoryLookup = useMemo(
     () => buildCategoryLookup(categoryNodes),
     [categoryNodes]
@@ -2457,18 +2211,14 @@ export default function DashboardPage() {
     setCashflowExpanded((prev) => ({ ...prev, [direction]: !prev[direction] }));
   }, []);
 
-  const toggleExcludedCashflowCategory = useCallback(
-    (direction: "income" | "expense", label: string) => {
-      setExcludedCashflowLabels((prev) => ({
-        ...prev,
-        [direction]: {
-          ...prev[direction],
-          [label]: !prev[direction][label],
-        },
-      }));
-    },
-    []
-  );
+  const toggleCashflowCategoryExpanded = useCallback((id: number) => {
+    setExpandedCashflowCategoryIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
 
   const cashflowFilterSelectedKeys = useMemo(
     () =>
@@ -2722,6 +2472,129 @@ export default function DashboardPage() {
     });
     return latest;
   }, [fxRatesByDate, todayKey]);
+
+  const cashflowCategoryChildrenByDirection = useMemo(() => {
+    const build = (direction: "INCOME" | "EXPENSE") => {
+      const result = new Map<number, CashflowTreeCategory[]>();
+      if (!txs.length || !periodStartKey || !periodEndKey) return result;
+      const exact = new Map<
+        number,
+        { actual: number; planned: number; overdue: number }
+      >();
+      txs.forEach((tx) => {
+        if (tx.is_split_parent) return;
+        const bucket = classifyCashflowBucket(
+          tx,
+          direction,
+          periodStartKey,
+          periodEndKey,
+          todayKey
+        );
+        if (!bucket || tx.category_id == null) return;
+        const dateKey = transactionDateKey(tx.transaction_date, tx.timezone);
+        if (!dateKey) return;
+        const code = (
+          itemsById.get(tx.primary_item_id)?.currency_code ?? "RUB"
+        ).toUpperCase();
+        const rate =
+          code === "RUB"
+            ? 1
+            : getRateForDate(
+                fxRatesByDate,
+                dateKey,
+                code,
+                latestRatesByCurrency,
+                todayKey
+              );
+        const rub = minorToRubCents(tx.amount, code, rate);
+        if (rub == null || rub <= 0) return;
+        const rec = exact.get(tx.category_id) ?? {
+          actual: 0,
+          planned: 0,
+          overdue: 0,
+        };
+        if (bucket === "actual") rec.actual += rub;
+        else if (bucket === "planned") rec.planned += rub;
+        else rec.overdue += rub;
+        exact.set(tx.category_id, rec);
+      });
+      type RawTreeNode = {
+        id: number;
+        name: string;
+        actual: number;
+        planned: number;
+        overdue: number;
+        children: RawTreeNode[];
+      };
+      const buildRaw = (node: CategoryNode): RawTreeNode | null => {
+        if (
+          node.enabled === false ||
+          node.archived_at ||
+          (node.scope !== direction && node.scope !== "BOTH")
+        ) {
+          return null;
+        }
+        const children = (node.children ?? [])
+          .map(buildRaw)
+          .filter((child): child is RawTreeNode => child != null);
+        const own = exact.get(node.id);
+        if (!own && children.length === 0) return null;
+        let actual = own?.actual ?? 0;
+        let planned = own?.planned ?? 0;
+        let overdue = own?.overdue ?? 0;
+        children.forEach((child) => {
+          actual += child.actual;
+          planned += child.planned;
+          overdue += child.overdue;
+        });
+        return {
+          id: node.id,
+          name: node.name,
+          actual,
+          planned,
+          overdue,
+          children,
+        };
+      };
+      const toDisplay = (raw: RawTreeNode): CashflowTreeCategory | null => {
+        const value = cashflowAmountForLayers(
+          raw.actual,
+          raw.planned,
+          raw.overdue,
+          0,
+          cashflowLayers
+        );
+        const children = raw.children
+          .map(toDisplay)
+          .filter((child): child is CashflowTreeCategory => child != null)
+          .sort((a, b) => b.value - a.value);
+        if (value <= 0 && children.length === 0) return null;
+        return { id: raw.id, name: raw.name, value, children };
+      };
+      categoryNodes.forEach((node) => {
+        const raw = buildRaw(node);
+        if (!raw) return;
+        const display = toDisplay(raw);
+        if (!display || display.children.length === 0) return;
+        result.set(node.id, display.children);
+      });
+      return result;
+    };
+    return {
+      INCOME: build("INCOME"),
+      EXPENSE: build("EXPENSE"),
+    };
+  }, [
+    txs,
+    periodStartKey,
+    periodEndKey,
+    todayKey,
+    itemsById,
+    fxRatesByDate,
+    latestRatesByCurrency,
+    categoryNodes,
+    cashflowLayers,
+  ]);
 
   useEffect(() => {
     if (!needsRates || rateFetchKeys.length === 0) return;
@@ -3396,7 +3269,6 @@ export default function DashboardPage() {
   const renderMobileCategoryRows = (direction: "income" | "expense") => {
     const apiDirection = direction === "income" ? "INCOME" : "EXPENSE";
     const rows = mobileCashflowRows(apiDirection);
-    const excluded = excludedCashflowLabels[direction];
     const amountColor = direction === "income" ? GREEN : RED;
     if (cashflowLoading) {
       return (
@@ -3415,60 +3287,84 @@ export default function DashboardPage() {
       return <p className="text-sm leading-4 text-white/55">Нет операций</p>;
     }
     const planLayerOn = cashflowLayers.planned || cashflowLayers.overdue;
-    const bucket = planLayerOn && cashflowLayers.fact
-      ? ("fact_plan" as const)
-      : planLayerOn && !cashflowLayers.fact
-        ? ("planned" as const)
-        : ("actual" as const);
-    return (
-      <div className="flex flex-col">
-        {rows.map((row) => {
-          const isExcluded = Boolean(excluded[row.label]);
-          const isUncategorized = row.label === UNCATEGORIZED_LABEL;
-          const categoryId =
-            categoryLookup.pathToId.get(makeCategoryPathKey(row.label)) ?? null;
-          const configuredIconName = CATEGORY_ICON_NAME_BY_L1[row.label];
-          const FallbackIcon =
-            (configuredIconName ? CATEGORY_ICON_BY_NAME[configuredIconName] : undefined) ??
-            topLevelIconByLabel.get(row.label) ??
-            CATEGORY_ICON_FALLBACK;
-          const displayAmount = cashflowAmountForLayers(
-            row.value,
-            row.planned,
-            row.overdue,
-            row.budgetGap ?? 0,
-            cashflowLayers
-          );
-          const amountLabel =
-            direction === "expense"
-              ? `−${formatRub(displayAmount)}`
-              : formatRub(displayAmount);
-          const href = buildCashflowTransactionsHref({
-            direction: apiDirection,
-            bucket,
-            periodStartKey,
-            periodEndKey,
-            categoryL1: isUncategorized ? null : row.label,
-            uncategorized: isUncategorized,
-          });
-          return (
-            <CashflowCategorySwipeRow
-              key={`${row.bucket}-${row.label}`}
-              href={href}
-              isExcluded={isExcluded}
-              onExcludeToggle={() =>
-                toggleExcludedCashflowCategory(direction, row.label)
-              }
-            >
-              <span
-                className={cn(
-                  "shrink-0 transition-opacity duration-300 motion-reduce:transition-none",
-                  isExcluded ? "opacity-45" : "opacity-100"
-                )}
+    const bucket =
+      planLayerOn && cashflowLayers.fact
+        ? ("fact_plan" as const)
+        : planLayerOn && !cashflowLayers.fact
+          ? ("planned" as const)
+          : ("actual" as const);
+    const childrenByRoot = cashflowCategoryChildrenByDirection[apiDirection];
+    const renderTreeRow = (
+      node: {
+        id: number | null;
+        name: string;
+        value: number;
+        children: CashflowTreeCategory[];
+      },
+      depth: number
+    ): React.ReactNode => {
+      const hasChildren = node.children.length > 0;
+      const isExpanded =
+        node.id != null && expandedCashflowCategoryIds.has(node.id);
+      const isUncategorized = node.name === UNCATEGORIZED_LABEL;
+      const configuredIconName = CATEGORY_ICON_NAME_BY_L1[node.name];
+      const FallbackIcon =
+        (configuredIconName
+          ? CATEGORY_ICON_BY_NAME[configuredIconName]
+          : undefined) ??
+        topLevelIconByLabel.get(node.name) ??
+        CATEGORY_ICON_FALLBACK;
+      const href = buildCashflowTransactionsHref({
+        direction: apiDirection,
+        bucket,
+        periodStartKey,
+        periodEndKey,
+        categoryId: isUncategorized ? null : node.id,
+        uncategorized: isUncategorized,
+      });
+      return (
+        <div key={`${node.id ?? node.name}-${depth}`}>
+          <div className="flex min-h-11 items-center gap-2">
+            {hasChildren ? (
+              <button
+                type="button"
+                aria-expanded={isExpanded}
+                aria-label={
+                  isExpanded
+                    ? "Свернуть подкатегории"
+                    : "Развернуть подкатегории"
+                }
+                className="grid size-7 shrink-0 place-items-center rounded-[6px] active:scale-95"
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  if (node.id != null) toggleCashflowCategoryExpanded(node.id);
+                }}
               >
-                {categoryId != null ? (
+                <Image
+                  src="/images/navigation/expand.png"
+                  alt=""
+                  width={18}
+                  height={18}
+                  unoptimized
+                  draggable={false}
+                  className={cn(
+                    "size-[18px] object-contain transition-transform",
+                    isExpanded && "rotate-180"
+                  )}
+                />
+              </button>
+            ) : (
+              <span className="size-7 shrink-0" aria-hidden />
+            )}
+            <Link
+              href={href}
+              className="flex min-w-0 flex-1 items-center gap-2 rounded-[6px] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7F5CFF] active:bg-white/5"
+            >
+              <span className="shrink-0">
+                {node.id != null ? (
                   <CategoryIconImage
-                    categoryId={categoryId}
+                    categoryId={node.id}
                     categoryLookup={categoryLookup}
                     apiBase={API_BASE}
                     size={28}
@@ -3481,71 +3377,62 @@ export default function DashboardPage() {
                   </span>
                 )}
               </span>
-              <span className="flex min-w-0 flex-1">
-                <span className="relative inline-grid min-w-0 max-w-full">
-                  <span className="col-start-1 row-start-1 truncate text-sm leading-4 text-white/55">
-                    {row.label}
-                  </span>
-                  <CashflowStrike on={isExcluded} />
-                </span>
+              <span className="min-w-0 flex-1 truncate text-sm leading-4 text-white/55">
+                {node.name}
               </span>
-              <span className="sr-only">
-                {isExcluded
-                  ? ", не в сумме. Свайп влево или кнопка «Вернуть» — вернуть в сумму. Нажмите — открыть транзакции"
-                  : ". Свайп влево или кнопка «Исключить» — исключить из суммы. Нажмите — открыть транзакции"}
+              <span
+                className="shrink-0 text-base font-medium leading-[18px] tabular-nums"
+                style={{ color: amountColor }}
+              >
+                {direction === "expense"
+                  ? `−${formatRub(node.value)}`
+                  : formatRub(node.value)}
               </span>
-              <span className="relative shrink-0">
-                <span
-                  className={cn(
-                    "transition-[color,opacity] duration-300 motion-reduce:transition-none",
-                    isExcluded ? "opacity-55" : "opacity-100"
-                  )}
-                >
-                  <span
-                    className="text-base font-medium leading-[18px] tabular-nums"
-                    style={{ color: amountColor }}
-                  >
-                    {amountLabel}
-                  </span>
-                </span>
-                <CashflowStrike on={isExcluded} delay />
-              </span>
-            </CashflowCategorySwipeRow>
+            </Link>
+          </div>
+          {hasChildren && isExpanded ? (
+            <div className="pl-6">
+              {node.children.map((child) => renderTreeRow(child, depth + 1))}
+            </div>
+          ) : null}
+        </div>
+      );
+    };
+    return (
+      <div className="flex flex-col">
+        {rows.map((row) => {
+          const rootCategoryId =
+            categoryLookup.pathToId.get(makeCategoryPathKey(row.label)) ?? null;
+          const displayAmount = cashflowAmountForLayers(
+            row.value,
+            row.planned,
+            row.overdue,
+            row.budgetGap ?? 0,
+            cashflowLayers
+          );
+          const children =
+            rootCategoryId != null
+              ? childrenByRoot.get(rootCategoryId) ?? []
+              : [];
+          return renderTreeRow(
+            {
+              id: rootCategoryId,
+              name: row.label,
+              value: displayAmount,
+              children,
+            },
+            0
           );
         })}
       </div>
     );
   };
 
-  const renderMobileCashflowCard = (direction: "income" | "expense") => {
-    const expanded = cashflowExpanded[direction];
+  const getCashflowLayerTotal = (direction: "income" | "expense") => {
     const fullTotal =
-      direction === "income" ? displayIncomeCashflow.total : displayExpenseCashflow.total;
-    const rows = mobileCashflowRows(direction === "income" ? "INCOME" : "EXPENSE");
-    const excluded = excludedCashflowLabels[direction];
-    const excludedLabels = new Set(
-      rows.filter((row) => excluded[row.label]).map((row) => row.label)
-    );
-    const excludedSum = rows.reduce(
-      (sum, row) => (excludedLabels.has(row.label) ? sum + row.value : sum),
-      0
-    );
-    const excludedPlannedSum = rows.reduce(
-      (sum, row) =>
-        excludedLabels.has(row.label) ? sum + (row.planned ?? 0) : sum,
-      0
-    );
-    const excludedOverdueSum = rows.reduce(
-      (sum, row) =>
-        excludedLabels.has(row.label) ? sum + (row.overdue ?? 0) : sum,
-      0
-    );
-    const excludedBudgetSum = rows.reduce(
-      (sum, row) =>
-        excludedLabels.has(row.label) ? sum + (row.budgetGap ?? 0) : sum,
-      0
-    );
-    const factTotal = Math.max(0, fullTotal - excludedSum);
+      direction === "income"
+        ? displayIncomeCashflow.total
+        : displayExpenseCashflow.total;
     const plannedFull =
       direction === "income"
         ? (periodCashflow?.planned_income_rub_cents ?? 0)
@@ -3556,43 +3443,44 @@ export default function DashboardPage() {
         ? (periodCashflow?.overdue_planned_income_rub_cents ?? 0)
         : (periodCashflow?.overdue_planned_expense_rub_cents ?? 0);
     const currentPlanFull = Math.max(0, plannedFull - overdueFull);
-    const planTotal = Math.max(0, currentPlanFull - excludedPlannedSum);
-    const overdueTotal = Math.max(0, overdueFull - excludedOverdueSum);
     const budgetFull =
       direction === "income"
         ? incomeBudgetGaps.incomeGapTotal
         : expenseBudgetGaps.expenseGapTotal;
-    const budgetTotal = Math.max(0, budgetFull - excludedBudgetSum);
-    const total = cashflowAmountForLayers(
-      factTotal,
-      planTotal,
-      overdueTotal,
-      budgetTotal,
+    return cashflowAmountForLayers(
+      fullTotal,
+      currentPlanFull,
+      overdueFull,
+      budgetFull,
       cashflowLayers
     );
+  };
+
+  const renderMobileCashflowCard = (direction: "income" | "expense") => {
+    const expanded = cashflowExpanded[direction];
+    const total = getCashflowLayerTotal(direction);
     const sign = direction === "income" ? "+" : "−";
     const signColor = direction === "income" ? GREEN : RED;
-    const headerBg = direction === "income" ? TX_HEADER_INCOME_BG : TX_HEADER_EXPENSE_BG;
-    const excludedNote =
-      !cashflowLoading && excludedLabels.size > 0
-        ? excludedCategoryNote(excludedLabels.size)
-        : null;
+    const headerBg =
+      direction === "income"
+        ? INCOME_SECTION_GRADIENT
+        : LIABILITY_SECTION_GRADIENT;
     return (
       <MobileCardPress className="overflow-hidden rounded-[10px]">
         <div
           className="flex items-center gap-3 px-6 py-[18px]"
-          style={{ backgroundColor: headerBg }}
+          style={{ background: headerBg }}
         >
           <button
             type="button"
             onClick={() => toggleCashflowExpand(direction)}
-            className={cn(
-              "flex min-w-0 flex-1 gap-3 text-left",
-              excludedNote ? "items-start" : "items-center"
-            )}
+            className="flex min-w-0 flex-1 items-center gap-3 text-left"
             aria-expanded={expanded}
           >
-            <span className="text-[28px] font-semibold leading-7" style={{ color: signColor }}>
+            <span
+              className="text-[28px] font-semibold leading-7"
+              style={{ color: signColor }}
+            >
               {sign}
             </span>
             <span className="min-w-0 flex-1">
@@ -3606,11 +3494,6 @@ export default function DashboardPage() {
                   {formatRub(total)}
                 </span>
               )}
-              {excludedNote ? (
-                <span className="mt-1 block truncate text-xs leading-4 text-white/70">
-                  {excludedNote}
-                </span>
-              ) : null}
             </span>
           </button>
           <button
@@ -3619,19 +3502,57 @@ export default function DashboardPage() {
             aria-label={expanded ? "Свернуть категории" : "Показать категории"}
             className="grid size-9 shrink-0 place-items-center text-white/85"
           >
-            {expanded ? (
-              <ArrowUp className="size-5" strokeWidth={2} />
-            ) : (
-              <ArrowDown className="size-5" strokeWidth={2} />
-            )}
+            <Image
+              src="/images/navigation/expand.png"
+              alt=""
+              width={24}
+              height={24}
+              unoptimized
+              draggable={false}
+              className={cn(
+                "size-6 object-contain transition-transform",
+                expanded && "rotate-180"
+              )}
+            />
           </button>
         </div>
         {expanded ? (
-          <div className="px-6 py-[18px]" style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
+          <div
+            className="px-6 py-[18px]"
+            style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+          >
             {renderMobileCategoryRows(direction)}
           </div>
         ) : null}
       </MobileCardPress>
+    );
+  };
+
+  const renderMobileFreeRemainderCard = () => {
+    const total =
+      getCashflowLayerTotal("income") - getCashflowLayerTotal("expense");
+    const isNegative = total < 0;
+    const sign = isNegative ? "−" : "+";
+    const tone = isNegative ? RED : GREEN;
+    const fill = isNegative
+      ? "rgba(251, 76, 79, 0.22)"
+      : "rgba(52, 211, 153, 0.22)";
+    return (
+      <div className="flex justify-center">
+        <div
+          className="inline-flex max-w-full items-center justify-center gap-1.5 rounded-[9px] px-3.5 py-1.5 text-xl font-semibold leading-7 tabular-nums sm:text-2xl"
+          style={{ backgroundColor: fill, color: tone }}
+        >
+          {cashflowLoading ? (
+            <MobileNumberSkeleton className="h-7 w-28" />
+          ) : (
+            <>
+              <span>{sign}</span>
+              <span className="whitespace-nowrap">{formatRub(Math.abs(total))}</span>
+            </>
+          )}
+        </div>
+      </div>
     );
   };
 
@@ -3881,6 +3802,7 @@ export default function DashboardPage() {
             </div>
             {renderMobileCashflowCard("income")}
             {renderMobileCashflowCard("expense")}
+            {renderMobileFreeRemainderCard()}
           </section>
 
               ),

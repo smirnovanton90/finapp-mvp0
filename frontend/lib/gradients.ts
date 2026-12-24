@@ -14,6 +14,10 @@ export const ASSET_SECTION_GRADIENT =
 export const LIABILITY_SECTION_GRADIENT =
   "linear-gradient(90deg, #3A1A52 0%, #6B1D4A 52%, #7A2040 100%)";
 
+/** Плашка доходов в отчёте «Доходы и расходы»: зелёно-бирюзовый градиент. */
+export const INCOME_SECTION_GRADIENT =
+  "linear-gradient(90deg, #0D5A4B 0%, #1B7A57 52%, #2A5A7A 100%)";
+
 /** Градиент голубой: линейный от #0082D3 до #4D3BF6 */
 export const BLUE_GRADIENT = "linear-gradient(90deg, #0082D3 0%, #4D3BF6 100%)";
 

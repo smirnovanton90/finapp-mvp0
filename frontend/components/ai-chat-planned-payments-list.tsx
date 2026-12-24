@@ -138,6 +138,40 @@ function PlannedPaymentBlock({
   );
 }
 
+type PlannedPaymentsCache = {
+  transactionsById: Map<number, TransactionOut>;
+  itemsById: Map<number, ItemOut>;
+  counterpartiesById: Map<number, CounterpartyOut>;
+  categories: CategoryNode[];
+};
+
+const plannedPaymentsCache = new Map<string, PlannedPaymentsCache>();
+
+/** Прогревает данные плановых платежей до показа ленты. */
+export async function preloadAiChatPlannedPayments(payload: PlannedPaymentPayload) {
+  const ids = [...payload.today, ...payload.overdue];
+  const idsKey = ids.join(",");
+  if (!idsKey || ids.length > CHAT_CARD_LIMIT || plannedPaymentsCache.has(idsKey)) return;
+  const loadIds = ids.filter((id) => Number.isFinite(id) && id > 0);
+  if (!loadIds.length) return;
+  try {
+    const [transactions, items, counterparties, categories] = await Promise.all([
+      fetchAllTransactionsPaged({ ids: loadIds, transaction_type: ["PLANNED"] }),
+      fetchItems({ includeArchived: true, includeClosed: true }),
+      fetchCounterparties({ include_deleted: true }),
+      fetchCategories(),
+    ]);
+    plannedPaymentsCache.set(idsKey, {
+      transactionsById: new Map(transactions.map((row) => [row.id, row])),
+      itemsById: new Map(items.map((item) => [item.id, item])),
+      counterpartiesById: new Map(counterparties.map((row) => [row.id, row])),
+      categories,
+    });
+  } catch {
+    /* ошибки игнорируем */
+  }
+}
+
 export function AiChatPlannedPaymentsList({
   payload,
   todayTitle = "Сегодня",
@@ -145,20 +179,24 @@ export function AiChatPlannedPaymentsList({
   payload: PlannedPaymentPayload;
   todayTitle?: string;
 }) {
-  const [transactionsById, setTransactionsById] = useState<Map<number, TransactionOut>>(
-    new Map()
-  );
-  const [itemsById, setItemsById] = useState<Map<number, ItemOut>>(new Map());
-  const [counterpartiesById, setCounterpartiesById] = useState<Map<number, CounterpartyOut>>(
-    new Map()
-  );
-  const [categories, setCategories] = useState<CategoryNode[]>([]);
   const ids = useMemo(
     () => [...payload.today, ...payload.overdue],
     [payload]
   );
   const idsKey = ids.join(",");
   const overLimit = ids.length > CHAT_CARD_LIMIT;
+  const [transactionsById, setTransactionsById] = useState<Map<number, TransactionOut>>(
+    () => plannedPaymentsCache.get(idsKey)?.transactionsById ?? new Map()
+  );
+  const [itemsById, setItemsById] = useState<Map<number, ItemOut>>(
+    () => plannedPaymentsCache.get(idsKey)?.itemsById ?? new Map()
+  );
+  const [counterpartiesById, setCounterpartiesById] = useState<Map<number, CounterpartyOut>>(
+    () => plannedPaymentsCache.get(idsKey)?.counterpartiesById ?? new Map()
+  );
+  const [categories, setCategories] = useState<CategoryNode[]>(
+    () => plannedPaymentsCache.get(idsKey)?.categories ?? []
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -177,12 +215,21 @@ export function AiChatPlannedPaymentsList({
           fetchCategories(),
         ]);
         if (cancelled) return;
-        setTransactionsById(new Map(transactions.map((row) => [row.id, row])));
-        setItemsById(new Map(items.map((item) => [item.id, item])));
-        setCounterpartiesById(new Map(counterparties.map((row) => [row.id, row])));
-        setCategories(nextCategories);
+        const next: PlannedPaymentsCache = {
+          transactionsById: new Map(transactions.map((row) => [row.id, row])),
+          itemsById: new Map(items.map((item) => [item.id, item])),
+          counterpartiesById: new Map(counterparties.map((row) => [row.id, row])),
+          categories: nextCategories,
+        };
+        plannedPaymentsCache.set(idsKey, next);
+        setTransactionsById(next.transactionsById);
+        setItemsById(next.itemsById);
+        setCounterpartiesById(next.counterpartiesById);
+        setCategories(next.categories);
       } catch {
-        if (!cancelled) setTransactionsById(new Map());
+        if (!cancelled && !plannedPaymentsCache.has(idsKey)) {
+          setTransactionsById(new Map());
+        }
       }
     })();
     return () => {

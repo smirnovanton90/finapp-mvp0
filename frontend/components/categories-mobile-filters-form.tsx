@@ -6,6 +6,7 @@ import {
   MobileFilterChips,
 } from "@/components/mobile-filter-chips";
 import { FilterSectionTitle } from "@/components/filter-section-title";
+import { FILTER_CHIP_ICON_SRC } from "@/components/quick-filter-chip";
 import { MobileSearchField } from "@/components/mobile-search-field";
 import { GREEN, RED } from "@/lib/colors";
 
@@ -59,11 +60,13 @@ export function CategoriesMobileFiltersForm(props: CategoriesMobileFiltersFormPr
               value: "INCOME",
               label: "Доход",
               activeColor: DIRECTION_CHIP_ACTIVE_COLORS.INCOME,
+              iconSrc: FILTER_CHIP_ICON_SRC.income,
             },
             {
               value: "EXPENSE",
               label: "Расход",
               activeColor: DIRECTION_CHIP_ACTIVE_COLORS.EXPENSE,
+              iconSrc: FILTER_CHIP_ICON_SRC.expense,
             },
           ]}
           value={props.scopeFilter}
@@ -84,9 +87,9 @@ export function CategoriesMobileFiltersForm(props: CategoriesMobileFiltersFormPr
         <MobileFilterChips
           multiple
           options={[
-            { value: "default", label: "Системные" },
-            { value: "added", label: "Мои" },
-            { value: "finatik", label: "Финатик" },
+            { value: "default", label: "Системные", iconSrc: FILTER_CHIP_ICON_SRC.settings },
+            { value: "added", label: "Мои", iconSrc: FILTER_CHIP_ICON_SRC.creator },
+            { value: "finatik", label: "Финатик", iconSrc: FILTER_CHIP_ICON_SRC.finatik },
           ]}
           value={props.sourceFilter}
           onChange={(next) =>

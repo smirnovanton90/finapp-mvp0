@@ -193,7 +193,7 @@
   --chart-4: oklch(0.627 0.265 303.9);
   --chart-5: oklch(0.645 0.246 16.439);
   /* Sidebar background in dark theme: #191732 (100%) */
-  --sidebar: #191732;
+  --sidebar: #14152F;
   --sidebar-foreground: rgba(255, 255, 255, 0.85);
   --sidebar-primary: oklch(0.488 0.243 264.376);
   --sidebar-primary-foreground: rgba(255, 255, 255, 0.85);
@@ -607,17 +607,7 @@
     transform: rotate(360deg);
   }
 }
-/* Живой фон (отчёты, AI-чат): тот же перелив, что на онбординге, под контентом. */
-.ambient-gradient-bg {
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  overflow: hidden;
-  pointer-events: none;
-  background: #040308;
-}
-.onboarding-wash-orbit,
-.ambient-gradient-orbit {
+.onboarding-wash-orbit {
   --orbit-size: max(170vw, 170vh);
   position: absolute;
   top: calc(50% - var(--orbit-size) / 2);
@@ -645,17 +635,13 @@
 }
 .onboarding-wash-a,
 .onboarding-wash-b,
-.onboarding-wash-c,
-.ambient-gradient-wash-a,
-.ambient-gradient-wash-b,
-.ambient-gradient-wash-c {
+.onboarding-wash-c {
   position: absolute;
   border-radius: 9999px;
   filter: blur(28px);
   will-change: transform;
 }
-.onboarding-wash-a,
-.ambient-gradient-wash-a {
+.onboarding-wash-a {
   top: -12%;
   left: 8%;
   width: 84%;
@@ -663,8 +649,7 @@
   background: radial-gradient(circle, rgba(148, 135, 243, 0.95) 0%, rgba(85, 68, 209, 0.55) 42%, transparent 72%);
   animation: onboarding-wash-a 14s ease-in-out infinite;
 }
-.onboarding-wash-b,
-.ambient-gradient-wash-b {
+.onboarding-wash-b {
   top: 18%;
   right: -18%;
   width: 70%;
@@ -672,14 +657,233 @@
   background: radial-gradient(circle, rgba(179, 63, 119, 0.7) 0%, rgba(127, 92, 255, 0.28) 48%, transparent 72%);
   animation: onboarding-wash-b 18s ease-in-out infinite;
 }
-.onboarding-wash-c,
-.ambient-gradient-wash-c {
+.onboarding-wash-c {
   top: 8%;
   left: -20%;
   width: 62%;
   height: 36%;
   background: radial-gradient(circle, rgba(52, 211, 153, 0.45) 0%, rgba(36, 145, 255, 0.2) 46%, transparent 70%);
   animation: onboarding-wash-c 16s ease-in-out infinite;
+}
+
+/* Живой фон (отчёты, AI-чат): «северное сияние» — глубокий синий с бирюзовыми,
+   голубыми и тёплыми янтарными переливами. */
+.ambient-gradient-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(120% 100% at 50% 0%, #081126 0%, #040815 48%, #01030A 100%);
+}
+.ambient-gradient-bg::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(rgba(2, 4, 10, 0.34), rgba(2, 4, 10, 0.34)),
+    radial-gradient(120% 90% at 50% 40%, transparent 38%, rgba(1, 2, 8, 0.68) 100%);
+}
+/* AI-чат: фон и анимация как на онбординге. */
+.ambient-gradient-bg-onboarding {
+  background: #000000;
+}
+.ambient-gradient-bg-onboarding::after {
+  display: none;
+}
+.ambient-gradient-ribbon {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(64px);
+  mix-blend-mode: screen;
+  pointer-events: none;
+  will-change: transform;
+}
+.ambient-gradient-ribbon-a {
+  top: -34%;
+  left: -28%;
+  width: 158%;
+  height: 106%;
+  background: linear-gradient(
+    102deg,
+    transparent 6%,
+    rgba(45, 212, 191, 0.34) 22%,
+    rgba(34, 211, 238, 0.5) 34%,
+    rgba(59, 130, 246, 0.34) 46%,
+    transparent 56%,
+    rgba(99, 102, 241, 0.28) 68%,
+    transparent 82%
+  );
+  transform: rotate(-10deg);
+  animation: ambient-ribbon-a 32s ease-in-out infinite alternate;
+}
+.ambient-gradient-ribbon-b {
+  top: 6%;
+  left: -32%;
+  width: 164%;
+  height: 96%;
+  background: linear-gradient(
+    76deg,
+    transparent 6%,
+    rgba(251, 146, 60, 0.3) 24%,
+    rgba(250, 204, 21, 0.2) 32%,
+    transparent 44%,
+    rgba(56, 189, 248, 0.38) 58%,
+    rgba(45, 212, 191, 0.28) 70%,
+    transparent 86%
+  );
+  transform: rotate(12deg);
+  animation: ambient-ribbon-b 38s ease-in-out infinite alternate;
+}
+.ambient-gradient-orb {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(42px);
+  mix-blend-mode: screen;
+  pointer-events: none;
+  will-change: transform;
+}
+.ambient-gradient-orb-teal {
+  top: -10%;
+  left: 2%;
+  width: 54%;
+  height: 50%;
+  background: radial-gradient(circle, rgba(45, 212, 191, 0.58) 0%, rgba(14, 165, 233, 0.24) 46%, transparent 72%);
+  animation: ambient-orb-teal 24s ease-in-out infinite alternate;
+}
+.ambient-gradient-orb-blue {
+  top: -12%;
+  right: -4%;
+  width: 58%;
+  height: 54%;
+  background: radial-gradient(circle, rgba(59, 130, 246, 0.55) 0%, rgba(99, 102, 241, 0.24) 46%, transparent 72%);
+  animation: ambient-orb-blue 30s ease-in-out infinite alternate;
+}
+.ambient-gradient-orb-amber {
+  bottom: -24%;
+  right: 2%;
+  width: 52%;
+  height: 48%;
+  background: radial-gradient(circle, rgba(251, 146, 60, 0.42) 0%, rgba(245, 158, 11, 0.18) 46%, transparent 72%);
+  animation: ambient-orb-amber 28s ease-in-out infinite alternate;
+}
+.ambient-gradient-orb-indigo {
+  bottom: -22%;
+  left: -8%;
+  width: 48%;
+  height: 46%;
+  background: radial-gradient(circle, rgba(129, 140, 248, 0.42) 0%, rgba(99, 102, 241, 0.18) 48%, transparent 72%);
+  animation: ambient-orb-indigo 26s ease-in-out infinite alternate;
+}
+@keyframes ambient-ribbon-a {
+  0% {
+    transform: translate3d(-4%, -2%, 0) rotate(-10deg) scale(1);
+  }
+  100% {
+    transform: translate3d(6%, 5%, 0) rotate(-5deg) scale(1.08);
+  }
+}
+@keyframes ambient-ribbon-b {
+  0% {
+    transform: translate3d(4%, 3%, 0) rotate(12deg) scale(1.04);
+  }
+  100% {
+    transform: translate3d(-6%, -3%, 0) rotate(16deg) scale(0.98);
+  }
+}
+@keyframes ambient-orb-teal {
+  0% {
+    transform: translate3d(-3%, -2%, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(8%, 6%, 0) scale(1.12);
+  }
+}
+@keyframes ambient-orb-blue {
+  0% {
+    transform: translate3d(3%, -2%, 0) scale(1.04);
+  }
+  100% {
+    transform: translate3d(-7%, 5%, 0) scale(0.96);
+  }
+}
+@keyframes ambient-orb-amber {
+  0% {
+    transform: translate3d(4%, 2%, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(-8%, -6%, 0) scale(1.14);
+  }
+}
+@keyframes ambient-orb-indigo {
+  0% {
+    transform: translate3d(-2%, 4%, 0) scale(1.02);
+  }
+  100% {
+    transform: translate3d(7%, -5%, 0) scale(0.94);
+  }
+}
+
+/* Остальные страницы приложения: прежний градиент с медленно переливающимся светом. */
+.app-bg-animated-dark {
+  background-color: #040308;
+  background-image:
+    linear-gradient(
+      112deg,
+      rgba(4, 3, 8, 0) 26%,
+      rgba(108, 93, 215, 0.13) 42%,
+      rgba(148, 135, 243, 0.18) 50%,
+      rgba(108, 93, 215, 0.1) 58%,
+      rgba(4, 3, 8, 0) 74%
+    ),
+    linear-gradient(
+      68deg,
+      rgba(4, 3, 8, 0) 30%,
+      rgba(59, 130, 246, 0.07) 46%,
+      rgba(127, 92, 255, 0.1) 54%,
+      rgba(4, 3, 8, 0) 70%
+    ),
+    linear-gradient(135deg, #040308 0%, #4B4197 100%);
+  background-size: 250% 250%, 250% 250%, 100% 100%;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+  animation: app-bg-flow 30s ease-in-out infinite alternate;
+}
+.app-bg-animated-light {
+  background-color: #F3F0FF;
+  background-image:
+    linear-gradient(
+      112deg,
+      rgba(255, 255, 255, 0) 26%,
+      rgba(127, 58, 161, 0.08) 42%,
+      rgba(84, 22, 181, 0.1) 50%,
+      rgba(36, 145, 255, 0.08) 60%,
+      rgba(255, 255, 255, 0) 76%
+    ),
+    linear-gradient(
+      68deg,
+      rgba(255, 255, 255, 0) 28%,
+      rgba(36, 145, 255, 0.07) 45%,
+      rgba(179, 63, 119, 0.06) 55%,
+      rgba(255, 255, 255, 0) 72%
+    ),
+    linear-gradient(135deg, #FFFFFF 0%, #F3F0FF 45%, #EEE9FF 100%);
+  background-size: 250% 250%, 250% 250%, 100% 100%;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+  animation: app-bg-flow 34s ease-in-out infinite alternate-reverse;
+}
+@keyframes app-bg-flow {
+  0% {
+    background-position: 0% 35%, 100% 65%, 0% 0%;
+  }
+  50% {
+    background-position: 55% 50%, 45% 50%, 0% 0%;
+  }
+  100% {
+    background-position: 100% 65%, 0% 35%, 0% 0%;
+  }
 }
 .onboarding-vortex {
   position: absolute;
@@ -1328,10 +1532,14 @@
   .onboarding-wash-a,
   .onboarding-wash-b,
   .onboarding-wash-c,
-  .ambient-gradient-orbit,
-  .ambient-gradient-wash-a,
-  .ambient-gradient-wash-b,
-  .ambient-gradient-wash-c,
+  .ambient-gradient-ribbon-a,
+  .ambient-gradient-ribbon-b,
+  .ambient-gradient-orb-teal,
+  .ambient-gradient-orb-blue,
+  .ambient-gradient-orb-amber,
+  .ambient-gradient-orb-indigo,
+  .app-bg-animated-dark,
+  .app-bg-animated-light,
   .onboarding-root.is-warping .onboarding-vortex,
   .onboarding-root.is-warping .onboarding-hero-copy,
   .onboarding-root.is-warping .onboarding-hero-mark,

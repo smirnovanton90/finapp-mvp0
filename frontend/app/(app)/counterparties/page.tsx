@@ -32,7 +32,7 @@ import { FilterResetButton } from "@/components/filter-reset-button";
 import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
 import { MobileAddCounterpartyWizard } from "@/components/mobile-add-counterparty-wizard";
 import { MobileProfileHeader } from "@/components/mobile-profile-header";
-import { QuickFilterChip } from "@/components/quick-filter-chip";
+import { FILTER_CHIP_ICON_SRC, QuickFilterChip } from "@/components/quick-filter-chip";
 import { usePageFiltersReset } from "@/hooks/use-page-filters-reset";
 import { useCounterpartyImageField } from "@/hooks/use-counterparty-image-field";
 import { loadPageFilters, savePageFilters } from "@/lib/page-filters-persistence";
@@ -727,21 +727,25 @@ export default function CounterpartiesPage() {
               label="Организации"
               active={onlyLegalActive}
               onClick={() => toggleOnlyEntityType("LEGAL")}
+              iconSrc={FILTER_CHIP_ICON_SRC.legal}
             />
             <QuickFilterChip
               label="Частные лица"
               active={onlyPersonActive}
               onClick={() => toggleOnlyEntityType("PERSON")}
+              iconSrc={FILTER_CHIP_ICON_SRC.person}
             />
             <QuickFilterChip
               label="Мои"
               active={onlyMineActive}
               onClick={toggleOnlyMine}
+              iconSrc={FILTER_CHIP_ICON_SRC.creator}
             />
             <QuickFilterChip
               label="Финатик"
               active={onlyFinatikActive}
               onClick={toggleOnlyFinatik}
+              iconSrc={FILTER_CHIP_ICON_SRC.finatik}
             />
           </SimpleMobileFilterBar>
           {filteredCounterparties.length === 0 && !loading ? (

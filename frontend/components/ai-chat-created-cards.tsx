@@ -107,95 +107,125 @@ function categoryPathLabel(lookup: ReturnType<typeof buildCategoryLookup>, categ
   return label || "-";
 }
 
+/** Данные карточек переживают переоткрытие чата, чтобы не было скачков высоты. */
+const createdCardsCache = new Map<string, LoadedCards>();
+
+function createdCardsKey(refs: CreatedCardRef[]) {
+  return refs.map((ref) => `${ref.kind}:${ref.id}`).join(",");
+}
+
+async function fetchCreatedCardsData(refs: CreatedCardRef[]): Promise<LoadedCards> {
+  const kinds = new Set(refs.map((ref) => ref.kind));
+  const needItems = kinds.has("item") || kinds.has("transaction");
+  const needCategories = kinds.has("transaction") || kinds.has("goal") || kinds.has("category");
+  const needCounterparties = kinds.has("item") || kinds.has("transaction") || kinds.has("counterparty");
+
+  const [
+    items,
+    counterparties,
+    categories,
+    rates,
+    checkpoints,
+    goals,
+    progress,
+    transactions,
+    plans,
+  ] = await Promise.all([
+    needItems ? fetchItems({ includeArchived: true, includeClosed: true, fresh: true }) : Promise.resolve([] as ItemOut[]),
+    needCounterparties
+      ? fetchCounterparties({ include_deleted: true, fresh: true })
+      : Promise.resolve([] as CounterpartyOut[]),
+    needCategories ? fetchCategories({ fresh: true }) : Promise.resolve([] as CategoryNode[]),
+    needItems ? fetchFxRates() : Promise.resolve([] as FxRateOut[]),
+    kinds.has("item")
+      ? fetchBalanceCheckpointsForItems(
+          refs.filter((ref) => ref.kind === "item").map((ref) => ref.id)
+        )
+      : Promise.resolve([] as BalanceCheckpointWithItemOut[]),
+    kinds.has("goal") ? fetchBudgets({ include_deleted: true }) : Promise.resolve([] as BudgetOut[]),
+    kinds.has("goal") ? fetchBudgetProgress({ include_deleted: true, include_history: true }) : Promise.resolve([] as BudgetProgress[]),
+    Promise.all(
+      refs
+        .filter((ref) => ref.kind === "transaction")
+        .map((ref) => fetchTransaction(ref.id).catch(() => null))
+    ),
+    Promise.all(
+      refs.filter((ref) => ref.kind === "plan").map((ref) => fetchPlan(ref.id).catch(() => null))
+    ),
+  ]);
+
+  const itemsById = new Map(items.map((item) => [item.id, item]));
+  if (kinds.has("item")) {
+    await Promise.all(
+      refs
+        .filter((ref) => ref.kind === "item" && !itemsById.has(ref.id))
+        .map(async (ref) => {
+          try {
+            itemsById.set(ref.id, await fetchItem(ref.id));
+          } catch {
+            /* сущность могли удалить */
+          }
+        })
+    );
+  }
+
+  const rateByCode: Record<string, number> = { RUB: 1 };
+  rates.forEach((rate) => {
+    rateByCode[rate.char_code] = rate.rate;
+  });
+  return {
+    itemsById,
+    counterpartiesById: new Map(counterparties.map((row) => [row.id, row])),
+    categories,
+    transactionsById: new Map(
+      transactions.filter((row): row is TransactionOut => row != null).map((row) => [row.id, row])
+    ),
+    plansById: new Map(plans.filter((row): row is PlanOut => row != null).map((row) => [row.id, row])),
+    goalsById: new Map(goals.map((goal) => [goal.id, goal])),
+    progressById: new Map(progress.map((row) => [row.goal_id, row])),
+    rateByCode,
+    checkpoints,
+  };
+}
+
+/** Прогревает данные карточек до показа ленты, чтобы карточки не появлялись скачком. */
+export async function preloadAiChatCreatedCards(cards: AiEntityCard[] | undefined) {
+  const refs = cardRefs(cards);
+  if (!refs.length) return;
+  const key = createdCardsKey(refs);
+  if (createdCardsCache.has(key)) return;
+  try {
+    createdCardsCache.set(key, await fetchCreatedCardsData(refs));
+  } catch {
+    /* ошибки игнорируем — компонент повторит загрузку сам */
+  }
+}
+
 /** Карточки созданных сущностей в том же виде, что в общих списках. */
 export function AiChatCreatedCards({ cards }: { cards: AiEntityCard[] | undefined }) {
   const refs = useMemo(() => cardRefs(cards), [cards]);
   const router = useRouter();
   const { accountingStartDate } = useAccountingStart();
   const { timezone } = useDisplayTimezone();
-  const [loaded, setLoaded] = useState<(LoadedCards & { key: string }) | null>(null);
-  const refsKey = refs.map((ref) => `${ref.kind}:${ref.id}`).join(",");
+  const refsKey = createdCardsKey(refs);
+  const [loaded, setLoaded] = useState<(LoadedCards & { key: string }) | null>(
+    () => {
+      const cached = createdCardsCache.get(refsKey);
+      return cached ? { ...cached, key: refsKey } : null;
+    }
+  );
 
   useEffect(() => {
     if (!refs.length) return;
     let cancelled = false;
-    const kinds = new Set(refs.map((ref) => ref.kind));
-    const needItems = kinds.has("item") || kinds.has("transaction");
-    const needCategories = kinds.has("transaction") || kinds.has("goal") || kinds.has("category");
-    const needCounterparties = kinds.has("item") || kinds.has("transaction") || kinds.has("counterparty");
-
     void (async () => {
       try {
-        const [
-          items,
-          counterparties,
-          categories,
-          rates,
-          checkpoints,
-          goals,
-          progress,
-          transactions,
-          plans,
-        ] = await Promise.all([
-          needItems ? fetchItems({ includeArchived: true, includeClosed: true, fresh: true }) : Promise.resolve([] as ItemOut[]),
-          needCounterparties
-            ? fetchCounterparties({ include_deleted: true, fresh: true })
-            : Promise.resolve([] as CounterpartyOut[]),
-          needCategories ? fetchCategories({ fresh: true }) : Promise.resolve([] as CategoryNode[]),
-          needItems ? fetchFxRates() : Promise.resolve([] as FxRateOut[]),
-          kinds.has("item")
-            ? fetchBalanceCheckpointsForItems(
-                refs.filter((ref) => ref.kind === "item").map((ref) => ref.id)
-              )
-            : Promise.resolve([] as BalanceCheckpointWithItemOut[]),
-          kinds.has("goal") ? fetchBudgets({ include_deleted: true }) : Promise.resolve([] as BudgetOut[]),
-          kinds.has("goal") ? fetchBudgetProgress({ include_deleted: true, include_history: true }) : Promise.resolve([] as BudgetProgress[]),
-          Promise.all(
-            refs
-              .filter((ref) => ref.kind === "transaction")
-              .map((ref) => fetchTransaction(ref.id).catch(() => null))
-          ),
-          Promise.all(
-            refs.filter((ref) => ref.kind === "plan").map((ref) => fetchPlan(ref.id).catch(() => null))
-          ),
-        ]);
-
-        const itemsById = new Map(items.map((item) => [item.id, item]));
-        if (kinds.has("item")) {
-          await Promise.all(
-            refs
-              .filter((ref) => ref.kind === "item" && !itemsById.has(ref.id))
-              .map(async (ref) => {
-                try {
-                  itemsById.set(ref.id, await fetchItem(ref.id));
-                } catch {
-                  /* сущность могли удалить */
-                }
-              })
-          );
-        }
-
+        const loadedData = await fetchCreatedCardsData(refs);
         if (cancelled) return;
-        const rateByCode: Record<string, number> = { RUB: 1 };
-        rates.forEach((rate) => {
-          rateByCode[rate.char_code] = rate.rate;
-        });
-        setLoaded({
-          key: refsKey,
-          itemsById,
-          counterpartiesById: new Map(counterparties.map((row) => [row.id, row])),
-          categories,
-          transactionsById: new Map(
-            transactions.filter((row): row is TransactionOut => row != null).map((row) => [row.id, row])
-          ),
-          plansById: new Map(plans.filter((row): row is PlanOut => row != null).map((row) => [row.id, row])),
-          goalsById: new Map(goals.map((goal) => [goal.id, goal])),
-          progressById: new Map(progress.map((row) => [row.goal_id, row])),
-          rateByCode,
-          checkpoints,
-        });
+        createdCardsCache.set(refsKey, loadedData);
+        setLoaded({ key: refsKey, ...loadedData });
       } catch {
-        if (!cancelled) setLoaded(null);
+        if (!cancelled && !createdCardsCache.has(refsKey)) setLoaded(null);
       }
     })();
 

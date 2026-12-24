@@ -3,14 +3,14 @@
 import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
 import {
   dateKeyInTimezone,
-  formatTransactionDateLabel,
   formatTransactionTimeLabel,
-  hasTransactionOccurred,
   todayDateKey,
   transactionDateKey,
 } from "@/lib/timezone";
 
 import { useCallback, useEffect, useMemo, useRef, useState, Fragment } from "react";
+import Image from "next/image";
+import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { useAccountingStart } from "@/components/accounting-start-context";
@@ -22,8 +22,12 @@ import {
   fetchMarketInstrumentPrice,
   fetchMarketInstrumentPrices,
   fetchAllTransactionsPaged,
+  fetchBudgetProgress,
+  fetchBudgets,
   fetchItemCostHistory,
   API_BASE,
+  BudgetOut,
+  BudgetProgress,
   CounterpartyOut,
   FxRateOut,
   ItemOut,
@@ -31,33 +35,59 @@ import {
   TransactionOut,
   ItemCostHistoryOut,
 } from "@/lib/api";
-import { DateField } from "@/components/ui/form-field";
 import { AssetItemIcon } from "@/components/asset-item-icon";
-import { CategoryIconImage } from "@/components/category-icon-image";
-import { capitalTransferBucket } from "@/lib/asset-dynamics-utils";
-import { buildCategoryLookup, type CategoryNode } from "@/lib/categories";
-import { ItemSelector } from "@/components/item-selector";
+import {
+  buildCategoryDescendants,
+  buildCategoryLookup,
+  type CategoryNode,
+} from "@/lib/categories";
+import { minorToRubCents } from "@/lib/amount-rub";
 import { FilterSectionTitle } from "@/components/filter-section-title";
+import { MobileFilterSearchOverlay } from "@/components/mobile-filter-search-overlay";
+import { MobileAssetSearchOption } from "@/components/mobile-search-option-card";
+import { PopularFilterChips } from "@/components/popular-filter-chips";
+import { PeriodRangeSheet } from "@/components/period-range-sheet";
+import { WidgetFilterDialog } from "@/components/widget-filter-dialog";
 import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
+import { CHIP_SHELL_CLASS } from "@/components/selection-chip";
 import { useSidebar } from "@/components/ui/sidebar-context";
+import { IconButton } from "@/components/ui/icon-button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { QuickFilterChip } from "@/components/quick-filter-chip";
 import {
   ReportChartHint,
-  ReportChartLegend,
-  ReportChartReadout,
-  ReportChartSkeleton,
   ReportEmptyState,
   ReportFilterPortal,
   ReportPage,
   ReportPanel,
-  ReportTypeBadge,
-  formatReportPeriodShort,
-  useOpenReportFilters,
+  ReportPeriodChip,
+  formatReportPeriodChipLabel,
 } from "@/components/reports/report-ui";
-import { ACCENT, ACCENT2, ACTIVE_TEXT_DARK, BACKGROUND_DT, GREEN, MODAL_BG, PLACEHOLDER_COLOR_DARK, RED } from "@/lib/colors";
-import { CurrencyChip } from "@/components/currency-chip";
 import {
-  formatWeekPeriodAsDateRange,
+  ACCENT2,
+  ACCENT_FILL_LIGHT,
+  ACCENT_FILL_LIGHT_SOLID,
+  ACTIVE_TEXT_DARK,
+  GREEN,
+  GREEN_FILL,
+  PLACEHOLDER_COLOR_DARK,
+  RED,
+  RED_FILL,
+} from "@/lib/colors";
+import { formatChangePercent } from "@/components/net-worth-dynamics-chip";
+import {
+  ASSET_SECTION_GRADIENT,
+  LIABILITY_SECTION_GRADIENT,
+  SIDEBAR_SELECTED_GRADIENT,
+} from "@/lib/gradients";
+import { CurrencyChip } from "@/components/currency-chip";
+import { CASHFLOW_LAYER_FILTER_OPTIONS } from "@/lib/dashboard-layers";
+import { buildCurrentBudgetGapEntries } from "@/lib/report-budget-layers";
+import {
+  isOpenPlannedTransaction,
+  resolveOpenPlanBalanceDateKey,
+} from "@/lib/forecast-plan";
+import {
   getForecastPresetEnd,
   getHistoryPresetStart,
   getPeriodKey,
@@ -66,16 +96,13 @@ import {
   type HistoryPresetKey,
   type ReportPeriodGranularity,
 } from "@/lib/report-period-utils";
-import { MessageSquare } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import {
   buildItemTransactionCounts,
   getEffectiveItemKind,
   getItemPrimaryValueCents,
   sortItemsByTransactionCount,
 } from "@/lib/item-utils";
-import { getItemTypeLabel } from "@/lib/item-types";
-import { formatAmount } from "@/lib/item-utils";
-import { getCounterpartyImageUrlCandidates } from "@/lib/counterparty-utils";
 
 type ChartPoint = {
   x: number;
@@ -101,6 +128,24 @@ type DailyRow = {
 };
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+/** Цвета серий графика в тон градиентным плашкам показателей. */
+const ASSETS_SERIES_COLOR = "#4FA8DC";
+const LIABILITIES_SERIES_COLOR = "#C95B7E";
+const NET_SERIES_COLOR = "#A79AFF";
+
+/** Слои сумм отчёта: те же тексты, что в отчёте «Доходы и расходы». */
+type ReportLayerKey = "fact" | "planned" | "overdue" | "budgets";
+type ReportLayers = Record<ReportLayerKey, boolean>;
+
+const DEFAULT_REPORT_LAYERS: ReportLayers = {
+  fact: true,
+  planned: true,
+  overdue: true,
+  budgets: true,
+};
+
+const REPORT_LAYER_FILTER_OPTIONS = CASHFLOW_LAYER_FILTER_OPTIONS;
 
 function toDateKey(date: Date) {
   const year = date.getFullYear();
@@ -193,7 +238,7 @@ function buildDayMarks(
   const endDate = parseDateKey(endKey);
   const totalDays = Math.max(daysBetween(startDate, endDate), 1);
   const innerWidth = width - padding.left - padding.right;
-  const targetLabels = 7;
+  const targetLabels = Math.max(2, Math.min(7, Math.floor(innerWidth / 90)));
   const step = Math.max(1, Math.ceil(totalDays / (targetLabels - 1)));
   const marks: { label: string; x: number; dayIndex: number }[] = [];
 
@@ -207,10 +252,14 @@ function buildDayMarks(
   }
 
   if (marks[marks.length - 1]?.dayIndex !== totalDays) {
+    const lastX = padding.left + innerWidth;
+    while (marks.length > 1 && lastX - marks[marks.length - 1].x < 88) {
+      marks.pop();
+    }
     const date = addDays(startDate, totalDays);
     marks.push({
       label: formatChartDate(date),
-      x: padding.left + innerWidth,
+      x: lastX,
       dayIndex: totalDays,
     });
   }
@@ -218,11 +267,27 @@ function buildDayMarks(
   return marks;
 }
 
+const SHORT_MONTH_NAMES = [
+  "янв",
+  "фев",
+  "мар",
+  "апр",
+  "май",
+  "июн",
+  "июл",
+  "авг",
+  "сен",
+  "окт",
+  "ноя",
+  "дек",
+] as const;
+
+/** «3 дек»; год добавляется, только если он отличается от текущего. */
 function formatChartDate(date: Date) {
-  const day = String(date.getDate()).padStart(2, "0");
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const year = String(date.getFullYear()).slice(-2);
-  return `${day}.${month}.${year}`;
+  const base = `${date.getDate()} ${SHORT_MONTH_NAMES[date.getMonth()] ?? ""}`;
+  return date.getFullYear() === new Date().getFullYear()
+    ? base
+    : `${base} ${date.getFullYear()}`;
 }
 
 function buildDateRange(startKey: string, endKey: string) {
@@ -251,8 +316,22 @@ function toCbrDate(value: string) {
 }
 
 function formatDateLabel(dateKey: string) {
-  const [year, month, day] = dateKey.split("-");
-  return `${day}.${month}.${year}`;
+  const date = parseDateKey(dateKey);
+  if (Number.isNaN(date.getTime())) return dateKey;
+  return formatChartDate(date);
+}
+
+/** Полный формат для плашки выбранной/текущей даты: «10 декабря 2026». */
+function formatFullDateLabel(dateKey: string) {
+  const date = parseDateKey(dateKey);
+  if (Number.isNaN(date.getTime())) return dateKey;
+  return date
+    .toLocaleDateString("ru-RU", {
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    })
+    .replace(/\s*г\.?\s*$/i, "");
 }
 
 /** Дата и время транзакции в текущем поясе. Полночь без отдельного времени. */
@@ -284,15 +363,6 @@ function formatSignedValue(valueInCents: number, formatter: (value: number) => s
   const absValue = Math.abs(valueInCents);
   const formatted = formatter(absValue);
   return valueInCents < 0 ? `-${formatted}` : formatted;
-}
-
-function formatGrowthPercent(percent: number | null): string {
-  if (percent == null || Number.isNaN(percent) || percent === 0) return "–";
-  const formatted = new Intl.NumberFormat("ru-RU", {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  }).format(Math.abs(percent));
-  return percent < 0 ? `-${formatted}%` : `+${formatted}%`;
 }
 
 function getItemStartKey(item: ItemOut, accountingStartDate?: string | null) {
@@ -524,11 +594,124 @@ function buildDeltasByDate(
   return map;
 }
 
+function plannedDateKeyForLayers(
+  tx: TransactionOut,
+  dateKey: string,
+  todayKey: string,
+  layers: { planned: boolean; overdue: boolean }
+): string | null {
+  if (!isOpenPlannedTransaction(tx)) return null;
+  const isOverdue = dateKey < todayKey;
+  if (isOverdue ? !layers.overdue : !layers.planned) return null;
+  return resolveOpenPlanBalanceDateKey(dateKey, todayKey);
+}
+
+function mergeDeltasByDate(
+  ...maps: Map<string, Map<number, number>>[]
+): Map<string, Map<number, number>> {
+  const merged = new Map<string, Map<number, number>>();
+  maps.forEach((map) => {
+    map.forEach((bucket, dateKey) => {
+      if (!merged.has(dateKey)) merged.set(dateKey, new Map());
+      const target = merged.get(dateKey)!;
+      bucket.forEach((delta, itemId) => {
+        target.set(itemId, (target.get(itemId) ?? 0) + delta);
+      });
+    });
+  });
+  return merged;
+}
+
+function buildPlannedDeltasByDate(
+  txs: TransactionOut[],
+  selectedIds: Set<number>,
+  itemKindById: Map<number, ItemOut["kind"]>,
+  moexItemIds: Set<number>,
+  todayKey: string,
+  itemsById: Map<number, ItemOut>,
+  layers: { planned: boolean; overdue: boolean }
+) {
+  const map = new Map<string, Map<number, number>>();
+  const addDelta = (dateKey: string, itemId: number, delta: number) => {
+    if (!map.has(dateKey)) map.set(dateKey, new Map());
+    const bucket = map.get(dateKey);
+    if (!bucket) return;
+    bucket.set(itemId, (bucket.get(itemId) ?? 0) + delta);
+  };
+
+  const getEffectiveItemId = (itemId: number): number => {
+    const item = itemsById.get(itemId);
+    if (!item) return itemId;
+    if (item.type_code === "bank_card" && item.card_account_id) {
+      return item.card_account_id;
+    }
+    return itemId;
+  };
+
+  const normalizeSelectedIds = (candidates: number[]): number[] => {
+    const effectiveIds = new Set<number>();
+    candidates.forEach((id) => {
+      if (selectedIds.has(id)) {
+        effectiveIds.add(getEffectiveItemId(id));
+      }
+    });
+    return Array.from(effectiveIds);
+  };
+
+  txs.forEach((tx) => {
+    if (tx.is_split_parent) return;
+    if (tx.transaction_type !== "PLANNED") return;
+    const rawDateKey = toTxDateKey(tx.transaction_date);
+    if (!rawDateKey) return;
+    const dateKey = plannedDateKeyForLayers(tx, rawDateKey, todayKey, layers);
+    if (!dateKey) return;
+
+    const primaryCandidates = [
+      tx.primary_item_id,
+      tx.primary_card_item_id ?? null,
+    ].filter(Boolean) as number[];
+    const counterCandidates = [
+      tx.counterparty_item_id,
+      tx.counterparty_card_item_id ?? null,
+    ].filter(Boolean) as number[];
+
+    const primaryEffectiveIds = normalizeSelectedIds(primaryCandidates);
+    const counterEffectiveIds = normalizeSelectedIds(counterCandidates);
+    if (primaryEffectiveIds.length === 0 && counterEffectiveIds.length === 0) return;
+
+    primaryEffectiveIds.forEach((itemId) => {
+      if (moexItemIds.has(itemId)) return;
+      let delta = 0;
+      if (tx.direction === "INCOME") delta = tx.amount;
+      if (tx.direction === "EXPENSE") delta = -tx.amount;
+      if (tx.direction === "TRANSFER") {
+        const kind = itemKindById.get(itemId) ?? "ASSET";
+        delta = transferDelta(kind, true, tx.amount);
+      }
+      addDelta(dateKey, itemId, delta);
+    });
+
+    if (tx.direction === "TRANSFER") {
+      const counterAmount = tx.amount_counterparty ?? tx.amount;
+      counterEffectiveIds.forEach((itemId) => {
+        if (moexItemIds.has(itemId)) return;
+        const kind = itemKindById.get(itemId) ?? "ASSET";
+        const delta = transferDelta(kind, false, counterAmount);
+        addDelta(dateKey, itemId, delta);
+      });
+    }
+  });
+
+  return map;
+}
+
 function buildLotDeltasByDate(
   txs: TransactionOut[],
   selectedIds: Set<number>,
   moexItemIds: Set<number>,
-  todayKey: string
+  todayKey: string,
+  mode: "actual" | "planned" = "actual",
+  layers?: { planned: boolean; overdue: boolean }
 ) {
   const map = new Map<string, Map<number, number>>();
   const addDelta = (dateKey: string, itemId: number, delta: number) => {
@@ -540,10 +723,21 @@ function buildLotDeltasByDate(
 
   txs.forEach((tx) => {
     if (tx.is_split_parent) return;
-    const dateKey = toTxDateKey(tx.transaction_date);
+    let dateKey = toTxDateKey(tx.transaction_date);
     if (!dateKey) return;
-    // Для истории лотов учитываем только фактические транзакции
-    if (tx.transaction_type !== "ACTUAL") return;
+    if (mode === "actual") {
+      if (tx.transaction_type !== "ACTUAL") return;
+    } else {
+      if (tx.transaction_type !== "PLANNED") return;
+      const shifted = plannedDateKeyForLayers(
+        tx,
+        dateKey,
+        todayKey,
+        layers ?? { planned: false, overdue: false }
+      );
+      if (!shifted) return;
+      dateKey = shifted;
+    }
 
     const primaryCandidates = [
       tx.primary_item_id,
@@ -591,7 +785,9 @@ function buildUnitsDeltasByDate(
   txs: TransactionOut[],
   selectedIds: Set<number>,
   cryptoItemIds: Set<number>,
-  todayKey: string
+  todayKey: string,
+  mode: "actual" | "planned" = "actual",
+  layers?: { planned: boolean; overdue: boolean }
 ) {
   const map = new Map<string, Map<number, number>>();
   const addDelta = (dateKey: string, itemId: number, delta: number) => {
@@ -603,10 +799,21 @@ function buildUnitsDeltasByDate(
 
   txs.forEach((tx) => {
     if (tx.is_split_parent) return;
-    const dateKey = toTxDateKey(tx.transaction_date);
+    let dateKey = toTxDateKey(tx.transaction_date);
     if (!dateKey) return;
-    // Для истории количества (крипто) учитываем только фактические транзакции
-    if (tx.transaction_type !== "ACTUAL") return;
+    if (mode === "actual") {
+      if (tx.transaction_type !== "ACTUAL") return;
+    } else {
+      if (tx.transaction_type !== "PLANNED") return;
+      const shifted = plannedDateKeyForLayers(
+        tx,
+        dateKey,
+        todayKey,
+        layers ?? { planned: false, overdue: false }
+      );
+      if (!shifted) return;
+      dateKey = shifted;
+    }
 
     const primaryCandidates = [
       tx.primary_item_id,
@@ -650,14 +857,34 @@ function buildUnitsDeltasByDate(
   return map;
 }
 
+function AssetsDynamicsReportSkeleton() {
+  return (
+    <Skeleton
+      className="h-[480px] w-full rounded-lg sm:h-[660px]"
+      aria-hidden
+    />
+  );
+}
+
+function AssetsDynamicsPlatesSkeleton() {
+  return (
+    <div className="flex flex-col gap-3" aria-hidden>
+      {[0, 1, 2].map((index) => (
+        <Skeleton key={index} className="h-[84px] w-full rounded-lg" />
+      ))}
+    </div>
+  );
+}
+
 export default function AssetsDynamicsPage() {
   const { data: session } = useSession();
   const { openFilters } = useSidebar();
-  const openFiltersPanel = useOpenReportFilters();
   const { accountingStartDate } = useAccountingStart();
   const [items, setItems] = useState<ItemOut[]>([]);
   const [categories, setCategories] = useState<CategoryNode[]>([]);
   const [counterparties, setCounterparties] = useState<CounterpartyOut[]>([]);
+  const [budgets, setBudgets] = useState<BudgetOut[]>([]);
+  const [budgetProgress, setBudgetProgress] = useState<BudgetProgress[]>([]);
   const [transactions, setTransactions] = useState<TransactionOut[]>([]);
   const [fxRatesByDate, setFxRatesByDate] = useState<Record<string, FxRateOut[]>>(
     {}
@@ -672,9 +899,47 @@ export default function AssetsDynamicsPage() {
   const [selectedItemIds, setSelectedItemIds] = useState<number[]>([]);
   const [historyPreset, setHistoryPreset] = useState<HistoryPresetKey>("last_month");
   const [forecastPreset, setForecastPreset] = useState<ForecastPresetKey>("next_month");
-  const [periodGranularity, setPeriodGranularity] = useState<ReportPeriodGranularity>("day");
+  const periodGranularity: ReportPeriodGranularity = "day";
+  const [reportLayers, setReportLayers] = useState<ReportLayers>(DEFAULT_REPORT_LAYERS);
+  const [layersFilterOpen, setLayersFilterOpen] = useState(false);
   const [rangeStart, setRangeStart] = useState("");
   const [rangeEnd, setRangeEnd] = useState("");
+  const [periodSheetOpen, setPeriodSheetOpen] = useState(false);
+  const [assetsFilterOpen, setAssetsFilterOpen] = useState(false);
+
+  const reportLayersSelectedKeys = useMemo(
+    () =>
+      new Set<string>(
+        (Object.keys(DEFAULT_REPORT_LAYERS) as ReportLayerKey[]).filter(
+          (key) => reportLayers[key]
+        )
+      ),
+    [reportLayers]
+  );
+  const reportLayersFilterActive = useMemo(
+    () =>
+      (Object.keys(DEFAULT_REPORT_LAYERS) as ReportLayerKey[]).some(
+        (key) => DEFAULT_REPORT_LAYERS[key] !== reportLayers[key]
+      ),
+    [reportLayers]
+  );
+  const toggleReportLayerKey = useCallback((key: string) => {
+    if (
+      key !== "fact" &&
+      key !== "planned" &&
+      key !== "overdue" &&
+      key !== "budgets"
+    ) {
+      return;
+    }
+    setReportLayers((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      if (!next.fact && !next.planned && !next.overdue && !next.budgets) {
+        return prev;
+      }
+      return next;
+    });
+  }, []);
   const [loading, setLoading] = useState(false);
   const [costHistoryRefreshKey, setCostHistoryRefreshKey] = useState(0);
   const [ratesLoading, setRatesLoading] = useState(false);
@@ -682,7 +947,7 @@ export default function AssetsDynamicsPage() {
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const [tooltipLeft, setTooltipLeft] = useState<number | null>(null);
   const [clickedChartDates, setClickedChartDates] = useState<string[]>([]);
-  const [expandedItemId, setExpandedItemId] = useState<number | null>(null);
+  const [expandedSection, setExpandedSection] = useState<"assets" | "liabilities" | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const chartRef = useRef<HTMLDivElement | null>(null);
   const tooltipRef = useRef<HTMLDivElement | null>(null);
@@ -705,12 +970,16 @@ export default function AssetsDynamicsPage() {
       fetchItems({ includeClosed: true, includeArchived: true }),
       fetchCategories().catch(() => []),
       fetchCounterparties().catch(() => []),
+      fetchBudgets().catch(() => []),
+      fetchBudgetProgress().catch(() => []),
     ])
-      .then(([itemsData, categoriesData, counterpartiesData]) => {
+      .then(([itemsData, categoriesData, counterpartiesData, budgetsData, budgetProgressData]) => {
         if (!active) return;
         setItems(itemsData);
         setCategories(Array.isArray(categoriesData) ? categoriesData : []);
         setCounterparties(counterpartiesData);
+        setBudgets(budgetsData);
+        setBudgetProgress(budgetProgressData);
       })
       .catch((e: any) => {
         if (!active) return;
@@ -741,6 +1010,10 @@ export default function AssetsDynamicsPage() {
     [items]
   );
   const categoryLookup = useMemo(() => buildCategoryLookup(categories), [categories]);
+  const categoryDescendantsMap = useMemo(
+    () => buildCategoryDescendants(categories),
+    [categories]
+  );
   const counterpartiesById = useMemo(
     () => new Map(counterparties.map((cp) => [cp.id, cp])),
     [counterparties]
@@ -805,13 +1078,6 @@ export default function AssetsDynamicsPage() {
     },
     [itemsById, counterpartiesById]
   );
-  const itemCounterpartyLogoUrl = (id: number | null | undefined) => {
-    if (!id) return null;
-    const cp = getCounterpartyForItemId(id);
-    if (!cp) return null;
-    const candidates = getCounterpartyImageUrlCandidates(cp, API_BASE);
-    return candidates[0] ?? null;
-  };
   const itemCounterpartyName = (id: number | null | undefined) => {
     if (!id) return "";
     const cpId = itemsById.get(id)?.counterparty_id;
@@ -918,21 +1184,50 @@ export default function AssetsDynamicsPage() {
     return getForecastPresetEnd(forecastPreset);
   }, [forecastPreset, rangeEnd]);
 
-  // Транзакции только за выбранный период (не весь объём за 2 года).
+  // Транзакции за выбранный период (не весь объём за 2 года).
   const txFetchDateFrom =
     effectiveRangeStart ||
     (historyPreset === "custom"
       ? getRelativeDateKey(-30)
       : getHistoryPresetStart(historyPreset, accountingStartDate ?? null));
-  const txFetchDateTo = todayKey;
+  // Тянем и будущие плановые операции до конца прогнозного периода.
+  const forecastFetchEnd = effectiveRangeEnd || defaultEndKey;
+  const txFetchDateTo =
+    forecastFetchEnd && forecastFetchEnd > todayKey ? forecastFetchEnd : todayKey;
+
+  const fetchReportTransactions = useCallback(async () => {
+    const from = txFetchDateFrom || getRelativeDateKey(-30);
+    const rangePromise = fetchAllTransactionsPaged({
+      date_from: from,
+      date_to: txFetchDateTo,
+    });
+    let overduePromise: Promise<TransactionOut[]> = Promise.resolve([]);
+    if (reportLayers.overdue && from) {
+      const startDate = parseDateKey(from);
+      if (!Number.isNaN(startDate.getTime())) {
+        const dayBefore = toDateKey(addDays(startDate, -1));
+        overduePromise = fetchAllTransactionsPaged({
+          date_to: dayBefore,
+          transaction_type: ["PLANNED"],
+        }).catch(() => []);
+      }
+    }
+    const [rangeData, overdueData] = await Promise.all([
+      rangePromise,
+      overduePromise,
+    ]);
+    const seen = new Set<number>();
+    return [...rangeData, ...overdueData].filter((tx) => {
+      if (seen.has(tx.id)) return false;
+      seen.add(tx.id);
+      return true;
+    });
+  }, [txFetchDateFrom, txFetchDateTo, reportLayers.overdue]);
 
   useEffect(() => {
     if (!session || !txFetchDateFrom) return;
     let active = true;
-    fetchAllTransactionsPaged({
-      date_from: txFetchDateFrom,
-      date_to: txFetchDateTo,
-    })
+    fetchReportTransactions()
       .then((txData) => {
         if (active) setTransactions(txData);
       })
@@ -942,22 +1237,23 @@ export default function AssetsDynamicsPage() {
     return () => {
       active = false;
     };
-  }, [session, txFetchDateFrom, txFetchDateTo]);
+  }, [session, txFetchDateFrom, fetchReportTransactions]);
 
   usePullToRefresh(async () => {
-    const [itemsData, txData, categoriesData, counterpartiesData] = await Promise.all([
+    const [itemsData, txData, categoriesData, counterpartiesData, budgetsData, budgetProgressData] = await Promise.all([
       fetchItems({ includeClosed: true, includeArchived: true }),
-      fetchAllTransactionsPaged({
-        date_from: txFetchDateFrom || getRelativeDateKey(-30),
-        date_to: txFetchDateTo,
-      }),
+      fetchReportTransactions(),
       fetchCategories().catch(() => []),
       fetchCounterparties().catch(() => []),
+      fetchBudgets().catch(() => []),
+      fetchBudgetProgress().catch(() => []),
     ]);
     setItems(itemsData);
     setTransactions(txData);
     setCategories(Array.isArray(categoriesData) ? categoriesData : []);
     setCounterparties(counterpartiesData);
+    setBudgets(budgetsData);
+    setBudgetProgress(budgetProgressData);
     setCostHistoryRefreshKey((key) => key + 1);
   });
 
@@ -1059,6 +1355,67 @@ export default function AssetsDynamicsPage() {
     () => Object.keys(fxRatesByDate).sort(),
     [fxRatesByDate]
   );
+
+  const sumTxToRubCentsForBudget = useCallback(
+    (tx: TransactionOut) => {
+      const dateKey = toTxDateKey(tx.transaction_date);
+      if (!dateKey) return 0;
+      const code = (
+        itemsById.get(tx.primary_item_id)?.currency_code ?? "RUB"
+      ).toUpperCase();
+      if (code === "RUB") return Math.abs(tx.amount);
+      const rate = getRateForDate(
+        fxRatesByDate,
+        dateKey,
+        code,
+        latestRatesByCurrency,
+        todayKey,
+        sortedFxRateDateKeys
+      );
+      const rub = minorToRubCents(tx.amount, code, rate);
+      return rub == null ? 0 : Math.abs(rub);
+    },
+    [
+      itemsById,
+      fxRatesByDate,
+      latestRatesByCurrency,
+      todayKey,
+      sortedFxRateDateKeys,
+    ]
+  );
+
+  const budgetGapEntries = useMemo(() => {
+    if (!reportLayers.budgets) return [];
+    return buildCurrentBudgetGapEntries({
+      budgets,
+      progress: budgetProgress,
+      layers: reportLayers,
+      todayKey,
+      categoryLookup,
+      categoryDescendantsMap,
+      transactions,
+      toRubCents: sumTxToRubCentsForBudget,
+    });
+  }, [
+    budgets,
+    budgetProgress,
+    reportLayers,
+    todayKey,
+    categoryLookup,
+    categoryDescendantsMap,
+    transactions,
+    sumTxToRubCentsForBudget,
+  ]);
+
+  const budgetNetDeltaByDate = useMemo(() => {
+    const map = new Map<string, number>();
+    budgetGapEntries.forEach((entry) => {
+      const delta =
+        entry.direction === "INCOME" ? entry.gapCents : -entry.gapCents;
+      map.set(entry.endKey, (map.get(entry.endKey) ?? 0) + delta);
+    });
+    return map;
+  }, [budgetGapEntries]);
 
   useEffect(() => {
     if (!needsRates || rateFetchKeys.length === 0) return;
@@ -1271,8 +1628,33 @@ export default function AssetsDynamicsPage() {
       const moexIdsBranch = new Set(moexItemsBranch.map((i) => i.id));
       const cryptoIdsBranch = new Set(cryptoItemsBranch.map((i) => i.id));
       const itemStartKeyById = new Map(effectiveSelectedItems.map((item) => [item.id, getEffectiveStartKey(item)]));
-      const lotDeltasByDateBranch = buildLotDeltasByDate(transactions, selectedIds, moexIdsBranch, todayKey);
-      const unitsDeltasByDateBranch = buildUnitsDeltasByDate(transactions, selectedIds, cryptoIdsBranch, todayKey);
+      const actualTxForHistoryBranch = reportLayers.fact ? transactions : [];
+      const lotDeltasByDateBranch = buildLotDeltasByDate(actualTxForHistoryBranch, selectedIds, moexIdsBranch, todayKey);
+      const unitsDeltasByDateBranch = buildUnitsDeltasByDate(actualTxForHistoryBranch, selectedIds, cryptoIdsBranch, todayKey);
+      const plannedLotDeltasByDateBranch = buildLotDeltasByDate(
+        transactions,
+        selectedIds,
+        moexIdsBranch,
+        todayKey,
+        "planned",
+        reportLayers
+      );
+      const plannedUnitsDeltasByDateBranch = buildUnitsDeltasByDate(
+        transactions,
+        selectedIds,
+        cryptoIdsBranch,
+        todayKey,
+        "planned",
+        reportLayers
+      );
+      const combinedLotDeltasByDateBranch = mergeDeltasByDate(
+        lotDeltasByDateBranch,
+        plannedLotDeltasByDateBranch
+      );
+      const combinedUnitsDeltasByDateBranch = mergeDeltasByDate(
+        unitsDeltasByDateBranch,
+        plannedUnitsDeltasByDateBranch
+      );
       const initialLotsByIdBranch = new Map<number, number>();
       moexItemsBranch.forEach((item) => {
         const currentLots = item.position_lots ?? 0;
@@ -1333,9 +1715,9 @@ export default function AssetsDynamicsPage() {
           });
           quantityByDate.set(dateKey, qtyRow);
         }
-        const dayLotDeltas = lotDeltasByDateBranch.get(dateKey);
+        const dayLotDeltas = combinedLotDeltasByDateBranch.get(dateKey);
         if (dayLotDeltas) dayLotDeltas.forEach((delta, itemId) => lotBalancesBranch.set(itemId, (lotBalancesBranch.get(itemId) ?? 0) + delta));
-        const dayUnitsDeltas = unitsDeltasByDateBranch.get(dateKey);
+        const dayUnitsDeltas = combinedUnitsDeltasByDateBranch.get(dateKey);
         if (dayUnitsDeltas) dayUnitsDeltas.forEach((delta, itemId) => unitsBalancesBranch.set(itemId, (unitsBalancesBranch.get(itemId) ?? 0) + delta));
       }
       const rows: DailyRow[] = [];
@@ -1360,8 +1742,8 @@ export default function AssetsDynamicsPage() {
         const itemValuesAtStart: Record<number, number | null> = {};
         const itemRubValuesAtStart: Record<number, number | null> = {};
         const qtyRow = quantityByDate.get(dateKey);
-        const dayLotDeltas = lotDeltasByDateBranch.get(dateKey);
-        const dayUnitsDeltas = unitsDeltasByDateBranch.get(dateKey);
+        const dayLotDeltas = combinedLotDeltasByDateBranch.get(dateKey);
+        const dayUnitsDeltas = combinedUnitsDeltasByDateBranch.get(dateKey);
         effectiveSelectedItems.forEach((item) => {
           let qty = qtyRow?.[item.id] ?? null;
           if (qty != null) {
@@ -1505,25 +1887,63 @@ export default function AssetsDynamicsPage() {
       return null;
     };
 
+    const actualTxForHistory = reportLayers.fact ? transactions : [];
     const deltasByDate = buildDeltasByDate(
-      transactions,
+      actualTxForHistory,
       selectedIds,
       itemKindById,
       moexItemIds,
       todayKey,
       itemsById
     );
-    const lotDeltasByDate = buildLotDeltasByDate(
+    const plannedDeltasByDate = buildPlannedDeltasByDate(
       transactions,
+      selectedIds,
+      itemKindById,
+      moexItemIds,
+      todayKey,
+      itemsById,
+      reportLayers
+    );
+    const combinedDeltasByDate = mergeDeltasByDate(
+      deltasByDate,
+      plannedDeltasByDate
+    );
+    const lotDeltasByDate = buildLotDeltasByDate(
+      actualTxForHistory,
       selectedIds,
       moexItemIds,
       todayKey
     );
-    const unitsDeltasByDate = buildUnitsDeltasByDate(
+    const plannedLotDeltasByDate = buildLotDeltasByDate(
       transactions,
+      selectedIds,
+      moexItemIds,
+      todayKey,
+      "planned",
+      reportLayers
+    );
+    const combinedLotDeltasByDate = mergeDeltasByDate(
+      lotDeltasByDate,
+      plannedLotDeltasByDate
+    );
+    const unitsDeltasByDate = buildUnitsDeltasByDate(
+      actualTxForHistory,
       selectedIds,
       cryptoItemIds,
       todayKey
+    );
+    const plannedUnitsDeltasByDate = buildUnitsDeltasByDate(
+      transactions,
+      selectedIds,
+      cryptoItemIds,
+      todayKey,
+      "planned",
+      reportLayers
+    );
+    const combinedUnitsDeltasByDate = mergeDeltasByDate(
+      unitsDeltasByDate,
+      plannedUnitsDeltasByDate
     );
     const initialLotsById = new Map<number, number>();
     moexItems.forEach((item) => {
@@ -1583,10 +2003,15 @@ export default function AssetsDynamicsPage() {
           );
           return;
         }
-        amountBalances.set(item.id, getItemDisplayInitialCents(item));
+        amountBalances.set(
+          item.id,
+          reportLayers.fact
+            ? getItemDisplayInitialCents(item)
+            : getItemDisplayBalanceCents(item)
+        );
       });
 
-      const dayDeltas = deltasByDate.get(dateKey);
+      const dayDeltas = combinedDeltasByDate.get(dateKey);
       if (dayDeltas) {
         dayDeltas.forEach((delta, itemId) => {
           const currentBalance = amountBalances.get(itemId) ?? 0;
@@ -1604,7 +2029,7 @@ export default function AssetsDynamicsPage() {
       const lotsAtStartOfDay = new Map(lotBalances);
       const unitsAtStartOfDay = new Map(unitsBalances);
 
-      const dayLotDeltas = lotDeltasByDate.get(dateKey);
+      const dayLotDeltas = combinedLotDeltasByDate.get(dateKey);
       if (dayLotDeltas) {
         dayLotDeltas.forEach((delta, itemId) => {
           const currentLots =
@@ -1613,7 +2038,7 @@ export default function AssetsDynamicsPage() {
         });
       }
 
-      const dayUnitsDeltas = unitsDeltasByDate.get(dateKey);
+      const dayUnitsDeltas = combinedUnitsDeltasByDate.get(dateKey);
       if (dayUnitsDeltas) {
         dayUnitsDeltas.forEach((delta, itemId) => {
           const currentUnits =
@@ -1744,7 +2169,10 @@ export default function AssetsDynamicsPage() {
           const marketCents = getMarketValueForDate(item.id, dateKey);
           valueCents =
             marketCents ??
-            (amountBalances.get(item.id) ?? getItemDisplayInitialCents(item));
+            (amountBalances.get(item.id) ??
+              (reportLayers.fact
+                ? getItemDisplayInitialCents(item)
+                : getItemDisplayBalanceCents(item)));
         }
 
         itemValues[item.id] = valueCents;
@@ -1807,7 +2235,9 @@ export default function AssetsDynamicsPage() {
   }, [
     fxRatesByDate,
     getEffectiveStartKey,
+    getItemDisplayBalanceCents,
     getItemDisplayInitialCents,
+    reportLayers,
     latestRatesByCurrency,
     latestMarketPriceByKey,
     latestPricesByKey,
@@ -1840,6 +2270,7 @@ export default function AssetsDynamicsPage() {
     const liabilityIds = new Set(
       effectiveSelectedItems.filter((i) => i.kind === "LIABILITY").map((i) => i.id)
     );
+    const hasSelectedAssets = assetIds.size > 0;
     return dailyRows.map((row) => {
       let assetsRubCents = 0;
       let liabilitiesRubCents = 0;
@@ -1848,12 +2279,20 @@ export default function AssetsDynamicsPage() {
         if (assetIds.has(id) && cents != null) assetsRubCents += cents;
         if (liabilityIds.has(id) && cents != null) liabilitiesRubCents += cents;
       });
+      const budgetDelta = budgetNetDeltaByDate.get(row.date) ?? 0;
+      if (budgetDelta !== 0) {
+        if (hasSelectedAssets) assetsRubCents += budgetDelta;
+        else liabilitiesRubCents -= budgetDelta;
+      }
       const derivedNet = assetsRubCents - liabilitiesRubCents;
-      const netRubCents = row.totalRubCents ?? derivedNet;
+      const netRubCents =
+        row.totalRubCents != null
+          ? row.totalRubCents + budgetDelta
+          : derivedNet;
       return {
         date: row.date,
         value: netRubCents / 100,
-        totalRubCents: row.totalRubCents,
+        totalRubCents: netRubCents,
         assetsRubCents,
         liabilitiesRubCents,
         netRubCents,
@@ -1861,7 +2300,7 @@ export default function AssetsDynamicsPage() {
         itemValues: row.itemValues,
       };
     });
-  }, [dailyRows, effectiveSelectedItems]);
+  }, [dailyRows, effectiveSelectedItems, budgetNetDeltaByDate]);
 
   const chartDataForDisplay = useMemo(() => {
     if (periodGranularity === "day") {
@@ -1888,7 +2327,16 @@ export default function AssetsDynamicsPage() {
 
   const width = chartSize.width;
   const height = chartSize.height;
-  const padding = { top: 24, right: 0, bottom: 44, left: 0 };
+  const horizontalPadding = Math.max(
+    16,
+    Math.min(56, Math.round(width * 0.055))
+  );
+  const padding = {
+    top: 24,
+    right: horizontalPadding,
+    bottom: 44,
+    left: horizontalPadding,
+  };
   const innerWidth = width - padding.left - padding.right;
   const innerHeight = height - padding.top - padding.bottom;
 
@@ -1901,14 +2349,22 @@ export default function AssetsDynamicsPage() {
     });
     return vals;
   }, [chartDataForDisplay, hasAssets, hasLiabilities, showNetSeries]);
-  const minValue = allValues.length ? Math.min(...allValues) : 0;
-  const maxValue = allValues.length ? Math.max(...allValues) : 0;
-  const rangePadding = Math.max(Math.max(maxValue, Math.abs(minValue)) * 0.12, 1);
-  const paddedMin = minValue - rangePadding;
-  const paddedMax = maxValue + rangePadding;
-  const ticks = buildTicks(paddedMin, paddedMax);
-  const chartMin = ticks[0];
-  const chartMax = ticks[ticks.length - 1];
+  // Масштаб строго по всем отрисованным сериям: верхняя точка — на верхней
+  // границе области графика, нижняя — на нижней, без пустых полей.
+  let chartMin = allValues.length
+    ? allValues.reduce((min, value) => (value < min ? value : min), Infinity)
+    : 0;
+  let chartMax = allValues.length
+    ? allValues.reduce((max, value) => (value > max ? value : max), -Infinity)
+    : 0;
+  if (chartMax === chartMin) {
+    if (chartMax === 0) {
+      chartMax = 1;
+    } else {
+      chartMin = Math.min(chartMin, 0);
+      chartMax = Math.max(chartMax, 0);
+    }
+  }
   const valueToRatio = (v: number) =>
     (v - chartMin) / (chartMax - chartMin || 1);
   const zeroRatio = Math.max(0, Math.min(1, valueToRatio(0)));
@@ -1916,46 +2372,6 @@ export default function AssetsDynamicsPage() {
 
   const futureStartIndex = chartDataForDisplay.findIndex((point) => point.date > todayKey);
   const splitAt = futureStartIndex === -1 ? chartDataForDisplay.length : Math.max(futureStartIndex, 0);
-
-  const chartSummary = useMemo(() => {
-    const first = chartData[0];
-    const last = chartData[chartData.length - 1];
-    const netAtStart = first?.netRubCents ?? 0;
-    const netAtEndOfPeriod = last?.netRubCents ?? 0;
-    const currentPoint = [...chartData].reverse().find((p) => p.date <= todayKey);
-    const netAtCurrentDate = currentPoint?.netRubCents ?? netAtStart;
-
-    const actualPoints = chartDataForDisplay.filter((p) => p.date <= todayKey);
-    const forecastPoints = chartDataForDisplay.filter((p) => p.date > todayKey);
-    const actualNets = actualPoints.map((p) => p.netRubCents);
-    const forecastNets = forecastPoints.map((p) => p.netRubCents);
-    const maxActual = actualNets.length ? Math.max(...actualNets) : 0;
-    const minActual = actualNets.length ? Math.min(...actualNets) : 0;
-    const maxForecast = forecastNets.length ? Math.max(...forecastNets) : 0;
-    const minForecast = forecastNets.length ? Math.min(...forecastNets) : 0;
-
-    const growthToCurrent = netAtCurrentDate - netAtStart;
-    const growthToEnd = netAtEndOfPeriod - netAtStart;
-    const hasForecast = forecastPoints.length > 0;
-    const growthToCurrentPercent =
-      netAtStart !== 0 ? (growthToCurrent / Math.abs(netAtStart)) * 100 : null;
-    const growthToEndPercent =
-      netAtStart !== 0 ? (growthToEnd / Math.abs(netAtStart)) * 100 : null;
-
-    return {
-      netAtCurrentDate,
-      netAtEndOfPeriod,
-      maxActual,
-      minActual,
-      maxForecast,
-      minForecast,
-      growthToCurrent,
-      growthToEnd,
-      growthToCurrentPercent,
-      growthToEndPercent,
-      hasForecast,
-    };
-  }, [chartData, chartDataForDisplay, todayKey]);
 
   const toPoints = (getValue: (p: (typeof chartDataForDisplay)[0]) => number) =>
     chartDataForDisplay.map((point, index) => {
@@ -2185,49 +2601,67 @@ export default function AssetsDynamicsPage() {
     });
   };
 
-  const dateSnapshotRows = useMemo(() => {
-    if (clickedChartDates.length === 0) return [];
-    return clickedChartDates
-      .map((dateKey) => dailyRows.find((r) => r.date === dateKey))
-      .filter((r): r is DailyRow => r != null);
-  }, [clickedChartDates, dailyRows]);
-
   const itemsFilterReset = () => setSelectedItemIds([]);
   const activeItemSelection = selectedItemIds.length > 0;
 
-  const historyChipOptions: { value: HistoryPresetKey; label: string }[] = [
-    { value: "all", label: "Всё" },
-    { value: "last_month", label: "Мес" },
-    { value: "last_quarter", label: "Квартал" },
-    { value: "last_year", label: "Год" },
-    { value: "custom", label: "Свой" },
-  ];
-  const forecastChipOptions: { value: ForecastPresetKey; label: string }[] = [
-    { value: "next_month", label: "Мес" },
-    { value: "next_quarter", label: "Квартал" },
-    { value: "next_year", label: "Год" },
-    { value: "custom", label: "Свой" },
-  ];
-
-  const granularityOptions = [
-    { value: "day" as const, label: "Д", fullLabel: "День", ariaLabel: "День" },
-    { value: "week" as const, label: "Н", fullLabel: "Неделя", ariaLabel: "Неделя" },
-    { value: "month" as const, label: "М", fullLabel: "Месяц", ariaLabel: "Месяц" },
-    { value: "year" as const, label: "Г", fullLabel: "Год", ariaLabel: "Год" },
-  ];
-
   const hasAnyFilter =
     activeItemSelection ||
-    periodGranularity !== "day" ||
     historyPreset !== "last_month" ||
-    forecastPreset !== "next_month";
+    forecastPreset !== "next_month" ||
+    reportLayersFilterActive;
 
   const resetAllFilters = useCallback(() => {
     setSelectedItemIds([]);
-    setPeriodGranularity("day");
     setHistoryPreset("last_month");
     setForecastPreset("next_month");
+    setReportLayers(DEFAULT_REPORT_LAYERS);
   }, []);
+
+  const selectorStartKey =
+    rangeStartKey || effectiveRangeStart || rangeStartFloor;
+  const selectorEndKey = rangeEndKey || effectiveRangeEnd || defaultEndKey;
+  const periodRangeIsDefault =
+    historyPreset === "last_month" && forecastPreset === "next_month";
+
+  const applyPeriodRange = useCallback(
+    (range: { startKey: string; endKey: string }) => {
+      if (!range.startKey) return;
+      const end = range.endKey || range.startKey;
+      setHistoryPreset("custom");
+      setForecastPreset("custom");
+      setRangeStart(range.startKey);
+      setRangeEnd(end);
+    },
+    []
+  );
+
+  const todayDate = parseDateKey(todayKey);
+  const weekRange = {
+    startKey: toDateKey(addDays(todayDate, -6)),
+    endKey: todayKey,
+  };
+  const monthRange = {
+    startKey: toDateKey(new Date(todayDate.getFullYear(), todayDate.getMonth(), 1)),
+    endKey: toDateKey(new Date(todayDate.getFullYear(), todayDate.getMonth() + 1, 0)),
+  };
+  const periodPresetValue =
+    selectorStartKey === weekRange.startKey && selectorEndKey === weekRange.endKey
+      ? "week"
+      : selectorStartKey === monthRange.startKey && selectorEndKey === monthRange.endKey
+        ? "month"
+        : "custom";
+
+  const filterChipIcon = (src: string) => (
+    <Image
+      src={src}
+      alt=""
+      width={16}
+      height={16}
+      unoptimized
+      draggable={false}
+      className="size-4 object-contain"
+    />
+  );
 
   const quickFilterBar = (
     <SimpleMobileFilterBar
@@ -2238,68 +2672,105 @@ export default function AssetsDynamicsPage() {
         label={activeItemSelection ? `Активы · ${selectedItemIds.length}` : "Активы"}
         active={activeItemSelection}
         showChevron
-        onClick={openFiltersPanel}
+        onClick={() => setAssetsFilterOpen(true)}
         ariaLabel="Выбрать активы и обязательства"
+        icon={filterChipIcon("/images/navigation/assets.png")}
       />
-      {granularityOptions.map((option) => (
-        <QuickFilterChip
-          key={option.value}
-          label={option.label}
-          ariaLabel={option.ariaLabel}
-          active={periodGranularity === option.value}
-          onClick={() => setPeriodGranularity(option.value)}
-        />
-      ))}
+      <ReportPeriodChip
+        startKey={selectorStartKey}
+        endKey={selectorEndKey}
+        active={!periodRangeIsDefault}
+        onClick={() => setPeriodSheetOpen(true)}
+        icon={filterChipIcon("/images/assistant-prompts/scheduled.png")}
+      />
+      <QuickFilterChip
+        label="Слои"
+        active={reportLayersFilterActive}
+        showChevron
+        onClick={() => setLayersFilterOpen(true)}
+        ariaLabel="Фильтр сумм отчёта: факт, планы и бюджеты"
+        icon={filterChipIcon("/images/ui/filter.png")}
+      />
     </SimpleMobileFilterBar>
   );
 
-  const customDateFields = (
-    <div className="grid gap-4">
-      {historyPreset === "custom" && (
-        <DateField
-          label="Диапазон от"
-          min={rangeStartFloor || undefined}
-          value={rangeStart}
-          onChange={(e) => {
-            const next = e.target.value;
-            setRangeStart(next);
-            if (rangeEnd && next && rangeEnd < next) setRangeEnd(next);
-          }}
-          disabled={effectiveSelectedItems.length === 0}
-        />
-      )}
-      {forecastPreset === "custom" && (
-        <DateField
-          label="Диапазон до"
-          min={rangeStartKey || undefined}
-          value={rangeEnd}
-          onChange={(e) => setRangeEnd(e.target.value)}
-          disabled={effectiveSelectedItems.length === 0}
-        />
-      )}
-    </div>
+  const assetFilterOverlay = (
+    <MobileFilterSearchOverlay
+      open={assetsFilterOpen}
+      onOpenChange={setAssetsFilterOpen}
+      options={sortedItems}
+      getOptionLabel={(item) => item.name}
+      getOptionKey={(item) => item.id}
+      selectedKeys={new Set<string | number>(selectedItemIds)}
+      onToggleKey={(key) => {
+        const id = Number(key);
+        setSelectedItemIds((prev) =>
+          prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+        );
+      }}
+      searchPlaceholder="Активы и обязательства"
+      emptyMessage="Нет активов и обязательств"
+      renderOption={(item) => {
+        const counterparty = getCounterpartyForItemId(item.id);
+        return (
+          <>
+            <AssetItemIcon
+              item={item}
+              counterparty={counterparty ?? null}
+              apiBase={API_BASE}
+              size={32}
+              className="size-8 shrink-0 object-contain"
+              fallbackIconColor={ACTIVE_TEXT_DARK}
+              alt={item.name}
+            />
+            <span className="min-w-0 flex-1 break-words text-base">
+              {item.name}
+            </span>
+          </>
+        );
+      }}
+    />
   );
 
-  const itemSelector = (
-    <ItemSelector
-      items={sortedItems}
-      selectedIds={selectedItemIds}
-      onChange={setSelectedItemIds}
-      selectionMode="multi"
-      placeholder="Начните вводить название"
+  const itemCountFor = (item: ItemOut) =>
+    itemTxCounts instanceof Map
+      ? itemTxCounts.get(item.id) ?? 0
+      : (itemTxCounts as Record<number, number>)[item.id] ?? 0;
+
+  const assetFilterChips = (
+    <PopularFilterChips
+      options={sortedItems}
+      getOptionKey={(item) => item.id}
+      getOptionLabel={(item) => item.name}
+      getOptionCount={itemCountFor}
+      selectedKeys={new Set<string | number>(selectedItemIds)}
+      onToggleKey={(key) => {
+        const id = Number(key);
+        setSelectedItemIds((prev) =>
+          prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+        );
+      }}
+      otherLabel="Другие активы"
+      otherIconSrc="/images/navigation/assets.png"
+      searchPlaceholder="Активы и обязательства"
       emptyMessage="Нет активов и обязательств"
-      noResultsMessage="Ничего не найдено"
-      getItemTypeLabel={getItemTypeLabel}
-      getItemKind={(item) =>
-        resolveItemEffectiveKind(item, getItemDisplayBalanceCents(item))
-      }
-      getCounterpartyForItemId={getCounterpartyForItemId}
-      apiBase={API_BASE}
-      getBankLogoUrl={itemCounterpartyLogoUrl}
-      getBankName={itemCounterpartyName}
-      getItemBalance={getItemDisplayBalanceCents}
-      itemCounts={itemTxCounts}
-      ariaLabel="Активы и обязательства"
+      renderChipIcon={(item) => (
+        <AssetItemIcon
+          item={item}
+          counterparty={getCounterpartyForItemId(item.id)}
+          apiBase={API_BASE}
+          size={16}
+          fallbackIconColor={ACTIVE_TEXT_DARK}
+        />
+      )}
+      renderSearchOption={(item) => (
+        <MobileAssetSearchOption
+          item={item}
+          counterparty={getCounterpartyForItemId(item.id)}
+          getBalanceCents={getItemDisplayBalanceCents}
+          apiBase={API_BASE}
+        />
+      )}
     />
   );
 
@@ -2311,71 +2782,68 @@ export default function AssetsDynamicsPage() {
         showReset={activeItemSelection}
         onReset={itemsFilterReset}
       >
-        {itemSelector}
+        {assetFilterChips}
       </FilterSectionTitle>
 
       <FilterSectionTitle
         title="Период"
-        iconSrc="/images/ui/calendar.png"
-        showReset={periodGranularity !== "day"}
-        onReset={() => setPeriodGranularity("day")}
+        iconSrc="/images/assistant-prompts/scheduled.png"
+        showReset={!periodRangeIsDefault}
+        onReset={() => {
+          setHistoryPreset("last_month");
+          setForecastPreset("next_month");
+        }}
       >
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Период">
-          {granularityOptions.map((option) => (
-            <QuickFilterChip
-              key={option.value}
-              label={option.fullLabel}
-              active={periodGranularity === option.value}
-              onClick={() => setPeriodGranularity(option.value)}
-            />
-          ))}
+        <div className="flex flex-wrap gap-2">
+          <QuickFilterChip
+            label="Неделя"
+            active={periodPresetValue === "week"}
+            onClick={() => applyPeriodRange(weekRange)}
+            iconSrc="/images/assistant-prompts/scheduled.png"
+          />
+          <QuickFilterChip
+            label="Месяц"
+            active={periodPresetValue === "month"}
+            onClick={() => applyPeriodRange(monthRange)}
+            iconSrc="/images/assistant-prompts/scheduled.png"
+          />
+          <QuickFilterChip
+            label={formatReportPeriodChipLabel(selectorStartKey, selectorEndKey)}
+            active={periodPresetValue === "custom" && !periodRangeIsDefault}
+            showChevron
+            onClick={() => setPeriodSheetOpen(true)}
+            iconSrc="/images/assistant-prompts/scheduled.png"
+          />
         </div>
       </FilterSectionTitle>
 
       <FilterSectionTitle
-        title="История"
-        iconSrc="/images/transaction-type/actual.png"
-        showReset={historyPreset !== "last_month"}
-        onReset={() => setHistoryPreset("last_month")}
+        title="Слои"
+        iconSrc="/images/ui/filter.png"
+        showReset={reportLayersFilterActive}
+        onReset={() => setReportLayers(DEFAULT_REPORT_LAYERS)}
       >
-        <div className="flex flex-wrap gap-2" role="group" aria-label="История">
-          {historyChipOptions.map((option) => (
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Слои сумм">
+          {REPORT_LAYER_FILTER_OPTIONS.map((option) => (
             <QuickFilterChip
-              key={option.value}
+              key={option.key}
               label={option.label}
-              active={historyPreset === option.value}
-              onClick={() => setHistoryPreset(option.value)}
+              ariaLabel={option.description}
+              active={reportLayers[option.key as ReportLayerKey]}
+              onClick={() => toggleReportLayerKey(option.key)}
+              iconSrc={
+                option.key === "fact"
+                  ? "/images/transaction-type/actual.png"
+                  : option.key === "budgets"
+                    ? "/images/dashboard-widgets/goals.png"
+                    : option.key === "overdue"
+                      ? "/images/transaction-status/unconfirmed.png"
+                      : "/images/transaction-type/planned.png"
+              }
             />
           ))}
         </div>
       </FilterSectionTitle>
-
-      <FilterSectionTitle
-        title="Прогноз"
-        iconSrc="/images/transaction-type/planned.png"
-        showReset={forecastPreset !== "next_month"}
-        onReset={() => setForecastPreset("next_month")}
-      >
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Прогноз">
-          {forecastChipOptions.map((option) => (
-            <QuickFilterChip
-              key={option.value}
-              label={option.label}
-              active={forecastPreset === option.value}
-              onClick={() => setForecastPreset(option.value)}
-            />
-          ))}
-        </div>
-      </FilterSectionTitle>
-
-      {(historyPreset === "custom" || forecastPreset === "custom") && (
-        <FilterSectionTitle
-          title="Диапазон дат"
-          iconSrc="/images/assistant-prompts/scheduled.png"
-        >
-          {customDateFields}
-        </FilterSectionTitle>
-      )}
     </>
   );
 
@@ -2387,16 +2855,6 @@ export default function AssetsDynamicsPage() {
     return Math.max(0, chartDataForDisplay.length - 1);
   })();
   const readoutPoint = chartDataForDisplay[readoutIndex] ?? null;
-  const readoutLabel = readoutPoint
-    ? periodGranularity === "week" &&
-      "periodKey" in readoutPoint &&
-      (readoutPoint as { periodKey?: string }).periodKey
-      ? formatWeekPeriodAsDateRange(
-          (readoutPoint as { periodKey: string }).periodKey
-        )
-      : readoutPoint.label
-    : "";
-  const readoutIsForecast = readoutPoint ? readoutPoint.date > todayKey : false;
   const readoutX =
     padding.left +
     innerWidth *
@@ -2404,34 +2862,136 @@ export default function AssetsDynamicsPage() {
         ? 0
         : readoutIndex / (chartDataForDisplay.length - 1));
 
-  const legendItems = [
-    ...(hasAssets ? [{ label: "Активы", color: GREEN }] : []),
-    ...(hasLiabilities ? [{ label: "Обязательства", color: RED }] : []),
-    ...(showNetSeries ? [{ label: "Чистые активы", color: ACCENT }] : []),
-    ...(chartSummary.hasForecast
-      ? [{ label: "Прогноз", color: "#9C8CFF", dashed: true }]
-      : []),
+  const platePoints =
+    clickedChartDates.length > 0
+      ? clickedChartDates
+          .map((dateKey) => chartDataForDisplay.find((p) => p.date === dateKey))
+          .filter((p): p is (typeof chartDataForDisplay)[number] => p != null)
+      : readoutPoint
+        ? [readoutPoint]
+        : [];
+  const metricPlates: {
+    key: "assets" | "liabilities" | "net";
+    title: string;
+    gradient: string;
+    positiveIsGood: boolean;
+    kind?: "ASSET" | "LIABILITY";
+    available: boolean;
+    getValue: (point: (typeof chartDataForDisplay)[number]) => number;
+  }[] = [
+    {
+      key: "assets",
+      title: "Активы",
+      gradient: ASSET_SECTION_GRADIENT,
+      positiveIsGood: true,
+      kind: "ASSET",
+      available: hasAssets,
+      getValue: (point) => point.assetsRubCents,
+    },
+    {
+      key: "liabilities",
+      title: "Обязательства",
+      gradient: LIABILITY_SECTION_GRADIENT,
+      positiveIsGood: false,
+      kind: "LIABILITY",
+      available: hasLiabilities,
+      getValue: (point) => point.liabilitiesRubCents,
+    },
+    {
+      key: "net",
+      title: "Чистые активы",
+      gradient: SIDEBAR_SELECTED_GRADIENT,
+      positiveIsGood: true,
+      available: showNetSeries,
+      getValue: (point) => point.netRubCents,
+    },
   ];
+  const visibleMetricPlates = metricPlates.filter((plate) => plate.available);
+  const platesGridClass = "flex flex-col gap-3";
 
-  const summaryStats = [
-    {
-      label: "Максимум",
-      value: chartSummary.maxActual,
-      forecastValue: chartSummary.maxForecast,
-    },
-    {
-      label: "Минимум",
-      value: chartSummary.minActual,
-      forecastValue: chartSummary.minForecast,
-    },
-    {
-      label: "Прирост",
-      value: chartSummary.growthToCurrentPercent,
-      forecastValue: chartSummary.growthToEndPercent,
-      asPercent: true,
-      alwaysTwo: true,
-    },
-  ];
+  const plateRows = platePoints.map(
+    (point) => dailyRows.find((row) => row.date === point.date) ?? null
+  );
+  const plateDates = platePoints.map((point) => point.date);
+  const itemsForPlate = (kind: "ASSET" | "LIABILITY") =>
+    effectiveSelectedItems.filter(
+      (item) =>
+        item.kind === kind &&
+        (plateDates.length === 0 ||
+          plateDates.some((dateKey) => getEffectiveStartKey(item) <= dateKey))
+    );
+
+  const renderGrowthBadge = (percent: number | null, positiveIsGood: boolean) => {
+    if (percent == null) return null;
+    const good = percent !== 0 ? (percent > 0) === positiveIsGood : null;
+    return (
+      <span
+        className={`${CHIP_SHELL_CLASS} tabular-nums`}
+        style={{
+          backgroundColor:
+            good == null
+              ? "rgba(148, 163, 184, 0.22)"
+              : good
+                ? GREEN_FILL
+                : RED_FILL,
+          color: "rgba(255, 255, 255, 0.75)",
+        }}
+      >
+        <span
+          className="font-semibold"
+          style={{
+            color:
+              good == null
+                ? "rgba(255, 255, 255, 0.75)"
+                : good
+                  ? GREEN
+                  : RED,
+          }}
+        >
+          {formatChangePercent(percent)}
+        </span>
+      </span>
+    );
+  };
+
+  const renderAmountFlow = (
+    values: (number | null)[],
+    positiveIsGood: boolean
+  ) => {
+    const percent =
+      values.length === 2 &&
+      values[0] != null &&
+      values[1] != null &&
+      values[0] !== 0
+        ? ((values[1] - values[0]) / Math.abs(values[0])) * 100
+        : null;
+    if (values.length === 2) {
+      return (
+        <>
+          <span className="whitespace-nowrap">
+            {values[0] == null ? "–" : formatSignedValue(values[0], formatRub)}
+          </span>
+          <ArrowRight
+            className="size-3.5 shrink-0 opacity-80"
+            strokeWidth={1.8}
+            aria-hidden
+          />
+          <span className="whitespace-nowrap">
+            {values[1] == null ? "–" : formatSignedValue(values[1], formatRub)}
+          </span>
+          {renderGrowthBadge(percent, positiveIsGood)}
+        </>
+      );
+    }
+    if (values.length === 1) {
+      return (
+        <span className="whitespace-nowrap">
+          {values[0] == null ? "–" : formatSignedValue(values[0], formatRub)}
+        </span>
+      );
+    }
+    return null;
+  };
 
   const chartBusy =
     loading ||
@@ -2452,8 +3012,8 @@ export default function AssetsDynamicsPage() {
     <>
     <ReportPage
       report="assets-dynamics"
-      title="Динамика стоимости активов"
-      description="Стоимость выбранных активов и обязательств, чистые активы и прогноз на будущие периоды"
+      title="Динамика капитала"
+      description="Отслеживайте изменение вашего капитала, стоимости активов, динамику долгов"
       filterBar={quickFilterBar}
     >
       {error && !chartBusy ? (
@@ -2466,10 +3026,11 @@ export default function AssetsDynamicsPage() {
         </ReportPanel>
       ) : null}
 
+      {chartBusy ? (
+        <AssetsDynamicsReportSkeleton />
+      ) : (
       <ReportPanel padded>
-        {chartBusy ? (
-          <ReportChartSkeleton heightClass="h-[260px] sm:h-[340px]" />
-        ) : error ? null : effectiveSelectedItems.length === 0 ? (
+        {error ? null : effectiveSelectedItems.length === 0 ? (
           <ReportEmptyState
             report="assets-dynamics"
             title="Пока нет активов и обязательств"
@@ -2483,158 +3044,9 @@ export default function AssetsDynamicsPage() {
           />
         ) : (
           <>
-            {rangeStartKey && rangeEndKey && (
-              <div className="flex flex-col gap-4">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
-                  <div className="min-w-0">
-                    <div
-                      className="text-xs font-medium"
-                      style={{ color: PLACEHOLDER_COLOR_DARK }}
-                    >
-                      Чистые активы
-                    </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-2">
-                      <span className="text-[26px] font-semibold leading-tight tabular-nums text-white/95 sm:text-[32px]">
-                        {formatRub(chartSummary.netAtCurrentDate)}
-                      </span>
-                      {chartSummary.growthToCurrentPercent != null ? (
-                        <ReportTypeBadge
-                          tone={
-                            chartSummary.growthToCurrentPercent > 0
-                              ? "income"
-                              : chartSummary.growthToCurrentPercent < 0
-                                ? "expense"
-                                : "default"
-                          }
-                        >
-                          {formatGrowthPercent(
-                            chartSummary.growthToCurrentPercent
-                          )}
-                        </ReportTypeBadge>
-                      ) : null}
-                    </div>
-                    <div
-                      className="mt-1 text-xs"
-                      style={{ color: PLACEHOLDER_COLOR_DARK }}
-                    >
-                      за период{" "}
-                      <span style={{ color: ACTIVE_TEXT_DARK }}>
-                        {formatReportPeriodShort(rangeStartKey, rangeEndKey)}
-                      </span>
-                      {chartSummary.hasForecast ? (
-                        <>
-                          {" "}
-                          · прогноз к концу периода{" "}
-                          <span style={{ color: ACTIVE_TEXT_DARK }}>
-                            {formatRub(chartSummary.netAtEndOfPeriod)}
-                          </span>
-                        </>
-                      ) : null}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                    {summaryStats.map((stat) => (
-                      <div
-                        key={stat.label}
-                        className="flex min-w-0 items-center gap-1.5 text-xs"
-                      >
-                        <span
-                          className="shrink-0"
-                          style={{ color: PLACEHOLDER_COLOR_DARK }}
-                        >
-                          {stat.label}
-                        </span>
-                        <span
-                          className="rounded-md px-2 py-0.5 tabular-nums"
-                          style={{
-                            backgroundColor: BACKGROUND_DT,
-                            color: ACTIVE_TEXT_DARK,
-                          }}
-                        >
-                          {stat.asPercent
-                            ? formatGrowthPercent(stat.value as number | null)
-                            : formatRub(stat.value as number)}
-                          {(stat.alwaysTwo || chartSummary.hasForecast) && (
-                            <>
-                              <span
-                                style={{ color: PLACEHOLDER_COLOR_DARK }}
-                              >
-                                {" "}
-                                /{" "}
-                              </span>
-                              <span
-                                style={{ color: PLACEHOLDER_COLOR_DARK }}
-                              >
-                                {stat.asPercent
-                                  ? formatGrowthPercent(
-                                      stat.forecastValue as number | null
-                                    )
-                                  : formatRub(stat.forecastValue as number)}
-                              </span>
-                            </>
-                          )}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            <div className="mt-4">
-              <ReportChartReadout
-                dateLabel={readoutLabel}
-                sublabel={
-                  readoutPoint
-                    ? readoutIsForecast
-                      ? "прогноз"
-                      : "факт"
-                    : undefined
-                }
-                right={
-                  readoutPoint ? (
-                    hasAssets && hasLiabilities ? (
-                      <div className="flex flex-col items-end gap-0.5 text-[12px] leading-4 tabular-nums sm:text-[13px]">
-                        <span style={{ color: GREEN }}>
-                          Активы {formatRub(readoutPoint.assetsRubCents)}
-                        </span>
-                        <span style={{ color: RED }}>
-                          Обязательства{" "}
-                          {formatRub(readoutPoint.liabilitiesRubCents)}
-                        </span>
-                        {showNetSeries ? (
-                          <span style={{ color: ACTIVE_TEXT_DARK }}>
-                            Чистые{" "}
-                            {formatSignedValue(
-                              readoutPoint.netRubCents,
-                              formatRub
-                            )}
-                          </span>
-                        ) : null}
-                      </div>
-                    ) : (
-                      <span
-                        className="font-medium"
-                        style={{
-                          color: hasAssets ? GREEN : RED,
-                        }}
-                      >
-                        {formatRub(
-                          hasAssets
-                            ? readoutPoint.assetsRubCents
-                            : readoutPoint.liabilitiesRubCents
-                        )}
-                      </span>
-                    )
-                  ) : null
-                }
-              />
-              <ReportChartLegend items={legendItems} className="mb-2" />
-
               <div
                 ref={setChartRef}
-                className="relative h-[260px] w-full min-w-0 sm:h-[340px]"
+                className="relative h-[480px] w-full min-w-0 sm:h-[660px]"
               >
                 <svg
                   ref={svgRef}
@@ -2654,8 +3066,8 @@ export default function AssetsDynamicsPage() {
                       x2="0"
                       y2="1"
                     >
-                      <stop offset="0%" stopColor={GREEN} stopOpacity="0.28" />
-                      <stop offset="100%" stopColor={GREEN} stopOpacity="0" />
+                      <stop offset="0%" stopColor={ASSETS_SERIES_COLOR} stopOpacity="0.32" />
+                      <stop offset="100%" stopColor={ASSETS_SERIES_COLOR} stopOpacity="0" />
                     </linearGradient>
                     <linearGradient
                       id="liabilitiesAreaGrad"
@@ -2664,8 +3076,8 @@ export default function AssetsDynamicsPage() {
                       x2="0"
                       y2="1"
                     >
-                      <stop offset="0%" stopColor={RED} stopOpacity="0.28" />
-                      <stop offset="100%" stopColor={RED} stopOpacity="0" />
+                      <stop offset="0%" stopColor={LIABILITIES_SERIES_COLOR} stopOpacity="0.3" />
+                      <stop offset="100%" stopColor={LIABILITIES_SERIES_COLOR} stopOpacity="0" />
                     </linearGradient>
                     <linearGradient
                       id="netAreaGrad"
@@ -2674,8 +3086,8 @@ export default function AssetsDynamicsPage() {
                       x2="0"
                       y2="1"
                     >
-                      <stop offset="0%" stopColor={ACCENT} stopOpacity="0.28" />
-                      <stop offset="100%" stopColor={ACCENT} stopOpacity="0" />
+                      <stop offset="0%" stopColor={NET_SERIES_COLOR} stopOpacity="0.32" />
+                      <stop offset="100%" stopColor={NET_SERIES_COLOR} stopOpacity="0" />
                     </linearGradient>
                     <marker
                       id="arrowheadGreen"
@@ -2716,7 +3128,7 @@ export default function AssetsDynamicsPage() {
                     <path
                       d={assetsPastPath}
                       fill="none"
-                      stroke={GREEN}
+                      stroke={ASSETS_SERIES_COLOR}
                       strokeWidth="2.5"
                       strokeLinecap="round"
                       strokeLinejoin="round"
@@ -2726,7 +3138,7 @@ export default function AssetsDynamicsPage() {
                     <path
                       d={assetsFuturePath}
                       fill="none"
-                      stroke={GREEN}
+                      stroke={ASSETS_SERIES_COLOR}
                       strokeWidth="2"
                       strokeLinecap="round"
                       strokeLinejoin="round"
@@ -2738,7 +3150,7 @@ export default function AssetsDynamicsPage() {
                     <path
                       d={liabilitiesPastPath}
                       fill="none"
-                      stroke={RED}
+                      stroke={LIABILITIES_SERIES_COLOR}
                       strokeWidth="2.5"
                       strokeLinecap="round"
                       strokeLinejoin="round"
@@ -2748,7 +3160,7 @@ export default function AssetsDynamicsPage() {
                     <path
                       d={liabilitiesFuturePath}
                       fill="none"
-                      stroke={RED}
+                      stroke={LIABILITIES_SERIES_COLOR}
                       strokeWidth="2"
                       strokeLinecap="round"
                       strokeLinejoin="round"
@@ -2760,7 +3172,7 @@ export default function AssetsDynamicsPage() {
                     <path
                       d={netPastPath}
                       fill="none"
-                      stroke={ACCENT}
+                      stroke={NET_SERIES_COLOR}
                       strokeWidth="2.5"
                       strokeLinecap="round"
                       strokeLinejoin="round"
@@ -2770,7 +3182,7 @@ export default function AssetsDynamicsPage() {
                     <path
                       d={netFuturePath}
                       fill="none"
-                      stroke={ACCENT}
+                      stroke={NET_SERIES_COLOR}
                       strokeWidth="2"
                       strokeLinecap="round"
                       strokeLinejoin="round"
@@ -2791,21 +3203,13 @@ export default function AssetsDynamicsPage() {
                   />
 
                   {arrowFromFirstToSecond && (() => {
-                    const {
-                      x1,
-                      y1,
-                      x2,
-                      y2,
-                      midX,
-                      growthRubCents,
-                      growthPercent,
-                    } = arrowFromFirstToSecond;
+                    const { x1, y1, x2, y2, growthRubCents } =
+                      arrowFromFirstToSecond;
                     const inset = 14;
                     const yTop = padding.top + 8;
                     const y1Start = y1 + inset;
                     const y2End = y2 - inset;
                     const pathD = `M ${x1} ${y1Start} L ${x1} ${yTop} L ${x2} ${yTop} L ${x2} ${y2End}`;
-                    const labelY = yTop - 10;
                     const isLiabilitiesSeries =
                       !showNetSeries && !hasAssets && hasLiabilities;
                     const positiveIsGood = !isLiabilitiesSeries;
@@ -2826,17 +3230,6 @@ export default function AssetsDynamicsPage() {
                           strokeLinejoin="round"
                           markerEnd={markerEnd}
                         />
-                        <text
-                          x={midX}
-                          y={labelY}
-                          textAnchor="middle"
-                          fontSize="11"
-                          fontWeight={500}
-                          fill={arrowColor}
-                        >
-                          {formatSignedValue(growthRubCents, formatRub)} (
-                          {formatGrowthPercent(growthPercent)})
-                        </text>
                       </g>
                     );
                   })()}
@@ -2887,7 +3280,7 @@ export default function AssetsDynamicsPage() {
                           cx={assetsPoints[readoutIndex]!.x}
                           cy={assetsPoints[readoutIndex]!.y}
                           r="4.5"
-                          fill={GREEN}
+                          fill={ASSETS_SERIES_COLOR}
                           stroke="#14152F"
                           strokeWidth="1.5"
                         />
@@ -2897,7 +3290,7 @@ export default function AssetsDynamicsPage() {
                           cx={liabilitiesPoints[readoutIndex]!.x}
                           cy={liabilitiesPoints[readoutIndex]!.y}
                           r="4.5"
-                          fill={RED}
+                          fill={LIABILITIES_SERIES_COLOR}
                           stroke="#14152F"
                           strokeWidth="1.5"
                         />
@@ -2907,7 +3300,7 @@ export default function AssetsDynamicsPage() {
                           cx={netPoints[readoutIndex]!.x}
                           cy={netPoints[readoutIndex]!.y}
                           r="4.5"
-                          fill={ACCENT}
+                          fill={NET_SERIES_COLOR}
                           stroke="#14152F"
                           strokeWidth="1.5"
                         />
@@ -2936,689 +3329,292 @@ export default function AssetsDynamicsPage() {
                   ))}
                 </svg>
               </div>
-              <ReportChartHint>
-                Нажмите на график, чтобы выбрать одну или две даты и сравнить
-                остатки по активам и обязательствам.
-              </ReportChartHint>
-            </div>
+            {(() => {
+              const visibleClickedDates = clickedChartDates.filter((dateKey) =>
+                chartDataForDisplay.some((p) => p.date === dateKey)
+              );
+              const readoutDateKey = readoutPoint?.date ?? null;
+              const renderDateChip = (
+                dateKey: string,
+                selected: boolean
+              ) => {
+                const label = formatFullDateLabel(dateKey);
+                const className =
+                  "inline-flex h-10 shrink-0 items-center gap-1.5 rounded-[9px] px-2 text-xs font-medium leading-none text-white/95 transition-transform active:scale-[0.97] max-[350px]:gap-1 max-[350px]:px-1 max-[350px]:text-[10px] min-[380px]:px-2.5 min-[380px]:text-sm min-[460px]:h-11 min-[460px]:gap-2 min-[460px]:px-3.5 min-[460px]:text-base sm:h-12 sm:rounded-[11px] sm:px-5 sm:text-lg";
+                const content = (
+                  <>
+                    <Image
+                      src="/images/assistant-prompts/scheduled.png"
+                      alt=""
+                      width={20}
+                      height={20}
+                      unoptimized
+                      draggable={false}
+                      className="size-3.5 shrink-0 object-contain max-[350px]:size-3 min-[380px]:size-4 min-[460px]:size-5"
+                    />
+                    <span className="whitespace-nowrap">{label}</span>
+                  </>
+                );
+                if (selected) {
+                  return (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setClickedChartDates((prev) =>
+                          prev.filter((date) => date !== dateKey)
+                        )
+                      }
+                      aria-label={`Убрать дату ${label}`}
+                      className={className}
+                      style={{ backgroundColor: ACCENT2 }}
+                    >
+                      {content}
+                    </button>
+                  );
+                }
+                return (
+                  <span
+                    className={className}
+                    style={{ backgroundColor: ACCENT_FILL_LIGHT }}
+                  >
+                    {content}
+                  </span>
+                );
+              };
+              if (visibleClickedDates.length > 0) {
+                return (
+                  <div className="mt-3 flex flex-nowrap items-center justify-center gap-1.5 max-[350px]:gap-1 sm:gap-2">
+                    {visibleClickedDates.map((dateKey, index) => (
+                      <Fragment key={dateKey}>
+                        {index > 0 ? (
+                          <ArrowRight
+                            className="size-3.5 shrink-0 text-white/60 max-[350px]:size-3 min-[460px]:size-4 sm:size-5"
+                            strokeWidth={1.8}
+                            aria-hidden
+                          />
+                        ) : null}
+                        {renderDateChip(dateKey, true)}
+                      </Fragment>
+                    ))}
+                  </div>
+                );
+              }
+              if (!readoutDateKey) return null;
+              return (
+                <div className="mt-3 flex items-center justify-center">
+                  {renderDateChip(readoutDateKey, false)}
+                </div>
+              );
+            })()}
+            <ReportChartHint className="mt-2">
+              Нажмите на график, чтобы выбрать одну или две даты и сравнить
+              остатки по активам и обязательствам.
+            </ReportChartHint>
           </>
         )}
       </ReportPanel>
-        {clickedChartDates.length >= 1 && !allSelectedAreMarketItems && loadingCostHistory && (
-          <div className="flex items-center justify-between py-2">
-            <h3 className="text-base font-semibold" style={{ color: ACTIVE_TEXT_DARK }}>
-              Остатки на выбранные даты
-            </h3>
-            <span className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>Загрузка…</span>
-          </div>
-        )}
-        {clickedChartDates.length >= 1 && (allSelectedAreMarketItems || !loadingCostHistory) && dateSnapshotRows.length > 0 && (
-          <>
-            <div className="flex items-center justify-between py-2">
-              <h3 className="text-base font-semibold" style={{ color: ACTIVE_TEXT_DARK }}>
-                Остатки на выбранные даты
-              </h3>
-              <button
-                type="button"
-                onClick={() => setClickedChartDates([])}
-                className="text-sm rounded-md px-3 py-1.5 hover:bg-white/10 transition-colors"
-                style={{ color: PLACEHOLDER_COLOR_DARK }}
-              >
-                Закрыть
-              </button>
-            </div>
-            {[
-              { kind: "ASSET" as const, label: "Активы", items: effectiveSelectedItems.filter((i) => i.kind === "ASSET") },
-              { kind: "LIABILITY" as const, label: "Обязательства", items: effectiveSelectedItems.filter((i) => i.kind === "LIABILITY") },
-            ]
-              .filter((section) => section.items.length > 0)
-              .map((section) => {
-              const isLiabilitySection = section.kind === "LIABILITY";
-              const positiveIsGood = !isLiabilitySection;
-              const growthPositiveIsGood = positiveIsGood;
-              const totalRubByDate = dateSnapshotRows.map((row) =>
-                section.items.reduce((sum, item) => {
-                  const rubCents = row.itemRubValues[item.id] ?? null;
-                  const valueCents = row.itemValues[item.id] ?? null;
-                  const effectiveKind = valueCents != null ? resolveItemEffectiveKind(item, valueCents) : item.kind;
-                  const signed = rubCents != null && effectiveKind === "LIABILITY" ? -rubCents : rubCents ?? 0;
-                  return sum + signed;
-                }, 0)
-              );
-              const totalGrowthPercent =
-                dateSnapshotRows.length === 2 && totalRubByDate[0] !== 0
-                  ? isLiabilitySection
-                    ? (Math.abs(totalRubByDate[1]) - Math.abs(totalRubByDate[0])) / Math.abs(totalRubByDate[0]) * 100
-                    : (totalRubByDate[1] - totalRubByDate[0]) / Math.abs(totalRubByDate[0]) * 100
-                  : null;
-              return (
+      )}
+        {chartBusy ? (
+          <AssetsDynamicsPlatesSkeleton />
+        ) : !error && effectiveSelectedItems.length > 0 && chartDataForDisplay.length > 0 ? (
+          <div className={platesGridClass}>
+            {visibleMetricPlates.map((plate) => {
+              const values = platePoints.map(plate.getValue);
+              const isExpandable = plate.kind != null;
+              const isExpanded = isExpandable && expandedSection === plate.key;
+              const toggleExpanded = () => {
+                if (!plate.kind) return;
+                setExpandedSection((prev) =>
+                  prev === plate.key
+                    ? null
+                    : (plate.key as "assets" | "liabilities")
+                );
+              };
+              const amountFlow = (
                 <div
-                  key={section.kind}
-                  className="relative rounded-lg overflow-hidden border-0 outline-none"
-                  style={{ backgroundColor: MODAL_BG }}
+                  className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-2 text-xl font-semibold leading-tight tabular-nums sm:text-2xl"
+                  style={{ color: "rgba(255,255,255,0.95)" }}
                 >
-                  <div className="px-0">
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left border-collapse">
-                            <thead>
-                              <tr style={{ color: PLACEHOLDER_COLOR_DARK, backgroundColor: BACKGROUND_DT }}>
-                                <th className="pl-8 pr-6 py-3 text-sm font-medium">{section.kind === "ASSET" ? "Актив" : "Обязательство"}</th>
-                                {dateSnapshotRows.map((_, i) => (
-                                  <Fragment key={clickedChartDates[i]}>
-                                    {i === 1 && dateSnapshotRows.length === 2 && (
-                                      <th className="px-3 py-3 text-sm font-medium text-center w-20">Прирост</th>
-                                    )}
-                                    <th className={`px-6 py-3 text-sm font-medium text-center ${i === dateSnapshotRows.length - 1 ? "pr-8" : ""}`}>
-                                      {formatDateLabel(clickedChartDates[i])}
-                                    </th>
-                                  </Fragment>
-                                ))}
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {section.items.map((item) => {
-                                const currencyCode = item.currency_code ?? "RUB";
-                                const counterparty = item.counterparty_id != null ? counterpartiesById.get(item.counterparty_id) ?? null : null;
-                                const rowRubByDate = dateSnapshotRows.map((row) => {
-                                  const valueCents = row.itemValues[item.id] ?? null;
-                                  const rubCents = row.itemRubValues[item.id] ?? null;
-                                  const effectiveKind = valueCents != null ? resolveItemEffectiveKind(item, valueCents) : item.kind;
-                                  const signedRub = rubCents != null && effectiveKind === "LIABILITY" ? -rubCents : rubCents;
-                                  return signedRub;
-                                });
-                                const rowGrowthPercent =
-                                  dateSnapshotRows.length === 2 && rowRubByDate[0] != null && rowRubByDate[1] != null && rowRubByDate[0] !== 0
-                                    ? isLiabilitySection
-                                      ? (Math.abs(rowRubByDate[1] ?? 0) - Math.abs(rowRubByDate[0] ?? 0)) / Math.abs(rowRubByDate[0]) * 100
-                                      : ((rowRubByDate[1] ?? 0) - (rowRubByDate[0] ?? 0)) / Math.abs(rowRubByDate[0]) * 100
-                                    : null;
-                                const growthColor = rowGrowthPercent != null && rowGrowthPercent !== 0 ? ((rowGrowthPercent >= 0) === growthPositiveIsGood ? GREEN : RED) : undefined;
-                                const colSpan = 1 + dateSnapshotRows.length + (dateSnapshotRows.length === 2 ? 1 : 0);
-                                const isExpanded = expandedItemId === item.id;
-                                const dateStart = clickedChartDates[0];
-                                const dateEnd = clickedChartDates[1];
-                                const txsInRange =
-                                  dateStart && dateEnd && dateStart !== dateEnd
-                                    ? (() => {
-                                        const isMarketOrCryptoItem = isMoexItem(item) || isCryptoItem(item);
-                                        const included = transactions.filter((tx) => {
-                                          if (tx.is_split_parent) return false;
-                                          if (tx.transaction_type !== "ACTUAL") return false;
-                                          const d = toTxDateKey(tx.transaction_date);
-                                          if (d <= dateStart || d > dateEnd) return false;
-                                          const delta = getTxDeltaForItem(tx, item.id, item.kind, item.currency_code);
-                                          if (delta !== null) return true;
-                                          if (isMarketOrCryptoItem && tx.related_item_id === item.id) return true;
-                                          return false;
-                                        });
-                                        return included
-                                          .map((tx) => {
-                                            const res = getTxDeltaForItem(tx, item.id, item.kind, item.currency_code);
-                                            if (res !== null) return { tx, deltaCents: res.deltaCents, inCurrency: res.inCurrency };
-                                            if ((isMoexItem(item) || isCryptoItem(item)) && tx.related_item_id === item.id) {
-                                              const inCurrency = (item.currency_code ?? "RUB").toUpperCase() !== "RUB";
-                                              return { tx, deltaCents: tx.amount ?? 0, inCurrency };
-                                            }
-                                            return { tx, deltaCents: 0, inCurrency: false };
-                                          })
-                                          .sort((a, b) =>
-                                            toTxDateKey(a.tx.transaction_date, a.tx.timezone).localeCompare(
-                                              toTxDateKey(b.tx.transaction_date, b.tx.timezone)
-                                            )
-                                          );
-                                      })()
-                                    : [];
-                                return (
-                                  <Fragment key={item.id}>
-                                  <tr
-                                    role="button"
-                                    tabIndex={0}
-                                    onClick={() => setExpandedItemId((id) => (id === item.id ? null : item.id))}
-                                    onKeyDown={(e) => e.key === "Enter" && setExpandedItemId((id) => (id === item.id ? null : item.id))}
-                                    className="border-t border-white/10 transition-colors hover:bg-white/[0.06] cursor-pointer"
-                                  >
-                                    <td className="pl-8 pr-6 py-3 text-sm">
-                                      <div className="flex items-center gap-2 flex-wrap">
-                                        <div className="h-5 w-5 shrink-0 rounded-sm overflow-hidden flex items-center justify-center">
-                                          <AssetItemIcon
-                                            item={item}
-                                            counterparty={counterparty ?? null}
-                                            apiBase={API_BASE}
-                                            size={18}
-                                            className="h-4 w-4 rounded-sm object-contain"
-                                            fallbackIconColor={ACTIVE_TEXT_DARK}
-                                            alt={itemCounterpartyName(item.id) || item.name || ""}
-                                          />
-                                        </div>
-                                        <span style={{ color: ACTIVE_TEXT_DARK }}>{item.name}</span>
-                                        {currencyCode && <CurrencyChip code={currencyCode} />}
-                                      </div>
-                                    </td>
-                                    {dateSnapshotRows.map((row, dateIdx) => {
-                                      const valueCents = row.itemValues[item.id] ?? null;
-                                      const rubCents = row.itemRubValues[item.id] ?? null;
-                                      const effectiveKind = valueCents != null ? resolveItemEffectiveKind(item, valueCents) : item.kind;
-                                      const signedValue = valueCents != null && effectiveKind === "LIABILITY" ? -valueCents : valueCents;
-                                      const signedRub = rubCents != null && effectiveKind === "LIABILITY" ? -rubCents : rubCents;
-                                      const formatCur = (cents: number) =>
-                                        new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(cents / 100);
-                                      const isMarketOrCrypto = isMoexItem(item) || isCryptoItem(item);
-                                      const qty = row.itemQuantities?.[item.id] ?? null;
-                                      const unitPrice = row.itemUnitPriceCents?.[item.id] ?? null;
-                                      const showCurrencyAmount = currencyCode !== "RUB" && valueCents != null;
-                                      const showQtyPrice = isMarketOrCrypto && (qty != null || unitPrice != null);
-                                      return (
-                                        <Fragment key={row.date}>
-                                          {dateIdx === 1 && dateSnapshotRows.length === 2 && (
-                                            <td className="px-3 py-3 text-center tabular-nums text-sm" style={growthColor ? { color: growthColor } : undefined}>
-                                              {rowGrowthPercent != null ? formatGrowthPercent(rowGrowthPercent) : "–"}
-                                            </td>
-                                          )}
-                                          <td className={`px-4 py-3 text-right tabular-nums ${dateIdx === dateSnapshotRows.length - 1 ? "pr-8" : ""}`}>
-                                            <div className="flex flex-col items-end gap-0.5">
-                                              <span className="text-sm" style={{ color: ACTIVE_TEXT_DARK }}>
-                                                {rubCents == null ? "–" : isLiabilitySection ? formatRub(Math.abs(signedRub ?? 0)) : formatSignedValue(signedRub ?? 0, formatRub)}
-                                              </span>
-                                              {showCurrencyAmount && (
-                                                <span className="text-[10px]" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                                                  {isLiabilitySection ? formatCur(Math.abs(signedValue ?? 0)) : formatSignedValue(signedValue ?? 0, formatCur)} {currencyCode}
-                                                  {showQtyPrice && (
-                                                    <> · кол-во {isCryptoItem(item) && qty != null ? new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 0, maximumFractionDigits: 10 }).format(qty) : qty != null ? new Intl.NumberFormat("ru-RU").format(qty) + " л." : "–"}
-                                                    {unitPrice != null && <> · цена {formatCur(unitPrice)} {currencyCode}</>}</>
-                                                  )}
-                                                </span>
-                                              )}
-                                              {!showCurrencyAmount && showQtyPrice && (
-                                                <span className="text-[10px]" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                                                  кол-во {isCryptoItem(item) && qty != null ? new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 0, maximumFractionDigits: 10 }).format(qty) : qty != null ? new Intl.NumberFormat("ru-RU").format(qty) + " л." : "–"}
-                                                  {unitPrice != null && <> · цена {formatCur(unitPrice)} {currencyCode}</>}
-                                                </span>
-                                              )}
-                                            </div>
-                                          </td>
-                                        </Fragment>
-                                      );
-                                    })}
-                                  </tr>
-                                  {isExpanded && (
-                                    <tr style={{ backgroundColor: BACKGROUND_DT }}>
-                                      <td colSpan={colSpan} className="py-3 pl-8 pr-8 align-middle" style={{ borderBottom: "1px solid rgba(255,255,255,0.1)" }}>
-                                        {(() => {
-                                          const isMarketOrCryptoExp = isMoexItem(item) || isCryptoItem(item);
-                                          const quantityHistoryRowsExp = (() => {
-                                            if (!isMarketOrCryptoExp || !dateStart || !dateEnd) return [];
-                                            const isCrypto = isCryptoItem(item);
-                                            const getTxQty = (tx: TransactionOut) => {
-                                              if (tx.related_item_id === item.id) return isCrypto ? (tx.primary_quantity_units ?? 0) : (tx.primary_quantity_lots ?? 0);
-                                              if (tx.counterparty_item_id === item.id || tx.counterparty_card_item_id === item.id) return isCrypto ? (tx.counterparty_quantity_units ?? 0) : (tx.counterparty_quantity_lots ?? 0);
-                                              if (tx.primary_item_id === item.id || tx.primary_card_item_id === item.id) return isCrypto ? (tx.primary_quantity_units ?? 0) : (tx.primary_quantity_lots ?? 0);
-                                              return 0;
-                                            };
-                                            const getIsBuy = (tx: TransactionOut) => {
-                                              if (tx.related_item_id === item.id) return tx.asset_link_type === "ASSET_PURCHASE";
-                                              if (tx.counterparty_item_id === item.id || tx.counterparty_card_item_id === item.id) return true;
-                                              return false;
-                                            };
-                                            const withQty = txsInRange.filter(({ tx }) => getTxQty(tx) !== 0).map(({ tx }) => tx);
-                                            const sorted = [...withQty].sort((a, b) => {
-                                              const d = (a.transaction_date || "").localeCompare(b.transaction_date || "");
-                                              return d !== 0 ? d : (a.id ?? 0) - (b.id ?? 0);
-                                            });
-                                            const startBalance = (dateSnapshotRows[0]?.itemQuantities?.[item.id] ?? 0);
-                                            let balance = startBalance;
-                                            return sorted.map((tx) => {
-                                              const qty = getTxQty(tx);
-                                              const isBuy = getIsBuy(tx);
-                                              const delta = isBuy ? qty : -qty;
-                                              balance += delta;
-                                              const costCents = tx.amount ?? 0;
-                                              const priceCents = qty > 0 ? Math.round(costCents / qty) : null;
-                                              return { tx, type: isBuy ? "Покупка" as const : "Продажа" as const, delta, balanceAfter: balance, priceCents, costCents };
-                                            });
-                                          })();
-                                          if (isMarketOrCryptoExp && quantityHistoryRowsExp.length > 0 ? true : txsInRange.length > 0) {
-                                            return (
-                                              <>
-                                                {isMarketOrCryptoExp && quantityHistoryRowsExp.length > 0 ? (
-                                                  <div className="rounded-lg overflow-hidden">
-                                                    <table className="w-full text-left border-collapse text-sm">
-                                                      <thead>
-                                                        <tr style={{ color: PLACEHOLDER_COLOR_DARK, backgroundColor: BACKGROUND_DT }}>
-                                                          <th className="pl-6 pr-4 py-3 text-sm font-medium">Дата</th>
-                                                          <th className="px-4 py-3 text-sm font-medium">Тип операции</th>
-                                                          <th className="px-4 py-3 text-sm font-medium text-right">Количество</th>
-                                                          <th className="px-4 py-3 text-sm font-medium text-right">Цена</th>
-                                                          <th className="px-4 py-3 text-sm font-medium text-right">Стоимость</th>
-                                                          <th className="px-6 py-3 text-sm font-medium text-right">Количество после операции</th>
-                                                        </tr>
-                                                      </thead>
-                                                      <tbody>
-                                                        {quantityHistoryRowsExp.map(({ tx, type, delta, balanceAfter, priceCents, costCents }) => {
-                                                          const amountColor = type === "Покупка" ? GREEN : RED;
-                                                          return (
-                                                            <tr key={tx.id} className="border-t border-white/10" style={{ backgroundColor: MODAL_BG }}>
-                                                              <td className="pl-6 pr-4 py-2 text-sm" style={{ color: ACTIVE_TEXT_DARK }}>{formatTxDateCell(tx.transaction_date)}</td>
-                                                              <td className="px-4 py-2 text-sm" style={{ color: amountColor }}>{type}</td>
-                                                              <td className="px-4 py-2 text-sm text-right tabular-nums" style={{ color: amountColor }}>{delta > 0 ? `+${delta}` : delta}</td>
-                                                              <td className="px-4 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>{priceCents != null ? formatAmount(priceCents) : "—"}</td>
-                                                              <td className="px-4 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>{formatAmount(costCents)}</td>
-                                                              <td className="px-6 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>{new Intl.NumberFormat("ru-RU").format(balanceAfter)}</td>
-                                                            </tr>
-                                                          );
-                                                        })}
-                                                      </tbody>
-                                                    </table>
-                                                  </div>
-                                                ) : quantityHistoryRowsExp.length === 0 && isMarketOrCryptoExp ? (
-                                                  <p className="text-sm py-2" style={{ color: PLACEHOLDER_COLOR_DARK }}>Нет операций покупки и продажи за выбранный период.</p>
-                                                ) : (
-                                        <table className="w-full text-left border-collapse text-sm" style={{ color: ACTIVE_TEXT_DARK }}>
-                                          <tbody>
-                                            {txsInRange.map(({ tx, deltaCents, inCurrency }) => {
-                                              const d = toTxDateKey(tx.transaction_date, tx.timezone);
-                                              const rate = currencyCode !== "RUB" ? getRateForDate(fxRatesByDate, d, currencyCode, latestRatesByCurrency, todayKey, sortedFxRateDateKeys) : null;
-                                              // Для валютных счетов: если deltaCents в валюте счёта (inCurrency=true), считаем рубли через курс;
-                                              // если deltaCents уже в рублях (inCurrency=false), сначала берём рубли, а валюту счёта — через деление на курс.
-                                              let currencyUnits: number | null = null;
-                                              let rubCents: number;
-                                              if (currencyCode === "RUB") {
-                                                rubCents = deltaCents;
-                                              } else if (inCurrency && rate != null) {
-                                                currencyUnits = deltaCents / 100;
-                                                rubCents = Math.round(currencyUnits * rate * 100);
-                                              } else if (!inCurrency && rate != null) {
-                                                rubCents = deltaCents;
-                                                currencyUnits = (deltaCents / 100) / rate;
-                                              } else {
-                                                rubCents = deltaCents;
-                                              }
-                                              const categoryPath = tx.category_id != null ? (categoryLookup.idToPath.get(tx.category_id) ?? []) : [];
-                                              const categoryLabel = categoryPath.length > 0 ? categoryPath[categoryPath.length - 1]! : null;
-                                              const isTransfer = tx.direction === "TRANSFER";
-                                              const otherItemId = isTransfer
-                                                ? (tx.primary_item_id === item.id || tx.primary_card_item_id === item.id
-                                                  ? (tx.counterparty_item_id ?? tx.counterparty_card_item_id)
-                                                  : (tx.primary_item_id ?? tx.primary_card_item_id))
-                                                : null;
-                                              const otherItem = otherItemId != null ? itemsById.get(otherItemId) ?? null : null;
-                                              const otherCounterparty = otherItem?.counterparty_id != null ? counterpartiesById.get(otherItem.counterparty_id) ?? null : null;
-                                              const amountColor = tx.direction === "EXPENSE" ? RED : tx.direction === "INCOME" ? GREEN : ACCENT;
-                                              return (
-                                                <tr key={tx.id} style={{ borderBottom: "1px solid rgba(255,255,255,0.1)" }}>
-                                                  <td className="py-1.5 pr-4 align-middle" style={{ color: ACTIVE_TEXT_DARK }}>{formatTxDateCell(tx.transaction_date, tx.timezone)}</td>
-                                                  <td className="py-1.5 pr-4 align-middle">
-                                                    {isTransfer && otherItem ? (
-                                                      <div className="flex flex-col gap-0.5">
-                                                        <span className="text-xs" style={{ color: PLACEHOLDER_COLOR_DARK }}>{deltaCents < 0 ? "Перевод на" : "Перевод с"}</span>
-                                                        <div className="flex items-center gap-2">
-                                                          <div className="h-5 w-5 shrink-0 rounded-sm overflow-hidden flex items-center justify-center">
-                                                            <AssetItemIcon
-                                                              item={otherItem}
-                                                              counterparty={otherCounterparty ?? null}
-                                                              apiBase={API_BASE}
-                                                              size={18}
-                                                              className="h-4 w-4 rounded-sm object-contain"
-                                                              fallbackIconColor={ACTIVE_TEXT_DARK}
-                                                              alt={itemCounterpartyName(otherItem.id) || otherItem.name || ""}
-                                                            />
-                                                          </div>
-                                                          <span style={{ color: ACTIVE_TEXT_DARK }}>{otherItem.name}</span>
-                                                        </div>
-                                                      </div>
-                                                    ) : tx.category_id != null ? (
-                                                      <div className="flex items-center gap-2">
-                                                        <CategoryIconImage
-                                                          categoryId={tx.category_id}
-                                                          categoryLookup={categoryLookup}
-                                                          apiBase={API_BASE}
-                                                          size={18}
-                                                          className="h-4 w-4 rounded-sm object-contain shrink-0"
-                                                          fallbackIconColor={ACTIVE_TEXT_DARK}
-                                                        />
-                                                        <span style={{ color: ACTIVE_TEXT_DARK }}>{categoryLabel ?? "–"}</span>
-                                                      </div>
-                                                    ) : <span style={{ color: PLACEHOLDER_COLOR_DARK }}>–</span>}
-                                                  </td>
-                                                  <td className="py-1.5 pr-4 align-middle">
-                                                    {tx.comment?.trim() ? (
-                                                      <div className="flex items-center gap-1.5" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                                                        <MessageSquare className="h-3.5 w-3.5 shrink-0" style={{ color: PLACEHOLDER_COLOR_DARK }} />
-                                                        <span className="text-xs">{tx.comment.trim()}</span>
-                                                      </div>
-                                                    ) : <span style={{ color: PLACEHOLDER_COLOR_DARK }}>–</span>}
-                                                  </td>
-                                                  {currencyCode !== "RUB" && (
-                                                    <td className="py-1.5 pr-4 align-middle w-0 min-w-[120px]">
-                                                      <div className="flex items-center justify-end gap-2 tabular-nums w-full">
-                                                        <span style={{ color: amountColor }}>{currencyUnits != null ? new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(currencyUnits) : "–"}</span>
-                                                        <CurrencyChip code={currencyCode} />
-                                                      </div>
-                                                    </td>
-                                                  )}
-                                                  {currencyCode !== "RUB" && <td className="py-1.5 pr-4 text-right tabular-nums align-middle" style={{ color: PLACEHOLDER_COLOR_DARK }}>{rate != null ? new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 4, maximumFractionDigits: 4 }).format(rate) : "–"}</td>}
-                                                  <td className="py-1.5 pr-4 align-middle w-0 min-w-[120px]">
-                                                    <div className="flex items-center justify-end gap-2 tabular-nums w-full">
-                                                      <span style={{ color: amountColor }}>{formatSignedValue(rubCents, formatRub)}</span>
-                                                      <CurrencyChip code="RUB" />
-                                                    </div>
-                                                  </td>
-                                                </tr>
-                                              );
-                                            })}
-                                          </tbody>
-                                        </table>
-                                                )}
-                                              </>
-                                            );
-                                          }
-                                          return null;
-                                        })()}
-                                        {(() => {
-                                          const row0 = dateSnapshotRows[0];
-                                          const row1 = dateSnapshotRows.length >= 2 ? dateSnapshotRows[1] : null;
-                                          const initialValueCents = row0?.itemValues[item.id] ?? null;
-                                          const initialRubCents = row0?.itemRubValues[item.id] ?? null;
-                                          const effectiveKind = initialValueCents != null ? resolveItemEffectiveKind(item, initialValueCents) : item.kind;
-                                          const initialDisplayRub = initialRubCents != null && effectiveKind === "LIABILITY" ? Math.abs(initialRubCents) : initialRubCents ?? null;
-                                          const initialDisplayCur = initialValueCents != null ? (effectiveKind === "LIABILITY" ? Math.abs(initialValueCents) / 100 : initialValueCents / 100) : null;
-                                          const finalValueCents = row1 != null ? (row1.itemValues[item.id] ?? initialValueCents) : initialValueCents;
-                                          const finalRubCents = row1 != null ? (row1.itemRubValues[item.id] ?? initialRubCents) : initialRubCents;
-                                          const finalDisplayRub = finalRubCents != null && effectiveKind === "LIABILITY" ? Math.abs(finalRubCents) : finalRubCents ?? null;
-                                          const finalDisplayCur = finalValueCents != null ? (effectiveKind === "LIABILITY" ? Math.abs(finalValueCents) / 100 : finalValueCents / 100) : null;
-                                          const getRate = (dateKey: string) => {
-                                            if (currencyCode === "RUB") return null;
-                                            const rate = getRateForDate(fxRatesByDate, dateKey, currencyCode, latestRatesByCurrency, todayKey, sortedFxRateDateKeys);
-                                            return rate ?? latestRatesByCurrency.get(currencyCode)?.rate ?? null;
-                                          };
-                                          const isMarketOrCryptoForFlow = isMoexItem(item) || isCryptoItem(item);
-                                          let totalIncomeRub = 0;
-                                          let totalExpenseRub = 0;
-                                          let totalIncomeCur = 0;
-                                          let totalExpenseCur = 0;
-                                          let totalTransferRub = 0;
-                                          let totalTransferCur = 0;
-                                          let totalSaleRub = 0;
-                                          let totalSaleCur = 0;
-                                          txsInRange.forEach(({ tx, deltaCents, inCurrency }) => {
-                                            const d = toTxDateKey(tx.transaction_date, tx.timezone);
-                                            const rate = getRate(d);
-                                            let curUnits: number | null = null;
-                                            let rubCents: number;
-                                            if (currencyCode === "RUB") {
-                                              rubCents = deltaCents;
-                                            } else {
-                                              if (inCurrency) {
-                                                curUnits = deltaCents / 100;
-                                                rubCents = rate != null ? Math.round(curUnits * rate * 100) : 0;
-                                              } else {
-                                                curUnits = rate != null ? (deltaCents / 100) / rate : null;
-                                                rubCents = curUnits != null && rate != null ? Math.round(curUnits * rate * 100) : 0;
-                                              }
-                                            }
-                                            if (tx.direction === "TRANSFER") {
-                                              const bucket = capitalTransferBucket(
-                                                tx,
-                                                item.id,
-                                                item.primary_value_kind,
-                                                isMarketOrCryptoForFlow
-                                              );
-                                              if (bucket === "skip") return;
-                                              if (bucket === "purchase") {
-                                                totalExpenseRub += Math.abs(rubCents);
-                                                if (curUnits != null) totalExpenseCur += Math.abs(curUnits);
-                                                return;
-                                              }
-                                              if (bucket === "sale") {
-                                                totalSaleRub += Math.abs(rubCents);
-                                                if (curUnits != null) totalSaleCur += Math.abs(curUnits);
-                                                return;
-                                              }
-                                              totalTransferRub += rubCents;
-                                              if (curUnits != null) totalTransferCur += curUnits;
-                                              return;
-                                            }
-                                            if (tx.direction === "INCOME") {
-                                              totalIncomeRub += rubCents;
-                                              if (curUnits != null) totalIncomeCur += curUnits;
-                                              if (isMarketOrCryptoForFlow && tx.related_item_id === item.id && tx.asset_link_type === "ASSET_SALE") {
-                                                totalSaleRub += rubCents;
-                                                if (curUnits != null) totalSaleCur += curUnits;
-                                              }
-                                              return;
-                                            }
-                                            if (tx.direction === "EXPENSE") {
-                                              totalExpenseRub += Math.abs(rubCents);
-                                              if (curUnits != null) totalExpenseCur += Math.abs(curUnits);
-                                            }
-                                          });
-                                          const displayFlowRub = totalExpenseRub - totalIncomeRub + totalTransferRub;
-                                          const netFlowRub = displayFlowRub;
-                                          const chipFlowRub = totalIncomeRub - totalExpenseRub + totalTransferRub;
-                                          const signedInitialRub = initialRubCents != null && effectiveKind === "LIABILITY" ? -initialRubCents : initialRubCents ?? 0;
-                                          const signedFinalRub = finalRubCents != null && effectiveKind === "LIABILITY" ? -finalRubCents : finalRubCents ?? 0;
-                                          const primaryValueKind = item.primary_value_kind ?? "BALANCE";
-                                          const isBalanceMode = primaryValueKind !== "MARKET";
-                                          const isMarketMode = primaryValueKind === "MARKET";
-                                          const isMarketOrCryptoSummary = isMoexItem(item) || isCryptoItem(item);
-                                          let totalBuyQty = 0;
-                                          let totalSellQty = 0;
-                                          if (isMarketOrCryptoSummary) {
-                                            const isCryptoQ = isCryptoItem(item);
-                                            const getTxQty = (tx: TransactionOut) => {
-                                              if (tx.related_item_id === item.id) return isCryptoQ ? (tx.primary_quantity_units ?? 0) : (tx.primary_quantity_lots ?? 0);
-                                              if (tx.counterparty_item_id === item.id || tx.counterparty_card_item_id === item.id) return isCryptoQ ? (tx.counterparty_quantity_units ?? 0) : (tx.counterparty_quantity_lots ?? 0);
-                                              if (tx.primary_item_id === item.id || tx.primary_card_item_id === item.id) return isCryptoQ ? (tx.primary_quantity_units ?? 0) : (tx.primary_quantity_lots ?? 0);
-                                              return 0;
-                                            };
-                                            const getIsBuy = (tx: TransactionOut) => {
-                                              if (tx.related_item_id === item.id) return tx.asset_link_type === "ASSET_PURCHASE";
-                                              if (tx.counterparty_item_id === item.id || tx.counterparty_card_item_id === item.id) return true;
-                                              return false;
-                                            };
-                                            txsInRange.forEach(({ tx }) => {
-                                              const qty = getTxQty(tx);
-                                              if (getIsBuy(tx)) totalBuyQty += qty; else totalSellQty += qty;
-                                            });
-                                          }
-                                          const formatCur = (v: number) => new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v);
-                                          const SummaryBlock = ({ title, qtyVal, curVal, rubVal, amountColor, showCurRow = true, showQtyRow = true, showEmptyQtyRow = false }: { title: string; qtyVal?: number | null; curVal: number | null; rubVal: number | null; amountColor?: string; showCurRow?: boolean; showQtyRow?: boolean; showEmptyQtyRow?: boolean }) => (
-                                            <div className="flex flex-1 min-w-0 flex-col gap-1.5 rounded-lg px-3 py-2" style={{ backgroundColor: "rgba(255,255,255,0.06)" }}>
-                                              <div className="text-xs text-center" style={{ color: PLACEHOLDER_COLOR_DARK }}>{title}</div>
-                                              <div className="flex flex-col gap-2">
-                                                {showEmptyQtyRow && (
-                                                  <div className="rounded-md px-2 py-1 flex items-center gap-2 text-sm tabular-nums" style={{ backgroundColor: BACKGROUND_DT }} aria-hidden>
-                                                    <span className="invisible select-none">0</span>
-                                                  </div>
-                                                )}
-                                                {showQtyRow && (
-                                                  <div className="rounded-md px-2 py-1 flex items-center gap-2 text-sm tabular-nums" style={{ backgroundColor: BACKGROUND_DT }}>
-                                                    <span className="ml-auto" style={{ color: ACTIVE_TEXT_DARK }}>
-                                                      {qtyVal != null
-                                                        ? (isCryptoItem(item) ? new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 0, maximumFractionDigits: 10 }).format(qtyVal) : new Intl.NumberFormat("ru-RU").format(qtyVal) + (isMoexItem(item) ? " л." : ""))
-                                                        : "–"}
-                                                    </span>
-                                                  </div>
-                                                )}
-                                                {currencyCode !== "RUB" && (
-                                                  showCurRow ? (
-                                                    <div className="rounded-md px-2 py-1 flex items-center justify-end gap-2 text-sm tabular-nums" style={{ backgroundColor: BACKGROUND_DT }}>
-                                                      <span style={{ color: amountColor ?? ACTIVE_TEXT_DARK }}>{curVal != null ? formatCur(curVal) : "–"}</span>
-                                                      <CurrencyChip code={currencyCode} />
-                                                    </div>
-                                                  ) : (
-                                                    <div className="rounded-md px-2 py-1 flex items-center text-sm tabular-nums" style={{ backgroundColor: BACKGROUND_DT }} aria-hidden>
-                                                      <span className="invisible select-none">0</span>
-                                                    </div>
-                                                  )
-                                                )}
-                                                <div className="rounded-md px-2 py-1 flex items-center justify-end gap-2 text-sm tabular-nums" style={{ backgroundColor: BACKGROUND_DT }}>
-                                                  <span style={{ color: amountColor ?? ACTIVE_TEXT_DARK }}>{rubVal != null ? formatRub(rubVal) : "–"}</span>
-                                                  <CurrencyChip code="RUB" />
-                                                </div>
-                                              </div>
-                                            </div>
-                                          );
-                                          const dateStartLabel = dateStart ? new Date(dateStart).toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric" }) : "";
-                                          const dateEndLabel = dateEnd ? new Date(dateEnd).toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric" }) : dateStartLabel;
-                                          const qtyStart = dateSnapshotRows[0]?.itemQuantities?.[item.id] ?? null;
-                                          const qtyEnd = dateSnapshotRows.length >= 2 ? (dateSnapshotRows[1]?.itemQuantities?.[item.id] ?? null) : null;
-                                          const showCurRow = currencyCode !== "RUB";
-                                          const rateStart = dateStart && showCurRow ? getRate(dateStart) : null;
-                                          const rateEnd = dateEnd && showCurRow ? getRate(dateEnd) : null;
-                                          // Сумма в валюте = количество на дату × цену на дату (itemValues). Только при отсутствии — пересчёт из RUB по курсу.
-                                          const initialDisplayCurResolved = showCurRow ? (initialValueCents != null ? (effectiveKind === "LIABILITY" ? Math.abs(initialValueCents) / 100 : initialValueCents / 100) : (initialRubCents != null && rateStart != null ? (initialRubCents / 100) / rateStart : null)) : null;
-                                          const finalDisplayCurResolved = showCurRow ? (finalValueCents != null ? (effectiveKind === "LIABILITY" ? Math.abs(finalValueCents) / 100 : finalValueCents / 100) : (finalRubCents != null && rateEnd != null ? (finalRubCents / 100) / rateEnd : null)) : null;
-                                          const netFlowCur = totalExpenseCur - totalIncomeCur + totalTransferCur;
-                                          const signedInitialRubForPrice = initialRubCents != null && effectiveKind === "LIABILITY" ? -initialRubCents : (initialRubCents ?? 0);
-                                          const signedFinalRubForPrice = finalRubCents != null && effectiveKind === "LIABILITY" ? -finalRubCents : (finalRubCents ?? 0);
-                                          const initialCurForPrice = initialValueCents != null ? initialValueCents / 100 : 0;
-                                          const finalCurForPrice = finalValueCents != null ? finalValueCents / 100 : 0;
-                                          const profitLossFromPriceCur =
-                                            currencyCode !== "RUB"
-                                              ? finalCurForPrice - initialCurForPrice - netFlowCur
-                                              : null;
-                                          const totalNonFlowRub = signedFinalRubForPrice - signedInitialRubForPrice - chipFlowRub;
-                                          let courseDiffRub: number;
-                                          let profitLossFromPriceRub: number;
-                                          if (currencyCode !== "RUB") {
-                                            if (isMarketMode && profitLossFromPriceCur != null && rateEnd != null) {
-                                              profitLossFromPriceRub = Math.round(profitLossFromPriceCur * 100 * rateEnd);
-                                              courseDiffRub = totalNonFlowRub - profitLossFromPriceRub;
-                                            } else {
-                                              courseDiffRub = totalNonFlowRub;
-                                              profitLossFromPriceRub = totalNonFlowRub;
-                                            }
-                                          } else {
-                                            courseDiffRub = 0;
-                                            profitLossFromPriceRub = totalNonFlowRub;
-                                          }
-                                          const capitalFlowRub = totalSaleRub - totalExpenseRub + totalTransferRub;
-                                          const capitalFlowCur = totalSaleCur - totalExpenseCur + totalTransferCur;
-                                          const priceChangeRubVal = signedFinalRubForPrice - signedInitialRubForPrice - capitalFlowRub;
-                                          const priceChangeCurVal =
-                                            showCurRow && currencyCode !== "RUB"
-                                              ? finalCurForPrice - initialCurForPrice - capitalFlowCur
-                                              : showCurRow
-                                                ? priceChangeRubVal / 100
-                                                : null;
-                                          if (isBalanceMode) {
-                                            return (
-                                              <div className="flex w-full gap-4 mt-4 flex-wrap">
-                                                <SummaryBlock title={`На ${dateStartLabel}`} curVal={showCurRow ? (initialDisplayCurResolved ?? null) : null} rubVal={initialDisplayRub} showQtyRow={false} showCurRow={showCurRow} />
-                                                <SummaryBlock title="Доходы" curVal={showCurRow ? totalIncomeCur : null} rubVal={totalIncomeRub} amountColor={GREEN} showQtyRow={false} showCurRow={showCurRow} />
-                                                <SummaryBlock title="Расходы" curVal={showCurRow ? -totalExpenseCur : null} rubVal={-totalExpenseRub} amountColor={RED} showQtyRow={false} showCurRow={showCurRow} />
-                                                <SummaryBlock title="Переводы" curVal={showCurRow ? totalTransferCur : null} rubVal={totalTransferRub} amountColor={totalTransferRub < 0 ? RED : totalTransferRub > 0 ? GREEN : undefined} showQtyRow={false} showCurRow={showCurRow} />
-                                                {showCurRow && (
-                                                  <SummaryBlock
-                                                    title="Курсовые разницы"
-                                                    curVal={null}
-                                                    rubVal={courseDiffRub}
-                                                    amountColor={courseDiffRub >= 0 ? GREEN : RED}
-                                                    showQtyRow={false}
-                                                    showCurRow={false}
-                                                  />
-                                                )}
-                                                <SummaryBlock title={`На ${dateEndLabel}`} curVal={showCurRow ? (finalDisplayCurResolved ?? null) : null} rubVal={finalDisplayRub} showQtyRow={false} showCurRow={showCurRow} />
-                                              </div>
-                                            );
-                                          }
-                                          if (isMarketMode && isMarketOrCryptoSummary) {
-                                            return (
-                                              <div className="flex w-full gap-4 mt-4 flex-wrap">
-                                                <SummaryBlock title={`На ${dateStartLabel}`} qtyVal={qtyStart} curVal={showCurRow ? (initialDisplayCurResolved ?? null) : null} rubVal={initialDisplayRub} showQtyRow={true} showCurRow={showCurRow} />
-                                                <SummaryBlock title="Куплено" qtyVal={totalBuyQty} curVal={showCurRow ? totalExpenseCur : null} rubVal={totalExpenseRub} amountColor={GREEN} showQtyRow={true} showCurRow={showCurRow} />
-                                                <SummaryBlock title="Продано" qtyVal={-totalSellQty} curVal={showCurRow ? -totalSaleCur : null} rubVal={-totalSaleRub} amountColor={RED} showQtyRow={true} showCurRow={showCurRow} />
-                                                <SummaryBlock
-                                                  title="Изменение цены"
-                                                  qtyVal={undefined}
-                                                  curVal={priceChangeCurVal}
-                                                  rubVal={priceChangeRubVal}
-                                                  amountColor={priceChangeRubVal != null ? (priceChangeRubVal >= 0 ? GREEN : RED) : undefined}
-                                                  showCurRow={showCurRow}
-                                                  showQtyRow={false}
-                                                  showEmptyQtyRow={true}
-                                                />
-                                                {showCurRow && (
-                                                  <SummaryBlock
-                                                    title="Курсовые разницы"
-                                                    curVal={null}
-                                                    rubVal={courseDiffRub}
-                                                    amountColor={courseDiffRub >= 0 ? GREEN : RED}
-                                                    showQtyRow={false}
-                                                    showCurRow={false}
-                                                  />
-                                                )}
-                                                <SummaryBlock title={`На ${dateEndLabel}`} qtyVal={qtyEnd} curVal={showCurRow ? (finalDisplayCurResolved ?? null) : null} rubVal={finalDisplayRub} showQtyRow={true} showCurRow={showCurRow} />
-                                              </div>
-                                            );
-                                          }
-                                          return (
-                                            <div className="flex w-full gap-4 mt-4 flex-wrap">
-                                              <SummaryBlock title={`На ${dateStartLabel}`} curVal={showCurRow ? (initialDisplayCurResolved ?? null) : null} rubVal={initialDisplayRub} showQtyRow={false} showCurRow={showCurRow} />
-                                              <SummaryBlock
-                                                title="Изменение цены"
-                                                qtyVal={undefined}
-                                                curVal={priceChangeCurVal}
-                                                rubVal={priceChangeRubVal}
-                                                amountColor={priceChangeRubVal != null ? (priceChangeRubVal >= 0 ? GREEN : RED) : undefined}
-                                                showCurRow={showCurRow}
-                                                showQtyRow={false}
-                                              />
-                                              {showCurRow && (
-                                                <SummaryBlock
-                                                  title="Курсовые разницы"
-                                                  curVal={null}
-                                                  rubVal={courseDiffRub}
-                                                  amountColor={courseDiffRub >= 0 ? GREEN : RED}
-                                                  showQtyRow={false}
-                                                  showCurRow={false}
-                                                />
-                                              )}
-                                              <SummaryBlock title={`На ${dateEndLabel}`} curVal={showCurRow ? (finalDisplayCurResolved ?? null) : null} rubVal={finalDisplayRub} showQtyRow={false} showCurRow={showCurRow} />
-                                            </div>
-                                          );
-                                        })()}
-                                      </td>
-                                    </tr>
-                                  )}
-                                </Fragment>
-                                );
-                              })}
-                              <tr className="border-t border-white/10 font-medium" style={{ backgroundColor: BACKGROUND_DT }}>
-                                <td className="pl-8 pr-6 py-3 text-sm" style={{ color: ACTIVE_TEXT_DARK }}>Итого</td>
-                                {dateSnapshotRows.map((_, dateIdx) => {
-                                  const totalRub = totalRubByDate[dateIdx];
-                                  const totalGrowthColor =
-                                    dateSnapshotRows.length === 2 && dateIdx === 1 && totalGrowthPercent != null && totalGrowthPercent !== 0
-                                      ? (totalGrowthPercent >= 0) === growthPositiveIsGood ? GREEN : RED
-                                      : undefined;
-                                  return (
-                                    <Fragment key={clickedChartDates[dateIdx]}>
-                                      {dateIdx === 1 && dateSnapshotRows.length === 2 && (
-                                        <td className="px-3 py-3 text-center tabular-nums text-sm" style={totalGrowthColor ? { color: totalGrowthColor } : undefined}>
-                                          {totalGrowthPercent != null ? formatGrowthPercent(totalGrowthPercent) : "–"}
-                                        </td>
-                                      )}
-                                      <td className={`px-4 py-3 text-right tabular-nums text-sm ${dateIdx === dateSnapshotRows.length - 1 ? "pr-8" : ""}`} style={{ color: ACTIVE_TEXT_DARK }}>
-                                        {isLiabilitySection ? formatRub(Math.abs(totalRub)) : formatSignedValue(totalRub, formatRub)}
-                                      </td>
-                                    </Fragment>
-                                  );
-                                })}
-                              </tr>
-                            </tbody>
-                          </table>
+                  {renderAmountFlow(values, plate.positiveIsGood)}
+                </div>
+              );
+              const items = plate.kind ? itemsForPlate(plate.kind) : [];
+              return (
+                <div key={plate.key} className="flex flex-col gap-2">
+                  <h3
+                    className="min-w-0 text-base font-medium leading-tight sm:text-lg"
+                    style={{ color: "rgba(255,255,255,0.95)" }}
+                  >
+                    {plate.title}
+                  </h3>
+                  {isExpandable ? (
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={toggleExpanded}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          toggleExpanded();
+                        }
+                      }}
+                      aria-expanded={isExpanded}
+                      className="w-full cursor-pointer rounded-lg px-4 py-3 text-left transition-transform active:scale-[0.995] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                      style={{ background: plate.gradient }}
+                    >
+                      <div className="flex min-w-0 items-center justify-between gap-3">
+                        {amountFlow}
+                        <IconButton
+                          type="button"
+                          aria-label={
+                            isExpanded
+                              ? `Свернуть ${plate.title.toLowerCase()}`
+                              : `Раскрыть ${plate.title.toLowerCase()}`
+                          }
+                          aria-expanded={isExpanded}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            toggleExpanded();
+                          }}
+                        >
+                          <Image
+                            src="/images/navigation/expand.png"
+                            width={20}
+                            height={20}
+                            alt=""
+                            unoptimized
+                            draggable={false}
+                            className={`size-5 shrink-0 object-contain transition-transform ${
+                              isExpanded ? "rotate-180" : ""
+                            }`}
+                            aria-hidden
+                          />
+                        </IconButton>
+                      </div>
                     </div>
-                  </div>
+                  ) : (
+                    <div
+                      className="rounded-lg px-4 py-3"
+                      style={{ background: plate.gradient }}
+                    >
+                      {amountFlow}
+                    </div>
+                  )}
+                  {isExpanded && plate.kind ? (
+                    <div className="flex flex-col gap-2 pt-1">
+                      {items.map((item) => {
+                        const currencyCode = item.currency_code ?? "RUB";
+                        const counterparty =
+                          item.counterparty_id != null
+                            ? counterpartiesById.get(item.counterparty_id) ?? null
+                            : null;
+                        const itemValues = plateRows.map((row) => {
+                          if (!row) return null;
+                          const valueCents = row.itemValues[item.id] ?? null;
+                          const rubCents = row.itemRubValues[item.id] ?? null;
+                          const effectiveKind =
+                            valueCents != null
+                              ? resolveItemEffectiveKind(item, valueCents)
+                              : item.kind;
+                          const signedRub =
+                            rubCents != null && effectiveKind === "LIABILITY"
+                              ? -rubCents
+                              : rubCents;
+                          if (plate.kind === "LIABILITY") {
+                            return signedRub != null ? Math.abs(signedRub) : null;
+                          }
+                          return signedRub;
+                        });
+                        return (
+                          <Link
+                            key={item.id}
+                            href={`/assets/${item.id}`}
+                            className="block rounded-[10px] px-4 py-3 text-left transition-[transform,filter] hover:brightness-110 active:scale-[0.995] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+                            style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+                              <div className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-md">
+                                <AssetItemIcon
+                                  item={item}
+                                  counterparty={counterparty ?? null}
+                                  apiBase={API_BASE}
+                                  size={28}
+                                  className="size-7 rounded-md object-contain"
+                                  fallbackIconColor={ACTIVE_TEXT_DARK}
+                                  alt={itemCounterpartyName(item.id) || item.name || ""}
+                                />
+                              </div>
+                              <div
+                                className="min-w-0 flex-1 overflow-hidden"
+                                style={{
+                                  WebkitMaskImage:
+                                    "linear-gradient(to right, #000 calc(100% - 20px), transparent 100%)",
+                                  maskImage:
+                                    "linear-gradient(to right, #000 calc(100% - 20px), transparent 100%)",
+                                }}
+                              >
+                                <span
+                                  className="block overflow-hidden whitespace-nowrap text-xs font-medium sm:text-sm"
+                                  style={{ color: ACTIVE_TEXT_DARK }}
+                                  title={item.name}
+                                >
+                                  {item.name}
+                                </span>
+                              </div>
+                              <div
+                                className="flex min-w-0 shrink flex-wrap items-center justify-end gap-x-1.5 gap-y-1 text-sm font-medium tabular-nums sm:text-base"
+                                style={{ color: ACTIVE_TEXT_DARK }}
+                              >
+                                {renderAmountFlow(itemValues, plate.positiveIsGood)}
+                              </div>
+                              {currencyCode ? (
+                                <CurrencyChip
+                                  code={currencyCode}
+                                  className="shrink-0"
+                                />
+                              ) : null}
+                            </div>
+                          </Link>
+                        );
+                      })}
+                      {items.length === 0 ? (
+                        <p
+                          className="px-1 text-sm"
+                          style={{ color: PLACEHOLDER_COLOR_DARK }}
+                        >
+                          {plate.kind === "ASSET"
+                            ? "Нет активов на выбранную дату"
+                            : "Нет обязательств на выбранную дату"}
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
               );
             })}
-          </>
-        )}
+          </div>
+        ) : null}
     </ReportPage>
     <ReportFilterPortal active={hasAnyFilter} onReset={resetAllFilters}>
       {settingsForm}
     </ReportFilterPortal>
+    <PeriodRangeSheet
+      open={periodSheetOpen}
+      onOpenChange={setPeriodSheetOpen}
+      startKey={selectorStartKey}
+      endKey={selectorEndKey}
+      onApply={applyPeriodRange}
+      title="Период"
+    />
+    <WidgetFilterDialog
+      open={layersFilterOpen}
+      onOpenChange={setLayersFilterOpen}
+      title="Слои сумм"
+      options={REPORT_LAYER_FILTER_OPTIONS}
+      selectedKeys={reportLayersSelectedKeys}
+      onToggleKey={toggleReportLayerKey}
+    />
+    {assetFilterOverlay}
     </>
   );
 }

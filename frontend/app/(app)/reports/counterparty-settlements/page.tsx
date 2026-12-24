@@ -1,93 +1,81 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Image from "next/image";
 import { transactionDateKey } from "@/lib/timezone";
 import { useSession } from "next-auth/react";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import {
   fetchCounterparties,
   fetchItems,
+  fetchCategories,
   fetchAllTransactionsPaged,
-  fetchFxRatesBatch,
   API_BASE,
   CounterpartyOut,
   ItemOut,
   TransactionOut,
-  type FxRateOut,
 } from "@/lib/api";
+import { buildCategoryLookup } from "@/lib/categories";
+import { TransactionMobileCard } from "@/components/transaction-mobile-card";
 import {
   buildCounterpartyDisplayName,
   buildCounterpartyTransactionCounts,
 } from "@/lib/counterparty-utils";
 import { formatAmount } from "@/lib/item-utils";
-import { CounterpartySelector } from "@/components/counterparty-selector";
+import { CounterpartyIconImage } from "@/components/counterparty-icon-image";
+import { MobileFilterSearchOverlay } from "@/components/mobile-filter-search-overlay";
 import { CurrencyChip } from "@/components/currency-chip";
-import { DateField } from "@/components/ui/form-field";
 import {
+  ACCENT_FILL_LIGHT_SOLID,
   PLACEHOLDER_COLOR_DARK,
   ACTIVE_TEXT_DARK,
-  BACKGROUND_DT,
   RED,
   GREEN,
 } from "@/lib/colors";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+  ASSET_SECTION_GRADIENT,
+  INCOME_SECTION_GRADIENT,
+  LIABILITY_SECTION_GRADIENT,
+} from "@/lib/gradients";
 import { FilterSectionTitle } from "@/components/filter-section-title";
 import { PeriodRangeSheet } from "@/components/period-range-sheet";
 import { QuickFilterChip } from "@/components/quick-filter-chip";
 import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import {
-  ReportChartHint,
-  ReportChartReadout,
-  ReportChartSkeleton,
   ReportEmptyState,
+  ReportFilterChipIcon,
   ReportFilterPortal,
   ReportPage,
   ReportPanel,
-  ReportTypeBadge,
-  formatReportPeriodShort,
-  useOpenReportFilters,
+  ReportPeriodChip,
+  formatReportPeriodChipLabel,
 } from "@/components/reports/report-ui";
+import { Skeleton } from "@/components/ui/skeleton";
 
 function toDateKey(value: string, txTimezone?: string | null) {
   return transactionDateKey(value, txTimezone);
 }
 
-function formatDateLabel(dateKey: string) {
-  const [y, m, d] = dateKey.split("-");
-  return `${d}.${m}.${y}`;
+/** Длинная дата в формате других отчётов: «24 ноября» / «24 ноября 2025». */
+function formatLongDateLabel(dateKey: string, includeYear = true) {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  if (!y || !m || !d) return dateKey;
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return date
+    .toLocaleDateString("ru-RU", {
+      day: "numeric",
+      month: "long",
+      ...(includeYear ? { year: "numeric" } : {}),
+      timeZone: "UTC",
+    })
+    .replace(/\s*г\.?\s*$/i, "");
 }
 
 function formatSignedAmount(valueInCents: number) {
   const abs = Math.abs(valueInCents);
   const formatted = formatAmount(abs);
   return valueInCents >= 0 ? `+ ${formatted}` : `− ${formatted}`;
-}
-
-/** Конвертация рублей (копейки) в валюту по курсу и форматирование со знаком. */
-function formatSignedAmountInCurrency(rubCents: number, rateRubPerUnit: number): string {
-  if (rateRubPerUnit <= 0) return "—";
-  const amountInCurrency = rubCents / 100 / rateRubPerUnit;
-  const abs = Math.abs(amountInCurrency);
-  const formatted = new Intl.NumberFormat("ru-RU", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(abs);
-  const withSign = amountInCurrency >= 0 ? `+ ${formatted}` : `− ${formatted}`;
-  return withSign;
-}
-
-function balanceStatusLabel(amountCents: number): string {
-  if (amountCents > 0) return "Вам должны";
-  if (amountCents < 0) return "Вы должны";
-  return "Задолженности нет";
 }
 
 /** Типы активов/обязательств для расчётов с контрагентом. */
@@ -112,6 +100,26 @@ function getRelativeDateKey(daysOffset: number) {
   return `${y}-${m}-${day}`;
 }
 
+function dateKeyFromLocalDate(d: Date) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+/** Первый день текущего календарного месяца. */
+function getMonthStartDateKey() {
+  const now = new Date();
+  return dateKeyFromLocalDate(new Date(now.getFullYear(), now.getMonth(), 1));
+}
+
+/** Заголовок карточки сальдо: «На 1 декабря» (год — если не текущий) или «На сегодня». */
+function formatOnDateTitle(dateKey: string, todayKey: string) {
+  if (dateKey === todayKey) return "На сегодня";
+  const includeYear = dateKey.slice(0, 4) !== todayKey.slice(0, 4);
+  return `На ${formatLongDateLabel(dateKey, includeYear)}`;
+}
+
 type ItemBreakdownRow = {
   itemId: number;
   name: string;
@@ -125,6 +133,7 @@ type ItemBreakdownRow = {
 type ReportRow =
   | {
       type: "transaction";
+      tx: TransactionOut;
       dateKey: string;
       comment: string;
       amountCents: number;
@@ -135,6 +144,8 @@ type ReportRow =
     }
   | { type: "paid_to"; amountCents: number }
   | { type: "received_from"; amountCents: number };
+
+type TransactionReportRow = Extract<ReportRow, { type: "transaction" }>;
 
 type ReportData = {
   rows: ReportRow[];
@@ -351,6 +362,7 @@ function buildReportData(
     const item = itemId != null ? itemsById.get(itemId) : undefined;
     return {
       type: "transaction",
+      tx,
       dateKey: toDateKey(tx.transaction_date, tx.timezone),
       comment: tx.comment?.trim() ?? "",
       amountCents: delta,
@@ -406,425 +418,31 @@ function buildReportData(
   };
 }
 
-type BalancePoint = { dateKey: string; balance: number };
-
-function buildBalancePoints(
-  data: ReportData,
-  startKey: string,
-  endKey: string
-): BalancePoint[] {
-  const deltas = new Map<string, number>();
-  data.rows.forEach((row) => {
-    if (row.type !== "transaction") return;
-    deltas.set(row.dateKey, (deltas.get(row.dateKey) ?? 0) + row.amountCents);
-  });
-  const dates = Array.from(deltas.keys())
-    .filter((d) => d >= startKey && d <= endKey)
-    .sort();
-  const points: BalancePoint[] = [{ dateKey: startKey, balance: data.openingBalance }];
-  let running = data.openingBalance;
-  dates.forEach((dateKey) => {
-    running += deltas.get(dateKey) ?? 0;
-    const last = points[points.length - 1]!;
-    if (last.dateKey === dateKey) {
-      last.balance = running;
-    } else {
-      points.push({ dateKey, balance: running });
-    }
-  });
-  const last = points[points.length - 1]!;
-  if (last.dateKey < endKey) {
-    points.push({ dateKey: endKey, balance: data.closingBalance });
-  } else if (last.dateKey === endKey) {
-    last.balance = data.closingBalance;
-  }
-  return points;
-}
-
-function dateKeyToTime(dateKey: string): number {
-  const [y, m, d] = dateKey.split("-").map(Number);
-  return Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1);
-}
-
-function shortDayLabel(dateKey: string, includeYear = false): string {
-  const [y, m, d] = dateKey.split("-").map(Number);
-  const date = new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1));
-  const base = date.toLocaleDateString("ru-RU", {
-    day: "numeric",
-    month: "short",
-  });
-  return includeYear ? `${base} ${String(y ?? "").slice(2)}` : base;
-}
-
 function formatBalanceValue(value: number, signed = true): string {
   if (value === 0) return formatAmount(0);
   return signed ? formatSignedAmount(value) : formatAmount(Math.abs(value));
 }
 
-function CounterpartyBalanceChart({
-  data,
-  startKey,
-  endKey,
-}: {
-  data: ReportData;
-  startKey: string;
-  endKey: string;
-}) {
-  const uid = useId().replace(/:/g, "");
-  const points = useMemo(
-    () => buildBalancePoints(data, startKey, endKey),
-    [data, startKey, endKey]
-  );
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const svgRef = useRef<SVGSVGElement | null>(null);
-  const [size, setSize] = useState({ width: 720, height: 240 });
-  const [inspectIndex, setInspectIndex] = useState<number | null>(null);
-  const [dragging, setDragging] = useState(false);
-
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const update = () => {
-      const rect = el.getBoundingClientRect();
-      const w = Math.max(1, Math.round(rect.width));
-      const h = Math.max(1, Math.round(rect.height));
-      setSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
-    };
-    update();
-    const obs = new ResizeObserver(update);
-    obs.observe(el);
-    return () => obs.disconnect();
-  }, []);
-
-  const padding = { top: 14, right: 10, bottom: 30, left: 10 };
-  const geometry = useMemo(() => {
-    const width = size.width;
-    const height = size.height;
-    const innerWidth = Math.max(1, width - padding.left - padding.right);
-    const innerHeight = Math.max(1, height - padding.top - padding.bottom);
-    if (points.length === 0) return null;
-    const values = points.map((p) => p.balance);
-    const minVal = Math.min(...values);
-    const maxVal = Math.max(...values);
-    const span = Math.max(maxVal - minVal, Math.max(Math.abs(maxVal), Math.abs(minVal), 1) * 0.08);
-    let paddedMin = minVal - span * 0.18;
-    let paddedMax = maxVal + span * 0.18;
-    if (minVal === maxVal) {
-      const flat = Math.max(Math.abs(maxVal) * 0.08, 1);
-      paddedMin = maxVal - flat;
-      paddedMax = maxVal + flat;
-    }
-    const paddedSpan = Math.max(paddedMax - paddedMin, 1);
-    const t0 = dateKeyToTime(points[0]!.dateKey);
-    const t1 = dateKeyToTime(points[points.length - 1]!.dateKey);
-    const tSpan = Math.max(t1 - t0, 1);
-    const coords = points.map((p, i) => {
-      const timeProgress =
-        points.length <= 1 ? 0 : (dateKeyToTime(p.dateKey) - t0) / tSpan;
-      const fallbackProgress = points.length <= 1 ? 0 : i / (points.length - 1);
-      const progress = t1 === t0 ? fallbackProgress : timeProgress;
-      return {
-        x: padding.left + progress * innerWidth,
-        y:
-          padding.top +
-          innerHeight -
-          ((p.balance - paddedMin) / paddedSpan) * innerHeight,
-        balance: p.balance,
-        dateKey: p.dateKey,
-      };
-    });
-    const linePath = coords
-      .map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(2)} ${p.y.toFixed(2)}`)
-      .join(" ");
-    const baseline = padding.top + innerHeight;
-    const areaPath =
-      coords.length > 1
-        ? `${linePath} L${coords[coords.length - 1]!.x.toFixed(2)} ${baseline} L${coords[0]!.x.toFixed(2)} ${baseline} Z`
-        : null;
-    const zeroInRange = paddedMin < 0 && paddedMax > 0;
-    const zeroY = zeroInRange
-      ? padding.top + innerHeight - ((0 - paddedMin) / paddedSpan) * innerHeight
-      : null;
-
-    const includeYear =
-      points[0]!.dateKey.slice(0, 4) !==
-      points[points.length - 1]!.dateKey.slice(0, 4);
-    const marks: { x: number; label: string; anchor: "start" | "middle" | "end" }[] = [];
-    if (points.length === 1) {
-      marks.push({
-        x: coords[0]!.x,
-        label: shortDayLabel(points[0]!.dateKey, includeYear),
-        anchor: "start",
-      });
-    } else {
-      const count = width < 420 ? 2 : 4;
-      const used = new Set<string>();
-      for (let i = 0; i < count; i++) {
-        const key =
-          i === 0
-            ? points[0]!.dateKey
-            : i === count - 1
-              ? points[points.length - 1]!.dateKey
-              : (() => {
-                  const t = t0 + ((t1 - t0) * i) / (count - 1);
-                  const d = new Date(t);
-                  const y = d.getUTCFullYear();
-                  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
-                  const day = String(d.getUTCDate()).padStart(2, "0");
-                  return `${y}-${m}-${day}`;
-                })();
-        if (used.has(key)) continue;
-        used.add(key);
-        const px =
-          padding.left + ((dateKeyToTime(key) - t0) / tSpan) * innerWidth;
-        marks.push({
-          x: px,
-          label: shortDayLabel(key, includeYear),
-          anchor: i === 0 ? "start" : i === count - 1 ? "end" : "middle",
-        });
-      }
-    }
-    return { coords, linePath, areaPath, zeroY, marks, baseline };
-  }, [points, size, padding.left, padding.right, padding.top, padding.bottom]);
-
-  const selectedIndex =
-    inspectIndex != null
-      ? Math.min(Math.max(inspectIndex, 0), points.length - 1)
-      : points.length - 1;
-  const selectedPoint = geometry?.coords[selectedIndex] ?? null;
-  const selectedData = points[selectedIndex] ?? null;
-
-  const indexFromClientX = useCallback(
-    (clientX: number, clientY: number): number | null => {
-      if (!svgRef.current || points.length === 0) return null;
-      const ctm = svgRef.current.getScreenCTM();
-      if (!ctm) return null;
-      let svgX = 0;
-      if (typeof DOMPoint !== "undefined") {
-        svgX = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse()).x;
-      } else {
-        const pt = svgRef.current.createSVGPoint();
-        pt.x = clientX;
-        pt.y = clientY;
-        svgX = pt.matrixTransform(ctm.inverse()).x;
-      }
-      if (!geometry || points.length === 1) return points.length === 1 ? 0 : null;
-      const t0 = dateKeyToTime(points[0]!.dateKey);
-      const t1 = dateKeyToTime(points[points.length - 1]!.dateKey);
-      const clampedX = Math.min(
-        Math.max(svgX, padding.left),
-        size.width - padding.right
-      );
-      if (t1 === t0) {
-        const progress =
-          (clampedX - padding.left) /
-          Math.max(1, size.width - padding.left - padding.right);
-        return Math.round(progress * (points.length - 1));
-      }
-      const progress = Math.max(
-        0,
-        Math.min(1, (clampedX - padding.left) / Math.max(1, size.width - padding.left - padding.right))
-      );
-      let nearest = 0;
-      let nearestDist = Infinity;
-      geometry.coords.forEach((p, i) => {
-        const dist = Math.abs(p.x - (padding.left + progress * (size.width - padding.left - padding.right)));
-        if (dist < nearestDist) {
-          nearestDist = dist;
-          nearest = i;
-        }
-      });
-      return nearest;
-    },
-    [geometry, padding.left, padding.right, points, size.width]
-  );
-
-  const inspectAt = useCallback(
-    (clientX: number, clientY: number) => {
-      const next = indexFromClientX(clientX, clientY);
-      if (next != null) setInspectIndex(next);
-    },
-    [indexFromClientX]
-  );
-
-  const onKeyDown = useCallback(
-    (event: React.KeyboardEvent<SVGSVGElement>) => {
-      if (points.length === 0) return;
-      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-        event.preventDefault();
-        const current = inspectIndex ?? points.length - 1;
-        const delta = event.key === "ArrowLeft" ? -1 : 1;
-        setInspectIndex(Math.min(Math.max(current + delta, 0), points.length - 1));
-      }
-      if (event.key === "Home") {
-        event.preventDefault();
-        setInspectIndex(0);
-      }
-      if (event.key === "Escape" || event.key === "End") {
-        event.preventDefault();
-        setInspectIndex(null);
-      }
-    },
-    [inspectIndex, points.length]
-  );
-
-  if (!geometry || points.length === 0) return null;
-
-  const lineColor = data.closingBalance < 0 ? RED : "#8D7BFF";
-  const balanceTone = selectedData
-    ? selectedData.balance > 0
-      ? GREEN
-      : selectedData.balance < 0
-        ? RED
-        : ACTIVE_TEXT_DARK
-    : ACTIVE_TEXT_DARK;
-
-  return (
-    <div className="relative w-full min-w-0">
-      <ReportChartReadout
-        dateLabel={selectedData ? formatDateLabel(selectedData.dateKey) : ""}
-        sublabel={selectedData ? balanceStatusLabel(selectedData.balance) : undefined}
-        right={
-          selectedData ? (
-            <span
-              className="inline-flex items-center gap-1.5 font-medium"
-              style={{ color: balanceTone }}
-            >
-              {formatBalanceValue(selectedData.balance)}
-              <CurrencyChip code="RUB" className="shrink-0" />
-            </span>
-          ) : null
-        }
-      />
-      <div
-        ref={containerRef}
-        className="relative h-[220px] w-full min-w-0 sm:h-[260px]"
-      >
-        <svg
-          ref={svgRef}
-          viewBox={`0 0 ${size.width} ${size.height}`}
-          className="h-full w-full cursor-crosshair outline-none focus-visible:ring-2 focus-visible:ring-[#7F5CFF]/70"
-          style={{ overflow: "visible", touchAction: "pan-y" }}
-          role="img"
-          tabIndex={0}
-          aria-label="График остатка расчётов с контрагентом. Стрелки влево и вправо показывают остаток на дату."
-          onPointerDown={(e) => {
-            setDragging(true);
-            e.currentTarget.setPointerCapture(e.pointerId);
-            inspectAt(e.clientX, e.clientY);
-          }}
-          onPointerMove={(e) => {
-            if (e.pointerType === "mouse" || dragging) inspectAt(e.clientX, e.clientY);
-          }}
-          onPointerUp={(e) => {
-            setDragging(false);
-            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-              e.currentTarget.releasePointerCapture(e.pointerId);
-            }
-            if (e.pointerType !== "mouse") setInspectIndex(null);
-          }}
-          onPointerCancel={(e) => {
-            setDragging(false);
-            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-              e.currentTarget.releasePointerCapture(e.pointerId);
-            }
-          }}
-          onPointerLeave={(e) => {
-            if (e.pointerType === "mouse") setInspectIndex(null);
-          }}
-          onKeyDown={onKeyDown}
-        >
-          <defs>
-            <linearGradient id={`cp-balance-area-${uid}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={lineColor} stopOpacity="0.28" />
-              <stop offset="100%" stopColor={lineColor} stopOpacity="0" />
-            </linearGradient>
-          </defs>
-          {geometry.zeroY != null ? (
-            <line
-              x1={padding.left}
-              x2={size.width - padding.right}
-              y1={geometry.zeroY}
-              y2={geometry.zeroY}
-              stroke={PLACEHOLDER_COLOR_DARK}
-              strokeOpacity="0.35"
-              strokeDasharray="4 5"
-            />
-          ) : null}
-          {geometry.areaPath ? (
-            <path d={geometry.areaPath} fill={`url(#cp-balance-area-${uid})`} />
-          ) : null}
-          {geometry.coords.length > 1 ? (
-            <path
-              d={geometry.linePath}
-              fill="none"
-              stroke={lineColor}
-              strokeWidth="2.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          ) : null}
-          {inspectIndex != null && selectedPoint ? (
-            <line
-              x1={selectedPoint.x}
-              x2={selectedPoint.x}
-              y1={padding.top}
-              y2={geometry.baseline}
-              stroke={PLACEHOLDER_COLOR_DARK}
-              strokeWidth="1"
-              strokeDasharray="3 3"
-              pointerEvents="none"
-            />
-          ) : null}
-          {selectedPoint ? (
-            <circle
-              cx={selectedPoint.x}
-              cy={selectedPoint.y}
-              r="4.5"
-              fill={selectedPoint.balance < 0 ? RED : lineColor}
-              stroke="#14152F"
-              strokeWidth="1.5"
-            />
-          ) : null}
-          {geometry.marks.map((mark, i) => (
-            <text
-              key={`${mark.label}-${i}`}
-              x={mark.x}
-              y={size.height - 8}
-              textAnchor={mark.anchor}
-              fill={PLACEHOLDER_COLOR_DARK}
-              fontSize="12"
-            >
-              {mark.label}
-            </text>
-          ))}
-        </svg>
-      </div>
-      <ReportChartHint>
-        Наведите на график или проведите пальцем, чтобы увидеть остаток на дату
-      </ReportChartHint>
-    </div>
-  );
-}
-
 function BalanceSummaryBlock({
   title,
-  dateLabel,
   amount,
   settlements,
   loanGiven,
   loanReceived,
-  highlight = false,
 }: {
   title: string;
-  dateLabel: string;
   amount: number;
   settlements?: number;
   loanGiven?: number;
   loanReceived?: number;
-  highlight?: boolean;
 }) {
   const color = amount > 0 ? GREEN : amount < 0 ? RED : ACTIVE_TEXT_DARK;
+  const headerGradient =
+    amount > 0
+      ? INCOME_SECTION_GRADIENT
+      : amount < 0
+        ? LIABILITY_SECTION_GRADIENT
+        : ASSET_SECTION_GRADIENT;
   const hasBreakdown =
     settlements != null && loanGiven != null && loanReceived != null;
   const breakdown =
@@ -836,58 +454,90 @@ function BalanceSummaryBlock({
         ]
       : [];
   return (
-    <div
-      className="flex min-w-0 flex-col gap-2 rounded-[10px] px-4 py-3.5"
-      style={{ backgroundColor: highlight ? "rgba(93,95,215,0.16)" : BACKGROUND_DT }}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+    <div className="flex min-w-0 flex-col overflow-hidden rounded-[10px]">
+      <div
+        className="flex items-center justify-between gap-2 px-5 py-4"
+        style={{ background: headerGradient }}
+      >
+        <span
+          className="min-w-0 truncate text-lg font-medium"
+          style={{ color: ACTIVE_TEXT_DARK }}
+        >
           {title}
         </span>
-        <span className="text-[11px] tabular-nums" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-          {dateLabel}
-        </span>
-      </div>
-      <div className="flex flex-col gap-0.5">
-        <span className="text-[11px]" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-          {balanceStatusLabel(amount)}
-        </span>
         <span
-          className="inline-flex flex-wrap items-center gap-1.5 text-[19px] font-semibold leading-tight tabular-nums sm:text-[20px]"
+          className="inline-flex shrink-0 flex-wrap items-center justify-end gap-1.5 text-right text-lg font-semibold tabular-nums"
           style={{ color }}
         >
           {formatBalanceValue(amount)}
           <CurrencyChip code="RUB" className="shrink-0" />
         </span>
       </div>
-      {breakdown.length > 0 ? (
-        <div className="mt-1 flex flex-col gap-1 border-t border-white/10 pt-2">
-          {breakdown.map((item) => (
-            <div
-              key={item.label}
-              className="flex items-center justify-between gap-2 text-[12px] leading-4"
-            >
-              <span className="min-w-0 truncate" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                {item.label}
-              </span>
-              <span
-                className="inline-flex shrink-0 items-center gap-1 tabular-nums"
-                style={{
-                  color:
-                    item.value > 0
-                      ? GREEN
-                      : item.value < 0
-                        ? RED
-                        : ACTIVE_TEXT_DARK,
-                }}
+      <div
+        className="flex flex-1 flex-col px-5 py-4"
+        style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+      >
+        {breakdown.length > 0 ? (
+          <div className="flex flex-col gap-2">
+            {breakdown.map((item) => (
+              <div
+                key={item.label}
+                className="flex items-center justify-between gap-2 text-sm leading-4"
               >
-                {formatBalanceValue(item.value)}
-                <CurrencyChip code="RUB" className="shrink-0" />
-              </span>
-            </div>
-          ))}
-        </div>
-      ) : null}
+                <span className="min-w-0 truncate" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                  {item.label}
+                </span>
+                <span
+                  className="inline-flex shrink-0 items-center gap-1 text-sm tabular-nums"
+                  style={{
+                    color:
+                      item.value > 0
+                        ? GREEN
+                        : item.value < 0
+                          ? RED
+                          : ACTIVE_TEXT_DARK,
+                  }}
+                >
+                  {formatBalanceValue(item.value)}
+                  <CurrencyChip code="RUB" className="shrink-0" />
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function CounterpartySettlementsSkeleton() {
+  const balanceCard = (key: string) => (
+    <div
+      key={key}
+      className="flex min-w-0 flex-col overflow-hidden rounded-[10px]"
+      style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+      aria-hidden
+    >
+      <Skeleton className="h-[60px] w-full rounded-none" />
+      <div className="flex flex-col gap-3 px-5 py-4">
+        {[0, 1, 2].map((row) => (
+          <div key={row} className="flex items-center justify-between gap-3">
+            <Skeleton className="h-4 w-36 max-w-[60%] rounded-[4px]" />
+            <Skeleton className="h-4 w-16 rounded-[4px]" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex flex-col gap-6">
+      {balanceCard("opening")}
+      <div className="flex min-w-0 flex-col gap-3" aria-hidden>
+        <Skeleton className="h-[60px] w-full rounded-[10px]" />
+        <Skeleton className="h-[60px] w-full rounded-[10px]" />
+      </div>
+      {balanceCard("closing")}
     </div>
   );
 }
@@ -895,20 +545,27 @@ function BalanceSummaryBlock({
 export default function CounterpartySettlementsPage() {
   const { data: session } = useSession();
   const { openFilters } = useSidebar();
-  const openFiltersPanel = useOpenReportFilters();
   const [periodSheetOpen, setPeriodSheetOpen] = useState(false);
+  const [counterpartySelectorOpen, setCounterpartySelectorOpen] = useState(false);
   const [counterparties, setCounterparties] = useState<CounterpartyOut[]>([]);
   const [items, setItems] = useState<ItemOut[]>([]);
   const [transactions, setTransactions] = useState<TransactionOut[]>([]);
+  const [categoryNodes, setCategoryNodes] = useState<
+    Awaited<ReturnType<typeof fetchCategories>>
+  >([]);
   const [selectedCounterpartyIds, setSelectedCounterpartyIds] = useState<number[]>([]);
-  const [rangeStart, setRangeStart] = useState(() => getRelativeDateKey(-30));
+  const [rangeStart, setRangeStart] = useState(() => getMonthStartDateKey());
   const [rangeEnd, setRangeEnd] = useState(() => getRelativeDateKey(0));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [fxRatesByDate, setFxRatesByDate] = useState<Record<string, FxRateOut[]>>({});
+  const [expandedTurnover, setExpandedTurnover] = useState({
+    received: false,
+    paid: false,
+  });
 
-  const defaultStartKey = getRelativeDateKey(-30);
+  const defaultStartKey = getMonthStartDateKey();
   const defaultEndKey = getRelativeDateKey(0);
+  const todayKey = defaultEndKey;
 
   const rangeStartKey = rangeStart || defaultStartKey;
   const rangeEndKey = rangeEnd || defaultEndKey;
@@ -927,12 +584,14 @@ export default function CounterpartySettlementsPage() {
         date_from: rangeStartKey,
         date_to: rangeEndResolved,
       }),
+      fetchCategories({ includeArchived: true }),
     ])
-      .then(([cpData, itemsData, txData]) => {
+      .then(([cpData, itemsData, txData, categoriesData]) => {
         if (!active) return;
         setCounterparties(cpData);
         setItems(itemsData);
         setTransactions(txData);
+        setCategoryNodes(categoriesData);
       })
       .catch((e: unknown) => {
         if (!active) return;
@@ -949,18 +608,55 @@ export default function CounterpartySettlementsPage() {
   }, [session, rangeStartKey, rangeEndResolved]);
 
   usePullToRefresh(async () => {
-    const [cpData, itemsData, txData] = await Promise.all([
+    const [cpData, itemsData, txData, categoriesData] = await Promise.all([
       fetchCounterparties(),
       fetchItems({ includeClosed: true }),
       fetchAllTransactionsPaged({
         date_from: rangeStartKey,
         date_to: rangeEndResolved,
       }),
+      fetchCategories({ includeArchived: true }),
     ]);
     setCounterparties(cpData);
     setItems(itemsData);
     setTransactions(txData);
+    setCategoryNodes(categoriesData);
   });
+
+  const categoryLookup = useMemo(
+    () => buildCategoryLookup(categoryNodes),
+    [categoryNodes]
+  );
+  const itemsById = useMemo(
+    () => new Map(items.map((item) => [item.id, item])),
+    [items]
+  );
+  const counterpartiesById = useMemo(
+    () => new Map(counterparties.map((cp) => [cp.id, cp])),
+    [counterparties]
+  );
+  const itemName = useCallback(
+    (id: number | null | undefined) =>
+      id != null ? itemsById.get(id)?.name ?? "" : "",
+    [itemsById]
+  );
+  const getItemCounterparty = useCallback(
+    (id: number | null | undefined): CounterpartyOut | null => {
+      if (!id) return null;
+      const cpId = itemsById.get(id)?.counterparty_id;
+      if (!cpId) return null;
+      return counterpartiesById.get(cpId) ?? null;
+    },
+    [itemsById, counterpartiesById]
+  );
+  const getCategoryLines = useCallback(
+    (categoryId: number | null): [string, string, string] => {
+      if (!categoryId) return ["-", "-", "-"];
+      const parts = categoryLookup.idToPath.get(categoryId) ?? [];
+      return [parts[0] || "-", parts[1] || "-", parts[2] || "-"];
+    },
+    [categoryLookup]
+  );
 
   const counterpartyCounts = useMemo(
     () => buildCounterpartyTransactionCounts(transactions),
@@ -968,6 +664,39 @@ export default function CounterpartySettlementsPage() {
   );
 
   const selectedId = selectedCounterpartyIds[0] ?? null;
+  const selectableCounterparties = useMemo(
+    () => counterparties.filter((cp) => !cp.deleted_at),
+    [counterparties]
+  );
+  const popularCounterparties = useMemo(() => {
+    const sorted = [...selectableCounterparties].sort((a, b) => {
+      const diff =
+        (counterpartyCounts.get(b.id) ?? 0) -
+        (counterpartyCounts.get(a.id) ?? 0);
+      if (diff !== 0) return diff;
+      return buildCounterpartyDisplayName(a).localeCompare(
+        buildCounterpartyDisplayName(b),
+        "ru",
+        { sensitivity: "base" }
+      );
+    });
+    const top = sorted.slice(0, 10);
+    if (
+      selectedId != null &&
+      !top.some((cp) => cp.id === selectedId)
+    ) {
+      const selected = selectableCounterparties.find(
+        (cp) => cp.id === selectedId
+      );
+      if (selected) return [...top, selected];
+    }
+    return top;
+  }, [counterpartyCounts, selectableCounterparties, selectedId]);
+  const toggleCounterpartySelection = useCallback((key: string | number) => {
+    const id = Number(key);
+    if (!Number.isFinite(id)) return;
+    setSelectedCounterpartyIds((prev) => (prev[0] === id ? [] : [id]));
+  }, []);
   const debtItemsForSelected = useMemo(() => {
     if (selectedId == null) return [];
     return items.filter(
@@ -991,87 +720,59 @@ export default function CounterpartySettlementsPage() {
     );
   }, [selectedId, rangeStartKey, rangeEndResolved, transactions, items]);
 
-  const reportDateKeys = useMemo(() => {
-    if (!reportData) return [];
-    const keys = new Set<string>();
-    keys.add(rangeStartKey);
-    keys.add(rangeEndResolved);
-    reportData.rows.forEach((r) => {
-      if (r.type === "transaction" && r.dateKey) keys.add(r.dateKey);
-    });
-    return Array.from(keys);
-  }, [reportData, rangeStartKey, rangeEndResolved]);
-
-  useEffect(() => {
-    if (reportDateKeys.length === 0) return;
-    let cancelled = false;
-    fetchFxRatesBatch(reportDateKeys)
-      .then((rates) => {
-        if (!cancelled) setFxRatesByDate(rates ?? {});
-      })
-      .catch(() => {
-        if (!cancelled) setFxRatesByDate({});
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [reportDateKeys.join(",")]);
-
-  const getRateForDate = useCallback(
-    (dateKey: string, currencyCode: string): number | null => {
-      const rates = fxRatesByDate[dateKey];
-      if (!rates) return null;
-      const r = rates.find((x) => x.char_code === currencyCode);
-      return r?.rate ?? null;
-    },
-    [fxRatesByDate]
-  );
-
   const hasReport = reportData != null;
   const hasNoDebtItems = selectedId != null && debtItemsForSelected.length === 0 && !loading;
-  const transactionRows = useMemo(
-    () =>
-      (reportData?.rows ?? []).filter(
-        (row): row is ReportRow & { type: "transaction" } => row.type === "transaction"
-      ),
-    [reportData]
+  const periodTransactions =
+    reportData?.rows.filter(
+      (row): row is TransactionReportRow => row.type === "transaction"
+    ) ?? [];
+  const receivedTransactions = periodTransactions.filter(
+    (row) => row.amountCents < 0
   );
-  const receivedFromRow = reportData?.rows.find(
-    (row): row is ReportRow & { type: "received_from" } => row.type === "received_from"
+  const paidTransactions = periodTransactions.filter(
+    (row) => row.amountCents > 0
   );
-  const paidToRow = reportData?.rows.find(
-    (row): row is ReportRow & { type: "paid_to" } => row.type === "paid_to"
+  const receivedTotal = receivedTransactions.reduce(
+    (sum, row) => sum + Math.abs(row.amountCents),
+    0
+  );
+  const paidTotal = paidTransactions.reduce(
+    (sum, row) => sum + row.amountCents,
+    0
   );
   const selectedCounterparty =
     selectedId != null
       ? counterparties.find((c) => c.id === selectedId) ?? null
       : null;
 
-  const renderCurrencyAmount = (row: ReportRow & { type: "transaction" }) => {
-    if (!row.itemCurrency || row.itemCurrency === "RUB") {
-      return <span style={{ color: PLACEHOLDER_COLOR_DARK }}>—</span>;
-    }
-    const rate = getRateForDate(row.dateKey, row.itemCurrency);
-    if (rate == null) {
-      return <span style={{ color: PLACEHOLDER_COLOR_DARK }}>—</span>;
-    }
-    const color =
-      row.amountCents > 0 ? GREEN : row.amountCents < 0 ? RED : ACTIVE_TEXT_DARK;
-    return (
-      <span className="inline-flex items-center gap-1.5 tabular-nums" style={{ color }}>
-        {formatSignedAmountInCurrency(row.amountCents, rate)}
-        <CurrencyChip code={row.itemCurrency} className="shrink-0" />
-      </span>
-    );
-  };
-
   const rangeIsDefault =
     rangeStartKey === defaultStartKey && rangeEndResolved === defaultEndKey;
   const hasAnyFilter = selectedId != null || !rangeIsDefault;
 
+  const todayDate = new Date();
+  const weekRange = {
+    startKey: getRelativeDateKey(-6),
+    endKey: getRelativeDateKey(0),
+  };
+  const monthRange = {
+    startKey: dateKeyFromLocalDate(
+      new Date(todayDate.getFullYear(), todayDate.getMonth(), 1)
+    ),
+    endKey: dateKeyFromLocalDate(
+      new Date(todayDate.getFullYear(), todayDate.getMonth() + 1, 0)
+    ),
+  };
+  const periodPresetValue =
+    rangeStartKey === weekRange.startKey && rangeEndResolved === weekRange.endKey
+      ? "week"
+      : rangeStartKey === monthRange.startKey &&
+          rangeEndResolved === monthRange.endKey
+        ? "month"
+        : "custom";
+
   const resetAllFilters = useCallback(() => {
     setSelectedCounterpartyIds([]);
-    setRangeStart(getRelativeDateKey(-30));
+    setRangeStart(getMonthStartDateKey());
     setRangeEnd(getRelativeDateKey(0));
   }, []);
 
@@ -1088,15 +789,16 @@ export default function CounterpartySettlementsPage() {
         }
         active={selectedId != null}
         showChevron
-        onClick={openFiltersPanel}
+        onClick={() => setCounterpartySelectorOpen(true)}
         ariaLabel="Выбрать контрагента"
+        icon={<ReportFilterChipIcon src="/images/navigation/contacts.png" />}
       />
-      <QuickFilterChip
-        label={formatReportPeriodShort(rangeStartKey, rangeEndResolved)}
+      <ReportPeriodChip
+        startKey={rangeStartKey}
+        endKey={rangeEndResolved}
         active={!rangeIsDefault}
-        showChevron
         onClick={() => setPeriodSheetOpen(true)}
-        ariaLabel="Выбрать период"
+        icon={<ReportFilterChipIcon src="/images/assistant-prompts/scheduled.png" />}
       />
     </SimpleMobileFilterBar>
   );
@@ -1109,57 +811,103 @@ export default function CounterpartySettlementsPage() {
         showReset={selectedId != null}
         onReset={() => setSelectedCounterpartyIds([])}
       >
-        <CounterpartySelector
-          counterparties={counterparties}
-          selectedIds={selectedCounterpartyIds}
-          onChange={setSelectedCounterpartyIds}
-          selectionMode="single"
-          placeholder="Начните вводить название"
-          emptyMessage="Нет контрагентов"
-          noResultsMessage="Ничего не найдено"
-          clearLabel="Сбросить"
-          counterpartyCounts={counterpartyCounts}
-          apiBase={API_BASE}
-          showChips={false}
-        />
+        <div className="flex flex-wrap gap-2">
+          {popularCounterparties.map((cp) => (
+            <QuickFilterChip
+              key={cp.id}
+              label={buildCounterpartyDisplayName(cp)}
+              active={selectedId === cp.id}
+              onClick={() => toggleCounterpartySelection(cp.id)}
+              icon={
+                <CounterpartyIconImage
+                  counterparty={cp}
+                  apiBase={API_BASE}
+                  size={16}
+                  fallbackIconColor={ACTIVE_TEXT_DARK}
+                />
+              }
+            />
+          ))}
+          <QuickFilterChip
+            label="Другие контрагенты"
+            showChevron
+            onClick={() => setCounterpartySelectorOpen(true)}
+            icon={<ReportFilterChipIcon src="/images/navigation/contacts.png" />}
+          />
+        </div>
       </FilterSectionTitle>
 
       <FilterSectionTitle
         title="Период"
-        iconSrc="/images/ui/calendar.png"
+        iconSrc="/images/assistant-prompts/scheduled.png"
         showReset={!rangeIsDefault}
         onReset={() => {
           setRangeStart(defaultStartKey);
           setRangeEnd(defaultEndKey);
         }}
       >
-        <div className="grid gap-4">
-          <DateField
-            label="Дата от"
-            value={rangeStartKey}
-            onChange={(e) => {
-              const next = e.target.value;
-              setRangeStart(next);
-              if (rangeEnd && next && rangeEnd < next) setRangeEnd(next);
+        <div className="flex flex-wrap gap-2">
+          <QuickFilterChip
+            label="Неделя"
+            active={periodPresetValue === "week"}
+            onClick={() => {
+              setRangeStart(weekRange.startKey);
+              setRangeEnd(weekRange.endKey);
             }}
+            iconSrc="/images/assistant-prompts/scheduled.png"
           />
-          <DateField
-            label="Дата до"
-            min={rangeStartKey || undefined}
-            value={rangeEndResolved}
-            onChange={(e) => setRangeEnd(e.target.value || rangeStartKey)}
+          <QuickFilterChip
+            label="Месяц"
+            active={periodPresetValue === "month"}
+            onClick={() => {
+              setRangeStart(monthRange.startKey);
+              setRangeEnd(monthRange.endKey);
+            }}
+            iconSrc="/images/assistant-prompts/scheduled.png"
+          />
+          <QuickFilterChip
+            label={formatReportPeriodChipLabel(rangeStartKey, rangeEndResolved)}
+            active={periodPresetValue === "custom" && !rangeIsDefault}
+            showChevron
+            onClick={() => setPeriodSheetOpen(true)}
+            iconSrc="/images/assistant-prompts/scheduled.png"
           />
         </div>
       </FilterSectionTitle>
     </>
   );
 
+  const turnoverGroups = [
+    {
+      key: "received" as const,
+      label: "Вы получили",
+      rows: receivedTransactions,
+      total: receivedTotal,
+      totalLabel:
+        receivedTotal > 0
+          ? formatSignedAmount(-receivedTotal)
+          : formatAmount(0),
+      tone: receivedTotal > 0 ? RED : ACTIVE_TEXT_DARK,
+      gradient: LIABILITY_SECTION_GRADIENT,
+    },
+    {
+      key: "paid" as const,
+      label: "Вы заплатили",
+      rows: paidTransactions,
+      total: paidTotal,
+      totalLabel:
+        paidTotal > 0 ? formatSignedAmount(paidTotal) : formatAmount(0),
+      tone: paidTotal > 0 ? GREEN : ACTIVE_TEXT_DARK,
+      gradient: INCOME_SECTION_GRADIENT,
+    },
+  ];
+
   return (
     <>
     <ReportPage
       report="counterparty-settlements"
       title="Расчёты с контрагентом"
-      description="Задолженность и движение расчётов с контрагентом: поступления, платежи и остаток"
+      description="Отслеживайте полную историю расчётов с вашими контрагентами"
       filterBar={quickFilterBar}
     >
       {error ? (
@@ -1171,367 +919,116 @@ export default function CounterpartySettlementsPage() {
           />
         </ReportPanel>
       ) : loading && !hasReport ? (
-        <ReportPanel padded>
-          <ReportChartSkeleton heightClass="h-[220px] sm:h-[260px]" />
-        </ReportPanel>
+        <CounterpartySettlementsSkeleton />
       ) : !hasReport ? (
-        <ReportPanel>
-          {hasNoDebtItems ? (
-            <ReportEmptyState
-              report="counterparty-settlements"
-              title="Нет взаиморасчётов"
-              description="У выбранного контрагента нет долгов и займов. Создайте операцию «Долги» с этим контрагентом — отчёт появится автоматически."
-            />
-          ) : (
-            <ReportEmptyState
-              report="counterparty-settlements"
-              title="Выберите контрагента"
-              description="Покажем, сколько вам должны или сколько вы должны, движение расчётов и остаток на выбранную дату."
-            />
-          )}
-        </ReportPanel>
+        hasNoDebtItems ? (
+          <ReportEmptyState
+            report="counterparty-settlements"
+            title="Нет взаиморасчётов"
+            description="У выбранного контрагента нет долгов и займов. Создайте операцию «Долги» с этим контрагентом — отчёт появится автоматически."
+          />
+        ) : (
+          <ReportEmptyState
+            report="counterparty-settlements"
+            title="Выберите контрагента"
+            description="Покажем, сколько вам должны или сколько вы должны, движение расчётов и остаток на выбранную дату."
+          />
+        )
       ) : reportData ? (
-        <>
-          <ReportPanel padded>
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="min-w-0">
-                <h2
-                  className="text-[16px] font-semibold leading-snug"
-                  style={{ color: ACTIVE_TEXT_DARK }}
-                >
-                  {selectedCounterparty
-                    ? buildCounterpartyDisplayName(selectedCounterparty)
-                    : "Расчёты"}
-                </h2>
-                <p
-                  className="mt-0.5 text-xs leading-4"
-                  style={{ color: PLACEHOLDER_COLOR_DARK }}
-                >
-                  {formatDateLabel(rangeStartKey)} — {formatDateLabel(rangeEndResolved)}
-                </p>
-              </div>
-              <ReportTypeBadge
-                tone={
-                  reportData.closingBalance > 0
-                    ? "income"
-                    : reportData.closingBalance < 0
-                      ? "expense"
-                      : "default"
-                }
-              >
-                {balanceStatusLabel(reportData.closingBalance)}
-              </ReportTypeBadge>
-            </div>
-
-            <div className="mt-4 grid gap-3 lg:grid-cols-3">
+        <div className="flex flex-col gap-6">
               <BalanceSummaryBlock
-                title="Входящее сальдо"
-                dateLabel={formatDateLabel(rangeStartKey)}
+                title={formatOnDateTitle(rangeStartKey, todayKey)}
                 amount={reportData.openingBalance}
                 settlements={reportData.openingBalanceSettlements}
                 loanGiven={reportData.openingBalanceLoanGiven}
                 loanReceived={reportData.openingBalanceLoanReceived}
               />
-              <div
-                className="flex min-w-0 flex-col gap-2 rounded-[10px] px-4 py-3.5"
-                style={{ backgroundColor: BACKGROUND_DT }}
-              >
-                <span
-                  className="text-xs font-medium"
-                  style={{ color: PLACEHOLDER_COLOR_DARK }}
-                >
-                  Оборот за период
-                </span>
-                <div className="flex flex-1 flex-col justify-between gap-1.5">
-                  <div className="flex items-center justify-between gap-2 text-[13px] leading-4">
-                    <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Вы получили</span>
-                    <span
-                      className="inline-flex items-center gap-1 tabular-nums"
-                      style={{
-                        color: (receivedFromRow?.amountCents ?? 0) > 0 ? RED : ACTIVE_TEXT_DARK,
-                      }}
+              <div className="flex min-w-0 flex-col gap-3">
+                {turnoverGroups.map((group) => {
+                  const isOpen = expandedTurnover[group.key];
+                  return (
+                    <div
+                      key={group.key}
+                      className="flex min-w-0 flex-col gap-2"
                     >
-                      {(receivedFromRow?.amountCents ?? 0) > 0
-                        ? formatSignedAmount(-(receivedFromRow?.amountCents ?? 0))
-                        : formatAmount(0)}
-                      <CurrencyChip code="RUB" className="shrink-0" />
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2 text-[13px] leading-4">
-                    <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Вы заплатили</span>
-                    <span
-                      className="inline-flex items-center gap-1 tabular-nums"
-                      style={{
-                        color: (paidToRow?.amountCents ?? 0) > 0 ? GREEN : ACTIVE_TEXT_DARK,
-                      }}
-                    >
-                      {(paidToRow?.amountCents ?? 0) > 0
-                        ? formatSignedAmount(paidToRow?.amountCents ?? 0)
-                        : formatAmount(0)}
-                      <CurrencyChip code="RUB" className="shrink-0" />
-                    </span>
-                  </div>
-                  <div className="mt-1 flex items-center justify-between gap-2 border-t border-white/10 pt-2 text-[13px] leading-4">
-                    <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Изменение остатка</span>
-                    <span
-                      className="inline-flex items-center gap-1 tabular-nums"
-                      style={{
-                        color:
-                          reportData.closingBalance - reportData.openingBalance > 0
-                            ? GREEN
-                            : reportData.closingBalance - reportData.openingBalance < 0
-                              ? RED
-                              : ACTIVE_TEXT_DARK,
-                      }}
-                    >
-                      {formatSignedAmount(
-                        reportData.closingBalance - reportData.openingBalance
-                      )}
-                      <CurrencyChip code="RUB" className="shrink-0" />
-                    </span>
-                  </div>
-                </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedTurnover((prev) => ({
+                            ...prev,
+                            [group.key]: !prev[group.key],
+                          }))
+                        }
+                        aria-expanded={isOpen}
+                        className="flex w-full items-center justify-between gap-2 rounded-[10px] px-5 py-4 text-left"
+                        style={{ background: group.gradient }}
+                      >
+                        <span
+                          className="min-w-0 truncate text-lg font-medium"
+                          style={{ color: ACTIVE_TEXT_DARK }}
+                        >
+                          {group.label}
+                        </span>
+                        <span
+                          className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-lg font-semibold tabular-nums"
+                          style={{ color: group.tone }}
+                        >
+                          {group.totalLabel}
+                          <CurrencyChip code="RUB" className="shrink-0" />
+                        </span>
+                        <Image
+                          src="/images/navigation/expand.png"
+                          alt=""
+                          width={20}
+                          height={20}
+                          unoptimized
+                          draggable={false}
+                          className={`size-5 shrink-0 object-contain transition-transform ${
+                            isOpen ? "rotate-180" : ""
+                          }`}
+                        />
+                      </button>
+                      {isOpen ? (
+                        group.rows.length === 0 ? (
+                          <p
+                            className="px-1 text-xs"
+                            style={{ color: PLACEHOLDER_COLOR_DARK }}
+                          >
+                            Операций нет
+                          </p>
+                        ) : (
+                          group.rows.map((row) => (
+                            <TransactionMobileCard
+                              key={row.tx.id}
+                              tx={row.tx}
+                              counterparty={
+                                row.tx.counterparty_id
+                                  ? counterpartiesById.get(row.tx.counterparty_id) ??
+                                    null
+                                  : null
+                              }
+                              itemName={itemName}
+                              categoryLookup={categoryLookup}
+                              getCategoryLines={getCategoryLines}
+                              itemsById={itemsById}
+                              getItemCounterparty={getItemCounterparty}
+                              apiBase={API_BASE}
+                            />
+                          ))
+                        )
+                      ) : null}
+                    </div>
+                  );
+                })}
               </div>
               <BalanceSummaryBlock
-                title="Исходящее сальдо"
-                dateLabel={formatDateLabel(rangeEndResolved)}
+                title={formatOnDateTitle(rangeEndResolved, todayKey)}
                 amount={reportData.closingBalance}
                 settlements={reportData.closingBalanceSettlements}
                 loanGiven={reportData.closingBalanceLoanGiven}
                 loanReceived={reportData.closingBalanceLoanReceived}
-                highlight
               />
             </div>
-
-            <div className="mt-5 border-t border-white/10 pt-4">
-              <CounterpartyBalanceChart
-                data={reportData}
-                startKey={rangeStartKey}
-                endKey={rangeEndResolved}
-              />
-            </div>
-          </ReportPanel>
-
-          <ReportPanel padded>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2
-                  className="text-[16px] font-semibold leading-snug"
-                  style={{ color: ACTIVE_TEXT_DARK }}
-                >
-                  Операции за период
-                </h2>
-                <p
-                  className="mt-0.5 text-xs leading-4"
-                  style={{ color: PLACEHOLDER_COLOR_DARK }}
-                >
-                  {transactionRows.length > 0
-                    ? `Найдено операций: ${transactionRows.length}`
-                    : "Операций за выбранный период нет"}
-                </p>
-              </div>
-            </div>
-
-            {transactionRows.length === 0 ? (
-              <div
-                className="mt-4 rounded-[9px] px-4 py-6 text-center text-sm"
-                style={{ backgroundColor: BACKGROUND_DT, color: PLACEHOLDER_COLOR_DARK }}
-              >
-                За выбранный период расчётов с контрагентом не было. Измените даты или
-                выберите другого контрагента.
-              </div>
-            ) : (
-              <>
-                <div className="mt-4 hidden overflow-x-auto md:block">
-                  <Table className="min-w-full">
-                    <TableHeader>
-                      <TableRow className="border-border/70">
-                        <TableHead className="h-9 pl-3 text-xs font-medium">Дата</TableHead>
-                        <TableHead className="h-9 text-xs font-medium">Источник</TableHead>
-                        <TableHead className="h-9 text-xs font-medium">Долг / элемент</TableHead>
-                        <TableHead className="h-9 text-xs font-medium">Комментарий</TableHead>
-                        <TableHead className="h-9 text-right text-xs font-medium">
-                          Сумма в валюте
-                        </TableHead>
-                        <TableHead className="h-9 pr-3 text-right text-xs font-medium">
-                          Сумма (RUB)
-                        </TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {transactionRows.map((row, index) => {
-                        const isPos = row.amountCents > 0;
-                        const isNeg = row.amountCents < 0;
-                        return (
-                          <TableRow
-                            key={`tx-${index}`}
-                            className="border-b border-white/10"
-                            style={{ backgroundColor: "transparent" }}
-                          >
-                            <TableCell
-                              className="whitespace-nowrap py-2.5 pl-3 text-[13px]"
-                              style={{ color: ACTIVE_TEXT_DARK }}
-                            >
-                              {formatDateLabel(row.dateKey)}
-                            </TableCell>
-                            <TableCell
-                              className="py-2.5 text-[13px]"
-                              style={{ color: PLACEHOLDER_COLOR_DARK }}
-                            >
-                              {SOURCE_LABELS[row.sourceType]}
-                            </TableCell>
-                            <TableCell
-                              className="max-w-[160px] py-2.5 text-[13px]"
-                              style={{ color: PLACEHOLDER_COLOR_DARK }}
-                            >
-                              {row.itemName != null
-                                ? `${row.itemName}${row.itemCurrency ? ` (${row.itemCurrency})` : ""}`
-                                : "—"}
-                            </TableCell>
-                            <TableCell
-                              className="max-w-[260px] py-2.5 text-[13px]"
-                              style={{ color: PLACEHOLDER_COLOR_DARK }}
-                            >
-                              <span className="line-clamp-2">{row.comment || "—"}</span>
-                            </TableCell>
-                            <TableCell className="whitespace-nowrap py-2.5 text-right text-[13px]">
-                              {renderCurrencyAmount(row)}
-                            </TableCell>
-                            <TableCell
-                              className="whitespace-nowrap py-2.5 pr-3 text-right text-[13px] font-medium"
-                              style={{
-                                color: isPos ? GREEN : isNeg ? RED : ACTIVE_TEXT_DARK,
-                              }}
-                            >
-                              <span className="inline-flex items-center gap-1.5 tabular-nums">
-                                {formatSignedAmount(row.amountCents)}
-                                <CurrencyChip code="RUB" className="shrink-0" />
-                              </span>
-                            </TableCell>
-                          </TableRow>
-                        );
-                      })}
-                    </TableBody>
-                  </Table>
-                </div>
-
-                <div className="mt-4 flex flex-col gap-2 md:hidden">
-                  {transactionRows.map((row, index) => {
-                    const isPos = row.amountCents > 0;
-                    const isNeg = row.amountCents < 0;
-                    return (
-                      <div
-                        key={`m-tx-${index}`}
-                        className="flex flex-col gap-2 rounded-[10px] px-3 py-3"
-                        style={{ backgroundColor: BACKGROUND_DT }}
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <div
-                              className="text-[13px] font-medium"
-                              style={{ color: ACTIVE_TEXT_DARK }}
-                            >
-                              {formatDateLabel(row.dateKey)}
-                            </div>
-                            <div
-                              className="mt-0.5 text-[11px]"
-                              style={{ color: PLACEHOLDER_COLOR_DARK }}
-                            >
-                              {SOURCE_LABELS[row.sourceType]}
-                              {row.itemName ? ` · ${row.itemName}` : ""}
-                            </div>
-                          </div>
-                          <span
-                            className="inline-flex shrink-0 items-center gap-1.5 text-[14px] font-medium tabular-nums"
-                            style={{ color: isPos ? GREEN : isNeg ? RED : ACTIVE_TEXT_DARK }}
-                          >
-                            {formatSignedAmount(row.amountCents)}
-                            <CurrencyChip code="RUB" className="shrink-0" />
-                          </span>
-                        </div>
-                        {row.itemCurrency && row.itemCurrency !== "RUB" ? (
-                          <div className="flex items-center justify-between gap-2 text-[12px]">
-                            <span style={{ color: PLACEHOLDER_COLOR_DARK }}>В валюте</span>
-                            {renderCurrencyAmount(row)}
-                          </div>
-                        ) : null}
-                        {row.comment ? (
-                          <p
-                            className="text-[12px] leading-snug"
-                            style={{ color: PLACEHOLDER_COLOR_DARK }}
-                          >
-                            {row.comment}
-                          </p>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
-              </>
-            )}
-          </ReportPanel>
-
-          {reportData.itemsBreakdown.length > 0 ? (
-            <ReportPanel padded>
-              <h2
-                className="text-[16px] font-semibold leading-snug"
-                style={{ color: ACTIVE_TEXT_DARK }}
-              >
-                По элементам расчётов
-              </h2>
-              <div className="mt-3 flex flex-col">
-                {reportData.itemsBreakdown.map((row, index) => (
-                  <div
-                    key={row.itemId}
-                    className="flex items-start justify-between gap-3 py-2.5"
-                    style={
-                      index === reportData.itemsBreakdown.length - 1
-                        ? undefined
-                        : { borderBottom: "1px solid rgba(255,255,255,0.08)" }
-                    }
-                  >
-                    <div className="min-w-0">
-                      <div
-                        className="truncate text-[13px]"
-                        style={{ color: ACTIVE_TEXT_DARK }}
-                      >
-                        {row.name}
-                      </div>
-                      <div
-                        className="mt-0.5 text-[11px]"
-                        style={{ color: PLACEHOLDER_COLOR_DARK }}
-                      >
-                        {SOURCE_LABELS[row.sourceType]} · {row.currencyCode}
-                      </div>
-                    </div>
-                    <div className="shrink-0 text-right">
-                      <div
-                        className="inline-flex items-center gap-1.5 text-[13px] font-medium tabular-nums"
-                        style={{
-                          color:
-                            row.closingBalance > 0
-                              ? GREEN
-                              : row.closingBalance < 0
-                                ? RED
-                                : ACTIVE_TEXT_DARK,
-                        }}
-                      >
-                        {formatBalanceValue(row.closingBalance)}
-                        <CurrencyChip code={row.currencyCode || "RUB"} className="shrink-0" />
-                      </div>
-                      <div
-                        className="mt-0.5 text-[11px] tabular-nums"
-                        style={{ color: PLACEHOLDER_COLOR_DARK }}
-                      >
-                        изменение {formatBalanceValue(row.periodNet)}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </ReportPanel>
-          ) : null}
-        </>
       ) : null}
 
     </ReportPage>
@@ -1548,6 +1045,32 @@ export default function CounterpartySettlementsPage() {
         setRangeEnd(range.endKey || range.startKey);
       }}
       title="Период"
+    />
+    <MobileFilterSearchOverlay
+      open={counterpartySelectorOpen}
+      onOpenChange={setCounterpartySelectorOpen}
+      options={selectableCounterparties}
+      getOptionKey={(cp) => cp.id}
+      getOptionLabel={(cp) => buildCounterpartyDisplayName(cp)}
+      selectedKeys={new Set<string | number>(selectedId != null ? [selectedId] : [])}
+      onToggleKey={toggleCounterpartySelection}
+      getOptionCount={(cp) => counterpartyCounts.get(cp.id) ?? 0}
+      searchPlaceholder="Контрагент"
+      emptyMessage="Нет контрагентов"
+      noResultsMessage="Ничего не найдено"
+      renderOption={(cp) => (
+        <>
+          <CounterpartyIconImage
+            counterparty={cp}
+            apiBase={API_BASE}
+            size={32}
+            fallbackIconColor={ACTIVE_TEXT_DARK}
+          />
+          <span className="min-w-0 flex-1 break-words text-base">
+            {buildCounterpartyDisplayName(cp)}
+          </span>
+        </>
+      )}
     />
     </>
   );

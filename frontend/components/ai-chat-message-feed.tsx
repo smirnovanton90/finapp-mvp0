@@ -380,7 +380,7 @@ function AssistantChatMessage({
       />
       {hasBody ? (
         <div
-          className="w-full min-w-0 space-y-[8px] rounded-[9px] px-[15px] py-[12px]"
+          className="w-fit max-w-[min(92%,42rem)] min-w-0 space-y-[8px] rounded-[9px] px-[15px] py-[12px] text-left"
           style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
         >
           {message.content ? (

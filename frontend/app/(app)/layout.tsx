@@ -12,7 +12,6 @@ import { signOut, useSession } from "next-auth/react";
 import { useRouter, usePathname } from "next/navigation";
 import { Fragment, useEffect, useRef, type CSSProperties } from "react";
 import { useTheme } from "@/components/theme-provider";
-import { APP_BG_GRADIENT, AUTH_BG_GRADIENT_LIGHT } from "@/lib/gradients";
 import { PwaInstallPrompt } from "@/components/pwa-install-prompt";
 import { MobileFloatingBar } from "@/components/mobile-floating-bar";
 import { MobileSectionsTray } from "@/components/mobile-sections-tray";
@@ -58,7 +57,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
   // Filter list pages (not entity details). Assistant — special layout, but без панели фильтров.
   // open/closed фильтров сохраняется в sidebar context для возврата на список.
   const hasFilterPanel = pageHasFilterPanel(pathname);
-  const isSpecialPage = hasFilterPanel || isAssistantPage;
+  const isSpecialPage = hasFilterPanel || isAssistantPage || isReportsPage;
   const filtersOpen = hasFilterPanel && !isFilterPanelCollapsed;
   const asidePadding = 20;
   const collapsedNavWidth = 100;
@@ -149,18 +148,16 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
       />
       <div
         key="loading-bg-dark"
-        className="pointer-events-none fixed inset-0 z-0 hidden transition-opacity duration-700 ease-in-out md:block"
+        className="app-bg-animated-dark pointer-events-none fixed inset-0 z-0 hidden transition-opacity duration-700 ease-in-out md:block"
         style={{
-          background: APP_BG_GRADIENT,
           opacity: isDark ? 1 : 0,
         }}
         aria-hidden
       />
       <div
         key="loading-bg-light"
-        className="pointer-events-none fixed inset-0 z-0 hidden transition-opacity duration-700 ease-in-out md:block"
+        className="app-bg-animated-light pointer-events-none fixed inset-0 z-0 hidden transition-opacity duration-700 ease-in-out md:block"
         style={{
-          background: AUTH_BG_GRADIENT_LIGHT,
           opacity: isDark ? 0 : 1,
         }}
         aria-hidden
@@ -203,24 +200,34 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
         }
         key={sessionKey}
       >
-        {/* Фон: на мобильной — сплошной, на десктопе — градиент */}
+        {/* Фон: на мобильной — сплошной, на десктопе — анимированный градиент */}
         <div
           key="app-bg-dark"
-          className="pointer-events-none fixed inset-0 z-0 transition-opacity duration-700 ease-in-out"
+          className={cn(
+            "pointer-events-none fixed inset-0 z-0 transition-opacity duration-700 ease-in-out",
+            isDesktop && !showAmbientBackground && "app-bg-animated-dark"
+          )}
           style={{
-            background: !isDesktop ? mobileCanvasBg : APP_BG_GRADIENT,
+            background: !isDesktop ? mobileCanvasBg : undefined,
             opacity: isDark ? 1 : 0,
           }}
         />
         <div
           key="app-bg-light"
-          className="pointer-events-none fixed inset-0 z-0 transition-opacity duration-700 ease-in-out"
+          className={cn(
+            "pointer-events-none fixed inset-0 z-0 transition-opacity duration-700 ease-in-out",
+            isDesktop && !showAmbientBackground && "app-bg-animated-light"
+          )}
           style={{
-            background: !isDesktop ? mobileCanvasBg : AUTH_BG_GRADIENT_LIGHT,
+            background: !isDesktop ? mobileCanvasBg : undefined,
             opacity: isDark ? 0 : 1,
           }}
         />
-        {showAmbientBackground ? <AmbientGradientBackground /> : null}
+        {showAmbientBackground ? (
+          <AmbientGradientBackground
+            variant={isAssistantPage ? "onboarding" : "aurora"}
+          />
+        ) : null}
 
         <AppHeader key="app-header" />
         <MobileFiltersDrawer key="mobile-filters-drawer" />
@@ -245,15 +252,20 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
           <Sidebar key="app-sidebar" />
           <MobilePullToRefreshScroll
             key="app-scroll"
+            trackScroll={!isReportsPage}
             className={cn(
               // Только margin — иначе при гидрации/скроллбаре анимируется ширина («сужение» экрана).
               "min-h-0 flex-1 transition-[margin-left] duration-300 @container",
-              // Десктоп: скролл здесь. AI — свой внутренний скролл.
-              // overflow-clip: фокус в композер не крутит оболочку (hidden всё ещё scrollable).
+              // Десктоп: скролл здесь. AI и отчёты — свой внутренний скролл с градиентом исчезновения.
               isDesktop &&
                 (isAssistantPage
                   ? "overflow-clip"
-                  : "scrollbar-app overflow-y-auto overscroll-y-none"),
+                  : isReportsPage
+                    ? "flex min-h-0 flex-1 flex-col overflow-hidden"
+                    : "scrollbar-app overflow-y-auto overscroll-y-none"),
+              isDesktop &&
+                !showAmbientBackground &&
+                (isDark ? "app-bg-animated-dark" : "app-bg-animated-light"),
               // Вертикальное центрирование коротких страниц — через my-auto у потомка
               // (не justify-center: при длинном контенте верх уезжает и недоступен для скролла).
               // Колонка, а не ряд: иначе блок контента сжимается по ширине и прилипает к левому краю.
@@ -264,8 +276,10 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
                 !isDashboardPage &&
                 "flex min-h-full flex-col",
               !isDesktop && isAssistantPage && "flex min-h-0 flex-col overflow-hidden px-4",
+              !isDesktop && isReportsPage && "flex min-h-0 flex-col overflow-hidden",
               !isDesktop &&
                 !isAssistantPage &&
+                !isReportsPage &&
                 "scrollbar-app min-h-0 overflow-y-auto overscroll-y-none px-4"
             )}
             style={
@@ -277,20 +291,11 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
                   }
                 : {
                     marginLeft: contentMarginLeft,
-                    // Тот же градиент, что у fixed-фона, с attachment:fixed —
-                    // иначе Windows рисует в gutter чёрный/серый body вместо «прозрачности».
-                    // В отчётах и AI-чате фон — живой градиент AmbientGradientBackground.
-                    ...(showAmbientBackground
-                      ? null
-                      : {
-                          background: isDark ? APP_BG_GRADIENT : AUTH_BG_GRADIENT_LIGHT,
-                          backgroundAttachment: "fixed" as const,
-                        }),
                     // AI: не даём focus-scroll и scroll anchoring дёргать оболочку.
                     ...(isAssistantPage ? { overflowAnchor: "none" as const } : null),
                   }
             }
-            {...(!isAssistantPage
+            {...(!isAssistantPage && !isReportsPage
               ? { "data-app-scroll-container": true }
               : {})}
           >
@@ -305,11 +310,13 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
                   !isCabinetPage &&
                   !isDashboardPage &&
                   "my-auto",
-                !isDesktop && isAssistantPage && "flex min-h-0 flex-1 flex-col"
+                !isDesktop && isAssistantPage && "flex min-h-0 flex-1 flex-col",
+                isReportsPage && "flex min-h-0 flex-1 flex-col"
               )}
               style={
                 // Бар у низа экрана (paddingBottom = safe-area на самой панели).
-                !isDesktop && !isAssistantPage
+                // У отчётов отступ внутри их собственного скролла, чтобы контент уходил под градиент меню.
+                !isDesktop && !isAssistantPage && !isReportsPage
                   ? {
                       paddingBottom:
                         "calc(7.25rem + env(safe-area-inset-bottom, 0px))",
@@ -318,7 +325,13 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
               }
             >
             {isSpecialPage || entityDetailPage ? (
-              <div className={cn("w-full min-w-0", !isDesktop && isAssistantPage && "flex min-h-0 flex-1 flex-col")}>
+              <div
+                className={cn(
+                  "w-full min-w-0",
+                  isReportsPage && "flex min-h-0 flex-1 flex-col",
+                  !isDesktop && isAssistantPage && "flex min-h-0 flex-1 flex-col"
+                )}
+              >
                 {/* Next.js App Router slot может приходить с key=null — keyed Fragment убирает warning. */}
                 <Fragment key="app-route-children">{children}</Fragment>
               </div>

@@ -6,7 +6,7 @@ import {
   DIRECTION_CHIP_ACTIVE_COLORS,
   MobileFilterChips,
 } from "@/components/mobile-filter-chips";
-import { QuickFilterChip } from "@/components/quick-filter-chip";
+import { FILTER_CHIP_ICON_SRC, QuickFilterChip } from "@/components/quick-filter-chip";
 import { PopularFilterChips } from "@/components/popular-filter-chips";
 import { PeriodRangeSheet } from "@/components/period-range-sheet";
 import { AssetItemIcon } from "@/components/asset-item-icon";
@@ -22,6 +22,7 @@ import { Switch } from "@/components/ui/switch";
 import { ACTIVE_TEXT_DARK, SIDEBAR_TEXT_INACTIVE } from "@/lib/colors";
 import { addDays, parseDateKey, toDateKey } from "@/lib/asset-item-form-constants";
 import { todayDateKey } from "@/lib/timezone";
+import { formatFilterDateChipLabel } from "@/lib/date-chip-label";
 import { formatRubInput, normalizeRubOnBlur } from "@/lib/format-rub";
 import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
 import {
@@ -52,17 +53,7 @@ function getMonthRangeKeys(todayKey: string) {
 }
 
 function formatRangeChipLabel(dateFrom: string, dateTo: string): string {
-  if (!dateFrom && !dateTo) return "Выбрать даты";
-  const fmt = (iso: string) => {
-    const [, m, d] = iso.split("-");
-    return `${d}.${m}`;
-  };
-  if (dateFrom && dateTo) {
-    if (dateFrom === dateTo) return fmt(dateFrom);
-    return `${fmt(dateFrom)}–${fmt(dateTo)}`;
-  }
-  if (dateFrom) return `с ${fmt(dateFrom)}`;
-  return `до ${fmt(dateTo)}`;
+  return formatFilterDateChipLabel(dateFrom, dateTo);
 }
 
 function countFromMap(
@@ -422,17 +413,20 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
             label="Неделя"
             active={periodValue === "week"}
             onClick={() => applyPeriod(weekRange.startKey, weekRange.endKey)}
+            iconSrc={FILTER_CHIP_ICON_SRC.period}
           />
           <QuickFilterChip
             label="Месяц"
             active={periodValue === "month"}
             onClick={() => applyPeriod(monthRange.startKey, monthRange.endKey)}
+            iconSrc={FILTER_CHIP_ICON_SRC.period}
           />
           <QuickFilterChip
             label={formatRangeChipLabel(props.dateFrom, props.dateTo)}
             active={periodValue === "custom"}
             showChevron
             onClick={() => setCalendarOpen(true)}
+            iconSrc={FILTER_CHIP_ICON_SRC.period}
           />
         </div>
       </FilterSectionTitle>
@@ -450,16 +444,19 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
               value: "INCOME",
               label: "Доход",
               activeColor: DIRECTION_CHIP_ACTIVE_COLORS.INCOME,
+              iconSrc: FILTER_CHIP_ICON_SRC.income,
             },
             {
               value: "EXPENSE",
               label: "Расход",
               activeColor: DIRECTION_CHIP_ACTIVE_COLORS.EXPENSE,
+              iconSrc: FILTER_CHIP_ICON_SRC.expense,
             },
             {
               value: "TRANSFER",
               label: "Перевод",
               activeColor: DIRECTION_CHIP_ACTIVE_COLORS.TRANSFER,
+              iconSrc: FILTER_CHIP_ICON_SRC.transfer,
             },
           ]}
           value={props.selectedDirections}
@@ -533,6 +530,7 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
                 next instanceof Set ? next : new Set(next as string[])
               )
             }
+            defaultIconSrc={FILTER_CHIP_ICON_SRC.currency}
           />
         )}
       </FilterSectionTitle>
@@ -554,6 +552,7 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
               props.setSelectedItemIds(toggleIdInSet(props.selectedItemIds, Number(key)))
             }
             otherLabel="Другие"
+            otherIconSrc={FILTER_CHIP_ICON_SRC.netWorth}
             searchPlaceholder="Актив / пассив"
             emptyMessage="Нет активов или обязательств"
             renderChipIcon={renderItemChipIcon}
@@ -581,6 +580,7 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
             )
           }
           otherLabel="Другие активы"
+          otherIconSrc={FILTER_CHIP_ICON_SRC.assets}
           searchPlaceholder="Связанные активы"
           emptyMessage="Нет связанных активов"
           renderChipIcon={renderItemChipIcon}
@@ -610,6 +610,7 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
             )
           }
           otherLabel="Другие счета"
+          otherIconSrc={FILTER_CHIP_ICON_SRC.transfer}
           searchPlaceholder="Куда переводится"
           emptyMessage="Нет счетов назначения"
           renderChipIcon={renderItemChipIcon}
@@ -642,6 +643,7 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
             });
           }}
           otherLabel="Другие категории"
+          otherIconSrc={FILTER_CHIP_ICON_SRC.categories}
           searchPlaceholder="Категория"
           emptyMessage="Нет категорий"
           renderChipIcon={(opt) =>
@@ -697,6 +699,7 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
                   props.setPlanPresetFilter(null);
                 }
               }}
+              iconSrc={FILTER_CHIP_ICON_SRC.planned}
             />
           </div>
           <FacetChipSlot loading={props.facetLoading.plans}>
@@ -718,6 +721,7 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
               }
             }}
             otherLabel="Другие планы"
+            otherIconSrc={FILTER_CHIP_ICON_SRC.planned}
             searchPlaceholder="Поиск плана"
             emptyMessage="Нет планов"
             renderChipIcon={(opt) => (
@@ -750,6 +754,7 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
                 props.setCounterpartyMissing(next);
                 if (next) props.setSelectedCounterpartyIds(new Set());
               }}
+              iconSrc={FILTER_CHIP_ICON_SRC.contacts}
             />
           </div>
           <FacetChipSlot loading={props.facetLoading.counterparties}>
@@ -766,6 +771,7 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
               );
             }}
             otherLabel="Другие контрагенты"
+            otherIconSrc={FILTER_CHIP_ICON_SRC.contacts}
             searchPlaceholder="Контрагент"
             emptyMessage="Нет контрагентов"
             renderChipIcon={(cp) => (
@@ -938,6 +944,7 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
               onClick={() =>
                 props.setDueFilter?.(props.dueFilter === "overdue" ? null : "overdue")
               }
+              iconSrc={FILTER_CHIP_ICON_SRC.statusPending}
             />
             <QuickFilterChip
               label="Не просрочено"
@@ -947,6 +954,7 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
                   props.dueFilter === "not_overdue" ? null : "not_overdue"
                 )
               }
+              iconSrc={FILTER_CHIP_ICON_SRC.actual}
             />
           </div>
         </FilterSectionTitle>
@@ -967,6 +975,7 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
                 props.realizeLinkFilter === "missing" ? null : "missing"
               )
             }
+            iconSrc={FILTER_CHIP_ICON_SRC.planned}
           />
           <QuickFilterChip
             label="Есть связь"
@@ -976,6 +985,7 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
                 props.realizeLinkFilter === "present" ? null : "present"
               )
             }
+            iconSrc={FILTER_CHIP_ICON_SRC.actual}
           />
         </div>
       </FilterSectionTitle>
@@ -999,8 +1009,8 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
         <MobileFilterChips
           multiple
           options={[
-            { value: "active", label: "Активный" },
-            { value: "deleted", label: "Удалено" },
+            { value: "active", label: "Активный", iconSrc: FILTER_CHIP_ICON_SRC.statusActive },
+            { value: "deleted", label: "Удалено", iconSrc: FILTER_CHIP_ICON_SRC.deleted },
           ]}
           value={[
             ...(props.showActive ? ["active"] : []),

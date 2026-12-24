@@ -1,18 +1,28 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { useId } from "react";
 import Link from "next/link";
 import { MobileProfileHeader } from "@/components/mobile-profile-header";
-import { ReportIconBadge } from "@/components/reports/report-ui";
+import {
+  REPORT_CONTENT_WIDTH_CLASS,
+  ReportIconBadge,
+  ReportScrollArea,
+} from "@/components/reports/report-ui";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import {
+  ACCENT,
+  ACCENT_FILL_LIGHT_SOLID,
   ACTIVE_TEXT_DARK,
   GREEN,
-  MODAL_BG,
   ORANGE,
   PLACEHOLDER_COLOR_DARK,
   RED,
 } from "@/lib/colors";
+import {
+  ASSET_SECTION_GRADIENT,
+  INCOME_SECTION_GRADIENT,
+  LIABILITY_SECTION_GRADIENT,
+} from "@/lib/gradients";
 import type { ReportId } from "@/lib/report-registry";
 import { cn } from "@/lib/utils";
 
@@ -27,9 +37,9 @@ const REPORTS: ReportListItem[] = [
   {
     id: "assets-dynamics",
     href: "/reports/assets-dynamics",
-    title: "Динамика стоимости активов",
+    title: "Динамика капитала",
     description:
-      "Стоимость выбранных активов и обязательств, чистые активы и прогноз на будущие периоды",
+      "Отслеживайте изменение вашего капитала, стоимости активов, динамику долгов",
   },
   {
     id: "income-expense-by-period",
@@ -41,18 +51,22 @@ const REPORTS: ReportListItem[] = [
   {
     id: "plan-fact",
     href: "/reports/plan-fact",
-    title: "Факт-план",
+    title: "План-факт анализ",
     description:
-      "Исполнение планов и бюджетов по категориям за неделю, месяц или год",
+      "Анализ выполнения запланированных доходов и расходов за нужный период",
   },
   {
     id: "counterparty-settlements",
     href: "/reports/counterparty-settlements",
     title: "Расчёты с контрагентом",
     description:
-      "Задолженность и движение расчётов с контрагентом: поступления, платежи и остаток",
+      "Отслеживайте полную историю расчётов с вашими контрагентами",
   },
 ];
+
+const ASSETS_SERIES_COLOR = "#4FA8DC";
+const LIABILITIES_SERIES_COLOR = "#C95B7E";
+const NET_SERIES_COLOR = "#A79AFF";
 
 function buildLine(points: [number, number][]): string {
   return points
@@ -60,153 +74,281 @@ function buildLine(points: [number, number][]): string {
     .join(" ");
 }
 
-function buildArea(points: [number, number][], baseline = 120): string {
+function buildArea(points: [number, number][], baseline: number): string {
   const line = buildLine(points);
   const first = points[0]!;
   const last = points[points.length - 1]!;
   return `${line} L ${last[0]} ${baseline} L ${first[0]} ${baseline} Z`;
 }
 
-const ASSETS_POINTS: [number, number][] = [
-  [0, 86],
-  [45, 78],
-  [90, 80],
-  [135, 64],
-  [180, 68],
-  [225, 50],
-  [270, 46],
-  [315, 32],
-  [360, 28],
-  [400, 18],
-];
-const LIABILITIES_POINTS: [number, number][] = [
-  [0, 102],
-  [70, 100],
-  [140, 103],
-  [210, 97],
-  [280, 100],
-  [340, 96],
-  [400, 98],
-];
-const NET_POINTS: [number, number][] = [
-  [0, 80],
-  [55, 68],
-  [110, 64],
-  [165, 46],
-  [220, 50],
-  [275, 32],
-  [330, 28],
-  [400, 12],
-];
-const INCOME_POINTS: [number, number][] = [
-  [0, 92],
-  [55, 76],
-  [110, 56],
-  [165, 62],
-  [220, 36],
-  [275, 46],
-  [330, 24],
-  [400, 28],
-];
-const EXPENSE_POINTS: [number, number][] = [
-  [0, 100],
-  [55, 88],
-  [110, 92],
-  [165, 78],
-  [220, 84],
-  [275, 70],
-  [330, 74],
-  [400, 64],
-];
-function ReportPreview({ id }: { id: ReportId }) {
+/** Мини-график «Динамики капитала» в стиле одноимённого отчёта. */
+function AssetsDynamicsPreview() {
   const uid = useId().replace(/:/g, "");
+  const left = 12;
+  const right = 308;
+  const top = 8;
+  const bottom = 140;
+  const assetsValues = [140, 172, 158, 196, 184, 226, 248, 234, 268];
+  const liabilitiesValues = [58, 64, 57, 69, 62, 67, 60, 66, 61];
+  const netValues = [82, 108, 101, 127, 122, 159, 188, 168, 207];
+  const allValues = [...assetsValues, ...liabilitiesValues, ...netValues];
+  const minValue = Math.min(...allValues);
+  const maxValue = Math.max(...allValues);
+  const toPoints = (values: number[]): [number, number][] =>
+    values.map((value, index) => [
+      left + (index * (right - left)) / Math.max(1, values.length - 1),
+      top + ((maxValue - value) / (maxValue - minValue || 1)) * (bottom - top),
+    ]);
+  const assetsPoints = toPoints(assetsValues);
+  const liabilitiesPoints = toPoints(liabilitiesValues);
+  const netPoints = toPoints(netValues);
+  const splitIndex = 5;
+  const past = (points: [number, number][]) => points.slice(0, splitIndex + 1);
+  const future = (points: [number, number][]) => points.slice(splitIndex);
+  const series = [
+    {
+      key: "assets",
+      color: ASSETS_SERIES_COLOR,
+      points: assetsPoints,
+      areaOpacity: "0.32",
+    },
+    {
+      key: "liabilities",
+      color: LIABILITIES_SERIES_COLOR,
+      points: liabilitiesPoints,
+      areaOpacity: "0.3",
+    },
+    {
+      key: "net",
+      color: NET_SERIES_COLOR,
+      points: netPoints,
+      areaOpacity: "0.32",
+    },
+  ];
 
-  if (id === "plan-fact") {
-    const groups = [
-      {
-        title: "Доходы",
-        color: GREEN,
-        items: [
-          { label: "Зарплата", fact: 95, plan: 100 },
-          { label: "Пассивный доход", fact: 18, plan: 25 },
-        ],
-      },
-      {
-        title: "Расходы",
-        color: RED,
-        items: [
-          { label: "Продукты", fact: 40, plan: 45 },
-          { label: "Такси", fact: 8, plan: 5 },
-        ],
-      },
-    ];
-    return (
-      <div className="grid h-full grid-cols-2 gap-3 px-4 py-3 sm:gap-4 sm:px-5">
-        {groups.map((group) => (
-          <div key={group.title} className="flex min-w-0 flex-col justify-center gap-2.5">
-            <span
-              className="text-[10px] font-semibold uppercase leading-none tracking-[0.06em]"
-              style={{ color: group.color }}
-            >
-              {group.title}
-            </span>
-            {group.items.map((item) => {
-              const percent = Math.round((item.fact / item.plan) * 100);
-              const over = percent > 100;
-              const color = over ? ORANGE : group.color;
-              return (
-                <div key={item.label} className="flex min-w-0 flex-col gap-1">
-                  <div className="flex min-w-0 items-baseline justify-between gap-2">
-                    <span
-                      className="truncate text-[10px] leading-none"
-                      style={{ color: ACTIVE_TEXT_DARK }}
-                    >
-                      {item.label}
-                    </span>
-                    <span
-                      className="shrink-0 text-[10px] font-medium leading-none tabular-nums"
-                      style={{ color }}
-                    >
-                      {percent}%
-                    </span>
-                  </div>
-                  <span
-                    className="relative block h-1.5 w-full overflow-hidden rounded-full"
-                    style={{ backgroundColor: "rgba(255,255,255,0.08)" }}
-                  >
-                    <span
-                      className="absolute inset-y-0 left-0 rounded-full"
-                      style={{ width: `${Math.min(100, percent)}%`, backgroundColor: color }}
-                    />
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        ))}
-      </div>
-    );
-  }
-
-  if (id === "income-expense-by-period") {
-    return (
-      <svg viewBox="0 0 400 120" className="h-full w-full" aria-hidden>
+  return (
+    <div className="relative h-full w-full">
+      <svg
+        viewBox="0 0 320 150"
+        preserveAspectRatio="none"
+        className="h-full w-full"
+        aria-hidden
+      >
         <defs>
-          <linearGradient id={`ie-inc-${uid}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={GREEN} stopOpacity="0.32" />
+          {series.map((item) => (
+            <linearGradient
+              key={item.key}
+              id={`ad-${item.key}-${uid}`}
+              x1="0"
+              y1="0"
+              x2="0"
+              y2="1"
+            >
+              <stop
+                offset="0%"
+                stopColor={item.color}
+                stopOpacity={item.areaOpacity}
+              />
+              <stop offset="100%" stopColor={item.color} stopOpacity="0" />
+            </linearGradient>
+          ))}
+        </defs>
+        {series.map((item) => (
+          <path
+            key={`area-${item.key}`}
+            d={buildArea(past(item.points), bottom)}
+            fill={`url(#ad-${item.key}-${uid})`}
+          />
+        ))}
+        {series.map((item) => (
+          <g key={`lines-${item.key}`}>
+            <path
+              d={buildLine(past(item.points))}
+              fill="none"
+              stroke={item.color}
+              strokeWidth="2.25"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              vectorEffect="non-scaling-stroke"
+            />
+            <path
+              d={buildLine(future(item.points))}
+              fill="none"
+              stroke={item.color}
+              strokeWidth="1.75"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeDasharray="6 5"
+              opacity="0.85"
+              vectorEffect="non-scaling-stroke"
+            />
+          </g>
+        ))}
+      </svg>
+    </div>
+  );
+}
+
+/** Мини-график «Доходов и расходов» в стиле одноимённого отчёта. */
+function IncomeExpensePreview() {
+  const uid = useId().replace(/:/g, "");
+  const left = 16;
+  const right = 304;
+  const top = 8;
+  const bottom = 140;
+  const splitIndex = 3;
+  // До среднего месяца — только факт, в среднем месяце факт и чуть выше
+  // план, дальше — только план. Значения меняются месяц к месяцу.
+  const factIncome: (number | null)[] = [26, 38, 31, 52, null, null, null];
+  const factExpense: (number | null)[] = [14, 19, 16, 24, null, null, null];
+  const planIncome: (number | null)[] = [null, null, null, 56, 64, 55, 74];
+  const planExpense: (number | null)[] = [null, null, null, 27, 33, 29, 36];
+  const allValues = [
+    ...factIncome,
+    ...factExpense,
+    ...planIncome,
+    ...planExpense,
+  ].filter((value): value is number => value != null);
+  const maxValue = Math.max(...allValues);
+  const periodsCount = factIncome.length;
+  const xAt = (index: number) =>
+    left + (index * (right - left)) / (periodsCount - 1);
+  const yAt = (value: number) =>
+    top + (1 - value / (maxValue || 1)) * (bottom - top);
+  const toPoints = (values: (number | null)[]): [number, number][] =>
+    values.flatMap((value, index) =>
+      value == null ? [] : [[xAt(index), yAt(value)] as [number, number]]
+    );
+  const factIncomePoints = toPoints(factIncome);
+  const factExpensePoints = toPoints(factExpense);
+  const planIncomePoints = toPoints(planIncome);
+  const planExpensePoints = toPoints(planExpense);
+  const barWidth = 20;
+
+  return (
+    <div className="relative h-full w-full">
+      <svg
+        viewBox="0 0 320 150"
+        preserveAspectRatio="none"
+        className="h-full w-full"
+        aria-hidden
+      >
+        <defs>
+          <linearGradient id={`ie-income-${uid}`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={GREEN} stopOpacity="0.28" />
             <stop offset="100%" stopColor={GREEN} stopOpacity="0" />
           </linearGradient>
-          <linearGradient id={`ie-exp-${uid}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={RED} stopOpacity="0.26" />
+          <linearGradient id={`ie-expense-${uid}`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={RED} stopOpacity="0.28" />
             <stop offset="100%" stopColor={RED} stopOpacity="0" />
           </linearGradient>
         </defs>
-        <line x1="133" x2="133" y1="8" y2="112" stroke="rgba(255,255,255,0.06)" />
-        <line x1="266" x2="266" y1="8" y2="112" stroke="rgba(255,255,255,0.06)" />
-        <path d={buildArea(INCOME_POINTS)} fill={`url(#ie-inc-${uid})`} />
-        <path d={buildArea(EXPENSE_POINTS)} fill={`url(#ie-exp-${uid})`} />
+        {factIncome.map((income, index) => {
+          const cx = xAt(index);
+          const factExpenseValue = factExpense[index];
+          const planIncomeValue = planIncome[index];
+          const planExpenseValue = planExpense[index];
+          const factBalance =
+            income != null && factExpenseValue != null
+              ? income - factExpenseValue
+              : null;
+          const planBalance =
+            planIncomeValue != null && planExpenseValue != null
+              ? planIncomeValue - planExpenseValue
+              : null;
+          const hasFact = factBalance != null;
+          const hasPlan = planBalance != null;
+          return (
+            <g key={`balance-${index}`}>
+              {index < splitIndex && hasFact ? (
+                <rect
+                  x={cx - barWidth / 2}
+                  y={yAt(factBalance)}
+                  width={barWidth}
+                  height={Math.max(2, bottom - yAt(factBalance))}
+                  rx="2"
+                  fill={ACCENT}
+                  fillOpacity="0.2"
+                />
+              ) : null}
+              {index === splitIndex && hasFact ? (
+                <>
+                  <rect
+                    x={cx - barWidth / 2}
+                    y={yAt(factBalance)}
+                    width={barWidth / 2}
+                    height={Math.max(2, bottom - yAt(factBalance))}
+                    rx="2"
+                    fill={ACCENT}
+                    fillOpacity="0.2"
+                  />
+                  {hasPlan ? (
+                    <rect
+                      x={cx}
+                      y={yAt(planBalance)}
+                      width={barWidth / 2}
+                      height={Math.max(2, bottom - yAt(planBalance))}
+                      rx="2"
+                      fill="none"
+                      stroke={ACCENT}
+                      strokeOpacity="0.75"
+                      strokeWidth="1.25"
+                      strokeDasharray="3 2.5"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  ) : null}
+                </>
+              ) : null}
+              {index > splitIndex && hasPlan ? (
+                <rect
+                  x={cx - barWidth / 2}
+                  y={yAt(planBalance)}
+                  width={barWidth}
+                  height={Math.max(2, bottom - yAt(planBalance))}
+                  rx="2"
+                  fill="none"
+                  stroke={ACCENT}
+                  strokeOpacity="0.75"
+                  strokeWidth="1.25"
+                  strokeDasharray="3 2.5"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ) : null}
+            </g>
+          );
+        })}
         <path
-          d={buildLine(INCOME_POINTS)}
+          d={buildArea(factIncomePoints, bottom)}
+          fill={`url(#ie-income-${uid})`}
+        />
+        <path
+          d={buildArea(factExpensePoints, bottom)}
+          fill={`url(#ie-expense-${uid})`}
+        />
+        <path
+          d={buildLine(planIncomePoints)}
+          fill="none"
+          stroke={GREEN}
+          strokeWidth="1.75"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeDasharray="6 5"
+          opacity="0.85"
+          vectorEffect="non-scaling-stroke"
+        />
+        <path
+          d={buildLine(planExpensePoints)}
+          fill="none"
+          stroke={RED}
+          strokeWidth="1.75"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeDasharray="6 5"
+          opacity="0.85"
+          vectorEffect="non-scaling-stroke"
+        />
+        <path
+          d={buildLine(factIncomePoints)}
           fill="none"
           stroke={GREEN}
           strokeWidth="2.25"
@@ -215,7 +357,7 @@ function ReportPreview({ id }: { id: ReportId }) {
           vectorEffect="non-scaling-stroke"
         />
         <path
-          d={buildLine(EXPENSE_POINTS)}
+          d={buildLine(factExpensePoints)}
           fill="none"
           stroke={RED}
           strokeWidth="2.25"
@@ -223,158 +365,154 @@ function ReportPreview({ id }: { id: ReportId }) {
           strokeLinejoin="round"
           vectorEffect="non-scaling-stroke"
         />
-        <circle cx="398" cy="28" r="3.5" fill={GREEN} stroke="#25243F" strokeWidth="1.5" />
-        <circle cx="398" cy="64" r="3.5" fill={RED} stroke="#25243F" strokeWidth="1.5" />
       </svg>
-    );
-  }
+    </div>
+  );
+}
 
-  if (id === "counterparty-settlements") {
-    const periods = [
-      { in: 26, out: 18 },
-      { in: 34, out: 22 },
-      { in: 22, out: 30 },
-      { in: 42, out: 24 },
-      { in: 36, out: 28 },
-      { in: 52, out: 20 },
-    ];
-    const zeroY = 58;
-    const balanceYs = [46, 41, 43, 33, 27, 17];
-    const centerX = (index: number) => 34 + index * 66;
-    const balancePoints: [number, number][] = balanceYs.map((y, index) => [
-      centerX(index),
-      y,
-    ]);
-    return (
-      <div className="flex h-full w-full flex-col gap-1 px-4 pb-2 pt-2 sm:px-5">
+/** Компактный превью «План-факт анализа» в стиле самого отчёта. */
+/** Компактный превью «План-факт анализа»: только шапки плашек. */
+function PlanFactPreview() {
+  const plates = [
+    {
+      key: "income",
+      sign: "+",
+      signColor: GREEN,
+      gradient: INCOME_SECTION_GRADIENT,
+      fact: "148 500",
+      plan: "160 000",
+      percent: "93%",
+      progress: 93,
+      totalColor: GREEN,
+    },
+    {
+      key: "expense",
+      sign: "−",
+      signColor: RED,
+      gradient: LIABILITY_SECTION_GRADIENT,
+      fact: "74 200",
+      plan: "90 000",
+      percent: "82%",
+      progress: 82,
+      totalColor: ORANGE,
+    },
+  ];
+  return (
+    <div className="flex h-full w-full items-center gap-2 overflow-hidden px-0.5">
+      {plates.map((plate) => (
         <div
-          className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-[9px] leading-none"
-          style={{ color: PLACEHOLDER_COLOR_DARK }}
+          key={plate.key}
+          className="flex min-w-0 flex-1 flex-col justify-center gap-2 overflow-hidden rounded-[9px] px-3 py-3"
+          style={{ background: plate.gradient }}
         >
-          <span className="inline-flex items-center gap-1">
-            <i className="inline-block size-1.5 rounded-full" style={{ backgroundColor: GREEN }} />
-            Поступления
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <i className="inline-block size-1.5 rounded-full" style={{ backgroundColor: RED }} />
-            Платежи
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <i className="inline-block size-1.5 rounded-full" style={{ backgroundColor: "#B7A8FF" }} />
-            Остаток
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              className="shrink-0 text-xl font-semibold leading-none"
+              style={{ color: plate.signColor }}
+            >
+              {plate.sign}
+            </span>
+            <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1 gap-y-0.5 whitespace-nowrap">
+              <span className="flex min-w-0 items-center gap-0.5 text-sm font-semibold leading-none tabular-nums">
+                <span style={{ color: plate.totalColor }}>{plate.fact}</span>
+                <span style={{ color: PLACEHOLDER_COLOR_DARK }}>/</span>
+                <span style={{ color: ACTIVE_TEXT_DARK }}>{plate.plan}</span>
+              </span>
+              <span
+                className="rounded-[3px] px-1 py-0.5 text-[8px] font-medium leading-none tabular-nums"
+                style={{
+                  backgroundColor: "rgba(255,255,255,0.1)",
+                  color: plate.totalColor,
+                }}
+              >
+                {plate.percent}
+              </span>
+            </span>
+          </div>
+          <span
+            className="block h-1.5 w-full overflow-hidden rounded-full"
+            style={{ backgroundColor: "rgba(255,255,255,0.16)" }}
+          >
+            <span
+              className="block h-full rounded-full"
+              style={{
+                width: `${plate.progress}%`,
+                backgroundColor: plate.totalColor,
+              }}
+            />
           </span>
         </div>
-        <svg viewBox="0 0 400 100" preserveAspectRatio="none" className="min-h-0 w-full flex-1" aria-hidden>
-          <line
-            x1="0"
-            x2="400"
-            y1={zeroY}
-            y2={zeroY}
-            stroke="rgba(197,191,241,0.2)"
-            strokeDasharray="4 5"
-            vectorEffect="non-scaling-stroke"
-          />
-          {periods.map((period, index) => {
-            const cx = centerX(index);
-            const inHeight = period.in * 0.52;
-            const outHeight = period.out * 0.52;
-            return (
-              <g key={index}>
-                <rect
-                  x={cx - 17}
-                  y={zeroY - inHeight}
-                  width="14"
-                  height={inHeight}
-                  rx="3"
-                  fill={GREEN}
-                  opacity="0.85"
-                />
-                <rect
-                  x={cx + 3}
-                  y={zeroY}
-                  width="14"
-                  height={outHeight}
-                  rx="3"
-                  fill={RED}
-                  opacity="0.85"
-                />
-              </g>
-            );
-          })}
-          <path
-            d={buildLine(balancePoints)}
-            fill="none"
-            stroke="#B7A8FF"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            vectorEffect="non-scaling-stroke"
-          />
-          {balancePoints.map(([x, y], index) => (
-            <circle
-              key={index}
-              cx={x}
-              cy={y}
-              r="2.6"
-              fill="#B7A8FF"
-              stroke={MODAL_BG}
-              strokeWidth="1.2"
-              vectorEffect="non-scaling-stroke"
-            />
-          ))}
-        </svg>
-      </div>
-    );
-  }
-
-  return (
-    <svg viewBox="0 0 400 120" className="h-full w-full" aria-hidden>
-      <defs>
-        <linearGradient id={`ad-net-${uid}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#7F5CFF" stopOpacity="0.3" />
-          <stop offset="100%" stopColor="#7F5CFF" stopOpacity="0" />
-        </linearGradient>
-        <linearGradient id={`ad-assets-${uid}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={GREEN} stopOpacity="0.2" />
-          <stop offset="100%" stopColor={GREEN} stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <path d={buildArea(ASSETS_POINTS)} fill={`url(#ad-assets-${uid})`} />
-      <path d={buildArea(LIABILITIES_POINTS)} fill="rgba(251,76,79,0.08)" />
-      <path d={buildArea(NET_POINTS)} fill={`url(#ad-net-${uid})`} />
-      <path
-        d={buildLine(LIABILITIES_POINTS)}
-        fill="none"
-        stroke={RED}
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        vectorEffect="non-scaling-stroke"
-        opacity="0.85"
-      />
-      <path
-        d={buildLine(ASSETS_POINTS)}
-        fill="none"
-        stroke={GREEN}
-        strokeWidth="2.25"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        vectorEffect="non-scaling-stroke"
-      />
-      <path
-        d={buildLine(NET_POINTS)}
-        fill="none"
-        stroke="#8D7BFF"
-        strokeWidth="2.25"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        vectorEffect="non-scaling-stroke"
-      />
-      <circle cx="398" cy="18" r="3.5" fill={GREEN} stroke="#25243F" strokeWidth="1.5" />
-      <circle cx="398" cy="98" r="3.5" fill={RED} stroke="#25243F" strokeWidth="1.5" />
-      <circle cx="398" cy="12" r="3.5" fill="#8D7BFF" stroke="#25243F" strokeWidth="1.5" />
-    </svg>
+      ))}
+    </div>
   );
+}
+
+/** Компактный превью «Расчётов с контрагентом» в стиле реального отчёта. */
+function CounterpartyPreview() {
+  const balancePlate = (
+    label: string,
+    value: string,
+    key: string
+  ) => (
+    <div
+      key={key}
+      className="flex min-w-0 flex-1 flex-col justify-center gap-1.5 overflow-hidden rounded-[8px] px-2.5 py-2"
+      style={{ background: ASSET_SECTION_GRADIENT }}
+    >
+      <span className="min-w-0 truncate text-[9px] leading-none text-white/70">
+        {label}
+      </span>
+      <span
+        className="min-w-0 truncate text-[13px] font-semibold leading-none tabular-nums"
+        style={{ color: ACTIVE_TEXT_DARK }}
+      >
+        {value}
+      </span>
+    </div>
+  );
+  return (
+    <div className="flex h-full w-full items-stretch gap-1.5 overflow-hidden px-0.5 py-1">
+      {balancePlate("Долг на 1 янв", "12 000 ₽", "opening")}
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <div
+          className="flex min-w-0 flex-1 flex-col justify-center gap-1 overflow-hidden rounded-[8px] px-2.5"
+          style={{ background: LIABILITY_SECTION_GRADIENT }}
+        >
+          <span className="min-w-0 truncate text-[9px] leading-none text-white/70">
+            Вы получили
+          </span>
+          <span
+            className="min-w-0 truncate text-[11px] font-semibold leading-none tabular-nums"
+            style={{ color: RED }}
+          >
+            − 4 500 ₽
+          </span>
+        </div>
+        <div
+          className="flex min-w-0 flex-1 flex-col justify-center gap-1 overflow-hidden rounded-[8px] px-2.5"
+          style={{ background: INCOME_SECTION_GRADIENT }}
+        >
+          <span className="min-w-0 truncate text-[9px] leading-none text-white/70">
+            Вы заплатили
+          </span>
+          <span
+            className="min-w-0 truncate text-[11px] font-semibold leading-none tabular-nums"
+            style={{ color: GREEN }}
+          >
+            + 1 500 ₽
+          </span>
+        </div>
+      </div>
+      {balancePlate("Долг на 31 янв", "9 000 ₽", "closing")}
+    </div>
+  );
+}
+
+function ReportPreview({ id }: { id: ReportId }) {
+  if (id === "assets-dynamics") return <AssetsDynamicsPreview />;
+  if (id === "income-expense-by-period") return <IncomeExpensePreview />;
+  if (id === "plan-fact") return <PlanFactPreview />;
+  return <CounterpartyPreview />;
 }
 
 function ReportCard({
@@ -394,13 +532,13 @@ function ReportCard({
           : "rounded-lg active:scale-[0.99]"
       )}
       style={{
-        backgroundColor: MODAL_BG,
+        backgroundColor: ACCENT_FILL_LIGHT_SOLID,
         boxShadow: isDesktop
           ? "0 14px 32px -22px rgba(0,0,0,0.55)"
           : undefined,
       }}
     >
-      <div className="flex items-start gap-3 px-4 pt-4 sm:gap-4 sm:px-5 sm:pt-5">
+      <div className="relative z-10 flex items-start gap-3 px-4 pt-4 sm:gap-4 sm:px-5 sm:pt-5">
         <ReportIconBadge report={report.id} size={isDesktop ? 68 : 56} />
         <div className="min-w-0 flex-1">
           <h2
@@ -422,17 +560,11 @@ function ReportCard({
       </div>
       <div
         className={cn(
-          "relative mt-3 w-full overflow-hidden",
-          isDesktop ? "h-[132px] px-3 pb-3" : "h-[104px] px-2 pb-2"
+          "relative mt-2 w-full overflow-hidden",
+          isDesktop ? "h-[138px]" : "h-[126px]"
         )}
       >
-        <div
-          className="h-full w-full overflow-hidden rounded-lg"
-          style={{
-            background:
-              "linear-gradient(180deg, rgba(20,21,47,0.55) 0%, rgba(20,21,47,0.12) 100%)",
-          }}
-        >
+        <div className="h-full w-full px-2 pb-2">
           <ReportPreview id={report.id} />
         </div>
       </div>
@@ -442,80 +574,31 @@ function ReportCard({
 
 export default function ReportsPage() {
   const { isDesktop } = useSidebar();
-  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
-  const [mobileSearch, setMobileSearch] = useState("");
-
-  const visibleReports = useMemo(() => {
-    const q = mobileSearch.trim().toLocaleLowerCase("ru");
-    if (!q) return REPORTS;
-    return REPORTS.filter(
-      (report) =>
-        report.title.toLocaleLowerCase("ru").includes(q) ||
-        report.description.toLocaleLowerCase("ru").includes(q)
-    );
-  }, [mobileSearch]);
 
   return (
-    <main className="flex w-full min-w-0 flex-col md:min-h-0 md:pb-8 md:pt-2">
-      {!isDesktop ? (
+    <ReportScrollArea
+      header={
         <MobileProfileHeader
-          searchOpen={mobileSearchOpen}
-          onToggleSearch={() => {
-            setMobileSearchOpen((open) => {
-              if (open) setMobileSearch("");
-              return !open;
-            });
-          }}
-          searchValue={mobileSearch}
-          onSearchChange={setMobileSearch}
-          searchAriaLabel="Поиск отчётов"
+          className="mx-0 bg-transparent"
+          showSearch={false}
         />
-      ) : (
-        <header className="mb-5 flex flex-col gap-1.5">
-          <h1 className="text-[24px] font-semibold leading-[1.15] tracking-[-0.01em] text-white/95">
-            Отчёты
-          </h1>
-          <p
-            className="text-sm leading-snug"
-            style={{ color: PLACEHOLDER_COLOR_DARK }}
-          >
-            Аналитика по активам, доходам, планам и расчётам с контрагентами
-          </p>
-        </header>
-      )}
-
-      <div className="flex flex-col gap-4">
-        {!isDesktop ? (
-          <div className="px-0.5">
-            <h1 className="text-[22px] font-semibold leading-tight text-white/95">
-              Отчёты
-            </h1>
-          </div>
-        ) : null}
-
-        {visibleReports.length === 0 ? (
-          <div
-            className="flex flex-col items-center justify-center gap-2 rounded-lg px-6 py-12 text-center"
-            style={{ backgroundColor: MODAL_BG }}
-          >
-            <p
-              className="text-[15px] font-medium"
-              style={{ color: ACTIVE_TEXT_DARK }}
-            >
-              Ничего не найдено
-            </p>
-            <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-              Попробуйте изменить запрос или сбросьте поиск
-            </p>
-          </div>
-        ) : (
+      }
+    >
+      <main
+        className={cn(
+          REPORT_CONTENT_WIDTH_CLASS,
+          "flex min-w-0 flex-col",
+          isDesktop && "min-h-full justify-center"
+        )}
+      >
+        <div className="flex flex-col gap-4">
           <section
             className={cn(
               "grid min-w-0 gap-4",
               isDesktop ? "grid-cols-1 lg:grid-cols-2" : "grid-cols-1"
             )}
           >
-            {visibleReports.map((report) => (
+            {REPORTS.map((report) => (
               <ReportCard
                 key={report.id}
                 report={report}
@@ -523,8 +606,8 @@ export default function ReportsPage() {
               />
             ))}
           </section>
-        )}
-      </div>
-    </main>
+        </div>
+      </main>
+    </ReportScrollArea>
   );
 }

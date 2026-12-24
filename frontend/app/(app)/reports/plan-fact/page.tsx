@@ -1,30 +1,37 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import Image from "next/image";
+import Link from "next/link";
 import { useSession } from "next-auth/react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
 
 import { CategoryIconImage } from "@/components/category-icon-image";
-import { CurrencyChip } from "@/components/currency-chip";
 import { GoalProgressBar } from "@/components/goal-progress-bar";
+import { MobileCardPress } from "@/components/mobile-card-press";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { PeriodRangeSheet } from "@/components/period-range-sheet";
-import {
-  getMobileSearchFieldStyle,
-  MOBILE_FIELD_CONTROL_MIN_HEIGHT_CLASS,
-} from "@/components/mobile-search-field";
 import { MobileSearchSelectOverlay } from "@/components/mobile-search-select-overlay";
-import { QuickFilterChip } from "@/components/quick-filter-chip";
+import {
+  FILTER_CHIP_ICON_SRC,
+  QuickFilterChip,
+} from "@/components/quick-filter-chip";
 import { FilterSectionTitle } from "@/components/filter-section-title";
 import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
+import { CHIP_SHELL_CLASS } from "@/components/selection-chip";
 import {
-  ReportChartSkeleton,
+  WidgetFilterDialog,
+  type WidgetFilterOption,
+} from "@/components/widget-filter-dialog";
+import {
   ReportEmptyState,
+  ReportFilterChipIcon,
   ReportFilterPortal,
   ReportPage,
-  ReportPanel,
+  ReportPeriodChip,
+  formatReportPeriodChipLabel,
   useOpenReportFilters,
 } from "@/components/reports/report-ui";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import {
   API_BASE,
@@ -46,31 +53,39 @@ import {
   ACCENT,
   ACCENT_FILL_LIGHT_SOLID,
   ACTIVE_TEXT_DARK,
-  BACKGROUND_DT,
   BURGUNDY,
+  GREEN,
   GREEN_TRANSACTION,
   PLACEHOLDER_COLOR_DARK,
-  TX_HEADER_EXPENSE_BG,
-  TX_HEADER_INCOME_BG,
+  RED,
 } from "@/lib/colors";
+import {
+  INCOME_SECTION_GRADIENT,
+  LIABILITY_SECTION_GRADIENT,
+} from "@/lib/gradients";
 import { getGoalProgressColor } from "@/lib/goal-progress-color";
 import { formatAmount } from "@/lib/item-utils";
 import {
   getPeriodKey,
   parseDateKey,
   toDateKey,
-  type ReportPeriodGranularity,
 } from "@/lib/report-period-utils";
 import { cn } from "@/lib/utils";
 
-const PERIOD_OPTIONS: { value: PlanSnapshotPeriodType; label: string }[] = [
-  { value: "WEEKLY", label: "Неделя" },
-  { value: "MONTHLY", label: "Месяц" },
-  { value: "YEARLY", label: "Год" },
-];
-
 const LIVE_SNAPSHOT_VALUE = "live";
 const MUTED = "rgba(255,255,255,0.55)";
+const PLAN_LAYER_FILTER_OPTIONS: WidgetFilterOption[] = [
+  {
+    key: "planned",
+    label: "Плановые",
+    description: "Плановые транзакции в плане",
+  },
+  {
+    key: "budget",
+    label: "Бюджет",
+    description: "Невыполненный бюджет периода в плане",
+  },
+];
 
 type SnapshotOption = {
   id: number | null;
@@ -97,99 +112,157 @@ function togglePlanLayer(prev: PlanLayers, key: keyof PlanLayers): PlanLayers {
   return next;
 }
 
-function toGranularity(periodType: PlanSnapshotPeriodType): ReportPeriodGranularity {
-  if (periodType === "WEEKLY") return "week";
-  if (periodType === "MONTHLY") return "month";
-  return "year";
+type PlanFactPeriodSelection = {
+  kind: "week" | "month" | "months" | "year";
+  startKey: string;
+  endKey: string;
+  periodType: PlanSnapshotPeriodType;
+  periodKey: string;
+  snapshotPeriodType: PlanSnapshotPeriodType;
+  snapshotPeriodKey: string;
+};
+
+function getMonthRangeFor(date: Date) {
+  return {
+    startKey: toDateKey(new Date(date.getFullYear(), date.getMonth(), 1)),
+    endKey: toDateKey(new Date(date.getFullYear(), date.getMonth() + 1, 0)),
+  };
 }
 
-function periodKeyFromDate(day: Date, periodType: PlanSnapshotPeriodType): string {
-  return getPeriodKey(toDateKey(day), toGranularity(periodType));
+function getIsoWeekRangeFor(date: Date) {
+  const offset = (date.getDay() + 6) % 7;
+  const monday = new Date(date.getFullYear(), date.getMonth(), date.getDate() - offset);
+  const sunday = new Date(
+    monday.getFullYear(),
+    monday.getMonth(),
+    monday.getDate() + 6
+  );
+  return { startKey: toDateKey(monday), endKey: toDateKey(sunday) };
 }
 
-function periodBoundsFromKey(
-  periodType: PlanSnapshotPeriodType,
-  periodKey: string
-): { start: Date; end: Date } {
-  if (periodType === "YEARLY") {
-    const year = Number.parseInt(periodKey, 10);
-    return { start: new Date(year, 0, 1), end: new Date(year, 11, 31) };
+/**
+ * Ограничение периода план-факта: только полная неделя (пн–вс),
+ * один полный месяц, несколько полных месяцев или полный год.
+ */
+function resolvePlanFactPeriod(
+  startKey: string,
+  endKey: string
+): PlanFactPeriodSelection | null {
+  if (!startKey || !endKey) return null;
+  const [rawStart, rawEnd] =
+    startKey <= endKey ? [startKey, endKey] : [endKey, startKey];
+  const startDate = parseDateKey(rawStart);
+  const endDate = parseDateKey(rawEnd);
+  if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
+    return null;
   }
-  if (periodType === "MONTHLY") {
-    const [y, m] = periodKey.split("-").map(Number);
+
+  const startMonthKey = toDateKey(
+    new Date(startDate.getFullYear(), startDate.getMonth(), 1)
+  );
+  const endMonthEndKey = toDateKey(
+    new Date(endDate.getFullYear(), endDate.getMonth() + 1, 0)
+  );
+  if (rawStart === startMonthKey && rawEnd === endMonthEndKey) {
+    const startMonth = rawStart.slice(0, 7);
+    const endMonth = rawEnd.slice(0, 7);
+    if (startMonth === endMonth) {
+      return {
+        kind: "month",
+        startKey: rawStart,
+        endKey: rawEnd,
+        periodType: "MONTHLY",
+        periodKey: startMonth,
+        snapshotPeriodType: "MONTHLY",
+        snapshotPeriodKey: startMonth,
+      };
+    }
+    if (
+      startDate.getMonth() === 0 &&
+      endDate.getMonth() === 11 &&
+      startDate.getFullYear() === endDate.getFullYear()
+    ) {
+      const year = String(startDate.getFullYear());
+      return {
+        kind: "year",
+        startKey: rawStart,
+        endKey: rawEnd,
+        periodType: "YEARLY",
+        periodKey: year,
+        snapshotPeriodType: "YEARLY",
+        snapshotPeriodKey: year,
+      };
+    }
     return {
-      start: new Date(y, m - 1, 1),
-      end: new Date(y, m, 0),
+      kind: "months",
+      startKey: rawStart,
+      endKey: rawEnd,
+      periodType: "MONTHLY",
+      periodKey: `${startMonth}..${endMonth}`,
+      snapshotPeriodType: "MONTHLY",
+      snapshotPeriodKey: startMonth,
     };
   }
-  const match = periodKey.match(/^(\d{4})-W(\d{2})$/);
-  if (!match) {
-    const today = new Date();
-    return { start: today, end: today };
+
+  if (startDate.getDay() === 1 && endDate.getDay() === 0) {
+    const diffDays = Math.round(
+      (Date.UTC(
+        endDate.getFullYear(),
+        endDate.getMonth(),
+        endDate.getDate()
+      ) -
+        Date.UTC(
+          startDate.getFullYear(),
+          startDate.getMonth(),
+          startDate.getDate()
+        )) /
+        86400000
+    );
+    const weekKey = getPeriodKey(rawStart, "week");
+    if (diffDays === 6 && getPeriodKey(rawEnd, "week") === weekKey) {
+      return {
+        kind: "week",
+        startKey: rawStart,
+        endKey: rawEnd,
+        periodType: "WEEKLY",
+        periodKey: weekKey,
+        snapshotPeriodType: "WEEKLY",
+        snapshotPeriodKey: weekKey,
+      };
+    }
   }
-  const year = Number.parseInt(match[1]!, 10);
-  const week = Number.parseInt(match[2]!, 10);
-  const jan4 = new Date(year, 0, 4);
-  const monday = new Date(jan4);
-  monday.setDate(jan4.getDate() - ((jan4.getDay() || 7) - 1) + (week - 1) * 7);
-  monday.setHours(0, 0, 0, 0);
-  const sunday = new Date(monday);
-  sunday.setDate(monday.getDate() + 6);
-  return { start: monday, end: sunday };
+
+  return null;
 }
 
-function shiftPeriodKey(
-  periodType: PlanSnapshotPeriodType,
-  periodKey: string,
-  delta: number
-): string {
-  const { start } = periodBoundsFromKey(periodType, periodKey);
-  if (periodType === "YEARLY") {
-    start.setFullYear(start.getFullYear() + delta);
-  } else if (periodType === "MONTHLY") {
-    start.setMonth(start.getMonth() + delta);
-  } else {
-    start.setDate(start.getDate() + delta * 7);
+function normalizePlanFactRange(
+  range: { startKey: string; endKey: string },
+  today: Date = new Date()
+): PlanFactPeriodSelection | null {
+  if (!range.startKey) return null;
+  const endKey = range.endKey || range.startKey;
+  let resolved = resolvePlanFactPeriod(range.startKey, endKey);
+  if (!resolved) {
+    const fallbackMonth = getMonthRangeFor(parseDateKey(range.startKey));
+    resolved = resolvePlanFactPeriod(fallbackMonth.startKey, fallbackMonth.endKey);
   }
-  return periodKeyFromDate(start, periodType);
-}
-
-function clampToHistorical(
-  periodType: PlanSnapshotPeriodType,
-  periodKey: string
-): string {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const { start } = periodBoundsFromKey(periodType, periodKey);
-  if (start > today) {
-    return periodKeyFromDate(today, periodType);
+  if (!resolved) return null;
+  if (resolved.startKey > toDateKey(today)) {
+    if (resolved.kind === "week") {
+      const currentWeek = getIsoWeekRangeFor(today);
+      resolved = resolvePlanFactPeriod(currentWeek.startKey, currentWeek.endKey);
+    } else if (resolved.kind === "year") {
+      const year = String(today.getFullYear());
+      resolved = resolvePlanFactPeriod(`${year}-01-01`, `${year}-12-31`);
+    } else {
+      const currentMonth = getMonthRangeFor(today);
+      resolved = resolvePlanFactPeriod(
+        currentMonth.startKey,
+        currentMonth.endKey
+      );
+    }
   }
-  return periodKey;
-}
-
-function formatPeriodLabel(
-  periodType: PlanSnapshotPeriodType,
-  periodKey: string
-): string {
-  if (periodType === "YEARLY") return periodKey;
-  if (periodType === "MONTHLY") {
-    const [y, m] = periodKey.split("-");
-    const date = new Date(Number(y), Number(m) - 1, 1);
-    const label = date.toLocaleDateString("ru-RU", { month: "long", year: "numeric" });
-    return label.charAt(0).toUpperCase() + label.slice(1);
-  }
-  const { start, end } = periodBoundsFromKey(periodType, periodKey);
-  const sameMonth = start.getMonth() === end.getMonth();
-  const startLabel = start.toLocaleDateString("ru-RU", {
-    day: "numeric",
-    month: "short",
-  });
-  const endLabel = end.toLocaleDateString("ru-RU", {
-    day: "numeric",
-    month: sameMonth ? undefined : "short",
-    year: "numeric",
-  });
-  return `${startLabel} — ${endLabel}`;
+  return resolved;
 }
 
 /** План (предел бара) = плановые +/или бюджет периода. */
@@ -200,6 +273,11 @@ function planLimitRub(row: PlanFactTableRow, layers: PlanLayers): number {
   return total;
 }
 
+function percentLabelFor(fact: number, plan: number) {
+  if (plan > 0) return `${Math.round((fact / plan) * 100)}%`;
+  return fact > 0 ? "Без плана" : "0%";
+}
+
 function CategorySection({
   title,
   rows,
@@ -207,7 +285,8 @@ function CategorySection({
   showMonthRemainder,
   showYearRemainder,
   categoryLookup,
-  compact = false,
+  rangeStartKey,
+  rangeEndKey,
 }: {
   title: string;
   rows: PlanFactTableRow[];
@@ -215,35 +294,53 @@ function CategorySection({
   showMonthRemainder: boolean;
   showYearRemainder: boolean;
   categoryLookup: CategoryLookup;
-  compact?: boolean;
+  rangeStartKey: string;
+  rangeEndKey: string;
 }) {
-  const visible = useMemo(
-    () =>
-      rows.filter((row) => {
-        const plan = planLimitRub(row, layers);
-        if (plan > 0 || row.fact_rub > 0) return true;
-        if (showMonthRemainder && row.month_budget_remaining_rub != null) return true;
-        if (showYearRemainder && row.year_budget_remaining_rub != null) return true;
-        return false;
-      }),
-    [layers, rows, showMonthRemainder, showYearRemainder]
+  const [expanded, setExpanded] = useState(true);
+  const [expandedCategoryIds, setExpandedCategoryIds] = useState<Set<number>>(
+    () => new Set()
   );
+  const visible = useMemo(() => {
+    const hasContent = (row: PlanFactTableRow) =>
+      planLimitRub(row, layers) > 0 ||
+      Math.max(0, row.fact_rub) > 0 ||
+      (showMonthRemainder && row.month_budget_remaining_rub != null) ||
+      (showYearRemainder && row.year_budget_remaining_rub != null);
+    const filterNode = (row: PlanFactTableRow): PlanFactTableRow | null => {
+      const children = (row.children ?? [])
+        .map(filterNode)
+        .filter((child): child is PlanFactTableRow => child != null)
+        .sort((a, b) => {
+          const planDiff = planLimitRub(b, layers) - planLimitRub(a, layers);
+          if (planDiff !== 0) return planDiff;
+          return a.category_name.localeCompare(b.category_name, "ru", {
+            sensitivity: "base",
+          });
+        });
+      if (!hasContent(row) && children.length === 0) return null;
+      return { ...row, children };
+    };
+    return rows
+      .map(filterNode)
+      .filter((row): row is PlanFactTableRow => row != null)
+      .sort((a, b) => {
+        const planDiff = planLimitRub(b, layers) - planLimitRub(a, layers);
+        if (planDiff !== 0) return planDiff;
+        return a.category_name.localeCompare(b.category_name, "ru", {
+          sensitivity: "base",
+        });
+      });
+  }, [layers, rows, showMonthRemainder, showYearRemainder]);
 
   if (visible.length === 0) return null;
 
   const isIncome = visible[0]?.direction === "INCOME";
-  const rowMetrics = visible
-    .map((row) => {
-      const plan = planLimitRub(row, layers);
-      const fact = Math.max(0, row.fact_rub);
-      return { row, plan, fact };
-    })
-    .sort((a, b) => {
-      if (b.plan !== a.plan) return b.plan - a.plan;
-      return a.row.category_name.localeCompare(b.row.category_name, "ru", {
-        sensitivity: "base",
-      });
-    });
+  const rowMetrics = visible.map((row) => {
+    const plan = planLimitRub(row, layers);
+    const fact = Math.max(0, row.fact_rub);
+    return { row, plan, fact };
+  });
   const scaleMax = Math.max(
     1,
     ...rowMetrics.map(({ plan, fact }) => Math.max(plan, fact))
@@ -265,344 +362,276 @@ function CategorySection({
     Number.isFinite(totalProgress) ? totalProgress : 1,
     Boolean(isIncome)
   );
-  const amountTone = isIncome ? "income" : "expense";
+  const hasNoPlan = totals.plan <= 0 && totals.fact > 0;
   const overageColor = isIncome ? GREEN_TRANSACTION : BURGUNDY;
+  const signColor = isIncome ? GREEN : RED;
+  const headerGradient = isIncome
+    ? INCOME_SECTION_GRADIENT
+    : LIABILITY_SECTION_GRADIENT;
+  const sign = isIncome ? "+" : "−";
+  const toggle = () => setExpanded((value) => !value);
+  const toggleCategory = (id: number) => {
+    setExpandedCategoryIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
-  const renderBar = (plan: number, fact: number, progress: number, color: string) => (
-    <div
-      className="min-w-0"
-      style={{
-        // Общая шкала: длина бара пропорциональна абсолютной величине.
-        width: `${Math.min(1, Math.max(0.04, Math.max(plan, fact) / scaleMax)) * 100}%`,
-      }}
-    >
-      <GoalProgressBar
-        progress={progress}
-        color={color}
-        percentPlacement="end"
-        mutedColor={MUTED}
-        overageColor={overageColor}
-        trackClassName="h-3"
-      />
-    </div>
-  );
-
-  if (compact) {
-    const headerBg = isIncome ? TX_HEADER_INCOME_BG : TX_HEADER_EXPENSE_BG;
-    return (
-      <section className="mb-4 overflow-hidden rounded-[10px]">
-        <div className="px-4 py-3" style={{ backgroundColor: headerBg }}>
-          <h3 className="text-base font-semibold text-white/95">{title}</h3>
-        </div>
-        <div className="flex flex-col px-4" style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
-          {rowMetrics.map(({ row, plan, fact }) => {
-            const progress =
-              plan > 0 ? fact / plan : fact > 0 ? Number.POSITIVE_INFINITY : 0;
-            const barColor = getGoalProgressColor(
-              Number.isFinite(progress) ? progress : 1,
-              isIncome
-            );
-            const refs: string[] = [];
-            if (showMonthRemainder && row.month_budget_remaining_rub != null) {
-              refs.push(
-                `мес. ${formatAmount(Math.abs(row.month_budget_remaining_rub))}`
-              );
-            }
-            if (showYearRemainder && row.year_budget_remaining_rub != null) {
-              refs.push(
-                `год ${formatAmount(Math.abs(row.year_budget_remaining_rub))}`
-              );
-            }
-
-            return (
-              <div
-                key={row.category_id}
-                className="flex flex-col gap-2 py-3"
-              >
-                <div className="flex min-w-0 items-start justify-between gap-3">
-                  <div className="flex min-w-0 flex-1 items-center gap-2">
-                    <CategoryIconImage
-                      categoryId={row.category_id}
-                      categoryLookup={categoryLookup}
-                      apiBase={API_BASE}
-                      size={20}
-                      className="h-5 w-5 shrink-0 rounded-sm"
-                      fallbackIconColor={ACCENT}
-                    />
-                    <div className="min-w-0">
-                      <p
-                        className="truncate text-sm font-medium leading-5"
-                        style={{ color: ACTIVE_TEXT_DARK }}
-                      >
-                        {row.category_name}
-                      </p>
-                      {refs.length > 0 ? (
-                        <p className="truncate text-xs leading-4" style={{ color: MUTED }}>
-                          Остаток: {refs.join(" · ")}
-                        </p>
-                      ) : null}
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-1 text-sm tabular-nums">
-                    <span style={{ color: barColor }}>{formatAmount(fact)}</span>
-                    <span style={{ color: MUTED }}>/</span>
-                    <span style={{ color: ACTIVE_TEXT_DARK }}>{formatAmount(plan)}</span>
-                    <CurrencyChip code="RUB" tone={amountTone} />
-                  </div>
-                </div>
-                {renderBar(plan, fact, progress, barColor)}
-              </div>
-            );
-          })}
-        </div>
-        <div className="flex flex-col gap-2 px-4 py-3" style={{ backgroundColor: headerBg }}>
-          <div className="flex min-w-0 items-center justify-between gap-3">
-            <span className="text-sm font-semibold text-white/95">Итого</span>
-            <div className="flex shrink-0 flex-wrap items-center justify-end gap-1 text-sm font-medium tabular-nums">
-              <span style={{ color: totalColor }}>{formatAmount(totals.fact)}</span>
-              <span style={{ color: MUTED }}>/</span>
-              <span className="text-white/95">{formatAmount(totals.plan)}</span>
-              <CurrencyChip code="RUB" tone={amountTone} />
-            </div>
-          </div>
-          <GoalProgressBar
-            progress={totalProgress}
-            color={totalColor}
-            percentPlacement="end"
-            mutedColor={MUTED}
-            overageColor={overageColor}
-            trackClassName="h-3"
-          />
-        </div>
-      </section>
+  const renderNode = (row: PlanFactTableRow, depth: number): ReactNode => {
+    const plan = planLimitRub(row, layers);
+    const fact = Math.max(0, row.fact_rub);
+    const children = row.children ?? [];
+    const hasChildren = children.length > 0;
+    const isNodeExpanded = expandedCategoryIds.has(row.category_id);
+    const progress =
+      plan > 0
+        ? fact / plan
+        : fact > 0
+          ? Number.POSITIVE_INFINITY
+          : 0;
+    const barColor = getGoalProgressColor(
+      Number.isFinite(progress) ? progress : 1,
+      isIncome
     );
-  }
+    const refs: string[] = [];
+    if (showMonthRemainder && row.month_budget_remaining_rub != null) {
+      refs.push(
+        `мес. ${formatAmount(Math.abs(row.month_budget_remaining_rub))}`
+      );
+    }
+    if (showYearRemainder && row.year_budget_remaining_rub != null) {
+      refs.push(
+        `год ${formatAmount(Math.abs(row.year_budget_remaining_rub))}`
+      );
+    }
+    const hasNoPlan = plan <= 0 && fact > 0;
+    const txQuery = new URLSearchParams({
+      category_id: String(row.category_id),
+      date_from: rangeStartKey,
+      date_to: rangeEndKey,
+      direction: isIncome ? "INCOME" : "EXPENSE",
+    });
 
-  const catPad = "py-3 pl-8 pr-6";
-  const barColClass = "w-[62%] px-4 py-3 pr-8 align-middle text-sm";
-
-  return (
-    <div className="relative mb-4 overflow-hidden rounded-lg border-0 outline-none">
-      <div className="px-0 pb-2 pt-1">
-        <h3 className="text-base font-semibold" style={{ color: ACTIVE_TEXT_DARK }}>
-          {title}
-        </h3>
-      </div>
-      <div className="overflow-x-auto px-0">
-        <table className="w-full border-collapse text-left">
-          <thead>
-            <tr style={{ color: PLACEHOLDER_COLOR_DARK, backgroundColor: BACKGROUND_DT }}>
-              <th className={cn(catPad, "text-sm font-medium")}>Категория</th>
-              <th className={cn(barColClass, "font-medium")}>Факт / план</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rowMetrics.map(({ row, plan, fact }) => {
-              const progress =
-                plan > 0 ? fact / plan : fact > 0 ? Number.POSITIVE_INFINITY : 0;
-              const barColor = getGoalProgressColor(
-                Number.isFinite(progress) ? progress : 1,
-                isIncome
-              );
-              const refs: string[] = [];
-              if (showMonthRemainder && row.month_budget_remaining_rub != null) {
-                refs.push(
-                  `мес. ${formatAmount(Math.abs(row.month_budget_remaining_rub))}`
-                );
+    return (
+      <div key={`${row.category_id}-${depth}`} className="py-1">
+        <div className="flex min-h-11 items-center gap-2">
+          {hasChildren ? (
+            <button
+              type="button"
+              aria-expanded={isNodeExpanded}
+              aria-label={
+                isNodeExpanded
+                  ? "Свернуть подкатегории"
+                  : "Развернуть подкатегории"
               }
-              if (showYearRemainder && row.year_budget_remaining_rub != null) {
-                refs.push(
-                  `год ${formatAmount(Math.abs(row.year_budget_remaining_rub))}`
-                );
-              }
-
-              return (
-                <tr
-                  key={row.category_id}
-                  className="border-t border-white/10 transition-colors hover:bg-white/[0.06]"
-                >
-                  <td className={cn(catPad, "align-middle text-sm")}>
-                    <div className="flex min-w-0 items-center gap-2">
-                      <CategoryIconImage
-                        categoryId={row.category_id}
-                        categoryLookup={categoryLookup}
-                        apiBase={API_BASE}
-                        size={20}
-                        className="h-5 w-5 shrink-0 rounded-sm"
-                        fallbackIconColor={ACCENT}
-                      />
-                      <div className="min-w-0">
-                        <span style={{ color: ACTIVE_TEXT_DARK }}>
-                          {row.category_name}
-                        </span>
-                        {refs.length > 0 ? (
-                          <p
-                            className="truncate text-xs leading-4"
-                            style={{ color: MUTED }}
-                          >
-                            Остаток: {refs.join(" · ")}
-                          </p>
-                        ) : null}
-                      </div>
-                    </div>
-                  </td>
-                  <td className={barColClass}>
-                    <div className="flex w-full min-w-0 flex-col gap-1.5">
-                      <div className="flex min-w-0 flex-wrap items-center gap-1 tabular-nums">
-                        <span style={{ color: barColor }}>{formatAmount(fact)}</span>
-                        <span style={{ color: MUTED }}>/</span>
-                        <span style={{ color: ACTIVE_TEXT_DARK }}>
-                          {formatAmount(plan)}
-                        </span>
-                        <CurrencyChip code="RUB" tone={amountTone} />
-                      </div>
-                      {renderBar(plan, fact, progress, barColor)}
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-            <tr
-              className="border-t border-white/10 font-medium"
-              style={{ backgroundColor: BACKGROUND_DT }}
+              className="grid size-7 shrink-0 place-items-center rounded-[6px] active:scale-95"
+              onClick={() => toggleCategory(row.category_id)}
             >
-              <td className={cn(catPad, "text-sm")} style={{ color: ACTIVE_TEXT_DARK }}>
-                Итого
-              </td>
-              <td className={barColClass}>
-                <div className="flex w-full min-w-0 flex-col gap-1.5">
-                  <div className="flex min-w-0 flex-wrap items-center gap-1 tabular-nums">
-                    <span style={{ color: totalColor }}>
-                      {formatAmount(totals.fact)}
-                    </span>
-                    <span style={{ color: MUTED }}>/</span>
-                    <span style={{ color: ACTIVE_TEXT_DARK }}>
-                      {formatAmount(totals.plan)}
-                    </span>
-                    <CurrencyChip code="RUB" tone={amountTone} />
-                  </div>
-                  <GoalProgressBar
-                    progress={totalProgress}
-                    color={totalColor}
-                    percentPlacement="end"
-                    mutedColor={MUTED}
-                    overageColor={overageColor}
-                    trackClassName="h-3"
-                  />
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
-}
-
-type PlanFactDirectionSummary = {
-  plan: number;
-  fact: number;
-  hasData: boolean;
-};
-
-function PlanFactSummary({
-  income,
-  expense,
-}: {
-  income: PlanFactDirectionSummary;
-  expense: PlanFactDirectionSummary;
-}) {
-  const blocks = [
-    { key: "income" as const, title: "Доходы", summary: income, isIncome: true },
-    { key: "expense" as const, title: "Расходы", summary: expense, isIncome: false },
-  ].filter((block) => block.summary.hasData);
-
-  if (blocks.length === 0) return null;
-
-  return (
-    <div className="grid gap-3 sm:grid-cols-2">
-      {blocks.map(({ key, title, summary, isIncome }) => {
-        const progress =
-          summary.plan > 0
-            ? summary.fact / summary.plan
-            : summary.fact > 0
-              ? Number.POSITIVE_INFINITY
-              : 0;
-        const color = getGoalProgressColor(
-          Number.isFinite(progress) ? progress : 1,
-          isIncome
-        );
-        const overageColor = isIncome ? GREEN_TRANSACTION : BURGUNDY;
-        const progressLabel =
-          summary.plan > 0
-            ? `${Math.round((summary.fact / summary.plan) * 100)}%`
-            : summary.fact > 0
-              ? "Без плана"
-              : "0%";
-        return (
-          <div
-            key={key}
-            className="flex min-w-0 flex-col gap-2 rounded-[10px] px-4 py-3.5"
-            style={{ backgroundColor: BACKGROUND_DT }}
+              <Image
+                src="/images/navigation/expand.png"
+                alt=""
+                width={18}
+                height={18}
+                unoptimized
+                draggable={false}
+                className={cn(
+                  "size-[18px] object-contain transition-transform",
+                  isNodeExpanded && "rotate-180"
+                )}
+              />
+            </button>
+          ) : (
+            <span className="size-7 shrink-0" aria-hidden />
+          )}
+          <Link
+            href={`/transactions?${txQuery.toString()}`}
+            className="flex min-w-0 flex-1 items-center gap-2 rounded-[6px] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7F5CFF] active:bg-white/5"
           >
-            <div className="flex items-center justify-between gap-3">
-              <span
-                className="text-sm font-semibold"
-                style={{ color: ACTIVE_TEXT_DARK }}
-              >
-                {title}
-              </span>
-              <span
-                className="text-xs tabular-nums"
-                style={{ color: PLACEHOLDER_COLOR_DARK }}
-              >
-                {progressLabel}
+            <CategoryIconImage
+              categoryId={row.category_id}
+              categoryLookup={categoryLookup}
+              apiBase={API_BASE}
+              size={28}
+              className="size-7 shrink-0"
+              fallbackIconColor={ACCENT}
+            />
+            <span className="min-w-0 flex-1 truncate text-sm leading-4 text-white/55">
+              {row.category_name}
+            </span>
+            <span className="flex shrink-0 items-center gap-1 whitespace-nowrap text-sm font-medium leading-[18px] tabular-nums sm:text-base">
+              <span style={{ color: barColor }}>{formatAmount(fact)}</span>
+              {!hasNoPlan ? (
+                <>
+                  <span style={{ color: MUTED }}>/</span>
+                  <span style={{ color: ACTIVE_TEXT_DARK }}>
+                    {formatAmount(plan)}
+                  </span>
+                </>
+              ) : null}
+            </span>
+            <span
+              className={cn(
+                CHIP_SHELL_CLASS,
+                "shrink-0 font-medium tabular-nums"
+              )}
+              style={{
+                backgroundColor: "rgba(255,255,255,0.08)",
+                color: barColor,
+              }}
+            >
+              {percentLabelFor(fact, plan)}
+            </span>
+          </Link>
+        </div>
+        <div className="flex min-w-0 flex-col gap-1 pl-9">
+          {refs.length > 0 ? (
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-4 tabular-nums text-white/45">
+              <span className="min-w-0 truncate">
+                Остаток: {refs.join(" · ")}
               </span>
             </div>
-            <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 tabular-nums">
-              <span
-                className="text-[20px] font-semibold leading-tight"
-                style={{ color }}
-              >
-                {formatAmount(summary.fact)}
-              </span>
-              <span
-                className="text-xs"
-                style={{ color: PLACEHOLDER_COLOR_DARK }}
-              >
-                из
-              </span>
-              <span className="text-sm" style={{ color: ACTIVE_TEXT_DARK }}>
-                {formatAmount(summary.plan)}
-              </span>
-              <CurrencyChip code="RUB" tone={isIncome ? "income" : "expense"} />
-            </div>
+          ) : null}
+          <div
+            className="min-w-0"
+            style={{
+              width: `${Math.min(1, Math.max(0.04, Math.max(plan, fact) / scaleMax)) * 100}%`,
+            }}
+          >
             <GoalProgressBar
               progress={progress}
-              color={color}
+              color={barColor}
               showPercent={false}
               percentPlacement="end"
               mutedColor={MUTED}
               overageColor={overageColor}
-              trackClassName="h-2.5"
+              trackClassName="h-1.5"
             />
           </div>
-        );
-      })}
-    </div>
+        </div>
+        {hasChildren && isNodeExpanded ? (
+          <div className="pl-6">
+            {children.map((child) => renderNode(child, depth + 1))}
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
+  return (
+    <MobileCardPress className="overflow-hidden rounded-[10px]">
+      <div
+        className="flex items-center gap-3 px-6 py-[18px]"
+        style={{ background: headerGradient }}
+      >
+        <button
+          type="button"
+          onClick={toggle}
+          aria-expanded={expanded}
+          aria-label={
+            expanded
+              ? `Свернуть ${title.toLowerCase()}`
+              : `Раскрыть ${title.toLowerCase()}`
+          }
+          className="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:outline-none"
+        >
+          <span
+            className="shrink-0 text-[28px] font-semibold leading-7"
+            style={{ color: signColor }}
+          >
+            {sign}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="flex min-w-0 flex-wrap items-center gap-1 whitespace-nowrap text-[20px] font-semibold leading-7 tabular-nums sm:text-[24px]">
+                <span style={{ color: totalColor }}>
+                  {formatAmount(totals.fact)}
+                </span>
+                {!hasNoPlan ? (
+                  <>
+                    <span style={{ color: MUTED }}>/</span>
+                    <span style={{ color: ACTIVE_TEXT_DARK }}>
+                      {formatAmount(totals.plan)}
+                    </span>
+                  </>
+                ) : null}
+              </span>
+              <span
+                className={cn(
+                  CHIP_SHELL_CLASS,
+                  "shrink-0 font-medium tabular-nums"
+                )}
+                style={{
+                  backgroundColor: "rgba(255,255,255,0.08)",
+                  color: totalColor,
+                }}
+              >
+                {percentLabelFor(totals.fact, totals.plan)}
+              </span>
+            </span>
+            <span className="mt-1.5 block max-w-[280px]">
+              <GoalProgressBar
+                progress={totalProgress}
+                color={totalColor}
+                showPercent={false}
+                percentPlacement="end"
+                mutedColor={MUTED}
+                overageColor={overageColor}
+                trackClassName="h-1.5"
+              />
+            </span>
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={toggle}
+          aria-label={
+            expanded
+              ? `Свернуть ${title.toLowerCase()}`
+              : `Раскрыть ${title.toLowerCase()}`
+          }
+          aria-expanded={expanded}
+          className="grid size-9 shrink-0 place-items-center text-white/85"
+        >
+          <Image
+            src="/images/navigation/expand.png"
+            alt=""
+            width={24}
+            height={24}
+            unoptimized
+            draggable={false}
+            className={cn(
+              "size-6 object-contain transition-transform",
+              expanded && "rotate-180"
+            )}
+          />
+        </button>
+      </div>
+      {expanded ? (
+        <div
+          className="px-6 py-[18px]"
+          style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+        >
+          <div className="flex flex-col">
+            {visible.map((row) => renderNode(row, 0))}
+          </div>
+        </div>
+      ) : null}
+    </MobileCardPress>
   );
 }
 
 export default function PlanFactReportPage() {
   const { data: session, status } = useSession();
-  const { isDesktop, openFilters } = useSidebar();
+  const { openFilters } = useSidebar();
   const openFiltersPanel = useOpenReportFilters();
-  const [periodType, setPeriodType] = useState<PlanSnapshotPeriodType>("MONTHLY");
-  const [periodKey, setPeriodKey] = useState(() =>
-    periodKeyFromDate(new Date(), "MONTHLY")
+  const [periodRange, setPeriodRange] = useState(() =>
+    getMonthRangeFor(new Date())
   );
   const [periodSheetOpen, setPeriodSheetOpen] = useState(false);
   const [layers, setLayers] = useState<PlanLayers>(DEFAULT_PLAN_LAYERS);
+  const [layersFilterOpen, setLayersFilterOpen] = useState(false);
   const [snapshotId, setSnapshotId] = useState<number | null>(null);
   const [snapshots, setSnapshots] = useState<PlanSnapshotListItem[]>([]);
   const [data, setData] = useState<PlanFactTableOut | null>(null);
@@ -615,21 +644,25 @@ export default function PlanFactReportPage() {
     [categoryNodes]
   );
 
-  const { start: rangeStart, end: rangeEnd } = useMemo(
-    () => periodBoundsFromKey(periodType, periodKey),
-    [periodType, periodKey]
+  const rangeStartKey = periodRange.startKey;
+  const rangeEndKey = periodRange.endKey;
+  const selectedPeriod = useMemo(
+    () => resolvePlanFactPeriod(rangeStartKey, rangeEndKey),
+    [rangeStartKey, rangeEndKey]
   );
-  const rangeStartKey = toDateKey(rangeStart);
-  const rangeEndKey = toDateKey(rangeEnd);
 
   const loadSnapshots = useCallback(async () => {
     if (status !== "authenticated" || !session) return;
     try {
+      const snapshotPeriodType =
+        selectedPeriod?.snapshotPeriodType ?? "MONTHLY";
+      const snapshotPeriodKey =
+        selectedPeriod?.snapshotPeriodKey ?? rangeStartKey.slice(0, 7);
       // Базовый срез периода + недавние ежедневные/ручные срезы.
       const [periodSnaps, recentSnaps] = await Promise.all([
         fetchPlanSnapshots({
-          period_type: periodType,
-          period_key: periodKey,
+          period_type: snapshotPeriodType,
+          period_key: snapshotPeriodKey,
           ensure_baselines: true,
           limit: 20,
         }).catch(() => [] as PlanSnapshotListItem[]),
@@ -652,19 +685,33 @@ export default function PlanFactReportPage() {
     } catch {
       setSnapshots([]);
     }
-  }, [periodKey, periodType, session, status]);
+  }, [rangeStartKey, selectedPeriod, session, status]);
 
   const load = useCallback(async () => {
     if (status !== "authenticated" || !session) return;
     setLoading(true);
     setError(null);
     try {
+      const period = selectedPeriod;
+      if (!period) {
+        throw new Error(
+          "Выберите период: неделю, месяц, несколько полных месяцев или год"
+        );
+      }
+      const tablePromise =
+        period.kind === "months"
+          ? fetchPlanFactTable({
+              dateFrom: period.startKey,
+              dateTo: period.endKey,
+              snapshotId,
+            })
+          : fetchPlanFactTable({
+              periodType: period.periodType,
+              periodKey: period.periodKey,
+              snapshotId,
+            });
       const [result, cats] = await Promise.all([
-        fetchPlanFactTable({
-          periodType,
-          periodKey,
-          snapshotId,
-        }),
+        tablePromise,
         fetchCategories().catch(() => [] as CategoryNode[]),
       ]);
       setData(result);
@@ -675,7 +722,7 @@ export default function PlanFactReportPage() {
     } finally {
       setLoading(false);
     }
-  }, [periodKey, periodType, session, snapshotId, status]);
+  }, [selectedPeriod, session, snapshotId, status]);
 
   useEffect(() => {
     void loadSnapshots();
@@ -719,43 +766,17 @@ export default function PlanFactReportPage() {
     />
   );
 
-  const handlePeriodTypeChange = useCallback(
-    (next: PlanSnapshotPeriodType) => {
-      setPeriodType(next);
-      setPeriodKey((prev) => {
-        const { start } = periodBoundsFromKey(periodType, prev);
-        return clampToHistorical(next, periodKeyFromDate(start, next));
-      });
-    },
-    [periodType]
-  );
-
-  const shiftPeriod = useCallback(
-    (delta: number) => {
-      setPeriodKey((prev) =>
-        clampToHistorical(periodType, shiftPeriodKey(periodType, prev, delta))
-      );
-    },
-    [periodType]
-  );
-
   const applyPeriodRange = useCallback(
     (range: { startKey: string; endKey: string }) => {
-      if (!range.startKey) return;
-      const day = parseDateKey(range.startKey);
-      const nextKey = clampToHistorical(periodType, periodKeyFromDate(day, periodType));
-      setPeriodKey(nextKey);
+      const normalized = normalizePlanFactRange(range);
+      if (!normalized) return;
+      setPeriodRange({
+        startKey: normalized.startKey,
+        endKey: normalized.endKey,
+      });
     },
-    [periodType]
+    []
   );
-
-  const canGoNext = useMemo(() => {
-    const nextKey = shiftPeriodKey(periodType, periodKey, 1);
-    const { start } = periodBoundsFromKey(periodType, nextKey);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    return start <= today;
-  }, [periodKey, periodType]);
 
   const incomeRows = useMemo(
     () => (data?.rows ?? []).filter((r) => r.direction === "INCOME"),
@@ -764,59 +785,6 @@ export default function PlanFactReportPage() {
   const expenseRows = useMemo(
     () => (data?.rows ?? []).filter((r) => r.direction === "EXPENSE"),
     [data]
-  );
-
-  const periodLabelText = formatPeriodLabel(periodType, periodKey);
-
-  /** Выбор периода: ← название → в стиле мобильного поля ввода. */
-  const periodSwitcher = (
-    <div
-      className={cn(
-        "flex w-full items-center gap-1 rounded-[9px] px-1",
-        MOBILE_FIELD_CONTROL_MIN_HEIGHT_CLASS
-      )}
-      style={getMobileSearchFieldStyle(false, true)}
-    >
-      <button
-        type="button"
-        onClick={() => shiftPeriod(-1)}
-        className="grid size-10 shrink-0 place-items-center rounded-[9px] text-white/80 transition-colors active:bg-white/10"
-        aria-label="Предыдущий период"
-      >
-        <ChevronLeft className="h-5 w-5" strokeWidth={1.5} />
-      </button>
-      <button
-        type="button"
-        onClick={() => setPeriodSheetOpen(true)}
-        className="min-w-0 flex-1 truncate px-1 text-center text-base font-normal"
-        style={{ color: ACTIVE_TEXT_DARK }}
-        aria-label="Выбрать отчётный период"
-      >
-        {periodLabelText}
-      </button>
-      <button
-        type="button"
-        onClick={() => shiftPeriod(1)}
-        disabled={!canGoNext}
-        className="grid size-10 shrink-0 place-items-center rounded-[9px] text-white/80 transition-colors active:bg-white/10 disabled:opacity-40"
-        aria-label="Следующий период"
-      >
-        <ChevronRight className="h-5 w-5" strokeWidth={1.5} />
-      </button>
-    </div>
-  );
-
-  const periodChips = (
-    <div className="flex flex-wrap gap-2" role="group" aria-label="Период">
-      {PERIOD_OPTIONS.map((option) => (
-        <QuickFilterChip
-          key={option.value}
-          label={option.label}
-          active={periodType === option.value}
-          onClick={() => handlePeriodTypeChange(option.value)}
-        />
-      ))}
-    </div>
   );
 
   const layerChips = (
@@ -830,30 +798,47 @@ export default function PlanFactReportPage() {
         ariaLabel="Плановые транзакции в плане"
         active={layers.planned}
         onClick={() => setLayers((prev) => togglePlanLayer(prev, "planned"))}
+        iconSrc="/images/transaction-type/planned.png"
       />
       <QuickFilterChip
         label="Бюджет"
         ariaLabel="Невыполненный бюджет периода в плане"
         active={layers.budget}
         onClick={() => setLayers((prev) => togglePlanLayer(prev, "budget"))}
+        iconSrc="/images/dashboard-widgets/goals.png"
       />
     </div>
   );
 
-  const currentPeriodKey = periodKeyFromDate(new Date(), periodType);
-  const currentMonthKey = periodKeyFromDate(new Date(), "MONTHLY");
+  const today = new Date();
+  const weekRange = getIsoWeekRangeFor(today);
+  const monthRange = getMonthRangeFor(today);
+  const periodRangeIsDefault =
+    rangeStartKey === monthRange.startKey && rangeEndKey === monthRange.endKey;
+  const periodPresetValue =
+    rangeStartKey === weekRange.startKey && rangeEndKey === weekRange.endKey
+      ? "week"
+      : rangeStartKey === monthRange.startKey &&
+          rangeEndKey === monthRange.endKey
+        ? "month"
+        : "custom";
   const layersAreDefault =
     layers.planned === DEFAULT_PLAN_LAYERS.planned &&
     layers.budget === DEFAULT_PLAN_LAYERS.budget;
+  const selectedLayerKeys = useMemo(
+    () =>
+      new Set<string>(
+        Object.entries(layers)
+          .filter(([, active]) => active)
+          .map(([key]) => key)
+      ),
+    [layers]
+  );
   const hasAnyFilter =
-    periodType !== "MONTHLY" ||
-    periodKey !== currentMonthKey ||
-    !layersAreDefault ||
-    snapshotId != null;
+    !periodRangeIsDefault || !layersAreDefault || snapshotId != null;
 
   const resetAllFilters = useCallback(() => {
-    setPeriodType("MONTHLY");
-    setPeriodKey(periodKeyFromDate(new Date(), "MONTHLY"));
+    setPeriodRange(getMonthRangeFor(new Date()));
     setLayers(DEFAULT_PLAN_LAYERS);
     setSnapshotId(null);
   }, []);
@@ -863,32 +848,20 @@ export default function PlanFactReportPage() {
       filtersActive={hasAnyFilter}
       onOpenFilters={openFilters}
     >
-      {PERIOD_OPTIONS.map((option) => (
-        <QuickFilterChip
-          key={option.value}
-          label={option.label}
-          active={periodType === option.value}
-          onClick={() => handlePeriodTypeChange(option.value)}
-        />
-      ))}
-      <QuickFilterChip
-        label={periodLabelText}
-        active={periodKey !== currentMonthKey}
-        showChevron
+      <ReportPeriodChip
+        startKey={rangeStartKey}
+        endKey={rangeEndKey}
+        active={!periodRangeIsDefault}
         onClick={() => setPeriodSheetOpen(true)}
-        ariaLabel="Выбрать отчётный период"
+        icon={<ReportFilterChipIcon src="/images/assistant-prompts/scheduled.png" />}
       />
       <QuickFilterChip
-        label="Плановые"
-        ariaLabel="Плановые транзакции в плане"
-        active={layers.planned}
-        onClick={() => setLayers((prev) => togglePlanLayer(prev, "planned"))}
-      />
-      <QuickFilterChip
-        label="Бюджет"
-        ariaLabel="Невыполненный бюджет периода в плане"
-        active={layers.budget}
-        onClick={() => setLayers((prev) => togglePlanLayer(prev, "budget"))}
+        label="Срезы"
+        active={!layersAreDefault}
+        showChevron
+        onClick={() => setLayersFilterOpen(true)}
+        ariaLabel="Состав плана: плановые и бюджет"
+        icon={<ReportFilterChipIcon src="/images/ui/filter.png" />}
       />
       <QuickFilterChip
         label={selectedSnapshotOption.label}
@@ -896,6 +869,7 @@ export default function PlanFactReportPage() {
         showChevron
         onClick={openFiltersPanel}
         ariaLabel="Выбрать срез плана"
+        icon={<ReportFilterChipIcon src="/images/ui/checkpoint.png" />}
       />
     </SimpleMobileFilterBar>
   );
@@ -904,25 +878,36 @@ export default function PlanFactReportPage() {
     <>
       <FilterSectionTitle
         title="Период"
-        iconSrc="/images/ui/calendar.png"
-        showReset={periodType !== "MONTHLY"}
-        onReset={() => handlePeriodTypeChange("MONTHLY")}
-      >
-        {periodChips}
-      </FilterSectionTitle>
-
-      <FilterSectionTitle
-        title="Дата"
         iconSrc="/images/assistant-prompts/scheduled.png"
-        showReset={periodKey !== currentPeriodKey}
-        onReset={() => setPeriodKey(currentPeriodKey)}
+        showReset={!periodRangeIsDefault}
+        onReset={() => setPeriodRange(getMonthRangeFor(new Date()))}
       >
-        {periodSwitcher}
+        <div className="flex flex-wrap gap-2">
+          <QuickFilterChip
+            label="Неделя"
+            active={periodPresetValue === "week"}
+            onClick={() => applyPeriodRange(weekRange)}
+            iconSrc={FILTER_CHIP_ICON_SRC.period}
+          />
+          <QuickFilterChip
+            label="Месяц"
+            active={periodPresetValue === "month"}
+            onClick={() => applyPeriodRange(monthRange)}
+            iconSrc={FILTER_CHIP_ICON_SRC.period}
+          />
+          <QuickFilterChip
+            label={formatReportPeriodChipLabel(rangeStartKey, rangeEndKey)}
+            active={periodPresetValue === "custom" && !periodRangeIsDefault}
+            showChevron
+            onClick={() => setPeriodSheetOpen(true)}
+            iconSrc={FILTER_CHIP_ICON_SRC.period}
+          />
+        </div>
       </FilterSectionTitle>
 
       <FilterSectionTitle
-        title="План"
-        iconSrc="/images/dashboard-widgets/goals.png"
+        title="Срезы"
+        iconSrc="/images/ui/filter.png"
         showReset={!layersAreDefault}
         onReset={() => setLayers(DEFAULT_PLAN_LAYERS)}
       >
@@ -940,27 +925,28 @@ export default function PlanFactReportPage() {
     </>
   );
 
-  const summary = useMemo(() => {
-    const build = (rows: PlanFactTableRow[]): PlanFactDirectionSummary => {
-      const relevant = rows.filter(
+  const hasAnyData = useMemo(
+    () =>
+      (data?.rows ?? []).some(
         (row) =>
           planLimitRub(row, layers) > 0 ||
           Math.max(0, row.fact_rub) > 0 ||
-          (data?.show_month_remainder && row.month_budget_remaining_rub != null) ||
-          (data?.show_year_remainder && row.year_budget_remaining_rub != null)
-      );
-      const plan = relevant.reduce((sum, row) => sum + planLimitRub(row, layers), 0);
-      const fact = relevant.reduce((sum, row) => sum + Math.max(0, row.fact_rub), 0);
-      return { plan, fact, hasData: relevant.length > 0 };
-    };
-    return { income: build(incomeRows), expense: build(expenseRows) };
-  }, [data, incomeRows, expenseRows, layers]);
+          (data?.show_month_remainder &&
+            row.month_budget_remaining_rub != null) ||
+          (data?.show_year_remainder &&
+            row.year_budget_remaining_rub != null)
+      ),
+    [data, layers]
+  );
 
-  const hasAnyData = summary.income.hasData || summary.expense.hasData;
-
-  const renderContent = (compact: boolean) => {
+  const renderContent = () => {
     if (loading) {
-      return <ReportChartSkeleton heightClass="h-[280px]" />;
+      return (
+        <div className="flex flex-col gap-3" aria-hidden>
+          <Skeleton className="h-[84px] w-full rounded-lg" />
+          <Skeleton className="h-[84px] w-full rounded-lg" />
+        </div>
+      );
     }
     if (error) {
       return (
@@ -990,28 +976,27 @@ export default function PlanFactReportPage() {
       );
     }
     return (
-      <div className="flex flex-col gap-5">
-        <PlanFactSummary income={summary.income} expense={summary.expense} />
-        <div className={cn("flex flex-col", compact ? "gap-1" : "gap-4")}>
-          <CategorySection
-            title="Доходы"
-            rows={incomeRows}
-            layers={layers}
-            showMonthRemainder={data.show_month_remainder}
-            showYearRemainder={data.show_year_remainder}
-            categoryLookup={categoryLookup}
-            compact={compact}
-          />
-          <CategorySection
-            title="Расходы"
-            rows={expenseRows}
-            layers={layers}
-            showMonthRemainder={data.show_month_remainder}
-            showYearRemainder={data.show_year_remainder}
-            categoryLookup={categoryLookup}
-            compact={compact}
-          />
-        </div>
+      <div className="flex flex-col gap-3">
+        <CategorySection
+          title="Доходы"
+          rows={incomeRows}
+          layers={layers}
+          showMonthRemainder={data.show_month_remainder}
+          showYearRemainder={data.show_year_remainder}
+          categoryLookup={categoryLookup}
+          rangeStartKey={rangeStartKey}
+          rangeEndKey={rangeEndKey}
+        />
+        <CategorySection
+          title="Расходы"
+          rows={expenseRows}
+          layers={layers}
+          showMonthRemainder={data.show_month_remainder}
+          showYearRemainder={data.show_year_remainder}
+          categoryLookup={categoryLookup}
+          rangeStartKey={rangeStartKey}
+          rangeEndKey={rangeEndKey}
+        />
       </div>
     );
   };
@@ -1020,11 +1005,11 @@ export default function PlanFactReportPage() {
     <>
       <ReportPage
         report="plan-fact"
-        title="Факт-план"
-        description="Исполнение планов и бюджетов по категориям за неделю, месяц или год"
+        title="План-факт анализ"
+        description="Анализ выполнения запланированных доходов и расходов за нужный период"
         filterBar={quickFilterBar}
       >
-        <ReportPanel padded>{renderContent(!isDesktop)}</ReportPanel>
+        {renderContent()}
 
         <PeriodRangeSheet
           open={periodSheetOpen}
@@ -1032,12 +1017,24 @@ export default function PlanFactReportPage() {
           startKey={rangeStartKey}
           endKey={rangeEndKey}
           onApply={applyPeriodRange}
+          selectionMode="fullPeriods"
           title="Период"
         />
       </ReportPage>
       <ReportFilterPortal active={hasAnyFilter} onReset={resetAllFilters}>
         {settingsForm}
       </ReportFilterPortal>
+      <WidgetFilterDialog
+        open={layersFilterOpen}
+        onOpenChange={setLayersFilterOpen}
+        title="Срезы"
+        options={PLAN_LAYER_FILTER_OPTIONS}
+        selectedKeys={selectedLayerKeys}
+        onToggleKey={(key) => {
+          if (key !== "planned" && key !== "budget") return;
+          setLayers((prev) => togglePlanLayer(prev, key));
+        }}
+      />
     </>
   );
 }

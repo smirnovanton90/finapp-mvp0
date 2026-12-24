@@ -1640,6 +1640,10 @@ class PlanFactTableRow(BaseModel):
     month_budget_remaining_rub: int | None = None
     year_budget_remaining_rub: int | None = None
     fact_rub: int = 0
+    children: list["PlanFactTableRow"] = Field(default_factory=list)
+
+
+PlanFactTableRow.model_rebuild()
 
 
 class PlanFactTableOut(BaseModel):

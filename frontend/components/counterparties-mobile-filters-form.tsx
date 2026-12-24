@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import Image from "next/image";
 import { MobileFilterChips } from "@/components/mobile-filter-chips";
 import { FilterSectionTitle } from "@/components/filter-section-title";
+import { FILTER_CHIP_ICON_SRC } from "@/components/quick-filter-chip";
 import { MobileSearchField } from "@/components/mobile-search-field";
 import { GREEN, RED } from "@/lib/colors";
 export type CounterpartiesMobileFiltersFormProps = {
@@ -78,9 +79,9 @@ export function CounterpartiesMobileFiltersForm(
         <MobileFilterChips
           multiple
           options={[
-            { value: "added", label: "Мои" },
-            { value: "finatik", label: "Финатик" },
-            { value: "default", label: "Системные" },
+            { value: "added", label: "Мои", iconSrc: FILTER_CHIP_ICON_SRC.creator },
+            { value: "finatik", label: "Финатик", iconSrc: FILTER_CHIP_ICON_SRC.finatik },
+            { value: "default", label: "Системные", iconSrc: FILTER_CHIP_ICON_SRC.settings },
           ]}
           value={props.sourceFilter}
           onChange={(next) =>
@@ -155,8 +156,8 @@ export function CounterpartiesMobileFiltersForm(
         <MobileFilterChips
           multiple
           options={[
-            { value: "LEGAL", label: "Организация" },
-            { value: "PERSON", label: "Частное лицо" },
+            { value: "LEGAL", label: "Организация", iconSrc: FILTER_CHIP_ICON_SRC.legal },
+            { value: "PERSON", label: "Частное лицо", iconSrc: FILTER_CHIP_ICON_SRC.person },
           ]}
           value={entityValue}
           onChange={(next) => {
@@ -175,7 +176,7 @@ export function CounterpartiesMobileFiltersForm(
       >
         <MobileFilterChips
           multiple
-          options={[{ value: "BANK", label: "Банки" }]}
+          options={[{ value: "BANK", label: "Банки", iconSrc: FILTER_CHIP_ICON_SRC.categories }]}
           value={bankValue}
           onChange={(next) => {
             const set = next instanceof Set ? next : new Set(next as string[]);

@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { MobileFilterSearchOverlay } from "@/components/mobile-filter-search-overlay";
-import { ACCENT, ACCENT_FILL_LIGHT } from "@/lib/colors";
+import { ACCENT2, ACCENT_FILL_LIGHT } from "@/lib/colors";
 import { filterIconPath } from "@/lib/image-paths";
 
 export type WidgetFilterOption = {
@@ -29,7 +29,7 @@ export function WidgetFilterButton({
       aria-pressed={active}
       aria-haspopup="dialog"
       className="inline-flex size-9 shrink-0 items-center justify-center rounded-[9px] text-white/85 active:scale-95"
-      style={{ backgroundColor: active ? ACCENT : ACCENT_FILL_LIGHT }}
+      style={{ backgroundColor: active ? ACCENT2 : ACCENT_FILL_LIGHT }}
     >
       <Image
         src={filterIconPath()}

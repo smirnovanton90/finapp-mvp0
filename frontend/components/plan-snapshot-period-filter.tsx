@@ -67,6 +67,7 @@ export function PlanSnapshotPeriodFilter({
               label={option.label}
               active={periodType === option.value}
               onClick={() => handlePeriodTypeChange(option.value)}
+              iconSrc="/images/ui/calendar.png"
             />
           ))}
         </div>

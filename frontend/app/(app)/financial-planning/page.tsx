@@ -17,7 +17,7 @@ import { FilterResetButton } from "@/components/filter-reset-button";
 import { MobileAddPlanWizard } from "@/components/mobile-add-plan-wizard";
 import { MobileProfileHeader } from "@/components/mobile-profile-header";
 import { PlanningMobileFiltersForm } from "@/components/planning-mobile-filters-form";
-import { QuickFilterChip } from "@/components/quick-filter-chip";
+import { FILTER_CHIP_ICON_SRC, QuickFilterChip } from "@/components/quick-filter-chip";
 import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
 import {
   PlanCard,
@@ -530,18 +530,21 @@ export default function FinancialPlanningPage() {
             active={selectedDirections.has("INCOME")}
             activeColor={DIRECTION_CHIP_ACTIVE_COLORS.INCOME}
             onClick={() => toggleQuickDirection("INCOME")}
+            iconSrc={FILTER_CHIP_ICON_SRC.income}
           />
           <QuickFilterChip
             label="Расход"
             active={selectedDirections.has("EXPENSE")}
             activeColor={DIRECTION_CHIP_ACTIVE_COLORS.EXPENSE}
             onClick={() => toggleQuickDirection("EXPENSE")}
+            iconSrc={FILTER_CHIP_ICON_SRC.expense}
           />
           <QuickFilterChip
             label="Просрочено"
             active={onlyWithOverdue}
             activeColor={RED}
             onClick={() => setOnlyWithOverdue((v) => !v)}
+            iconSrc={FILTER_CHIP_ICON_SRC.statusPending}
           />
           <QuickFilterChip
             label="Мои"
@@ -551,6 +554,7 @@ export default function FinancialPlanningPage() {
                 prev.size === 1 && prev.has("mine") ? new Set() : new Set(["mine"])
               )
             }
+            iconSrc={FILTER_CHIP_ICON_SRC.creator}
           />
           <QuickFilterChip
             label="Финатик"
@@ -562,6 +566,7 @@ export default function FinancialPlanningPage() {
                   : new Set(["finatik"])
               )
             }
+            iconSrc={FILTER_CHIP_ICON_SRC.finatik}
           />
         </SimpleMobileFilterBar>
 

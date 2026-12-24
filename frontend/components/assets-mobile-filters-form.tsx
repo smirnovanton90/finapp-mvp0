@@ -6,7 +6,7 @@ import {
   DIRECTION_CHIP_ACTIVE_COLORS,
   MobileFilterChips,
 } from "@/components/mobile-filter-chips";
-import { QuickFilterChip } from "@/components/quick-filter-chip";
+import { FILTER_CHIP_ICON_SRC, QuickFilterChip } from "@/components/quick-filter-chip";
 import { PopularFilterChips } from "@/components/popular-filter-chips";
 import { PeriodRangeSheet } from "@/components/period-range-sheet";
 import { FilterSectionTitle } from "@/components/filter-section-title";
@@ -21,6 +21,7 @@ import {
 } from "@/lib/colors";
 import { addDays, parseDateKey, toDateKey } from "@/lib/asset-item-form-constants";
 import { todayDateKey } from "@/lib/timezone";
+import { formatFilterDateChipLabel } from "@/lib/date-chip-label";
 import { formatRubInput, normalizeRubOnBlur } from "@/lib/format-rub";
 import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
 import { ITEM_TYPE_LABELS } from "@/lib/item-types";
@@ -42,17 +43,7 @@ function getMonthRangeKeys(todayKey: string) {
 }
 
 function formatRangeChipLabel(dateFrom: string, dateTo: string): string {
-  if (!dateFrom && !dateTo) return "Выбрать даты";
-  const fmt = (iso: string) => {
-    const [, m, d] = iso.split("-");
-    return `${d}.${m}`;
-  };
-  if (dateFrom && dateTo) {
-    if (dateFrom === dateTo) return fmt(dateFrom);
-    return `${fmt(dateFrom)}–${fmt(dateTo)}`;
-  }
-  if (dateFrom) return `с ${fmt(dateFrom)}`;
-  return `до ${fmt(dateTo)}`;
+  return formatFilterDateChipLabel(dateFrom, dateTo);
 }
 
 function countFromMap(
@@ -201,11 +192,13 @@ export function AssetsMobileFiltersForm(props: AssetsMobileFiltersFormProps) {
               value: "ASSET",
               label: "Актив",
               activeColor: DIRECTION_CHIP_ACTIVE_COLORS.INCOME,
+              iconSrc: FILTER_CHIP_ICON_SRC.income,
             },
             {
               value: "LIABILITY",
               label: "Обязательство",
               activeColor: DIRECTION_CHIP_ACTIVE_COLORS.EXPENSE,
+              iconSrc: FILTER_CHIP_ICON_SRC.expense,
             },
           ]}
           value={props.filterType}
@@ -233,6 +226,7 @@ export function AssetsMobileFiltersForm(props: AssetsMobileFiltersFormProps) {
             props.setFilterTypeCodes(toggleStringInSet(props.filterTypeCodes, String(key)))
           }
           otherLabel="Другие виды"
+          otherIconSrc={FILTER_CHIP_ICON_SRC.assets}
           searchPlaceholder="Вид актива / обязательства"
           emptyMessage="Нет видов"
           renderChipIcon={(code) => {
@@ -402,17 +396,20 @@ export function AssetsMobileFiltersForm(props: AssetsMobileFiltersFormProps) {
             label="Неделя"
             active={periodValue === "week"}
             onClick={() => applyPeriod(weekRange.startKey, weekRange.endKey)}
+            iconSrc={FILTER_CHIP_ICON_SRC.period}
           />
           <QuickFilterChip
             label="Месяц"
             active={periodValue === "month"}
             onClick={() => applyPeriod(monthRange.startKey, monthRange.endKey)}
+            iconSrc={FILTER_CHIP_ICON_SRC.period}
           />
           <QuickFilterChip
             label={formatRangeChipLabel(props.filterDateFrom, props.filterDateTo)}
             active={periodValue === "custom"}
             showChevron
             onClick={() => setCalendarOpen(true)}
+            iconSrc={FILTER_CHIP_ICON_SRC.period}
           />
         </div>
         <PeriodRangeSheet
@@ -444,6 +441,7 @@ export function AssetsMobileFiltersForm(props: AssetsMobileFiltersFormProps) {
             )
           }
           otherLabel="Другие контрагенты"
+          otherIconSrc={FILTER_CHIP_ICON_SRC.contacts}
           searchPlaceholder="Контрагент"
           emptyMessage="Нет контрагентов"
           renderChipIcon={(cp) => (
@@ -495,6 +493,7 @@ export function AssetsMobileFiltersForm(props: AssetsMobileFiltersFormProps) {
                 next instanceof Set ? next : new Set(next as string[])
               )
             }
+            defaultIconSrc={FILTER_CHIP_ICON_SRC.currency}
           />
         )}
       </FilterSectionTitle>

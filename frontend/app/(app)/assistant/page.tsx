@@ -21,6 +21,20 @@ import { AppLoadingScreen } from "@/components/app-loading-screen";
 import { AiChatComposerInput } from "@/components/ai-chat-composer-input";
 import { AiChatMessageFeed, QuickReplyChips } from "@/components/ai-chat-message-feed";
 import { AiChatThinking } from "@/components/ai-chat-thinking";
+import {
+  actualizationPayload,
+  preloadAiChatActualization,
+} from "@/components/ai-chat-actualization-list";
+import {
+  plannedPaymentsPayload,
+  preloadAiChatPlannedPayments,
+  upcomingPaymentsPayload,
+} from "@/components/ai-chat-planned-payments-list";
+import {
+  budgetAlertIds,
+  preloadAiChatBudgetAlerts,
+} from "@/components/ai-chat-budget-alerts";
+import { preloadAiChatCreatedCards } from "@/components/ai-chat-created-cards";
 import { MobileProfileHeader } from "@/components/mobile-profile-header";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { Button } from "@/components/ui/button";
@@ -75,7 +89,9 @@ import {
   consumeAssistantPrompt,
 } from "@/lib/assistant-prompt";
 import { ASSISTANT_HOME_EVENT } from "@/lib/assistant-home";
-import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
+/** Чат на десктопе не растягивается на всю максимальную ширину контента. */
+const CHAT_CONTENT_WIDTH_CLASS =
+  "mx-auto w-full max-w-[900px] transition-[max-width] duration-300 ease-out";
 import {
   ACTIVE_TEXT_DARK,
   ACCENT_FILL_LIGHT_SOLID,
@@ -115,6 +131,51 @@ const SUGGESTION_PROMPTS: {
     iconSrc: "/images/assistant-prompts/spending.png",
   },
 ];
+
+/** Прогревает данные карточек сущностей до показа ленты, чтобы они не появлялись рывком. */
+async function preloadEntityCardsForMessages(messages: AiMessageOut[]) {
+  const tasks: Promise<void>[] = [];
+  for (const message of messages) {
+    const cards = message.ui_cards;
+    if (!cards?.length) continue;
+    const actualization = actualizationPayload(cards);
+    if (actualization) tasks.push(preloadAiChatActualization(actualization));
+    const planned = plannedPaymentsPayload(cards);
+    if (planned) tasks.push(preloadAiChatPlannedPayments(planned));
+    const upcoming = upcomingPaymentsPayload(cards);
+    if (upcoming) {
+      tasks.push(
+        preloadAiChatPlannedPayments({ today: upcoming.ids, overdue: [] })
+      );
+    }
+    const alerts = budgetAlertIds(cards);
+    if (alerts) tasks.push(preloadAiChatBudgetAlerts(alerts));
+    const createdCards = cards.filter(
+      (card) =>
+        card.kind !== "actualization" &&
+        card.kind !== "planned_payments" &&
+        card.kind !== "upcoming_payments" &&
+        card.kind !== "budget_alerts" &&
+        card.kind !== "deposit_reminders"
+    );
+    if (createdCards.length) {
+      tasks.push(preloadAiChatCreatedCards(createdCards));
+    }
+  }
+  await Promise.allSettled(tasks);
+}
+
+/** Последняя загруженная лента чата — при повторном открытии показываем её сразу, без лоадера. */
+type AssistantChatCache = {
+  messages: AiMessageOut[];
+  conversation: AiConversationOut | null;
+  personas: AiPersonaOut[];
+  hasMoreOlder: boolean;
+  connection: AiConnectionOut | null;
+  yandexConnection: AiConnectionOut | null;
+  tokenUsage: AiTokenUsageOut | null;
+};
+let assistantChatCache: AssistantChatCache | null = null;
 
 /** Смещение карточек в свёрнутом стэке (мобилка). */
 const SUGGESTION_STACK_OFFSET_PX = 18;
@@ -433,20 +494,34 @@ function AssistantPageInner() {
   const bottomNavClearance = useMobileBottomNavClearance(!isDesktop);
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [connection, setConnection] = useState<AiConnectionOut | null>(null);
-  const [tokenUsage, setTokenUsage] = useState<AiTokenUsageOut | null>(null);
-  const [yandexConnection, setYandexConnection] = useState<AiConnectionOut | null>(
-    null
+  const [connection, setConnection] = useState<AiConnectionOut | null>(
+    () => assistantChatCache?.connection ?? null
   );
-  const [conversation, setConversation] = useState<AiConversationOut | null>(null);
-  const [personas, setPersonas] = useState<AiPersonaOut[]>([PERSONA_FALLBACK]);
-  const [messages, setMessages] = useState<AiMessageOut[]>([]);
-  const [hasMoreOlder, setHasMoreOlder] = useState(false);
+  const [tokenUsage, setTokenUsage] = useState<AiTokenUsageOut | null>(
+    () => assistantChatCache?.tokenUsage ?? null
+  );
+  const [yandexConnection, setYandexConnection] = useState<AiConnectionOut | null>(
+    () => assistantChatCache?.yandexConnection ?? null
+  );
+  const [conversation, setConversation] = useState<AiConversationOut | null>(
+    () => assistantChatCache?.conversation ?? null
+  );
+  const [personas, setPersonas] = useState<AiPersonaOut[]>(
+    () => assistantChatCache?.personas ?? [PERSONA_FALLBACK]
+  );
+  const [messages, setMessages] = useState<AiMessageOut[]>(
+    () => assistantChatCache?.messages ?? []
+  );
+  const [hasMoreOlder, setHasMoreOlder] = useState(
+    () => assistantChatCache?.hasMoreOlder ?? false
+  );
   const [loadingOlder, setLoadingOlder] = useState(false);
-  const [model, setModel] = useState("deepseek-chat");
+  const [model, setModel] = useState(
+    () => assistantChatCache?.conversation?.model || "deepseek-chat"
+  );
   const [draft, setDraft] = useState("");
   const [pendingFiles, setPendingFiles] = useState<PendingAiChatFile[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => assistantChatCache == null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [emptyStacksKey, setEmptyStacksKey] = useState(0);
@@ -466,7 +541,7 @@ function AssistantPageInner() {
   const stickToBottomRef = useRef(true);
   /** После ответа ИИ — показать начало ответа, не уезжать в самый низ ленты. */
   const revealAssistantOnNextLayoutRef = useRef(false);
-  const scrollInstantRef = useRef(false);
+  const scrollInstantRef = useRef(assistantChatCache != null);
   const programmaticScrollRef = useRef(false);
   const programmaticScrollTimerRef = useRef<number | null>(null);
   /** Повторные snap к низу: виртуализатор/картинки домеривают высоту после первого scroll. */
@@ -486,7 +561,7 @@ function AssistantPageInner() {
   } | null>(null);
   const autoSendAttemptedRef = useRef(false);
   const onboardingResumeAttemptedRef = useRef(false);
-  const messagesRef = useRef<AiMessageOut[]>([]);
+  const messagesRef = useRef<AiMessageOut[]>(assistantChatCache?.messages ?? []);
   /** Синхронный флаг отправки: опрос не должен подмешивать сообщение, пока идёт POST. */
   const sendingRef = useRef(false);
 
@@ -693,6 +768,7 @@ function AssistantPageInner() {
     setConversation(conv);
     setPersonas(Array.isArray(personaList) && personaList.length ? personaList : [PERSONA_FALLBACK]);
     const rows = Array.isArray(page.items) ? page.items : [];
+    await preloadEntityCardsForMessages(rows);
     setMessages(rows);
     messagesRef.current = rows;
     setHasMoreOlder(Boolean(page.has_more));
@@ -746,8 +822,9 @@ function AssistantPageInner() {
       return;
     }
     let cancelled = false;
+    const hadCachedChat = assistantChatCache != null;
     (async () => {
-      setLoading(true);
+      if (!hadCachedChat) setLoading(true);
       setError(null);
       try {
         const connections = await loadConnection();
@@ -782,7 +859,30 @@ function AssistantPageInner() {
 
   useEffect(() => {
     messagesRef.current = messages;
-  }, [messages]);
+    if (
+      status === "authenticated" &&
+      (messages.length > 0 || connection != null || yandexConnection != null)
+    ) {
+      assistantChatCache = {
+        messages,
+        conversation,
+        personas,
+        hasMoreOlder,
+        connection,
+        yandexConnection,
+        tokenUsage,
+      };
+    }
+  }, [
+    messages,
+    conversation,
+    personas,
+    hasMoreOlder,
+    connection,
+    yandexConnection,
+    tokenUsage,
+    status,
+  ]);
 
   useEffect(() => {
     if (status !== "authenticated" || loading) return;
@@ -1290,8 +1390,8 @@ function AssistantPageInner() {
 
   const chatPane = (
     <section className="flex min-h-0 w-full flex-1 flex-col rounded-[9px] md:h-full">
-      <div className={cn(CONTENT_WIDTH_CLASS, "px-1 md:px-4")}>
-        <MobileProfileHeader showSearch={false} />
+      <div className={cn(CHAT_CONTENT_WIDTH_CLASS, "px-1 md:px-4")}>
+        <MobileProfileHeader showSearch={false} className="bg-transparent" />
       </div>
 
       <div className="relative min-h-0 flex-1">
@@ -1321,17 +1421,13 @@ function AssistantPageInner() {
           style={{
             overflowAnchor: "none",
             WebkitOverflowScrolling: "touch",
-            ...(isDesktop
-              ? {
-                  WebkitMaskImage: `linear-gradient(to bottom, #000 0%, #000 calc(100% - ${CHAT_BOTTOM_FADE_PX}px), transparent 100%)`,
-                  maskImage: `linear-gradient(to bottom, #000 0%, #000 calc(100% - ${CHAT_BOTTOM_FADE_PX}px), transparent 100%)`,
-                }
-              : null),
+            WebkitMaskImage: `linear-gradient(to bottom, transparent 0%, #000 ${CHAT_BOTTOM_FADE_PX}px, #000 calc(100% - ${CHAT_BOTTOM_FADE_PX}px), transparent 100%)`,
+            maskImage: `linear-gradient(to bottom, transparent 0%, #000 ${CHAT_BOTTOM_FADE_PX}px, #000 calc(100% - ${CHAT_BOTTOM_FADE_PX}px), transparent 100%)`,
           }}
         >
           <div
             className={cn(
-              CONTENT_WIDTH_CLASS,
+              CHAT_CONTENT_WIDTH_CLASS,
               "min-h-full px-1 md:px-4"
             )}
           >
@@ -1343,7 +1439,11 @@ function AssistantPageInner() {
                 : "w-full py-4"
             )}
           >
-            {isEmptyChat ? (
+            {status === "loading" || loading ? (
+              <div className="flex min-h-full w-full items-center justify-center py-6">
+                <AppLoadingScreen compact />
+              </div>
+            ) : isEmptyChat ? (
               <div className="flex w-full max-w-[640px] flex-col items-center gap-[16px] px-1 md:max-w-none">
                 <div className="flex flex-col items-center gap-[10px] text-center">
                   <Image
@@ -1461,7 +1561,7 @@ function AssistantPageInner() {
             </button>
           </div>
         ) : null}
-        <div className={cn(CONTENT_WIDTH_CLASS, "px-1 pt-2 md:px-4 md:pb-0")}>
+        <div className={cn(CHAT_CONTENT_WIDTH_CLASS, "px-1 pt-2 md:px-4 md:pb-0")}>
           {!anySending &&
           messages.length > 0 &&
           messages[messages.length - 1]?.role === "assistant" &&
@@ -1511,14 +1611,9 @@ function AssistantPageInner() {
     </section>
   );
 
-  if (status === "loading" || loading) {
-    return <AppLoadingScreen />;
-  }
-
   return (
     <div
       className={cn(
-        "assistant-page-enter",
         // На всю ширину области контента (скролл справа у края экрана).
         "flex min-h-0 w-full flex-1 flex-col gap-[10px]",
         // Desktop: тот же вертикальный inset 10px, что у главного сайдбара (p-[10px] на h-screen).
@@ -1526,10 +1621,10 @@ function AssistantPageInner() {
         "pt-0 pb-0"
       )}
     >
-      {!hasAnyAiKey ? (
+      {!loading && status !== "loading" && !hasAnyAiKey ? (
         <div
           className={cn(
-            CONTENT_WIDTH_CLASS,
+            CHAT_CONTENT_WIDTH_CLASS,
             "rounded-[9px] border border-dashed px-[15px] py-4 text-sm font-normal md:px-4 md:text-base"
           )}
           style={{ color: PLACEHOLDER_COLOR_DARK, borderColor: "rgba(72,59,166,0.25)" }}

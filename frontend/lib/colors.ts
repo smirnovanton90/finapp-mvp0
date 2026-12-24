@@ -7,7 +7,7 @@ export const ACCENT2 = "#5544D1";
 
 // Sidebar background color (renamed to BACKGROUND_DT for deleted items)
 export const BACKGROUND_DT = "#191732";
-export const SIDEBAR_BG = BACKGROUND_DT; // Keep for backward compatibility
+export const SIDEBAR_BG = "#14152F"; // Как заливка карточек активов/транзакций и отчётов
 
 // Modal/card background color
 export const MODAL_BG = "#25243F";

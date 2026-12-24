@@ -89,8 +89,14 @@ function isValidDateKey(value: string | null | undefined): value is string {
   return Boolean(value && /^\d{4}-\d{2}-\d{2}$/.test(value));
 }
 
-/** Bucket в URL cashflow-пресета: один сегмент или факт+план (как на дашборде). */
-export type CashflowPresetBucket = CashflowBucket | "fact_plan";
+/** Bucket в URL cashflow-пресета: один сегмент или комбинированный срез отчёта. */
+export type CashflowPresetBucket =
+  | CashflowBucket
+  | "fact_plan"
+  | "fact_plan_overdue"
+  | "fact_overdue"
+  | "planned_overdue"
+  | "overdue";
 
 export function parseCashflowPresetBucket(
   value: string | null | undefined
@@ -100,7 +106,11 @@ export function parseCashflowPresetBucket(
     value === "planned" ||
     value === "overdue_month" ||
     value === "overdue_prev" ||
-    value === "fact_plan"
+    value === "fact_plan" ||
+    value === "fact_plan_overdue" ||
+    value === "fact_overdue" ||
+    value === "planned_overdue" ||
+    value === "overdue"
   ) {
     return value;
   }
@@ -112,6 +122,18 @@ export function cashflowPresetMatchBuckets(
   preset: CashflowPresetBucket
 ): CashflowBucket[] {
   if (preset === "fact_plan") return ["actual", "planned"];
+  if (preset === "fact_plan_overdue") {
+    return ["actual", "planned", "overdue_month", "overdue_prev"];
+  }
+  if (preset === "fact_overdue") {
+    return ["actual", "overdue_month", "overdue_prev"];
+  }
+  if (preset === "planned_overdue") {
+    return ["planned", "overdue_month", "overdue_prev"];
+  }
+  if (preset === "overdue") {
+    return ["overdue_month", "overdue_prev"];
+  }
   return [preset];
 }
 
@@ -139,6 +161,14 @@ export function getCashflowApiDateRange(
       dateTo: to >= periodStartKey ? to : periodStartKey,
     };
   }
+  if (
+    bucket === "fact_plan_overdue" ||
+    bucket === "fact_overdue" ||
+    bucket === "planned_overdue" ||
+    bucket === "overdue"
+  ) {
+    return { dateFrom: "", dateTo: periodEndKey };
+  }
   // overdue_prev
   return { dateFrom: "", dateTo: shiftDateKey(periodStartKey, -1) };
 }
@@ -148,6 +178,7 @@ export type CashflowTransactionsHrefParams = {
   bucket: CashflowPresetBucket;
   periodStartKey: string;
   periodEndKey: string;
+  categoryId?: number | null;
   categoryL1?: string | null;
   uncategorized?: boolean;
 };
@@ -164,6 +195,8 @@ export function buildCashflowTransactionsHref(
   });
   if (params.uncategorized) {
     qs.set("uncategorized", "1");
+  } else if (params.categoryId != null) {
+    qs.set("category_id", String(params.categoryId));
   } else if (params.categoryL1) {
     qs.set("category_l1", params.categoryL1);
   }

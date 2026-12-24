@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { useIsDesktop } from "@/hooks/use-media-query";
 import { useMobileSheetSlide } from "@/hooks/use-mobile-sheet-slide";
 import { useStableSafeAreaBottom } from "@/hooks/use-stable-safe-area-bottom";
-import { MODAL_BG } from "@/lib/colors";
+import { ACCENT2, MODAL_BG } from "@/lib/colors";
 import { cn } from "@/lib/utils";
 
 const SHEET_BG = "#1C1B2E";
@@ -58,6 +58,8 @@ export type PeriodRangeSheetProps = {
   title?: string;
   /** Когда шторка поверх другой (фильтры). */
   elevated?: boolean;
+  /** Режим выбора: произвольный диапазон дат или только полные периоды. */
+  selectionMode?: "range" | "fullPeriods";
 };
 
 export function PeriodRangeSheet({
@@ -70,6 +72,7 @@ export function PeriodRangeSheet({
   onClear,
   title = "Период",
   elevated = false,
+  selectionMode = "range",
 }: PeriodRangeSheetProps) {
   const isDesktop = useIsDesktop();
   const safeAreaBottom = useStableSafeAreaBottom();
@@ -78,6 +81,9 @@ export function PeriodRangeSheet({
   const dragOffset = useRef(0);
   const [mounted, setMounted] = useState(false);
   const [calendarKey, setCalendarKey] = useState(0);
+  const [calendarViewMode, setCalendarViewMode] = useState<"days" | "months">(
+    "days"
+  );
   const [draftStart, setDraftStart] = useState(startKey);
   const [draftEnd, setDraftEnd] = useState(endKey);
   const { shouldRender, panelClassName, durationMs } = useMobileSheetSlide(
@@ -94,6 +100,7 @@ export function PeriodRangeSheet({
     if (!open) return;
     setDraftStart(startKey);
     setDraftEnd(endKey);
+    setCalendarViewMode("days");
     setCalendarKey((key) => key + 1);
   }, [open, startKey, endKey]);
 
@@ -153,31 +160,66 @@ export function PeriodRangeSheet({
   const zIndex = elevated ? 80 : 70;
 
   const calendarBlock = (
-    <>
-      <PeriodRangeCalendar
-        key={calendarKey}
-        startKey={draftStart}
-        endKey={draftEnd}
-        onChange={(range) => {
-          setDraftStart(range.startKey);
-          setDraftEnd(range.endKey);
-        }}
-      />
-      <div className="mt-4 flex justify-end">
-        <button
-          type="button"
-          onClick={() => {
-            const month = getCurrentMonthRangeKeys();
-            setDraftStart(month.startKey);
-            setDraftEnd(month.endKey);
-            setCalendarKey((key) => key + 1);
-          }}
-          className="text-sm font-medium text-violet-400 transition-opacity active:opacity-80"
-        >
-          Текущий месяц
-        </button>
-      </div>
-    </>
+    <PeriodRangeCalendar
+      key={calendarKey}
+      startKey={draftStart}
+      endKey={draftEnd}
+      selectionMode={selectionMode}
+      viewMode={calendarViewMode}
+      onChange={(range) => {
+        setDraftStart(range.startKey);
+        setDraftEnd(range.endKey);
+      }}
+    />
+  );
+
+  const viewModeSwitcher = (
+    <div
+      className="inline-flex items-center gap-0.5 rounded-[9px] p-0.5"
+      style={{ backgroundColor: "rgba(93, 95, 215, 0.22)" }}
+      role="group"
+      aria-label="Режим календаря"
+    >
+      {(["days", "months"] as const).map((mode) => {
+        const active = calendarViewMode === mode;
+        return (
+          <button
+            key={mode}
+            type="button"
+            aria-pressed={active}
+            onClick={() => setCalendarViewMode(mode)}
+            className="inline-flex h-8 items-center rounded-[7px] px-2 text-xs font-medium transition-colors"
+            style={{
+              backgroundColor: active ? ACCENT2 : "transparent",
+              color: active ? "#FFFFFF" : "rgba(255,255,255,0.6)",
+            }}
+          >
+            {mode === "days" ? "Дни" : "Месяцы"}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const currentMonthButton = (
+    <button
+      type="button"
+      onClick={() => {
+        if (calendarViewMode === "months") {
+          const year = new Date().getFullYear();
+          setDraftStart(`${year}-01-01`);
+          setDraftEnd(`${year}-12-31`);
+        } else {
+          const month = getCurrentMonthRangeKeys();
+          setDraftStart(month.startKey);
+          setDraftEnd(month.endKey);
+        }
+        setCalendarKey((key) => key + 1);
+      }}
+      className="whitespace-nowrap text-sm font-medium text-violet-400 transition-opacity active:opacity-80"
+    >
+      {calendarViewMode === "months" ? "Текущий год" : "Текущий месяц"}
+    </button>
   );
 
   const actions = (
@@ -218,8 +260,16 @@ export function PeriodRangeSheet({
         zIndex={zIndex}
         onBackdropClick={close}
       >
-        <div className="shrink-0 px-5 pb-2 pt-5">
-          <h2 className="text-center text-lg font-semibold text-white">{title}</h2>
+        <div className="flex shrink-0 items-center gap-3 px-5 pb-2 pt-5">
+          <div className="flex min-w-0 flex-1 justify-start">
+            {viewModeSwitcher}
+          </div>
+          <h2 className="shrink-0 text-center text-lg font-semibold text-white">
+            {title}
+          </h2>
+          <div className="flex min-w-0 flex-1 justify-end">
+            {currentMonthButton}
+          </div>
         </div>
         <div className="scrollbar-dropdown min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-5 pb-4 pt-2">
           {calendarBlock}
@@ -270,7 +320,17 @@ export function PeriodRangeSheet({
           onTouchEnd={handleHeaderTouchEnd}
         >
           <div className="mx-auto h-1 w-10 rounded-full bg-white/25" aria-hidden />
-          <h2 className="pt-4 text-center text-lg font-semibold text-white">{title}</h2>
+          <div className="flex items-center gap-2 pt-4">
+            <div className="flex min-w-0 flex-1 justify-start">
+              {viewModeSwitcher}
+            </div>
+            <h2 className="shrink-0 text-center text-lg font-semibold text-white">
+              {title}
+            </h2>
+            <div className="flex min-w-0 flex-1 justify-end">
+              {currentMonthButton}
+            </div>
+          </div>
         </div>
 
         <div className="scrollbar-dropdown min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pb-4 pt-2">

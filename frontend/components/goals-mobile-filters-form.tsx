@@ -7,6 +7,7 @@ import {
 } from "@/components/mobile-filter-chips";
 import { PopularFilterChips } from "@/components/popular-filter-chips";
 import { FilterSectionTitle } from "@/components/filter-section-title";
+import { FILTER_CHIP_ICON_SRC } from "@/components/quick-filter-chip";
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { CounterpartyIconImage } from "@/components/counterparty-icon-image";
 import { buildCategoryPaths } from "@/components/category-selector";
@@ -114,11 +115,13 @@ export function GoalsMobileFiltersForm(props: GoalsMobileFiltersFormProps) {
               value: "INCOME",
               label: "Доход",
               activeColor: DIRECTION_CHIP_ACTIVE_COLORS.INCOME,
+              iconSrc: FILTER_CHIP_ICON_SRC.income,
             },
             {
               value: "EXPENSE",
               label: "Расход",
               activeColor: DIRECTION_CHIP_ACTIVE_COLORS.EXPENSE,
+              iconSrc: FILTER_CHIP_ICON_SRC.expense,
             },
           ]}
           value={props.filterDirection}
@@ -145,6 +148,7 @@ export function GoalsMobileFiltersForm(props: GoalsMobileFiltersFormProps) {
             label: GOAL_PERIOD_LABELS[value],
           }))}
           value={props.filterPeriod}
+          defaultIconSrc={FILTER_CHIP_ICON_SRC.period}
           onChange={(next) =>
             props.setFilterPeriod(
               next instanceof Set
@@ -211,6 +215,7 @@ export function GoalsMobileFiltersForm(props: GoalsMobileFiltersFormProps) {
             props.setFilterCategoryIds(toggleIdInArray(props.filterCategoryIds, Number(key)))
           }
           otherLabel="Другие категории"
+          otherIconSrc={FILTER_CHIP_ICON_SRC.categories}
           searchPlaceholder="Категория"
           emptyMessage="Нет категорий"
           renderChipIcon={(opt) => (
@@ -254,6 +259,7 @@ export function GoalsMobileFiltersForm(props: GoalsMobileFiltersFormProps) {
             )
           }
           otherLabel="Другие контрагенты"
+          otherIconSrc={FILTER_CHIP_ICON_SRC.contacts}
           searchPlaceholder="Контрагент"
           emptyMessage="Нет контрагентов"
           renderChipIcon={(cp) => (
@@ -310,8 +316,8 @@ export function GoalsMobileFiltersForm(props: GoalsMobileFiltersFormProps) {
         <MobileFilterChips
           multiple
           options={[
-            { value: "active", label: "Активный", activeColor: GREEN },
-            { value: "deleted", label: "Удалено", activeColor: RED },
+            { value: "active", label: "Активный", activeColor: GREEN, iconSrc: FILTER_CHIP_ICON_SRC.statusActive },
+            { value: "deleted", label: "Удалено", activeColor: RED, iconSrc: FILTER_CHIP_ICON_SRC.deleted },
           ]}
           value={props.filterStatus}
           onChange={(next) =>

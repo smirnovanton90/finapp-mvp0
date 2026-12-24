@@ -8,27 +8,56 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import Link from "next/link";
-import { ChevronLeft } from "lucide-react";
+import Image from "next/image";
 import { FilterResetButton } from "@/components/filter-reset-button";
 import { MobileProfileHeader } from "@/components/mobile-profile-header";
+import { usePullToRefreshScrollTarget } from "@/components/mobile-pull-to-refresh";
+import { QuickFilterChip } from "@/components/quick-filter-chip";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import {
   ACCENT,
+  ACCENT_FILL_LIGHT_SOLID,
   ACTIVE_TEXT_DARK,
   BACKGROUND_DT,
   GREEN,
-  MODAL_BG,
   PLACEHOLDER_COLOR_DARK,
   RED,
 } from "@/lib/colors";
-import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
+import { formatFilterDateChipLabel } from "@/lib/date-chip-label";
 import { REPORT_ICON_PATHS, type ReportId } from "@/lib/report-registry";
 import { cn } from "@/lib/utils";
 
+/** Ширина контента отчётов на десктопе — как у ИИ-чата (не расширяется). */
+export const REPORT_CONTENT_WIDTH_CLASS =
+  "w-full max-w-[900px] mx-auto transition-[max-width] duration-300 ease-out";
+
 export const REPORT_MUTED = PLACEHOLDER_COLOR_DARK;
 export const REPORT_TEXT = ACTIVE_TEXT_DARK;
-export const REPORT_CARD_BG = MODAL_BG;
+export const REPORT_CARD_BG = ACCENT_FILL_LIGHT_SOLID;
+export const REPORT_TABLE_HEADER_BG = "#0F1026";
+
+/** 3D-иконка для чипа быстрых фильтров — та же, что у раздела в панели фильтров. */
+export function ReportFilterChipIcon({ src }: { src: string }) {
+  return (
+    <Image
+      src={src}
+      alt=""
+      width={16}
+      height={16}
+      unoptimized
+      draggable={false}
+      className="size-4 object-contain"
+    />
+  );
+}
+
+/** Короткая подпись периода для чипа — как в фильтре транзакций. */
+export function formatReportPeriodChipLabel(
+  startKey: string,
+  endKey: string
+): string {
+  return formatFilterDateChipLabel(startKey, endKey);
+}
 
 /** Короткий диапазон дат: 01.12.25 – 31.12.25 */
 export function formatReportPeriodShort(startKey: string, endKey: string): string {
@@ -75,12 +104,59 @@ export function ReportIconBadge({
   );
 }
 
+/** Высота градиента исчезновения у краёв прокручиваемой области (как в ИИ-чате). */
+const REPORT_SCROLL_FADE_PX = 28;
+const REPORT_SCROLL_FADE_STYLE: CSSProperties = {
+  WebkitMaskImage: `linear-gradient(to bottom, transparent 0%, #000 ${REPORT_SCROLL_FADE_PX}px, #000 calc(100% - ${REPORT_SCROLL_FADE_PX}px), transparent 100%)`,
+  maskImage: `linear-gradient(to bottom, transparent 0%, #000 ${REPORT_SCROLL_FADE_PX}px, #000 calc(100% - ${REPORT_SCROLL_FADE_PX}px), transparent 100%)`,
+};
+
 /**
- * Общая оболочка страницы отчёта: мобильная шапка профиля, заголовок с 3D-иконкой
- * и контентная колонка. Внутренние отступы mobile задаёт layout приложения.
+ * Прокручиваемая область страниц отчётов: шапка профиля остаётся над скроллом,
+ * контент плавно исчезает у верхнего и нижнего края (как лента ИИ-чата).
+ */
+export function ReportScrollArea({
+  header,
+  children,
+  className,
+}: {
+  header?: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
+  const { isDesktop } = useSidebar();
+  const scrollRef = usePullToRefreshScrollTarget<HTMLDivElement>();
+
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {header ? (
+        <div className={cn(REPORT_CONTENT_WIDTH_CLASS, "shrink-0")}>{header}</div>
+      ) : null}
+      <div
+        ref={scrollRef}
+        data-app-scroll-container
+        className={cn(
+          "scrollbar-app min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-none px-4 pt-7 md:px-0",
+          className
+        )}
+        style={{
+          ...REPORT_SCROLL_FADE_STYLE,
+          paddingBottom: isDesktop
+            ? 32
+            : "calc(7.25rem + env(safe-area-inset-bottom, 0px))",
+        }}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Общая оболочка страницы отчёта: шапка профиля как на остальных экранах
+ * и прокручиваемая контентная колонка с градиентом исчезновения.
  */
 export function ReportPage({
-  report,
   title,
   description,
   filterBar,
@@ -93,72 +169,22 @@ export function ReportPage({
   filterBar?: ReactNode;
   children: ReactNode;
 }) {
-  const { isDesktop } = useSidebar();
-
   return (
-    <main
-      className={cn(
-        CONTENT_WIDTH_CLASS,
-        "flex min-w-0 flex-col md:min-h-0 md:pb-8 md:pt-2"
-      )}
+    <ReportScrollArea
+      header={
+        <MobileProfileHeader
+          showSearch={false}
+          className="mx-0 bg-transparent"
+        />
+      }
     >
-      {isDesktop ? (
-        <header className="mb-5 flex items-start gap-4">
-          <Link
-            href="/reports"
-            aria-label="Ко всем отчётам"
-            className="mt-1 inline-flex size-9 shrink-0 items-center justify-center rounded-[10px] text-white/70 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7F5CFF]/70"
-            style={{ backgroundColor: "rgba(255,255,255,0.06)" }}
-          >
-            <ChevronLeft className="size-5" strokeWidth={1.5} />
-          </Link>
-          <div className="flex min-w-0 items-center gap-4">
-            <ReportIconBadge report={report} size={56} />
-            <div className="min-w-0">
-              <h1 className="text-[24px] font-semibold leading-[1.15] tracking-[-0.01em] text-white/95">
-                {title}
-              </h1>
-              <p
-                className="mt-1.5 max-w-[62ch] text-sm leading-snug"
-                style={{ color: PLACEHOLDER_COLOR_DARK }}
-              >
-                {description}
-              </p>
-            </div>
-          </div>
-        </header>
-      ) : (
-        <>
-          <MobileProfileHeader showSearch={false} />
-          <header className="flex flex-col gap-3 pb-1 pt-2">
-            <Link
-              href="/reports"
-              className="inline-flex h-9 w-fit items-center gap-1 rounded-[10px] pl-1.5 pr-3 text-sm font-medium text-white/75 transition-colors active:scale-95"
-              style={{ backgroundColor: "rgba(255,255,255,0.06)" }}
-            >
-              <ChevronLeft className="size-4" strokeWidth={1.5} />
-              Отчёты
-            </Link>
-            <div className="flex items-start gap-3">
-              <ReportIconBadge report={report} size={48} />
-              <div className="min-w-0">
-                <h1 className="text-[20px] font-semibold leading-tight text-white/95">
-                  {title}
-                </h1>
-                <p
-                  className="mt-1 text-[13px] leading-snug"
-                  style={{ color: PLACEHOLDER_COLOR_DARK }}
-                >
-                  {description}
-                </p>
-              </div>
-            </div>
-          </header>
-        </>
-      )}
-      {filterBar ? <div className="mb-2 min-w-0">{filterBar}</div> : null}
-      <div className="flex min-w-0 flex-col gap-4 md:gap-5">{children}</div>
-    </main>
+      <main className={cn(REPORT_CONTENT_WIDTH_CLASS, "flex min-w-0 flex-col")}>
+        <h1 className="sr-only">{title}</h1>
+        <p className="sr-only">{description}</p>
+        {filterBar ? <div className="mb-6 min-w-0">{filterBar}</div> : null}
+        <div className="flex min-w-0 flex-col gap-4 md:gap-5">{children}</div>
+      </main>
+    </ReportScrollArea>
   );
 }
 
@@ -237,10 +263,41 @@ export function ReportPanel({
         padded && "p-4 sm:p-6",
         className
       )}
-      style={{ backgroundColor: MODAL_BG, ...style }}
+      style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID, ...style }}
     >
       {children}
     </section>
+  );
+}
+
+/** Чип выбора периода для полосы быстрых фильтров отчёта — как в фильтре транзакций. */
+export function ReportPeriodChip({
+  startKey,
+  endKey,
+  label,
+  active = false,
+  onClick,
+  icon,
+}: {
+  startKey?: string;
+  endKey?: string;
+  label?: string;
+  active?: boolean;
+  onClick: () => void;
+  icon?: ReactNode;
+}) {
+  const text =
+    label ||
+    formatReportPeriodChipLabel(startKey ?? "", endKey ?? "");
+  return (
+    <QuickFilterChip
+      label={text}
+      active={active}
+      showChevron
+      onClick={onClick}
+      ariaLabel="Фильтр по датам"
+      icon={icon}
+    />
   );
 }
 

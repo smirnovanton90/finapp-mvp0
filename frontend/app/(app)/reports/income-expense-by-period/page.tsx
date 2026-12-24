@@ -8,6 +8,11 @@ import {
 } from "@/lib/forecast-plan";
 import { CASHFLOW_LAYER_FILTER_OPTIONS } from "@/lib/dashboard-layers";
 import {
+  buildCashflowTransactionsHref,
+  type CashflowPresetBucket,
+} from "@/lib/cashflow-buckets";
+import { buildCurrentBudgetGapEntries } from "@/lib/report-budget-layers";
+import {
   WidgetFilterDialog,
   type WidgetFilterOption,
 } from "@/components/widget-filter-dialog";
@@ -20,38 +25,47 @@ import React, {
   useRef,
   useState,
 } from "react";
+import Image from "next/image";
+import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 
 import {
   API_BASE,
+  fetchBudgetProgress,
+  fetchBudgets,
   fetchCategories,
   fetchCounterparties,
   fetchFxRates,
   fetchItems,
   fetchTransactionsPage,
+  BudgetOut,
+  BudgetProgress,
   FxRateOut,
   ItemOut,
   TransactionOut,
 } from "@/lib/api";
 import { minorToRubCents } from "@/lib/amount-rub";
-import { DateField } from "@/components/ui/form-field";
 import { useAccountingStart } from "@/components/accounting-start-context";
-import { ItemSelector } from "@/components/item-selector";
-import { CategorySelector } from "@/components/category-selector";
-import { CounterpartySelector } from "@/components/counterparty-selector";
 import { FilterSectionTitle } from "@/components/filter-section-title";
+import { MobileCardPress } from "@/components/mobile-card-press";
 import { MobileFilterChips } from "@/components/mobile-filter-chips";
+import { MobileAssetSearchOption } from "@/components/mobile-search-option-card";
+import { PopularFilterChips } from "@/components/popular-filter-chips";
+import { PeriodRangeSheet } from "@/components/period-range-sheet";
 import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
 import { useSidebar } from "@/components/ui/sidebar-context";
-import { QuickFilterChip } from "@/components/quick-filter-chip";
+import { FILTER_CHIP_ICON_SRC, QuickFilterChip } from "@/components/quick-filter-chip";
 import {
-  ReportChartHint,
+  REPORT_TABLE_HEADER_BG,
   ReportChartLegend,
   ReportChartReadout,
+  ReportFilterChipIcon,
   ReportFilterPortal,
   ReportPage,
   ReportPanel,
+  ReportPeriodChip,
+  formatReportPeriodChipLabel,
   formatReportPeriodShort,
   useOpenReportFilters,
 } from "@/components/reports/report-ui";
@@ -64,15 +78,25 @@ import {
 import {
   ACCENT,
   ACCENT2,
+  ACCENT_FILL_LIGHT,
+  ACCENT_FILL_LIGHT_SOLID,
   ACTIVE_TEXT_DARK,
   BACKGROUND_DT,
   GREEN,
-  MODAL_BG,
+  GREEN_FILL,
   PLACEHOLDER_COLOR_DARK,
   RED,
+  RED_FILL,
   TX_HEADER_EXPENSE_BG,
   TX_HEADER_INCOME_BG,
 } from "@/lib/colors";
+import {
+  INCOME_SECTION_GRADIENT,
+  LIABILITY_SECTION_GRADIENT,
+} from "@/lib/gradients";
+import { CHIP_SHELL_CLASS } from "@/components/selection-chip";
+import { formatChangePercent } from "@/components/net-worth-dynamics-chip";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   formatWeekPeriodAsDateRange,
   getForecastPresetEnd,
@@ -86,7 +110,7 @@ import {
   ReportPeriodGranularity,
   toDateKey,
 } from "@/lib/report-period-utils";
-import { ChevronDown, ChevronRight, MessageSquare } from "lucide-react";
+import { ArrowRight, ChevronDown, ChevronRight, MessageSquare } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table,
@@ -107,9 +131,169 @@ import { buildCounterpartyTransactionCounts, getCounterpartyImageUrlCandidates }
 import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CounterpartyIconImage } from "@/components/counterparty-icon-image";
 
+const SHORT_MONTH_NAMES_RU = [
+  "янв",
+  "фев",
+  "мар",
+  "апр",
+  "май",
+  "июн",
+  "июл",
+  "авг",
+  "сен",
+  "окт",
+  "ноя",
+  "дек",
+] as const;
+
 function formatDateLabel(dateKey: string) {
   const [y, m, d] = dateKey.split("-");
   return `${d}.${m}.${y}`;
+}
+
+function formatFullDateValue(date: Date) {
+  return date
+    .toLocaleDateString("ru-RU", {
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    })
+    .replace(/\s*г\.?\s*$/i, "");
+}
+
+function parseIsoWeekPeriod(periodKey: string) {
+  const match = periodKey.match(/^(\d{4})-W(\d{2})$/);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const week = Number(match[2]);
+  const jan4 = new Date(year, 0, 4);
+  const monday = new Date(
+    year,
+    0,
+    4 - (jan4.getDay() || 7) + 1 + (week - 1) * 7
+  );
+  const sunday = new Date(
+    monday.getFullYear(),
+    monday.getMonth(),
+    monday.getDate() + 6
+  );
+  return { monday, sunday };
+}
+
+function getPeriodDateRange(
+  periodKey: string,
+  granularity: ReportPeriodGranularity
+): { startKey: string; endKey: string } | null {
+  if (granularity === "day") {
+    return { startKey: periodKey, endKey: periodKey };
+  }
+  if (granularity === "week") {
+    const range = parseIsoWeekPeriod(periodKey);
+    if (!range) return null;
+    return {
+      startKey: toDateKey(range.monday),
+      endKey: toDateKey(range.sunday),
+    };
+  }
+  if (granularity === "month") {
+    const [yearStr, monthStr] = periodKey.split("-");
+    const year = Number(yearStr);
+    const month = Number(monthStr);
+    if (!year || !month) return null;
+    const lastDay = new Date(year, month, 0).getDate();
+    return {
+      startKey: `${yearStr}-${monthStr}-01`,
+      endKey: `${yearStr}-${monthStr}-${String(lastDay).padStart(2, "0")}`,
+    };
+  }
+  if (granularity === "year") {
+    return { startKey: `${periodKey}-01-01`, endKey: `${periodKey}-12-31` };
+  }
+  return null;
+}
+
+/** Короткая подпись периода для оси графика: «3 дек», «дек», «янв 2027». */
+function formatAxisPeriodLabel(
+  periodKey: string,
+  granularity: ReportPeriodGranularity
+) {
+  const currentYear = new Date().getFullYear();
+  if (granularity === "day") {
+    const date = parseDateKey(periodKey);
+    if (Number.isNaN(date.getTime())) return periodKey;
+    const base = `${date.getDate()} ${SHORT_MONTH_NAMES_RU[date.getMonth()] ?? ""}`;
+    return date.getFullYear() === currentYear
+      ? base
+      : `${base} ${date.getFullYear()}`;
+  }
+  if (granularity === "week") {
+    const range = parseIsoWeekPeriod(periodKey);
+    if (!range) return periodKey;
+    const { monday, sunday } = range;
+    const sameMonth = monday.getMonth() === sunday.getMonth();
+    const startLabel = `${monday.getDate()}${
+      sameMonth ? "" : ` ${SHORT_MONTH_NAMES_RU[monday.getMonth()] ?? ""}`
+    }`;
+    const endShort = SHORT_MONTH_NAMES_RU[sunday.getMonth()] ?? "";
+    let base = `${startLabel}–${sunday.getDate()} ${endShort}`;
+    if (monday.getFullYear() !== sunday.getFullYear()) {
+      base = `${monday.getDate()} ${SHORT_MONTH_NAMES_RU[monday.getMonth()] ?? ""} ${monday.getFullYear()}–${sunday.getDate()} ${endShort} ${sunday.getFullYear()}`;
+    } else if (sunday.getFullYear() !== currentYear) {
+      base = `${base} ${sunday.getFullYear()}`;
+    }
+    return base;
+  }
+  if (granularity === "month") {
+    const [yearStr, monthStr] = periodKey.split("-");
+    const year = Number(yearStr);
+    const monthIndex = Number(monthStr) - 1;
+    const base = SHORT_MONTH_NAMES_RU[monthIndex] ?? monthStr ?? periodKey;
+    return year && year !== currentYear ? `${base} ${year}` : base;
+  }
+  return periodKey;
+}
+
+/** Полная подпись периода для плашки выбранной/текущей даты. */
+function formatFullPeriodLabel(
+  periodKey: string,
+  granularity: ReportPeriodGranularity
+) {
+  if (granularity === "day") {
+    const date = parseDateKey(periodKey);
+    if (Number.isNaN(date.getTime())) return periodKey;
+    return formatFullDateValue(date);
+  }
+  if (granularity === "week") {
+    const range = parseIsoWeekPeriod(periodKey);
+    if (!range) return periodKey;
+    const { monday, sunday } = range;
+    const sameYear = monday.getFullYear() === sunday.getFullYear();
+    const sameMonth =
+      sameYear && monday.getMonth() === sunday.getMonth();
+    if (sameMonth) {
+      const month = sunday.toLocaleDateString("ru-RU", { month: "long" });
+      return `${monday.getDate()}–${sunday.getDate()} ${month} ${sunday.getFullYear()}`;
+    }
+    if (sameYear) {
+      const startMonth = monday.toLocaleDateString("ru-RU", { month: "long" });
+      const endMonth = sunday.toLocaleDateString("ru-RU", { month: "long" });
+      return `${monday.getDate()} ${startMonth} – ${sunday.getDate()} ${endMonth} ${sunday.getFullYear()}`;
+    }
+    return `${formatFullDateValue(monday)} – ${formatFullDateValue(sunday)}`;
+  }
+  if (granularity === "month") {
+    const [yearStr, monthStr] = periodKey.split("-");
+    const date = new Date(Number(yearStr), Number(monthStr) - 1, 1);
+    if (Number.isNaN(date.getTime())) return periodKey;
+    const label = date
+      .toLocaleDateString("ru-RU", {
+        month: "long",
+        year: "numeric",
+      })
+      .replace(/\s*г\.?\s*$/i, "");
+    return label.charAt(0).toUpperCase() + label.slice(1);
+  }
+  return periodKey;
 }
 
 /** Форматирует дату транзакции: дата; время HH:mm — только если оно есть в transaction_date и не 00:00. */
@@ -159,18 +343,19 @@ function shiftDateKey(dateKey: string, days: number): string {
   return toDateKey(date);
 }
 
-/** Слои сумм отчёта: те же тексты, что у фильтра виджета «Доходы и расходы», без бюджетов. */
-type ReportLayerKey = "fact" | "planned" | "overdue";
+/** Слои сумм отчёта: те же тексты, что у фильтра виджета «Доходы и расходы». */
+type ReportLayerKey = "fact" | "planned" | "overdue" | "budgets";
 type ReportLayers = Record<ReportLayerKey, boolean>;
 
 const DEFAULT_REPORT_LAYERS: ReportLayers = {
   fact: true,
   planned: true,
   overdue: true,
+  budgets: true,
 };
 
 const REPORT_LAYER_FILTER_OPTIONS: WidgetFilterOption[] =
-  CASHFLOW_LAYER_FILTER_OPTIONS.filter((option) => option.key !== "budgets");
+  CASHFLOW_LAYER_FILTER_OPTIONS;
 
 function formatMonthLabel(monthKey: string) {
   const [year, month] = monthKey.split("-");
@@ -307,6 +492,160 @@ function buildCategoryTrailResolver(categoryById: Map<number, CategoryNode>) {
   };
 }
 
+function ReportCategoryTree({
+  nodes,
+  direction,
+  categoryLookup,
+  apiBase,
+  totals,
+  periodKeys,
+  expandedIds,
+  onToggle,
+  linkPeriodRange,
+  linkBucket,
+}: {
+  nodes: CategoryNode[];
+  direction: "INCOME" | "EXPENSE";
+  categoryLookup: ReturnType<typeof buildCategoryLookup>;
+  apiBase: string;
+  totals: Map<number, Record<string, number>>;
+  periodKeys: string[];
+  expandedIds: Set<number>;
+  onToggle: (id: number) => void;
+  linkPeriodRange: { startKey: string; endKey: string } | null;
+  linkBucket: CashflowPresetBucket;
+}) {
+  if (nodes.length === 0) return null;
+  const amountColor = direction === "INCOME" ? GREEN : RED;
+  const totalForNode = (node: CategoryNode) =>
+    periodKeys.reduce(
+      (sum, periodKey) =>
+        sum + Math.abs(totals.get(node.id)?.[periodKey] ?? 0),
+      0
+    );
+  const sortedNodes = [...nodes].sort(
+    (a, b) => totalForNode(b) - totalForNode(a)
+  );
+  const formatCategoryValue = (value: number) =>
+    direction === "EXPENSE" ? `−${formatRub(value)}` : formatRub(value);
+
+  return (
+    <div className="flex flex-col">
+      {sortedNodes.map((node) => {
+        const hasChildren = Boolean(node.children && node.children.length > 0);
+        const isExpanded = expandedIds.has(node.id);
+        const values = periodKeys.map((periodKey) =>
+          Math.abs(totals.get(node.id)?.[periodKey] ?? 0)
+        );
+        const href = linkPeriodRange
+          ? buildCashflowTransactionsHref({
+              direction,
+              bucket: linkBucket,
+              periodStartKey: linkPeriodRange.startKey,
+              periodEndKey: linkPeriodRange.endKey,
+              categoryId: node.id,
+            })
+          : null;
+        const rowContent = (
+          <>
+            <CategoryIconImage
+              categoryId={node.id}
+              categoryLookup={categoryLookup}
+              apiBase={apiBase}
+              size={28}
+              className="size-7 shrink-0"
+              fallbackIconColor={ACCENT}
+            />
+            <span className="min-w-0 flex-1 truncate text-sm leading-4 text-white/55">
+              {node.name}
+            </span>
+            <span
+              className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-base font-medium leading-[18px] tabular-nums"
+              style={{ color: amountColor }}
+            >
+              {values.length === 2 ? (
+                <>
+                  <span>{formatCategoryValue(values[0] ?? 0)}</span>
+                  <ArrowRight
+                    className="size-3 shrink-0 opacity-70"
+                    strokeWidth={1.8}
+                    aria-hidden
+                  />
+                  <span>{formatCategoryValue(values[1] ?? 0)}</span>
+                </>
+              ) : (
+                <span>{formatCategoryValue(values[0] ?? 0)}</span>
+              )}
+            </span>
+          </>
+        );
+        return (
+          <div key={node.id}>
+            <div className="flex min-h-11 items-center gap-2">
+              {hasChildren ? (
+                <button
+                  type="button"
+                  aria-expanded={isExpanded}
+                  aria-label={
+                    isExpanded
+                      ? "Свернуть подкатегории"
+                      : "Развернуть подкатегории"
+                  }
+                  className="grid size-7 shrink-0 place-items-center rounded-[6px] active:scale-95"
+                  onClick={() => onToggle(node.id)}
+                >
+                  <Image
+                    src="/images/navigation/expand.png"
+                    alt=""
+                    width={18}
+                    height={18}
+                    unoptimized
+                    draggable={false}
+                    className={cn(
+                      "size-[18px] object-contain transition-transform",
+                      isExpanded && "rotate-180"
+                    )}
+                  />
+                </button>
+              ) : (
+                <span className="size-7 shrink-0" aria-hidden />
+              )}
+              {href ? (
+                <Link
+                  href={href}
+                  className="flex min-w-0 flex-1 items-center gap-2 rounded-[6px] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7F5CFF] active:bg-white/5"
+                >
+                  {rowContent}
+                </Link>
+              ) : (
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  {rowContent}
+                </div>
+              )}
+            </div>
+            {hasChildren && isExpanded ? (
+              <div className="pl-6">
+                <ReportCategoryTree
+                  nodes={node.children ?? []}
+                  direction={direction}
+                  categoryLookup={categoryLookup}
+                  apiBase={apiBase}
+                  totals={totals}
+                  periodKeys={periodKeys}
+                  expandedIds={expandedIds}
+                  onToggle={onToggle}
+                  linkPeriodRange={linkPeriodRange}
+                  linkBucket={linkBucket}
+                />
+              </div>
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function toCbrDate(value: string) {
   const parts = value.split("-");
   if (parts.length === 3) {
@@ -380,7 +719,7 @@ function buildPeriodMarks(
 ) {
   if (periodPoints.length === 0) return [];
   const innerWidth = width - padding.left - padding.right;
-  const targetLabels = 7;
+  const targetLabels = Math.max(2, Math.min(7, Math.floor(innerWidth / 72)));
   const step = Math.max(1, Math.ceil(periodPoints.length / (targetLabels - 1)));
   const marks: { label: string; x: number; index: number }[] = [];
   for (let i = 0; i < periodPoints.length; i += step) {
@@ -397,9 +736,13 @@ function buildPeriodMarks(
     const last = periodPoints[periodPoints.length - 1];
     const lastProgress = 1;
     if (marks[marks.length - 1]?.index !== periodPoints.length - 1) {
+      const lastX = padding.left + innerWidth;
+      while (marks.length > 1 && lastX - marks[marks.length - 1].x < 76) {
+        marks.pop();
+      }
       marks.push({
         label: last?.label ?? "",
-        x: padding.left + innerWidth,
+        x: lastX,
         index: periodPoints.length - 1,
       });
     }
@@ -1055,12 +1398,12 @@ function CategoryBreakdownSection({
     [chartTxList, clickedPeriodKeys, direction, granularity, categoryDescendantsMap, sumTxToRubCents, todayKey, chartPeriodKeys]
   );
   return (
-    <div className="relative rounded-lg overflow-hidden border-0 outline-none mb-4" style={{ backgroundColor: MODAL_BG }}>
+    <div className="relative rounded-lg overflow-hidden border-0 outline-none mb-4" style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
       <div className="px-0">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr style={{ color: PLACEHOLDER_COLOR_DARK, backgroundColor: BACKGROUND_DT }}>
+              <tr style={{ color: PLACEHOLDER_COLOR_DARK, backgroundColor: REPORT_TABLE_HEADER_BG }}>
                 <th className="pl-8 pr-6 py-3 text-sm font-medium">Категория</th>
                 {clickedPeriodKeys.map((_, i) => (
                   <Fragment key={clickedPeriodKeys[i]}>
@@ -1230,9 +1573,12 @@ export default function IncomeExpenseDynamicsPage() {
   const [items, setItems] = useState<ItemOut[]>([]);
   const [counterparties, setCounterparties] = useState<Awaited<ReturnType<typeof fetchCounterparties>>>([]);
   const [categoryNodes, setCategoryNodes] = useState<CategoryNode[]>([]);
+  const [budgets, setBudgets] = useState<BudgetOut[]>([]);
+  const [budgetProgress, setBudgetProgress] = useState<BudgetProgress[]>([]);
   const [loading, setLoading] = useState(false);
   const [chartDataLoading, setChartDataLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [periodSheetOpen, setPeriodSheetOpen] = useState(false);
 
   // Chart report settings
   const [reportKind, setReportKind] = useState<"BOTH" | "INCOME" | "EXPENSE">("BOTH");
@@ -1243,9 +1589,10 @@ export default function IncomeExpenseDynamicsPage() {
   const [granularity, setGranularity] = useState<ReportPeriodGranularity>("month");
   const [reportLayers, setReportLayers] = useState<ReportLayers>(DEFAULT_REPORT_LAYERS);
   const [layersFilterOpen, setLayersFilterOpen] = useState(false);
-  /** Твёрдая линия — факт; пунктир — сумма выбранных слоёв (факт + планы). */
+  /** Твёрдая линия — факт; пунктир — сумма выбранных слоёв (факт + планы + бюджеты). */
   const showFactSeries = reportLayers.fact;
-  const showCombinedSeries = reportLayers.planned || reportLayers.overdue;
+  const showCombinedSeries =
+    reportLayers.planned || reportLayers.overdue || reportLayers.budgets;
   const reportLayersSelectedKeys = useMemo(
     () =>
       new Set<string>(
@@ -1263,11 +1610,20 @@ export default function IncomeExpenseDynamicsPage() {
     [reportLayers]
   );
   const toggleReportLayerKey = useCallback((key: string) => {
-    if (key !== "fact" && key !== "planned" && key !== "overdue") return;
+    if (
+      key !== "fact" &&
+      key !== "planned" &&
+      key !== "overdue" &&
+      key !== "budgets"
+    ) {
+      return;
+    }
     setReportLayers((prev) => {
       const next = { ...prev, [key]: !prev[key] };
       // Хотя бы один слой должен остаться выбранным.
-      if (!next.fact && !next.planned && !next.overdue) return prev;
+      if (!next.fact && !next.planned && !next.overdue && !next.budgets) {
+        return prev;
+      }
       return next;
     });
   }, []);
@@ -1312,6 +1668,12 @@ export default function IncomeExpenseDynamicsPage() {
   }, []);
   const [clickedChartPeriodKeys, setClickedChartPeriodKeys] = useState<string[]>([]);
   const [expandedCategoryId, setExpandedCategoryId] = useState<number | null>(null);
+  const [expandedPlates, setExpandedPlates] = useState<Set<"income" | "expense">>(
+    () => new Set()
+  );
+  const [expandedCategoryIds, setExpandedCategoryIds] = useState<Set<number>>(
+    () => new Set()
+  );
 
   useEffect(() => {
     if (!session) return;
@@ -1323,12 +1685,16 @@ export default function IncomeExpenseDynamicsPage() {
       fetchItems({ includeClosed: true, includeArchived: true }),
       fetchCategories(),
       fetchCounterparties().catch(() => []),
+      fetchBudgets().catch(() => []),
+      fetchBudgetProgress().catch(() => []),
     ])
-      .then(([itemsData, categoryData, counterpartiesData]) => {
+      .then(([itemsData, categoryData, counterpartiesData, budgetsData, budgetProgressData]) => {
         if (!active) return;
         setItems(itemsData);
         setCategoryNodes(categoryData);
         setCounterparties(counterpartiesData);
+        setBudgets(budgetsData);
+        setBudgetProgress(budgetProgressData);
       })
       .catch((e: unknown) => {
         if (!active) return;
@@ -1449,6 +1815,35 @@ export default function IncomeExpenseDynamicsPage() {
       ),
     [filterCategoryPaths]
   );
+  const categoryFilterOptions = useMemo(() => {
+    const list: {
+      key: string;
+      id: number;
+      l1: string;
+      l2: string;
+      l3: string;
+      label: string;
+      leafLabel: string;
+    }[] = [];
+    categoryLookup.idToPath.forEach((path, id) => {
+      const l1 = path[0] ?? "";
+      const l2 = path[1] ?? "";
+      const l3 = path[2] ?? "";
+      if (!l1) return;
+      list.push({
+        key: makeCategoryPathKey(l1, l2, l3),
+        id,
+        l1,
+        l2,
+        l3,
+        label: [l1, l2, l3].filter(Boolean).join(" / "),
+        leafLabel: l3 || l2 || l1,
+      });
+    });
+    return list.sort((a, b) =>
+      a.leafLabel.localeCompare(b.leafLabel, "ru", { sensitivity: "base" })
+    );
+  }, [categoryLookup]);
   const selectedCategoryFilterOptions = useMemo(() => {
     const options: CategoryPathOption[] = [];
     selectedCategoryFilterKeys.forEach((key) => {
@@ -1599,14 +1994,18 @@ export default function IncomeExpenseDynamicsPage() {
       chartDone,
       (async () => {
         try {
-          const [itemsData, categoryData, counterpartiesData] = await Promise.all([
+          const [itemsData, categoryData, counterpartiesData, budgetsData, budgetProgressData] = await Promise.all([
             fetchItems({ includeClosed: true, includeArchived: true }),
             fetchCategories(),
             fetchCounterparties().catch(() => []),
+            fetchBudgets().catch(() => []),
+            fetchBudgetProgress().catch(() => []),
           ]);
           setItems(itemsData);
           setCategoryNodes(categoryData);
           setCounterparties(counterpartiesData);
+          setBudgets(budgetsData);
+          setBudgetProgress(budgetProgressData);
         } catch {
           // На экране остаются уже загруженные справочники.
         }
@@ -1858,6 +2257,29 @@ export default function IncomeExpenseDynamicsPage() {
     [itemsById, chartRatesByDate]
   );
 
+  const budgetGapEntries = useMemo(() => {
+    if (!reportLayers.budgets) return [];
+    return buildCurrentBudgetGapEntries({
+      budgets,
+      progress: budgetProgress,
+      layers: reportLayers,
+      todayKey,
+      categoryLookup,
+      categoryDescendantsMap,
+      transactions: visibleChartTxList,
+      toRubCents: sumTxToRubCents,
+    });
+  }, [
+    budgets,
+    budgetProgress,
+    reportLayers,
+    todayKey,
+    categoryLookup,
+    categoryDescendantsMap,
+    visibleChartTxList,
+    sumTxToRubCents,
+  ]);
+
   const categoryById = useMemo(() => buildCategoryIndex(categoryNodes), [categoryNodes]);
 
   const chartSumsByPeriodIncome = useMemo(() => {
@@ -1936,8 +2358,21 @@ export default function IncomeExpenseDynamicsPage() {
       const cents = sumTxToRubCents(tx);
       if (cents > 0) map.set(periodKey, (map.get(periodKey) ?? 0) + cents);
     });
+    budgetGapEntries.forEach((entry) => {
+      if (entry.direction !== "INCOME") return;
+      const periodKey = getPeriodKey(entry.endKey, granularity);
+      if (!map.has(periodKey)) return;
+      map.set(periodKey, (map.get(periodKey) ?? 0) + entry.gapCents);
+    });
     return map;
-  }, [visibleChartTxList, chartPeriodPoints, resolveForecastTxPeriodKey, sumTxToRubCents]);
+  }, [
+    visibleChartTxList,
+    chartPeriodPoints,
+    resolveForecastTxPeriodKey,
+    sumTxToRubCents,
+    budgetGapEntries,
+    granularity,
+  ]);
 
   const chartSumsByPeriodForecastExpense = useMemo(() => {
     const map = new Map<string, number>();
@@ -1953,8 +2388,21 @@ export default function IncomeExpenseDynamicsPage() {
       const cents = sumTxToRubCents(tx);
       if (cents > 0) map.set(periodKey, (map.get(periodKey) ?? 0) + cents);
     });
+    budgetGapEntries.forEach((entry) => {
+      if (entry.direction !== "EXPENSE") return;
+      const periodKey = getPeriodKey(entry.endKey, granularity);
+      if (!map.has(periodKey)) return;
+      map.set(periodKey, (map.get(periodKey) ?? 0) + entry.gapCents);
+    });
     return map;
-  }, [visibleChartTxList, chartPeriodPoints, resolveForecastTxPeriodKey, sumTxToRubCents]);
+  }, [
+    visibleChartTxList,
+    chartPeriodPoints,
+    resolveForecastTxPeriodKey,
+    sumTxToRubCents,
+    budgetGapEntries,
+    granularity,
+  ]);
 
   const chartDataIncome = useMemo(() => {
     return chartPeriodPoints.map((p) => ({
@@ -2057,7 +2505,16 @@ export default function IncomeExpenseDynamicsPage() {
 
   const width = chartSize.width;
   const height = chartSize.height;
-  const padding = { top: 24, right: 0, bottom: 44, left: 0 };
+  const horizontalPadding = Math.max(
+    16,
+    Math.min(56, Math.round(width * 0.055))
+  );
+  const padding = {
+    top: 24,
+    right: horizontalPadding,
+    bottom: 44,
+    left: horizontalPadding,
+  };
   const innerWidth = width - padding.left - padding.right;
   const innerHeight = height - padding.top - padding.bottom;
   const isBoth = reportKind === "BOTH";
@@ -2068,28 +2525,46 @@ export default function IncomeExpenseDynamicsPage() {
   const balanceValues = chartDataBalance.map((d) => d.balanceRubCents / 100);
   const forecastIncomeValues = chartDataForecastIncome.map((d) => d.sumRubCents / 100);
   const forecastExpenseValues = chartDataForecastExpense.map((d) => d.sumRubCents / 100);
-  const allValues = forecastValues.length ? [...chartValues, ...forecastValues] : chartValues;
-  const maxChartVal = allValues.length ? Math.max(...allValues, 0) : 0;
-  // Масштаб по выбранным слоям: если «Факт» выключен, ориентируемся на пунктир.
-  const scaleIncomeValues = showFactSeries ? incomeValues : forecastIncomeValues;
-  const scaleExpenseValues = showFactSeries ? expenseValues : forecastExpenseValues;
-  const scaleBalanceValues = showFactSeries
-    ? balanceValues
-    : forecastIncomeValues.map((value, index) => value - (forecastExpenseValues[index] ?? 0));
-  const minBalanceVal = isBoth && scaleBalanceValues.length ? Math.min(...scaleBalanceValues, 0) : 0;
-  const maxIncomeExpense = isBoth
-    ? Math.max(
-        ...(scaleIncomeValues.length ? scaleIncomeValues : [0]),
-        ...(scaleExpenseValues.length ? scaleExpenseValues : [0]),
+  const forecastBalanceValues = forecastIncomeValues.map(
+    (value, index) => value - (forecastExpenseValues[index] ?? 0)
+  );
+  // Масштаб строго по всем отрисованным сериям: верхняя точка — на верхней
+  // границе области графика, нижняя — на нижней, без пустых полей.
+  const plottedValues: number[] = [];
+  if (showFactSeries) {
+    if (isBoth) {
+      // Столбцы баланса рисуются от нуля, поэтому ноль входит в диапазон.
+      plottedValues.push(...incomeValues, ...expenseValues, ...balanceValues, 0);
+    } else {
+      plottedValues.push(...chartValues);
+    }
+  }
+  if (showCombinedSeries) {
+    if (isBoth) {
+      plottedValues.push(
+        ...forecastIncomeValues,
+        ...forecastExpenseValues,
+        ...forecastBalanceValues,
         0
-      )
-    : maxChartVal;
-  const rangePadding = Math.max(Math.max(maxChartVal, maxIncomeExpense) * 0.12, 1);
-  const paddedMax = maxIncomeExpense + rangePadding;
-  const paddedMin = isBoth ? Math.min(minBalanceVal - rangePadding, 0) : 0;
-  const chartTicks = buildChartTicks(paddedMin, paddedMax);
-  const chartMin = chartTicks[0] ?? paddedMin;
-  const chartMax = chartTicks[chartTicks.length - 1] ?? paddedMax;
+      );
+    } else {
+      plottedValues.push(...forecastValues);
+    }
+  }
+  let chartMin = plottedValues.length
+    ? plottedValues.reduce((min, value) => (value < min ? value : min), Infinity)
+    : 0;
+  let chartMax = plottedValues.length
+    ? plottedValues.reduce((max, value) => (value > max ? value : max), -Infinity)
+    : 0;
+  if (chartMax === chartMin) {
+    if (chartMax === 0) {
+      chartMax = 1;
+    } else {
+      chartMin = Math.min(chartMin, 0);
+      chartMax = Math.max(chartMax, 0);
+    }
+  }
   const todayPeriodKey = getPeriodKey(todayKey, granularity);
   const actualLastIndex = (() => {
     for (let i = chartData.length - 1; i >= 0; i--) {
@@ -2157,7 +2632,10 @@ export default function IncomeExpenseDynamicsPage() {
       })
     : [];
   const baselineValue = 0;
-  const baselineY = valueToY(0);
+  const baselineY = Math.max(
+    padding.top,
+    Math.min(padding.top + innerHeight, valueToY(0))
+  );
   const chartLinePath = buildLinePath(chartPointsActualOnly);
   const chartLinePathForecast = chartPointsForecast.length > 0 ? buildLinePath(chartPointsForecast) : null;
   const chartAreaPath = buildAreaPath(chartPointsActualOnly, baselineY);
@@ -2174,19 +2652,51 @@ export default function IncomeExpenseDynamicsPage() {
         const progress = chartDataBalance.length <= 1 ? 0 : index / (chartDataBalance.length - 1);
         const x = padding.left + innerWidth * progress;
         const periodSpan = chartDataBalance.length <= 1 ? innerWidth : innerWidth / (chartDataBalance.length - 1);
-        const barWidth = Math.max(4, periodSpan * 0.35);
-        const barCenterX = x;
-        const balanceRub = point.balanceRubCents / 100;
+        const maxBarWidth = Math.max(4, 2 * (padding.left - 4));
+        const barWidth = Math.max(
+          4,
+          Math.min(periodSpan * 0.35, maxBarWidth)
+        );
         const yZero = baselineY;
-        const yBalance = valueToY(balanceRub);
-        const barTop = Math.min(yZero, yBalance);
-        const barBottom = Math.max(yZero, yBalance);
-        const barHeight = Math.max(2, barBottom - barTop);
+        const makeBarPart = (value: number, partX: number, partWidth: number) => {
+          const yValue = valueToY(value);
+          const top = Math.min(yZero, yValue);
+          const bottom = Math.max(yZero, yValue);
+          return {
+            x: partX,
+            y: top,
+            width: partWidth,
+            height: Math.max(2, bottom - top),
+            value,
+          };
+        };
+        const balanceRub = point.balanceRubCents / 100;
+        const forecastIncome = chartDataForecastIncome[index];
+        const forecastExpense = chartDataForecastExpense[index];
+        const hasFactPart = showFactSeries;
+        const hasPlanPart =
+          showCombinedSeries &&
+          forecastIncome != null &&
+          forecastExpense != null;
+        const partCount = (hasFactPart ? 1 : 0) + (hasPlanPart ? 1 : 0);
+        const partWidth = barWidth / Math.max(1, partCount);
+        const barLeft = x - barWidth / 2;
+        const factPart = hasFactPart
+          ? makeBarPart(balanceRub, barLeft, partWidth)
+          : null;
+        const planValue =
+          (forecastIncome?.sumRubCents ?? 0) / 100 -
+          (forecastExpense?.sumRubCents ?? 0) / 100;
+        const planPart = hasPlanPart
+          ? makeBarPart(
+              planValue,
+              barLeft + (hasFactPart ? partWidth : 0),
+              partWidth
+            )
+          : null;
         return {
-          x: barCenterX - barWidth / 2,
-          y: barTop,
-          width: barWidth,
-          height: barHeight,
+          fact: factPart,
+          plan: planPart,
           balanceRubCents: point.balanceRubCents,
           balanceRub,
         };
@@ -2195,10 +2705,7 @@ export default function IncomeExpenseDynamicsPage() {
   const periodMarks = buildPeriodMarks(
     chartData.map((d) => ({
       periodKey: d.periodKey,
-      label:
-        granularity === "week"
-          ? (d.periodKey.match(/W(\d{2})$/)?.[1] ?? d.label)
-          : d.label,
+      label: formatAxisPeriodLabel(d.periodKey, granularity),
     })),
     width,
     padding
@@ -2469,24 +2976,25 @@ export default function IncomeExpenseDynamicsPage() {
     </>
   );
 
-  const historyChipOptions: { value: HistoryPresetKey; label: string }[] = [
-    { value: "all", label: "Всё" },
-    { value: "last_month", label: "Мес" },
-    { value: "last_quarter", label: "Квартал" },
-    { value: "last_year", label: "Год" },
-    { value: "custom", label: "Свой" },
-  ];
-  const forecastChipOptions: { value: ForecastPresetKey; label: string }[] = [
-    { value: "next_month", label: "Мес" },
-    { value: "next_quarter", label: "Квартал" },
-    { value: "next_year", label: "Год" },
-    { value: "custom", label: "Свой" },
-  ];
-
   const viewOptions = [
-    { value: "BOTH" as const, label: "Доход и расход", activeColor: undefined },
-    { value: "INCOME" as const, label: "Доход", activeColor: TX_HEADER_INCOME_BG },
-    { value: "EXPENSE" as const, label: "Расход", activeColor: TX_HEADER_EXPENSE_BG },
+    {
+      value: "BOTH" as const,
+      label: "Доход и расход",
+      activeColor: undefined,
+      iconSrc: FILTER_CHIP_ICON_SRC.cashflow,
+    },
+    {
+      value: "INCOME" as const,
+      label: "Доход",
+      activeColor: TX_HEADER_INCOME_BG,
+      iconSrc: FILTER_CHIP_ICON_SRC.income,
+    },
+    {
+      value: "EXPENSE" as const,
+      label: "Расход",
+      activeColor: TX_HEADER_EXPENSE_BG,
+      iconSrc: FILTER_CHIP_ICON_SRC.expense,
+    },
   ];
 
   const granularityOptions = [
@@ -2522,6 +3030,48 @@ export default function IncomeExpenseDynamicsPage() {
     triggerChartRefetch();
   }, [triggerChartRefetch]);
 
+  const periodRangeIsDefault =
+    historyPreset === "last_month" && forecastPreset === "next_month";
+
+  const applyPeriodRange = useCallback(
+    (range: { startKey: string; endKey: string }) => {
+      if (!range.startKey) return;
+      const end = range.endKey || range.startKey;
+      setHistoryPreset("custom");
+      setForecastPreset("custom");
+      setRangeStart(range.startKey);
+      setRangeEnd(end);
+    },
+    []
+  );
+
+  const todayDate = parseDateKey(todayKey);
+  const weekRange = {
+    startKey: toDateKey(
+      new Date(
+        todayDate.getFullYear(),
+        todayDate.getMonth(),
+        todayDate.getDate() - 6
+      )
+    ),
+    endKey: todayKey,
+  };
+  const monthRange = {
+    startKey: toDateKey(
+      new Date(todayDate.getFullYear(), todayDate.getMonth(), 1)
+    ),
+    endKey: toDateKey(
+      new Date(todayDate.getFullYear(), todayDate.getMonth() + 1, 0)
+    ),
+  };
+  const periodPresetValue =
+    rangeStartKey === weekRange.startKey && rangeEndKey === weekRange.endKey
+      ? "week"
+      : rangeStartKey === monthRange.startKey &&
+          rangeEndKey === monthRange.endKey
+        ? "month"
+        : "custom";
+
   const quickFilterBar = (
     <SimpleMobileFilterBar
       filtersActive={hasAnyFilter}
@@ -2534,17 +3084,16 @@ export default function IncomeExpenseDynamicsPage() {
           active={reportKind === option.value}
           activeColor={option.activeColor}
           onClick={() => setReportKind(option.value)}
+          iconSrc={option.iconSrc}
         />
       ))}
-      {granularityOptions.map((option) => (
-        <QuickFilterChip
-          key={option.value}
-          label={option.label}
-          ariaLabel={option.ariaLabel}
-          active={granularity === option.value}
-          onClick={() => setGranularity(option.value)}
-        />
-      ))}
+      <ReportPeriodChip
+        startKey={rangeStartKey}
+        endKey={rangeEndKey}
+        active={!periodRangeIsDefault}
+        onClick={() => setPeriodSheetOpen(true)}
+        icon={<ReportFilterChipIcon src="/images/assistant-prompts/scheduled.png" />}
+      />
       <QuickFilterChip
         label={
           detailFilterCount > 0
@@ -2555,40 +3104,17 @@ export default function IncomeExpenseDynamicsPage() {
         showChevron
         onClick={openFiltersPanel}
         ariaLabel="Фильтры детализации: активы, контрагенты, категории"
+        icon={<ReportFilterChipIcon src="/images/navigation/assets.png" />}
       />
       <QuickFilterChip
         label="Слои"
         active={reportLayersFilterActive}
         showChevron
         onClick={() => setLayersFilterOpen(true)}
-        ariaLabel="Фильтр сумм отчёта: факт, текущий и просроченный план"
+        ariaLabel="Фильтр сумм отчёта: факт, планы и бюджеты"
+        icon={<ReportFilterChipIcon src="/images/ui/filter.png" />}
       />
     </SimpleMobileFilterBar>
-  );
-
-  const customDateFields = (
-    <div className="grid gap-4">
-      {historyPreset === "custom" && (
-        <DateField
-          label="Диапазон от"
-          min={rangeMinStartKey || undefined}
-          value={rangeStart}
-          onChange={(e) => {
-            const next = e.target.value;
-            setRangeStart(next);
-            if (rangeEnd && next && rangeEnd < next) setRangeEnd(next);
-          }}
-        />
-      )}
-      {forecastPreset === "custom" && (
-        <DateField
-          label="Диапазон до"
-          min={rangeStartKey || undefined}
-          value={rangeEnd}
-          onChange={(e) => setRangeEnd(e.target.value)}
-        />
-      )}
-    </div>
   );
 
   const settingsForm = (
@@ -2604,6 +3130,7 @@ export default function IncomeExpenseDynamicsPage() {
             value: option.value,
             label: option.label,
             activeColor: option.activeColor,
+            iconSrc: option.iconSrc,
           }))}
           value={reportKind}
           onChange={(next) => {
@@ -2616,66 +3143,58 @@ export default function IncomeExpenseDynamicsPage() {
 
       <FilterSectionTitle
         title="Период"
-        iconSrc="/images/ui/calendar.png"
+        iconSrc="/images/assistant-prompts/scheduled.png"
+        showReset={!periodRangeIsDefault}
+        onReset={() => {
+          setHistoryPreset("last_month");
+          setForecastPreset("next_month");
+        }}
+      >
+        <div className="flex flex-wrap gap-2">
+          <QuickFilterChip
+            label="Неделя"
+            active={periodPresetValue === "week"}
+            onClick={() => applyPeriodRange(weekRange)}
+            iconSrc={FILTER_CHIP_ICON_SRC.period}
+          />
+          <QuickFilterChip
+            label="Месяц"
+            active={periodPresetValue === "month"}
+            onClick={() => applyPeriodRange(monthRange)}
+            iconSrc={FILTER_CHIP_ICON_SRC.period}
+          />
+          <QuickFilterChip
+            label={formatReportPeriodChipLabel(rangeStartKey, rangeEndKey)}
+            active={periodPresetValue === "custom" && !periodRangeIsDefault}
+            showChevron
+            onClick={() => setPeriodSheetOpen(true)}
+            iconSrc={FILTER_CHIP_ICON_SRC.period}
+          />
+        </div>
+      </FilterSectionTitle>
+
+      <FilterSectionTitle
+        title="Разбивка"
+        iconSrc="/images/transaction-type/actual.png"
         showReset={granularity !== "month"}
         onReset={() => setGranularity("month")}
       >
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Период">
+        <div
+          className="flex flex-wrap gap-2"
+          role="group"
+          aria-label="Разбивка по периодам"
+        >
           {granularityOptions.map((option) => (
             <QuickFilterChip
               key={option.value}
               label={option.fullLabel}
               active={granularity === option.value}
               onClick={() => setGranularity(option.value)}
+              iconSrc={FILTER_CHIP_ICON_SRC.actual}
             />
           ))}
         </div>
       </FilterSectionTitle>
-
-      <FilterSectionTitle
-        title="История"
-        iconSrc="/images/transaction-type/actual.png"
-        showReset={historyPreset !== "last_month"}
-        onReset={() => setHistoryPreset("last_month")}
-      >
-        <div className="flex flex-wrap gap-2" role="group" aria-label="История">
-          {historyChipOptions.map((option) => (
-            <QuickFilterChip
-              key={option.value}
-              label={option.label}
-              active={historyPreset === option.value}
-              onClick={() => setHistoryPreset(option.value)}
-            />
-          ))}
-        </div>
-      </FilterSectionTitle>
-
-      <FilterSectionTitle
-        title="Прогноз"
-        iconSrc="/images/transaction-type/planned.png"
-        showReset={forecastPreset !== "next_month"}
-        onReset={() => setForecastPreset("next_month")}
-      >
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Прогноз">
-          {forecastChipOptions.map((option) => (
-            <QuickFilterChip
-              key={option.value}
-              label={option.label}
-              active={forecastPreset === option.value}
-              onClick={() => setForecastPreset(option.value)}
-            />
-          ))}
-        </div>
-      </FilterSectionTitle>
-
-      {(historyPreset === "custom" || forecastPreset === "custom") && (
-        <FilterSectionTitle
-          title="Диапазон дат"
-          iconSrc="/images/assistant-prompts/scheduled.png"
-        >
-          {customDateFields}
-        </FilterSectionTitle>
-      )}
 
       <FilterSectionTitle
         title="Слои"
@@ -2691,6 +3210,15 @@ export default function IncomeExpenseDynamicsPage() {
               ariaLabel={option.description}
               active={reportLayers[option.key as ReportLayerKey]}
               onClick={() => toggleReportLayerKey(option.key)}
+              iconSrc={
+                option.key === "fact"
+                  ? FILTER_CHIP_ICON_SRC.actual
+                  : option.key === "budgets"
+                    ? FILTER_CHIP_ICON_SRC.goals
+                    : option.key === "overdue"
+                      ? FILTER_CHIP_ICON_SRC.statusPending
+                      : FILTER_CHIP_ICON_SRC.planned
+              }
             />
           ))}
         </div>
@@ -2706,27 +3234,44 @@ export default function IncomeExpenseDynamicsPage() {
           triggerChartRefetch();
         }}
       >
-        <ItemSelector
-          items={itemsForSelector}
-          selectedIds={Array.from(selectedItemIds)}
-          onChange={(ids) => {
-            setSelectedItemIds(new Set(ids));
+        <PopularFilterChips
+          options={itemsForSelector}
+          getOptionKey={(item) => item.id}
+          getOptionLabel={(item) => item.name}
+          getOptionCount={(item) => itemTxCounts.get(item.id) ?? 0}
+          selectedKeys={new Set<string | number>(selectedItemIds)}
+          onToggleKey={(key) => {
+            const id = Number(key);
+            setSelectedItemIds((prev) => {
+              const next = new Set(prev);
+              if (next.has(id)) next.delete(id);
+              else next.add(id);
+              return next;
+            });
             triggerChartRefetch();
           }}
-          selectionMode="multi"
-          placeholder="Начните вводить название"
+          otherLabel="Другие активы"
+          otherIconSrc="/images/navigation/assets.png"
+          searchPlaceholder="Активы и обязательства"
           emptyMessage="Нет активов"
           noResultsMessage="Ничего не найдено"
-          getItemTypeLabel={getItemTypeLabel}
-          getItemKind={resolveItemEffectiveKind}
-          getCounterpartyForItemId={getCounterpartyForItemId}
-          apiBase={API_BASE}
-          getBankLogoUrl={itemBankLogoUrl}
-          getBankName={itemBankName}
-          getItemBalance={getItemDisplayBalanceCents}
-          itemCounts={itemTxCounts}
-          resetSignal={itemFilterResetKey}
-          ariaLabel="Активы и обязательства"
+          renderChipIcon={(item) => (
+            <AssetItemIcon
+              item={item}
+              counterparty={getCounterpartyForItemId(item.id)}
+              apiBase={API_BASE}
+              size={16}
+              fallbackIconColor={ACTIVE_TEXT_DARK}
+            />
+          )}
+          renderSearchOption={(item) => (
+            <MobileAssetSearchOption
+              item={item}
+              counterparty={getCounterpartyForItemId(item.id)}
+              getBalanceCents={getItemDisplayBalanceCents}
+              apiBase={API_BASE}
+            />
+          )}
         />
       </FilterSectionTitle>
 
@@ -2739,18 +3284,48 @@ export default function IncomeExpenseDynamicsPage() {
           triggerChartRefetch();
         }}
       >
-        <CounterpartySelector
-          counterparties={selectableCounterparties}
-          selectedIds={Array.from(selectedCounterpartyIds)}
-          onChange={(ids) => {
-            setSelectedCounterpartyIds(new Set(ids));
+        <PopularFilterChips
+          options={selectableCounterparties}
+          getOptionKey={(cp) => cp.id}
+          getOptionLabel={(cp) => buildCounterpartyDisplayName(cp)}
+          getOptionCount={(cp) => counterpartyTxCounts.get(cp.id) ?? 0}
+          selectedKeys={new Set<string | number>(selectedCounterpartyIds)}
+          onToggleKey={(key) => {
+            const id = Number(key);
+            setSelectedCounterpartyIds((prev) => {
+              const next = new Set(prev);
+              if (next.has(id)) next.delete(id);
+              else next.add(id);
+              return next;
+            });
             triggerChartRefetch();
           }}
-          selectionMode="multi"
-          placeholder="Выберите"
-          counterpartyCounts={counterpartyTxCounts}
-          showChips={true}
-          apiBase={API_BASE}
+          otherLabel="Другие контрагенты"
+          otherIconSrc="/images/navigation/contacts.png"
+          searchPlaceholder="Контрагент"
+          emptyMessage="Нет контрагентов"
+          noResultsMessage="Ничего не найдено"
+          renderChipIcon={(cp) => (
+            <CounterpartyIconImage
+              counterparty={cp}
+              apiBase={API_BASE}
+              size={16}
+              fallbackIconColor={ACTIVE_TEXT_DARK}
+            />
+          )}
+          renderSearchOption={(cp) => (
+            <>
+              <CounterpartyIconImage
+                counterparty={cp}
+                apiBase={API_BASE}
+                size={32}
+                fallbackIconColor={ACTIVE_TEXT_DARK}
+              />
+              <span className="min-w-0 flex-1 break-words text-base">
+                {buildCounterpartyDisplayName(cp)}
+              </span>
+            </>
+          )}
         />
       </FilterSectionTitle>
 
@@ -2763,14 +3338,50 @@ export default function IncomeExpenseDynamicsPage() {
           triggerChartRefetch();
         }}
       >
-        <CategorySelector
-          categoryNodes={categoryNodes}
-          selectedPathKeys={selectedCategoryFilterKeys}
-          onTogglePath={toggleCategoryFilterSelection}
-          selectionMode="multi"
-          placeholder="Поиск категории"
-          showChips={true}
-          categoryCounts={categoryTxCountsById}
+        <PopularFilterChips
+          options={categoryFilterOptions}
+          getOptionKey={(opt) => opt.key}
+          getOptionLabel={(opt) => opt.label}
+          getChipLabel={(opt) => opt.leafLabel}
+          getOptionCount={(opt) => categoryTxCountsById.get(opt.id) ?? 0}
+          selectedKeys={new Set<string | number>(selectedCategoryFilterKeys)}
+          onToggleKey={(key) => {
+            const option = categoryFilterOptions.find((opt) => opt.key === key);
+            if (!option) return;
+            toggleCategoryFilterSelection({
+              l1: option.l1,
+              l2: option.l2,
+              l3: option.l3,
+            });
+          }}
+          otherLabel="Другие категории"
+          otherIconSrc="/images/navigation/categories.png"
+          searchPlaceholder="Категория"
+          emptyMessage="Нет категорий"
+          noResultsMessage="Ничего не найдено"
+          renderChipIcon={(opt) => (
+            <CategoryIconImage
+              categoryId={opt.id}
+              categoryLookup={categoryLookup}
+              apiBase={API_BASE}
+              size={16}
+              fallbackIconColor={ACTIVE_TEXT_DARK}
+            />
+          )}
+          renderSearchOption={(opt) => (
+            <>
+              <CategoryIconImage
+                categoryId={opt.id}
+                categoryLookup={categoryLookup}
+                apiBase={API_BASE}
+                size={32}
+                fallbackIconColor={ACTIVE_TEXT_DARK}
+              />
+              <span className="min-w-0 flex-1 break-words text-base">
+                {opt.label}
+              </span>
+            </>
+          )}
         />
       </FilterSectionTitle>
     </>
@@ -2783,26 +3394,6 @@ export default function IncomeExpenseDynamicsPage() {
         ? actualLastIndex
         : Math.max(0, chartData.length - 1);
   const readoutPeriod = chartData[readoutIndex] ?? null;
-  const readoutIsForecast =
-    readoutPeriod != null && readoutPeriod.periodKey > todayPeriodKey;
-  const readoutLabel = readoutPeriod
-    ? granularity === "week"
-      ? formatWeekPeriodAsDateRange(readoutPeriod.periodKey)
-      : readoutPeriod.label
-    : "";
-  const readoutIncomeCents = showFactSeries
-    ? (chartDataIncome[readoutIndex]?.sumRubCents ?? 0)
-    : (chartDataForecastIncome[readoutIndex]?.sumRubCents ?? 0);
-  const readoutExpenseCents = showFactSeries
-    ? (chartDataExpense[readoutIndex]?.sumRubCents ?? 0)
-    : (chartDataForecastExpense[readoutIndex]?.sumRubCents ?? 0);
-  const readoutBalanceCents = showFactSeries
-    ? (chartDataBalance[readoutIndex]?.balanceRubCents ?? 0)
-    : (chartDataForecastIncome[readoutIndex]?.sumRubCents ?? 0) -
-      (chartDataForecastExpense[readoutIndex]?.sumRubCents ?? 0);
-  const readoutMainCents = showFactSeries
-    ? (chartData[readoutIndex]?.sumRubCents ?? 0)
-    : (chartDataForecast[readoutIndex]?.sumRubCents ?? 0);
 
   const selectedDotIndex =
     hoverIndex != null
@@ -2818,76 +3409,306 @@ export default function IncomeExpenseDynamicsPage() {
     ? chartPointsExpense
     : chartPointsForecastExpense;
 
-  const legendItems = isBoth
-    ? [
-        ...(showFactSeries
-          ? [
-              { label: "Доход", color: GREEN },
-              { label: "Расход", color: RED },
-            ]
-          : []),
-        ...(showCombinedSeries
-          ? [
-              { label: "Доход (план)", color: GREEN, dashed: true },
-              { label: "Расход (план)", color: RED, dashed: true },
-            ]
-          : []),
-      ]
-    : [
-        ...(showFactSeries
-          ? [
-              {
-                label: reportKind === "INCOME" ? "Доход" : "Расход",
-                color: chartColor,
-              },
-            ]
-          : []),
-        ...(showCombinedSeries
-          ? [{ label: "План", color: chartColor, dashed: true }]
-          : []),
-      ];
-
-  const summaryStats = [
+  const periodIndexByKey = useMemo(
+    () => new Map(chartPeriodPoints.map((p, i) => [p.periodKey, i])),
+    [chartPeriodPoints]
+  );
+  const useForecastForPlates = showCombinedSeries;
+  const plateValueAt = (
+    metricKey: "income" | "expense" | "balance",
+    periodKey: string
+  ): number | null => {
+    const idx = periodIndexByKey.get(periodKey);
+    if (idx == null) return null;
+    if (metricKey === "balance") {
+      if (useForecastForPlates) {
+        return (
+          (chartDataForecastIncome[idx]?.sumRubCents ?? 0) -
+          (chartDataForecastExpense[idx]?.sumRubCents ?? 0)
+        );
+      }
+      return chartDataBalance[idx]?.balanceRubCents ?? 0;
+    }
+    if (metricKey === "income") {
+      return useForecastForPlates
+        ? (chartDataForecastIncome[idx]?.sumRubCents ?? 0)
+        : (chartDataIncome[idx]?.sumRubCents ?? 0);
+    }
+    return useForecastForPlates
+      ? (chartDataForecastExpense[idx]?.sumRubCents ?? 0)
+      : (chartDataExpense[idx]?.sumRubCents ?? 0);
+  };
+  const visibleClickedPeriodKeys = clickedChartPeriodKeys.filter((pk) =>
+    periodIndexByKey.has(pk)
+  );
+  const platePeriodKeys =
+    visibleClickedPeriodKeys.length > 0
+      ? visibleClickedPeriodKeys
+      : readoutPeriod?.periodKey
+        ? [readoutPeriod.periodKey]
+        : [];
+  const plateFreeRemainderValues = platePeriodKeys.map((periodKey) => {
+    const income = plateValueAt("income", periodKey);
+    const expense = plateValueAt("expense", periodKey);
+    if (income == null || expense == null) return null;
+    return income - expense;
+  });
+  const allPlateMetrics = [
     {
-      label: "Максимум",
-      value: chartTotalAndAverage.maxRubCents,
-      forecastValue: chartTotalAndAverage.maxForecastRubCents,
+      key: "income" as const,
+      title: "Доход",
+      gradient: INCOME_SECTION_GRADIENT,
+      positiveIsGood: true,
     },
     {
-      label: "Среднее",
-      value: chartTotalAndAverage.averageRubCents,
-      forecastValue: chartTotalAndAverage.averageForecastRubCents,
-    },
-    {
-      label: "Минимум",
-      value: chartTotalAndAverage.minRubCents,
-      forecastValue: chartTotalAndAverage.minForecastRubCents,
-    },
-  ];
-
-  const bothSummaryMetrics = [
-    {
-      key: "income",
-      label: "Доход",
-      color: GREEN,
-      actual: chartTotalAndAverage.totalIncomeRubCents,
-      forecast: chartTotalAndAverage.totalForecastIncomeRubCents,
-    },
-    {
-      key: "expense",
-      label: "Расход",
-      color: RED,
-      actual: chartTotalAndAverage.totalExpenseRubCents,
-      forecast: chartTotalAndAverage.totalForecastExpenseRubCents,
-    },
-    {
-      key: "balance",
-      label: "Остаток",
-      color: "#B7A8FF",
-      actual: chartTotalAndAverage.totalBalanceRubCents,
-      forecast: chartTotalAndAverage.totalForecastBalanceRubCents,
+      key: "expense" as const,
+      title: "Расход",
+      gradient: LIABILITY_SECTION_GRADIENT,
+      positiveIsGood: false,
     },
   ];
+  const plateMetrics = isBoth
+    ? allPlateMetrics
+    : allPlateMetrics.filter(
+        (metric) =>
+          metric.key === (reportKind === "INCOME" ? "income" : "expense")
+      );
+  const platesGridClass = "flex flex-col gap-3";
+
+  const plateLinkPeriodRange = (() => {
+    const ranges = platePeriodKeys
+      .map((periodKey) => getPeriodDateRange(periodKey, granularity))
+      .filter(
+        (range): range is { startKey: string; endKey: string } => range != null
+      );
+    if (ranges.length === 0) return null;
+    return {
+      startKey: ranges.reduce(
+        (min, range) => (range.startKey < min ? range.startKey : min),
+        ranges[0].startKey
+      ),
+      endKey: ranges.reduce(
+        (max, range) => (range.endKey > max ? range.endKey : max),
+        ranges[0].endKey
+      ),
+    };
+  })();
+  const plateLinkBucket: CashflowPresetBucket = (() => {
+    const { fact, planned, overdue } = reportLayers;
+    if (!overdue) {
+      if (fact && planned) return "fact_plan";
+      if (fact) return "actual";
+      return "planned";
+    }
+    if (fact && planned) return "fact_plan_overdue";
+    if (fact) return "fact_overdue";
+    if (planned) return "planned_overdue";
+    return "overdue";
+  })();
+
+  const togglePlateExpanded = (key: "income" | "expense") => {
+    setExpandedPlates((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+  const toggleCategoryExpanded = (id: number) => {
+    setExpandedCategoryIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+  const filterCategoryNodesByActiveIds = (
+    nodes: CategoryNode[],
+    direction: "INCOME" | "EXPENSE",
+    activeIds: Set<number>
+  ): CategoryNode[] =>
+    nodes.flatMap((node) => {
+      if (
+        node.enabled === false ||
+        node.archived_at ||
+        (node.scope !== direction && node.scope !== "BOTH")
+      ) {
+        return [];
+      }
+      const children = node.children
+        ? filterCategoryNodesByActiveIds(node.children, direction, activeIds)
+        : [];
+      if (!activeIds.has(node.id) && children.length === 0) return [];
+      const next: CategoryNode = { ...node };
+      if (children.length > 0) next.children = children;
+      else delete next.children;
+      return [next];
+    });
+
+  const activeCategoryIdsForDirection = (direction: "INCOME" | "EXPENSE") => {
+    const ids = new Set<number>();
+    const periodKeySet = new Set(platePeriodKeys);
+    if (periodKeySet.size === 0) return ids;
+    visibleChartTxList.forEach((tx) => {
+      if (tx.is_split_parent || tx.direction !== direction) return;
+      if (tx.category_id == null) return;
+      const dateKey = toTxDateKey(tx.transaction_date, tx.timezone);
+      if (!dateKey) return;
+      const periodKey = isOpenPlannedTransaction(tx)
+        ? resolveOpenPlanForecastPeriodKey({
+            planDateKey: dateKey,
+            todayKey,
+            granularity,
+            chartPeriodKeys: platePeriodKeys,
+          })
+        : getPeriodKey(dateKey, granularity);
+      if (!periodKey || !periodKeySet.has(periodKey)) return;
+      const currencyCode =
+        itemsById.get(tx.primary_item_id)?.currency_code ?? "RUB";
+      if (getRubEquivalentCents(tx, currencyCode, chartRatesByDate) === null) {
+        return;
+      }
+      ids.add(tx.category_id);
+    });
+    return ids;
+  };
+
+  const plateCategoryBreakdownIncome = useMemo(() => {
+    if (platePeriodKeys.length === 0) {
+      return {
+        rows: [] as CategoryRow[],
+        totals: new Map<number, Record<string, number>>(),
+      };
+    }
+    return buildCategoryBreakdownByPeriod(
+      visibleChartTxList,
+      "INCOME",
+      platePeriodKeys,
+      granularity,
+      itemsById,
+      chartRatesByDate,
+      categoryById,
+      todayKey
+    );
+  }, [
+    platePeriodKeys,
+    visibleChartTxList,
+    granularity,
+    itemsById,
+    chartRatesByDate,
+    categoryById,
+    todayKey,
+  ]);
+  const plateCategoryBreakdownExpense = useMemo(() => {
+    if (platePeriodKeys.length === 0) {
+      return {
+        rows: [] as CategoryRow[],
+        totals: new Map<number, Record<string, number>>(),
+      };
+    }
+    return buildCategoryBreakdownByPeriod(
+      visibleChartTxList,
+      "EXPENSE",
+      platePeriodKeys,
+      granularity,
+      itemsById,
+      chartRatesByDate,
+      categoryById,
+      todayKey
+    );
+  }, [
+    platePeriodKeys,
+    visibleChartTxList,
+    granularity,
+    itemsById,
+    chartRatesByDate,
+    categoryById,
+    todayKey,
+  ]);
+  const incomeCategoryTree = filterCategoryNodesByActiveIds(
+    categoryNodes,
+    "INCOME",
+    activeCategoryIdsForDirection("INCOME")
+  );
+  const expenseCategoryTree = filterCategoryNodesByActiveIds(
+    categoryNodes,
+    "EXPENSE",
+    activeCategoryIdsForDirection("EXPENSE")
+  );
+
+  const renderGrowthBadge = (percent: number | null, positiveIsGood: boolean) => {
+    if (percent == null) return null;
+    const good = percent !== 0 ? (percent > 0) === positiveIsGood : null;
+    return (
+      <span
+        className={`${CHIP_SHELL_CLASS} tabular-nums`}
+        style={{
+          backgroundColor:
+            good == null
+              ? "rgba(148, 163, 184, 0.22)"
+              : good
+                ? GREEN_FILL
+                : RED_FILL,
+          color: "rgba(255, 255, 255, 0.75)",
+        }}
+      >
+        <span
+          className="font-semibold"
+          style={{
+            color:
+              good == null
+                ? "rgba(255, 255, 255, 0.75)"
+                : good
+                  ? GREEN
+                  : RED,
+          }}
+        >
+          {formatChangePercent(percent)}
+        </span>
+      </span>
+    );
+  };
+
+  const renderAmountFlow = (
+    values: (number | null)[],
+    positiveIsGood: boolean
+  ) => {
+    const percent =
+      values.length === 2 &&
+      values[0] != null &&
+      values[1] != null &&
+      values[0] !== 0
+        ? ((values[1] - values[0]) / Math.abs(values[0])) * 100
+        : null;
+    if (values.length === 2) {
+      return (
+        <>
+          <span className="whitespace-nowrap">
+            {values[0] == null ? "–" : formatSignedValue(values[0], formatRub)}
+          </span>
+          <ArrowRight
+            className="size-3.5 shrink-0 opacity-80"
+            strokeWidth={1.8}
+            aria-hidden
+          />
+          <span className="whitespace-nowrap">
+            {values[1] == null ? "–" : formatSignedValue(values[1], formatRub)}
+          </span>
+          {renderGrowthBadge(percent, positiveIsGood)}
+        </>
+      );
+    }
+    if (values.length === 1) {
+      return (
+        <span className="whitespace-nowrap">
+          {values[0] == null ? "–" : formatSignedValue(values[0], formatRub)}
+        </span>
+      );
+    }
+    return null;
+  };
+
+  const chartBusy = loading || chartDataLoading;
 
   return (
     <>
@@ -2905,6 +3726,23 @@ export default function IncomeExpenseDynamicsPage() {
           </ReportPanel>
         )}
 
+        {chartBusy ? (
+          <>
+            <Skeleton
+              className="h-[480px] w-full rounded-lg sm:h-[660px]"
+              aria-hidden
+            />
+            <div className={platesGridClass} aria-hidden>
+              {plateMetrics.map((metric) => (
+                <Skeleton
+                  key={metric.key}
+                  className="h-[84px] w-full rounded-lg"
+                />
+              ))}
+            </div>
+          </>
+        ) : (
+          <>
         <ReportPanel padded>
           {chartMissingRates && (
             <div
@@ -2918,106 +3756,10 @@ export default function IncomeExpenseDynamicsPage() {
             </div>
           )}
 
-          {rangeStartKey && rangeEndKey && (
-            <div className="flex flex-col gap-4">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
-                <div className="min-w-0">
-                  <div
-                    className="text-xs font-medium"
-                    style={{ color: PLACEHOLDER_COLOR_DARK }}
-                  >
-                    Период
-                  </div>
-                  <div
-                    className="mt-0.5 text-sm font-medium tabular-nums"
-                    style={{ color: ACTIVE_TEXT_DARK }}
-                  >
-                    {formatReportPeriodShort(rangeStartKey, rangeEndKey)}
-                  </div>
-                </div>
-
-                {isBoth ? (
-                  <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start sm:gap-6">
-                    {bothSummaryMetrics.map((metric) => (
-                      <div
-                        key={metric.key}
-                        className="flex items-center justify-between gap-3 sm:flex-col sm:items-start sm:gap-0.5"
-                      >
-                        <span
-                          className="text-xs sm:text-[11px]"
-                          style={{ color: PLACEHOLDER_COLOR_DARK }}
-                        >
-                          {metric.label}
-                        </span>
-                        <span
-                          className="text-[16px] font-semibold leading-tight tabular-nums sm:text-[21px]"
-                          style={{ color: metric.color }}
-                        >
-                          {renderTotalPair(metric.actual, metric.forecast)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="flex min-w-0 flex-col items-start gap-0.5 sm:items-end">
-                    <span
-                      className="text-xs sm:text-[11px]"
-                      style={{ color: PLACEHOLDER_COLOR_DARK }}
-                    >
-                      {reportKind === "INCOME" ? "Доход" : "Расход"} за период
-                    </span>
-                    <span
-                      className="text-[26px] font-semibold leading-tight tabular-nums sm:text-[34px]"
-                      style={{
-                        color: showFactSeries ? chartColor : ACTIVE_TEXT_DARK,
-                      }}
-                    >
-                      {renderTotalPair(
-                        chartTotalAndAverage.totalRubCents,
-                        chartTotalAndAverage.totalForecastRubCents
-                      )}
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                {summaryStats.map((stat) => (
-                  <div
-                    key={stat.label}
-                    className="flex min-w-0 items-center gap-1.5 text-xs"
-                  >
-                    <span
-                      className="shrink-0"
-                      style={{ color: PLACEHOLDER_COLOR_DARK }}
-                    >
-                      {stat.label}
-                    </span>
-                    <span
-                      className="rounded-md px-2 py-0.5 tabular-nums"
-                      style={{
-                        backgroundColor: BACKGROUND_DT,
-                        color: ACTIVE_TEXT_DARK,
-                      }}
-                    >
-                      {renderTotalPair(stat.value, stat.forecastValue)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div
-            className="relative mt-4 w-full min-w-0"
-            style={{
-              opacity: chartDataLoading ? 0.6 : 1,
-              transition: "opacity 0.2s",
-            }}
-          >
+          <div className="relative w-full min-w-0">
             {!rangeStartKey || !rangeEndKey ? (
               <div
-                className="flex h-[240px] flex-col items-center justify-center gap-2 text-center sm:h-[320px]"
+                className="flex h-[480px] flex-col items-center justify-center gap-2 text-center sm:h-[660px]"
               >
                 <p
                   className="text-sm font-medium"
@@ -3033,8 +3775,8 @@ export default function IncomeExpenseDynamicsPage() {
                   доходов и расходов.
                 </p>
               </div>
-            ) : chartData.length === 0 && !chartDataLoading ? (
-              <div className="flex h-[240px] flex-col items-center justify-center gap-2 text-center sm:h-[320px]">
+            ) : chartData.length === 0 ? (
+              <div className="flex h-[480px] flex-col items-center justify-center gap-2 text-center sm:h-[660px]">
                 <p
                   className="text-sm font-medium"
                   style={{ color: ACTIVE_TEXT_DARK }}
@@ -3051,41 +3793,9 @@ export default function IncomeExpenseDynamicsPage() {
               </div>
             ) : chartData.length > 0 ? (
               <>
-                <ReportChartReadout
-                  dateLabel={readoutLabel}
-                  sublabel={readoutPeriod ? (readoutIsForecast ? "прогноз" : "факт") : undefined}
-                  right={
-                    readoutPeriod ? (
-                      isBoth ? (
-                        <div className="flex flex-col items-end gap-0.5 text-[12px] leading-4 tabular-nums sm:text-[13px]">
-                          <span style={{ color: GREEN }}>
-                            Доход {formatChartRub(readoutIncomeCents)}
-                          </span>
-                          <span style={{ color: RED }}>
-                            Расход {formatChartRub(readoutExpenseCents)}
-                          </span>
-                          <span style={{ color: "#B7A8FF" }}>
-                            Остаток {formatChartRub(readoutBalanceCents)}
-                          </span>
-                        </div>
-                      ) : (
-                        <span
-                          className="font-medium"
-                          style={{
-                            color: showFactSeries ? chartColor : ACTIVE_TEXT_DARK,
-                          }}
-                        >
-                          {formatChartRub(readoutMainCents)}
-                        </span>
-                      )
-                    ) : null
-                  }
-                />
-                <ReportChartLegend items={legendItems} className="mb-2" />
-
                 <div
                   ref={setChartRef}
-                  className="relative h-[240px] w-full min-w-0 sm:h-[320px]"
+                  className="relative h-[480px] w-full min-w-0 sm:h-[660px]"
                 >
                   <svg
                     ref={svgRef}
@@ -3160,19 +3870,35 @@ export default function IncomeExpenseDynamicsPage() {
 
                     {isBoth ? (
                       <>
-                        {showFactSeries &&
-                          balanceBars.map((bar, idx) => (
-                            <rect
-                              key={`balance-${idx}`}
-                              x={bar.x}
-                              y={bar.y}
-                              width={bar.width}
-                              height={bar.height}
-                              fill={ACCENT}
-                              fillOpacity={0.2}
-                              rx={3}
-                            />
-                          ))}
+                        {balanceBars.map((bar, idx) => (
+                          <Fragment key={`balance-${idx}`}>
+                            {bar.fact && (
+                              <rect
+                                x={bar.fact.x}
+                                y={bar.fact.y}
+                                width={bar.fact.width}
+                                height={bar.fact.height}
+                                fill={ACCENT}
+                                fillOpacity={0.2}
+                                rx={3}
+                              />
+                            )}
+                            {bar.plan && (
+                              <rect
+                                x={bar.plan.x}
+                                y={bar.plan.y}
+                                width={bar.plan.width}
+                                height={bar.plan.height}
+                                fill="none"
+                                stroke={ACCENT}
+                                strokeOpacity={0.75}
+                                strokeWidth={1.5}
+                                strokeDasharray="4 3"
+                                rx={3}
+                              />
+                            )}
+                          </Fragment>
+                        ))}
                         {showFactSeries && chartAreaPathIncome && (
                           <path
                             d={chartAreaPathIncome}
@@ -3277,19 +4003,12 @@ export default function IncomeExpenseDynamicsPage() {
                     )}
 
                     {arrowFromFirstToSecond && (() => {
-                      const {
-                        x1,
-                        y1,
-                        x2,
-                        y2,
-                        midX,
-                        growthRubCents,
-                        growthPercent,
-                      } = arrowFromFirstToSecond;
+                      const { x1, y1, x2, y2, growthRubCents } =
+                        arrowFromFirstToSecond;
                       const inset = 14;
                       const yTop = padding.top + 8;
                       const pathD = `M ${x1} ${y1 + inset} L ${x1} ${yTop} L ${x2} ${yTop} L ${x2} ${y2 - inset}`;
-                      const positiveIsGood = reportKind === "INCOME";
+                      const positiveIsGood = reportKind !== "EXPENSE";
                       const arrowColor =
                         (growthRubCents >= 0) === positiveIsGood ? GREEN : RED;
                       const markerEnd =
@@ -3307,19 +4026,6 @@ export default function IncomeExpenseDynamicsPage() {
                             strokeLinejoin="round"
                             markerEnd={markerEnd}
                           />
-                          <text
-                            x={midX}
-                            y={yTop - 10}
-                            textAnchor="middle"
-                            fontSize="11"
-                            fontWeight={500}
-                            fill={arrowColor}
-                          >
-                            {formatSignedValue(growthRubCents, (v) =>
-                              formatRub(v)
-                            )}{" "}
-                            ({formatGrowthPercent(growthPercent)})
-                          </text>
                         </g>
                       );
                     })()}
@@ -3430,53 +4136,238 @@ export default function IncomeExpenseDynamicsPage() {
                     ))}
                   </svg>
                 </div>
-                <ReportChartHint>
-                  Нажмите на период, чтобы открыть детализацию по категориям.
-                  Два выбранных периода сравниваются между собой.
-                </ReportChartHint>
+                {(() => {
+                  const renderPeriodChip = (
+                    periodKey: string,
+                    selected: boolean
+                  ) => {
+                    const label = formatFullPeriodLabel(periodKey, granularity);
+                    const className =
+                      "inline-flex h-10 shrink-0 items-center gap-1.5 rounded-[9px] px-2 text-xs font-medium leading-none text-white/95 transition-transform active:scale-[0.97] max-[350px]:gap-1 max-[350px]:px-1 max-[350px]:text-[10px] min-[380px]:px-2.5 min-[380px]:text-sm min-[460px]:h-11 min-[460px]:gap-2 min-[460px]:px-3.5 min-[460px]:text-base sm:h-12 sm:rounded-[11px] sm:px-5 sm:text-lg";
+                    const content = (
+                      <>
+                        <Image
+                          src="/images/assistant-prompts/scheduled.png"
+                          alt=""
+                          width={20}
+                          height={20}
+                          unoptimized
+                          draggable={false}
+                          className="size-3.5 shrink-0 object-contain max-[350px]:size-3 min-[380px]:size-4 min-[460px]:size-5"
+                        />
+                        <span className="whitespace-nowrap">{label}</span>
+                      </>
+                    );
+                    if (selected) {
+                      return (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setClickedChartPeriodKeys((prev) =>
+                              prev.filter((key) => key !== periodKey)
+                            )
+                          }
+                          aria-label={`Убрать период ${label}`}
+                          className={className}
+                          style={{ backgroundColor: ACCENT2 }}
+                        >
+                          {content}
+                        </button>
+                      );
+                    }
+                    return (
+                      <span
+                        className={className}
+                        style={{ backgroundColor: ACCENT_FILL_LIGHT }}
+                      >
+                        {content}
+                      </span>
+                    );
+                  };
+                  if (visibleClickedPeriodKeys.length > 0) {
+                    return (
+                      <div className="mt-3 flex flex-nowrap items-center justify-center gap-1.5 max-[350px]:gap-1 sm:gap-2">
+                        {visibleClickedPeriodKeys.map((periodKey, index) => (
+                          <Fragment key={periodKey}>
+                            {index > 0 ? (
+                              <ArrowRight
+                                className="size-3.5 shrink-0 text-white/60 max-[350px]:size-3 min-[460px]:size-4 sm:size-5"
+                                strokeWidth={1.8}
+                                aria-hidden
+                              />
+                            ) : null}
+                            {renderPeriodChip(periodKey, true)}
+                          </Fragment>
+                        ))}
+                      </div>
+                    );
+                  }
+                  if (!readoutPeriod?.periodKey) return null;
+                  return (
+                    <div className="mt-3 flex items-center justify-center">
+                      {renderPeriodChip(readoutPeriod.periodKey, false)}
+                    </div>
+                  );
+                })()}
               </>
             ) : null}
           </div>
         </ReportPanel>
 
-        {clickedChartPeriodKeys.length >= 1 &&
-          (reportKind === "BOTH" ||
-            reportKind === "INCOME" ||
-            reportKind === "EXPENSE") && (
-            <CategoryBreakdownTable
-              reportKind={reportKind}
-              clickedPeriodKeys={clickedChartPeriodKeys}
-              chartPeriodPoints={chartPeriodPoints}
-              granularity={granularity}
-              todayKey={todayKey}
-              categoryBreakdownIncome={categoryBreakdownIncome}
-              categoryBreakdownExpense={categoryBreakdownExpense}
-              chartTxList={visibleChartTxList}
-              itemsById={itemsById}
-              counterparties={counterparties}
-              chartRatesByDate={chartRatesByDate}
-              categoryById={categoryById}
-              categoryLookup={categoryLookup}
-              categoryDescendantsMap={categoryDescendantsMap}
-              expandedCategoryId={expandedCategoryId}
-              setExpandedCategoryId={setExpandedCategoryId}
-              onClose={() => setClickedChartPeriodKeys([])}
-              formatPeriodLabel={(pk) => {
-                const p = chartPeriodPoints.find((pt) => pt.periodKey === pk);
-                if (p)
-                  return granularity === "week"
-                    ? formatWeekPeriodAsDateRange(pk)
-                    : p.label;
-                return granularity === "week"
-                  ? formatWeekPeriodAsDateRange(pk)
-                  : pk;
-              }}
-            />
-          )}
+        {chartData.length > 0 && !error ? (
+          <div className={platesGridClass}>
+            {plateMetrics.map((metric) => {
+              const values = platePeriodKeys.map((periodKey) =>
+                plateValueAt(metric.key, periodKey)
+              );
+              const plateKey = metric.key;
+              const isExpanded = expandedPlates.has(plateKey);
+              const toggle = () => togglePlateExpanded(plateKey);
+              const sign = plateKey === "income" ? "+" : "−";
+              const signColor = plateKey === "income" ? GREEN : RED;
+              const headerContent = (
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <span
+                    className="shrink-0 text-[28px] font-semibold leading-7"
+                    style={{ color: signColor }}
+                  >
+                    {sign}
+                  </span>
+                  <div
+                    className={cn(
+                      "flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 font-semibold leading-7 tabular-nums",
+                      values.length > 1
+                        ? "text-lg sm:text-[28px]"
+                        : "text-[24px] sm:text-[28px]"
+                    )}
+                    style={{ color: signColor }}
+                  >
+                    {renderAmountFlow(values, metric.positiveIsGood)}
+                  </div>
+                </div>
+              );
+              const breakdown =
+                metric.key === "income"
+                  ? plateCategoryBreakdownIncome
+                  : plateCategoryBreakdownExpense;
+              const treeNodes =
+                metric.key === "income"
+                  ? incomeCategoryTree
+                  : expenseCategoryTree;
+              return (
+                <MobileCardPress
+                  key={metric.key}
+                  className="overflow-hidden rounded-[10px]"
+                >
+                  <div
+                    className="flex items-center gap-3 px-6 py-[18px]"
+                    style={{ background: metric.gradient }}
+                  >
+                    <button
+                      type="button"
+                      onClick={toggle}
+                      aria-expanded={isExpanded}
+                      aria-label={
+                        isExpanded
+                          ? `Свернуть ${metric.title.toLowerCase()}`
+                          : `Раскрыть ${metric.title.toLowerCase()}`
+                      }
+                      className="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:outline-none"
+                    >
+                      {headerContent}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={toggle}
+                      aria-label={
+                        isExpanded
+                          ? `Свернуть ${metric.title.toLowerCase()}`
+                          : `Раскрыть ${metric.title.toLowerCase()}`
+                      }
+                      aria-expanded={isExpanded}
+                      className="grid size-9 shrink-0 place-items-center text-white/85"
+                    >
+                      <Image
+                        src="/images/navigation/expand.png"
+                        alt=""
+                        width={24}
+                        height={24}
+                        unoptimized
+                        draggable={false}
+                        className={cn(
+                          "size-6 object-contain transition-transform",
+                          isExpanded && "rotate-180"
+                        )}
+                      />
+                    </button>
+                  </div>
+                  {isExpanded ? (
+                    <div
+                      className="px-6 py-[18px]"
+                      style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+                    >
+                      {treeNodes.length === 0 ? (
+                        <p className="text-sm leading-4 text-white/55">
+                          Нет операций
+                        </p>
+                      ) : (
+                        <ReportCategoryTree
+                          nodes={treeNodes}
+                          direction={
+                            metric.key === "income" ? "INCOME" : "EXPENSE"
+                          }
+                          categoryLookup={categoryLookup}
+                          apiBase={API_BASE}
+                          totals={breakdown.totals}
+                          periodKeys={platePeriodKeys}
+                          expandedIds={expandedCategoryIds}
+                          onToggle={toggleCategoryExpanded}
+                          linkPeriodRange={plateLinkPeriodRange}
+                          linkBucket={plateLinkBucket}
+                        />
+                      )}
+                    </div>
+                  ) : null}
+                </MobileCardPress>
+              );
+            })}
+            {(() => {
+              const referenceValue =
+                [...plateFreeRemainderValues]
+                  .reverse()
+                  .find((value): value is number => value != null) ?? 0;
+              const isNegative = referenceValue < 0;
+              const tone = isNegative ? RED : GREEN;
+              const fill = isNegative
+                ? "rgba(251, 76, 79, 0.22)"
+                : "rgba(52, 211, 153, 0.22)";
+              return (
+                <div className="flex justify-center">
+                  <div
+                    className="inline-flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-[9px] px-3.5 py-1.5 text-xl font-semibold leading-7 tabular-nums sm:text-2xl"
+                    style={{ backgroundColor: fill, color: tone }}
+                  >
+                    {renderAmountFlow(plateFreeRemainderValues, true)}
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        ) : null}
+          </>
+        )}
       </ReportPage>
       <ReportFilterPortal active={hasAnyFilter} onReset={resetAllFilters}>
         {settingsForm}
       </ReportFilterPortal>
+      <PeriodRangeSheet
+        open={periodSheetOpen}
+        onOpenChange={setPeriodSheetOpen}
+        startKey={rangeStartKey}
+        endKey={rangeEndKey}
+        onApply={applyPeriodRange}
+        title="Период"
+      />
       <WidgetFilterDialog
         open={layersFilterOpen}
         onOpenChange={setLayersFilterOpen}

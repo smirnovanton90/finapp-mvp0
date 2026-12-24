@@ -2,10 +2,11 @@
 
 import { MobileFilterChips } from "@/components/mobile-filter-chips";
 import { FilterSectionTitle } from "@/components/filter-section-title";
+import { FILTER_CHIP_ICON_SRC } from "@/components/quick-filter-chip";
 
 const CREATOR_OPTIONS = [
-  { value: "mine", label: "Мои" },
-  { value: "finatik", label: "Финатик" },
+  { value: "mine", label: "Мои", iconSrc: FILTER_CHIP_ICON_SRC.creator },
+  { value: "finatik", label: "Финатик", iconSrc: FILTER_CHIP_ICON_SRC.finatik },
 ];
 
 export function CreatorFilterSection({

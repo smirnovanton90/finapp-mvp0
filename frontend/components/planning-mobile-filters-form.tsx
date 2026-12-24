@@ -7,6 +7,7 @@ import {
 } from "@/components/mobile-filter-chips";
 import { PopularFilterChips } from "@/components/popular-filter-chips";
 import { FilterSectionTitle } from "@/components/filter-section-title";
+import { FILTER_CHIP_ICON_SRC } from "@/components/quick-filter-chip";
 import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { CounterpartyIconImage } from "@/components/counterparty-icon-image";
@@ -172,16 +173,19 @@ export function PlanningMobileFiltersForm(props: PlanningMobileFiltersFormProps)
               value: "INCOME",
               label: "Доход",
               activeColor: DIRECTION_CHIP_ACTIVE_COLORS.INCOME,
+              iconSrc: FILTER_CHIP_ICON_SRC.income,
             },
             {
               value: "EXPENSE",
               label: "Расход",
               activeColor: DIRECTION_CHIP_ACTIVE_COLORS.EXPENSE,
+              iconSrc: FILTER_CHIP_ICON_SRC.expense,
             },
             {
               value: "TRANSFER",
               label: "Перевод",
               activeColor: DIRECTION_CHIP_ACTIVE_COLORS.TRANSFER,
+              iconSrc: FILTER_CHIP_ICON_SRC.transfer,
             },
           ]}
           value={props.selectedDirections}
@@ -253,6 +257,7 @@ export function PlanningMobileFiltersForm(props: PlanningMobileFiltersFormProps)
             )
           }
           otherLabel="Другие"
+          otherIconSrc={FILTER_CHIP_ICON_SRC.netWorth}
           searchPlaceholder="Актив / пассив"
           emptyMessage="Нет активов или обязательств"
           renderChipIcon={(item) => (
@@ -294,6 +299,7 @@ export function PlanningMobileFiltersForm(props: PlanningMobileFiltersFormProps)
             props.setSelectedCategoryFilterKeys(next);
           }}
           otherLabel="Другие категории"
+          otherIconSrc={FILTER_CHIP_ICON_SRC.categories}
           searchPlaceholder="Категория"
           emptyMessage="Нет категорий"
           renderChipIcon={(opt) =>
@@ -342,6 +348,7 @@ export function PlanningMobileFiltersForm(props: PlanningMobileFiltersFormProps)
             )
           }
           otherLabel="Другие контрагенты"
+          otherIconSrc={FILTER_CHIP_ICON_SRC.contacts}
           searchPlaceholder="Контрагент"
           emptyMessage="Нет контрагентов"
           renderChipIcon={(cp) => (
@@ -413,8 +420,8 @@ export function PlanningMobileFiltersForm(props: PlanningMobileFiltersFormProps)
         <MobileFilterChips
           multiple
           options={[
-            { value: "active", label: "Активный", activeColor: GREEN },
-            { value: "deleted", label: "Удалено", activeColor: RED },
+            { value: "active", label: "Активный", activeColor: GREEN, iconSrc: FILTER_CHIP_ICON_SRC.statusActive },
+            { value: "deleted", label: "Удалено", activeColor: RED, iconSrc: FILTER_CHIP_ICON_SRC.deleted },
           ]}
           value={statusValue}
           onChange={(next) => {

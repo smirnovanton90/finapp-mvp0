@@ -45,13 +45,47 @@ function categoryPathLabel(
   return label || "-";
 }
 
+type BudgetAlertsCache = {
+  goals: BudgetOut[];
+  progressById: Map<number, BudgetProgress>;
+  categories: CategoryNode[];
+};
+
+const budgetAlertsCache = new Map<string, BudgetAlertsCache>();
+
+/** Прогревает данные бюджетных алертов до показа ленты. */
+export async function preloadAiChatBudgetAlerts(ids: number[]) {
+  const idsKey = ids.join(",");
+  if (ids.length > CHAT_CARD_LIMIT || budgetAlertsCache.has(idsKey)) return;
+  try {
+    const [goals, progress, categories] = await Promise.all([
+      fetchBudgets({ include_deleted: true }),
+      fetchBudgetProgress({ include_deleted: true, include_history: true }),
+      fetchCategories(),
+    ]);
+    budgetAlertsCache.set(idsKey, {
+      goals,
+      progressById: new Map(progress.map((row) => [row.goal_id, row])),
+      categories,
+    });
+  } catch {
+    /* ошибки игнорируем */
+  }
+}
+
 export function AiChatBudgetAlerts({ ids }: { ids: number[] }) {
   const router = useRouter();
-  const [goals, setGoals] = useState<BudgetOut[]>([]);
-  const [progressById, setProgressById] = useState<Map<number, BudgetProgress>>(new Map());
-  const [categories, setCategories] = useState<CategoryNode[]>([]);
   const idsKey = ids.join(",");
   const overLimit = ids.length > CHAT_CARD_LIMIT;
+  const [goals, setGoals] = useState<BudgetOut[]>(
+    () => budgetAlertsCache.get(idsKey)?.goals ?? []
+  );
+  const [progressById, setProgressById] = useState<Map<number, BudgetProgress>>(
+    () => budgetAlertsCache.get(idsKey)?.progressById ?? new Map()
+  );
+  const [categories, setCategories] = useState<CategoryNode[]>(
+    () => budgetAlertsCache.get(idsKey)?.categories ?? []
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -64,11 +98,17 @@ export function AiChatBudgetAlerts({ ids }: { ids: number[] }) {
           fetchCategories(),
         ]);
         if (cancelled) return;
-        setGoals(nextGoals);
-        setProgressById(new Map(progress.map((row) => [row.goal_id, row])));
-        setCategories(nextCategories);
+        const next: BudgetAlertsCache = {
+          goals: nextGoals,
+          progressById: new Map(progress.map((row) => [row.goal_id, row])),
+          categories: nextCategories,
+        };
+        budgetAlertsCache.set(idsKey, next);
+        setGoals(next.goals);
+        setProgressById(next.progressById);
+        setCategories(next.categories);
       } catch {
-        if (!cancelled) setGoals([]);
+        if (!cancelled && !budgetAlertsCache.has(idsKey)) setGoals([]);
       }
     })();
     return () => {

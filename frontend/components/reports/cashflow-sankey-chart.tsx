@@ -560,10 +560,17 @@ export function CashflowSankeyChart({
   const centerCx = center.x + center.width / 2;
   const centerMiddleY = center.y + center.height / 2;
   const centerAmountFontSize = isCompact ? 11 : 14;
-  const centerAmountY = centerMiddleY - (isCompact ? 6 : 8);
+  const centerAmountLabel = formatCompactRub(model.totalFlowRubCents);
+  const estimatedCenterTextWidth =
+    centerAmountLabel.length * centerAmountFontSize * 0.6;
   const currencyChipWidth = isCompact ? 26 : 34;
   const currencyChipHeight = isCompact ? 11 : 14;
-  const currencyChipY = centerMiddleY + (isCompact ? 16 : 22);
+  const currencyChipGap = isCompact ? 4 : 6;
+  const currencyChipCenterY =
+    centerMiddleY - (estimatedCenterTextWidth + currencyChipGap) / 2;
+  const currencyChipY = currencyChipCenterY - currencyChipHeight / 2;
+  const centerAmountY =
+    centerMiddleY + (currencyChipHeight + currencyChipGap) / 2;
   const currencyChipRadius = isCompact ? 3 : 4;
   const currencyChipFontSize = isCompact ? 6.5 : 8;
 
@@ -615,7 +622,7 @@ export function CashflowSankeyChart({
             className="select-none"
             transform={`rotate(-90 ${centerCx} ${centerAmountY})`}
           >
-            {formatCompactRub(model.totalFlowRubCents)}
+            {centerAmountLabel}
           </text>
           <g pointerEvents="none">
             <rect

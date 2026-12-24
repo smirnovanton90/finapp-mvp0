@@ -740,37 +740,108 @@ function cashflowPreviewRibbonPath(
 
 /** Компактный превью «Структуры денежных потоков»: мини-диаграмма Санкей. */
 function CashflowSankeyPreview() {
-  const viewHeight = 150;
-  const centerTop = 16;
-  const flowHeight = 118;
-  const gap = 6;
-  const leftX = 16;
-  const centerX = 148;
-  const centerWidth = 24;
-  const rightX = 296;
-  const leftShares = [46, 30, 24];
-  const leftColors = ["#34D399", "#2FC7A3", "#4FA8DC"];
-  const rightShares = [34, 26, 20, 20];
-  const rightColors = ["#FB4C4F", "#F08A5D", "#C95B7E", "#55C2A3"];
+  const uid = useId().replace(/:/g, "");
+  const viewWidth = 420;
+  const viewHeight = 130;
+  const centerX = 190;
+  const centerWidth = 40;
+  const centerTop = 18;
+  const flowHeight = 94;
+  const nodeWidth = 6;
+  const leftNodeX = 92;
+  const rightNodeX = 322;
+  const iconSize = 13;
+  const iconTextGap = 3;
+  const labelGap = 4;
+  const fontSize = 9;
+
+  const leftDefs: {
+    share: number;
+    color: string;
+    label: string;
+    icon: string;
+  }[] = [
+    {
+      share: 62,
+      color: "#34D399",
+      label: "Зарплата",
+      icon: "/icons-3d/categories/Briefcase.png",
+    },
+    {
+      share: 22,
+      color: "#2FC7A3",
+      label: "Проценты",
+      icon: "/icons-3d/categories/Percent.png",
+    },
+    {
+      share: 16,
+      color: "#4FA8DC",
+      label: "Подарки",
+      icon: "/icons-3d/categories/Heart.png",
+    },
+  ];
+  const rightDefs: {
+    share: number;
+    color: string;
+    label: string;
+    icon: string | null;
+  }[] = [
+    {
+      share: 26,
+      color: "#FB4C4F",
+      label: "Питание",
+      icon: "/icons-3d/categories/Utensils.png",
+    },
+    {
+      share: 18,
+      color: "#F08A5D",
+      label: "Транспорт",
+      icon: "/icons-3d/categories/Car.png",
+    },
+    {
+      share: 12,
+      color: "#C95B7E",
+      label: "Развлечения",
+      icon: "/icons-3d/categories/Gamepad2.png",
+    },
+    {
+      share: 8,
+      color: "#D9A441",
+      label: "Здоровье",
+      icon: "/icons-3d/categories/HeartPulse.png",
+    },
+    {
+      share: 36,
+      color: "#55C2A3",
+      label: "Остаток",
+      icon: null,
+    },
+  ];
 
   const buildSide = (
-    shares: number[],
-    colors: string[],
+    defs: {
+      share: number;
+      color: string;
+      label: string;
+      icon: string | null;
+    }[],
     x: number,
     side: "left" | "right"
   ) => {
-    const columnHeight = flowHeight + gap * Math.max(0, shares.length - 1);
+    const gap = side === "left" ? 5 : 4;
+    const columnHeight =
+      flowHeight + gap * Math.max(0, defs.length - 1);
     let cursorY = (viewHeight - columnHeight) / 2;
     let flowCursor = 0;
-    return shares.map((share, index) => {
-      const nodeHeight = (share / 100) * flowHeight;
+    return defs.map((def, index) => {
+      const nodeHeight = (def.share / 100) * flowHeight;
       const y = cursorY;
       const sliceTop = centerTop + flowCursor;
       const sliceBottom = sliceTop + nodeHeight;
       const path =
         side === "left"
           ? cashflowPreviewRibbonPath(
-              x + 8,
+              x + nodeWidth,
               y,
               y + nodeHeight,
               centerX,
@@ -787,32 +858,57 @@ function CashflowSankeyPreview() {
             );
       cursorY += nodeHeight + gap;
       flowCursor += nodeHeight;
+      const centerY = y + nodeHeight / 2;
+      const hasIcon = Boolean(def.icon);
+      const iconX = hasIcon
+        ? side === "left"
+          ? x - labelGap - iconSize
+          : x + nodeWidth + labelGap
+        : null;
+      const labelX =
+        iconX != null
+          ? side === "left"
+            ? iconX - iconTextGap
+            : iconX + iconSize + iconTextGap
+          : side === "left"
+            ? x - labelGap
+            : x + nodeWidth + labelGap;
       return {
         key: `${side}-${index}`,
-        color: colors[index] ?? "#94A3B8",
+        color: def.color,
+        label: def.label,
+        icon: def.icon,
         x,
         y,
-        width: 8,
+        width: nodeWidth,
         height: nodeHeight,
         path,
+        labelX,
+        labelY: centerY,
+        labelAnchor: (side === "left" ? "end" : "start") as
+          | "end"
+          | "start",
+        iconX,
+        iconY: centerY - iconSize / 2,
       };
     });
   };
 
-  const leftNodes = buildSide(leftShares, leftColors, leftX, "left");
-  const rightNodes = buildSide(rightShares, rightColors, rightX, "right");
+  const leftNodes = buildSide(leftDefs, leftNodeX, "left");
+  const rightNodes = buildSide(rightDefs, rightNodeX, "right");
+  const centerY = centerTop + flowHeight / 2;
 
   return (
     <div className="relative h-full w-full">
       <svg
-        viewBox={`0 0 320 ${viewHeight}`}
-        preserveAspectRatio="none"
+        viewBox={`0 0 ${viewWidth} ${viewHeight}`}
+        preserveAspectRatio="xMidYMid meet"
         className="h-full w-full"
         aria-hidden
       >
         <defs>
           <linearGradient
-            id="report-sankey-center"
+            id={`report-sankey-center-${uid}`}
             x1="0"
             y1="0"
             x2="0"
@@ -822,20 +918,12 @@ function CashflowSankeyPreview() {
             <stop offset="100%" stopColor={ACCENT} />
           </linearGradient>
         </defs>
-        {leftNodes.map((node) => (
+        {[...leftNodes, ...rightNodes].map((node) => (
           <path
             key={`link-${node.key}`}
             d={node.path}
             fill={node.color}
-            fillOpacity="0.42"
-          />
-        ))}
-        {rightNodes.map((node) => (
-          <path
-            key={`link-${node.key}`}
-            d={node.path}
-            fill={node.color}
-            fillOpacity="0.42"
+            fillOpacity="0.48"
           />
         ))}
         {leftNodes.map((node) => (
@@ -847,7 +935,7 @@ function CashflowSankeyPreview() {
             height={node.height}
             rx={node.width / 2}
             fill={node.color}
-            opacity="0.95"
+            opacity="0.96"
           />
         ))}
         <rect
@@ -855,8 +943,10 @@ function CashflowSankeyPreview() {
           y={centerTop}
           width={centerWidth}
           height={flowHeight}
-          rx="7"
-          fill="url(#report-sankey-center)"
+          rx="8"
+          fill={`url(#report-sankey-center-${uid})`}
+          stroke="rgba(255,255,255,0.2)"
+          strokeWidth="0.8"
         />
         {rightNodes.map((node) => (
           <rect
@@ -867,9 +957,65 @@ function CashflowSankeyPreview() {
             height={node.height}
             rx={node.width / 2}
             fill={node.color}
-            opacity="0.95"
+            opacity="0.96"
           />
         ))}
+        {[...leftNodes, ...rightNodes].map((node) => (
+          <g key={`label-${node.key}`}>
+            {node.iconX != null && node.icon ? (
+              <image
+                href={node.icon}
+                x={node.iconX}
+                y={node.iconY}
+                width={iconSize}
+                height={iconSize}
+                preserveAspectRatio="xMidYMid meet"
+              />
+            ) : null}
+            <text
+              x={node.labelX}
+              y={node.labelY}
+              textAnchor={node.labelAnchor}
+              dominantBaseline="central"
+              fontSize={fontSize}
+              fontWeight={500}
+              fill="rgba(255,255,255,0.84)"
+            >
+              {node.label}
+            </text>
+          </g>
+        ))}
+        <text
+          x={centerX + centerWidth / 2}
+          y={centerY - 12}
+          textAnchor="middle"
+          dominantBaseline="central"
+          fontSize={7.5}
+          fill="rgba(255,255,255,0.8)"
+        >
+          Общий
+        </text>
+        <text
+          x={centerX + centerWidth / 2}
+          y={centerY - 3}
+          textAnchor="middle"
+          dominantBaseline="central"
+          fontSize={7.5}
+          fill="rgba(255,255,255,0.8)"
+        >
+          поток
+        </text>
+        <text
+          x={centerX + centerWidth / 2}
+          y={centerY + 11}
+          textAnchor="middle"
+          dominantBaseline="central"
+          fontSize={8}
+          fontWeight={600}
+          fill="rgba(255,255,255,0.96)"
+        >
+          1,2 млн ₽
+        </text>
       </svg>
     </div>
   );

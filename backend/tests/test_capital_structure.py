@@ -56,6 +56,8 @@ def _item(
     card_account_id: int | None = None,
     card_kind: str | None = None,
     counterparty_id: int | None = None,
+    closed_at: datetime | None = None,
+    archived_at: datetime | None = None,
 ):
     return SimpleNamespace(
         id=item_id,
@@ -67,6 +69,8 @@ def _item(
         card_account_id=card_account_id,
         card_kind=card_kind,
         counterparty_id=counterparty_id,
+        closed_at=closed_at,
+        archived_at=archived_at,
     )
 
 
@@ -94,6 +98,69 @@ def _build(items, points_by_id, rates=None, report_date=TODAY):
         patch.object(main, "_get_fx_rate_for_date", side_effect=fake_rate),
     ):
         return main.build_capital_structure(_FakeDb(items), USER, report_date)
+
+
+class _EmptyQuery:
+    def filter(self, *args, **kwargs):
+        return self
+
+    def join(self, *args, **kwargs):
+        return self
+
+    def outerjoin(self, *args, **kwargs):
+        return self
+
+    def order_by(self, *args, **kwargs):
+        return self
+
+    def all(self):
+        return []
+
+
+class _EmptyDb:
+    def query(self, *args, **kwargs):
+        return _EmptyQuery()
+
+
+class CostHistoryClosedItemsTest(unittest.TestCase):
+    def test_closed_item_history_is_zero_from_close_date(self):
+        item = SimpleNamespace(
+            id=1,
+            kind="ASSET",
+            type_code="deposit",
+            name="Вклад",
+            currency_code="RUB",
+            open_date=date(2026, 12, 1),
+            history_status="HISTORICAL",
+            initial_balance_minor=100000,
+            current_balance_minor=100000,
+            primary_value_kind="BALANCE",
+            position_lots=None,
+            lot_size=None,
+            instrument_id=None,
+            instrument_board_id=None,
+            quantity_units=None,
+            opening_counterparty_item_id=None,
+            closed_at=datetime(2026, 12, 10, 0, 0),
+            archived_at=None,
+        )
+        with patch.object(main, "_get_fx_rate_for_date", return_value=1.0):
+            points = main._build_item_cost_history(
+                _EmptyDb(),
+                1,
+                item,
+                date(2026, 12, 8),
+                date(2026, 12, 12),
+                "Europe/Moscow",
+            )
+        by_date = {point.date: point for point in points}
+        self.assertEqual(by_date["2026-12-08"].balance_rub, 100000)
+        self.assertEqual(by_date["2026-12-09"].balance_rub, 100000)
+        for closed_day in ("2026-12-10", "2026-12-11", "2026-12-12"):
+            self.assertEqual(by_date[closed_day].balance_rub, 0)
+            self.assertEqual(by_date[closed_day].market_rub, 0)
+            self.assertEqual(by_date[closed_day].acquisition_rub, 0)
+            self.assertEqual(by_date[closed_day].invested_rub, 0)
 
 
 class BuildCapitalStructureTest(unittest.TestCase):
@@ -260,6 +327,51 @@ class BuildCapitalStructureTest(unittest.TestCase):
         self.assertEqual(out.date, date(2027, 1, 15))
         self.assertEqual(seen_dates, [TODAY])
         self.assertEqual(out.assets.total_rub_cents, 1_000_000)
+
+    def test_closed_and_archived_items_are_excluded_from_current_structure(self):
+        items = [
+            _item(1, "ASSET", "bank_account", "Активный счёт"),
+            _item(
+                2,
+                "ASSET",
+                "deposit",
+                "Закрытый вклад",
+                closed_at=datetime(2026, 12, 1, 0, 0),
+            ),
+            _item(
+                3,
+                "ASSET",
+                "deposit",
+                "Удалённый вклад",
+                archived_at=datetime(2026, 12, 1, 0, 0),
+            ),
+        ]
+        points = {
+            1: _point(balance=1_000_000),
+            2: _point(balance=5_000_000),
+            3: _point(balance=7_000_000),
+        }
+
+        out = _build(items, points, report_date=TODAY)
+
+        self.assertEqual(out.assets.total_rub_cents, 1_000_000)
+        self.assertEqual(out.net_rub_cents, 1_000_000)
+        names = [
+            item.name
+            for group in out.assets.groups
+            for item in group.items
+        ]
+        self.assertEqual(names, ["Активный счёт"])
+
+        # До даты закрытия вклад ещё входит в историческую структуру.
+        historical = _build(items, points, report_date=date(2026, 11, 30))
+        historical_names = {
+            item.name
+            for group in historical.assets.groups
+            for item in group.items
+        }
+        self.assertIn("Закрытый вклад", historical_names)
+        self.assertNotIn("Удалённый вклад", historical_names)
 
     def test_missing_rate_puts_item_into_unvalued_without_breaking_totals(self):
         items = [

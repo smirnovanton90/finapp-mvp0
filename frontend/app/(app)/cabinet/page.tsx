@@ -883,6 +883,11 @@ export default function CabinetPage() {
                   title: "Финансовые результаты",
                   description: "Уведомления о финансовых итогах прошедшей недели/месяца.",
                 },
+                {
+                  key: "monthly_summary_reminders_enabled" as const,
+                  title: "Итоги месяца",
+                  description: "1-го числа каждого месяца — напоминание посмотреть итоги прошедшего месяца.",
+                },
               ] as const
             ).map((row) => {
               const enabled = Boolean(notificationSettings?.[row.key]);
@@ -932,7 +937,8 @@ export default function CabinetPage() {
                           Boolean(next.upcoming_payment_reminders_enabled) ||
                           Boolean(next.budget_reminders_enabled) ||
                           Boolean(next.deposit_reminders_enabled) ||
-                          Boolean(next.period_summary_reminders_enabled);
+                          Boolean(next.period_summary_reminders_enabled) ||
+                          Boolean(next.monthly_summary_reminders_enabled);
                         if (checked && next.vapid_configured && isWebPushSupported()) {
                           const { public_key } = await fetchVapidPublicKey();
                           const sub = await subscribeBrowserPush(public_key);
@@ -1074,6 +1080,22 @@ export default function CabinetPage() {
                         />
                       ) : null}
                     </>
+                  ) : null}
+                  {row.key === "monthly_summary_reminders_enabled" ? (
+                    <NotificationClockFields
+                      time={notificationSettings.monthly_summary_reminder_time ?? "08:00"}
+                      timezone={
+                        notificationSettings.monthly_summary_reminder_timezone ??
+                        DEFAULT_TIMEZONE
+                      }
+                      disabled={notificationBusy}
+                      onTimeChange={(value) =>
+                        saveSchedule({ monthly_summary_reminder_time: value })
+                      }
+                      onTimezoneChange={(value) =>
+                        saveSchedule({ monthly_summary_reminder_timezone: value })
+                      }
+                    />
                   ) : null}
                 </div>
               ) : null}

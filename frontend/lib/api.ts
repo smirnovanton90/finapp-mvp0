@@ -1048,6 +1048,7 @@ export type NotificationSettingsOut = {
   upcoming_payment_reminders_enabled?: boolean;
   deposit_reminders_enabled?: boolean;
   period_summary_reminders_enabled?: boolean;
+  monthly_summary_reminders_enabled?: boolean;
   actualization_reminder_hour?: number;
   actualization_reminder_repeat?: string;
   planned_payment_reminder_hour?: number;
@@ -1061,6 +1062,9 @@ export type NotificationSettingsOut = {
   period_summary_hour?: number;
   period_summary_frequency?: string;
   period_summary_weekday?: number;
+  monthly_summary_reminder_hour?: number;
+  monthly_summary_reminder_time?: string;
+  monthly_summary_reminder_timezone?: string;
   actualization_reminder_time?: string;
   actualization_reminder_timezone?: string;
   planned_payment_reminder_time?: string;
@@ -1090,6 +1094,7 @@ export async function updateNotificationSettings(payload: {
   upcoming_payment_reminders_enabled?: boolean;
   deposit_reminders_enabled?: boolean;
   period_summary_reminders_enabled?: boolean;
+  monthly_summary_reminders_enabled?: boolean;
   actualization_reminder_hour?: number;
   actualization_reminder_repeat?: string;
   planned_payment_reminder_hour?: number;
@@ -1103,6 +1108,9 @@ export async function updateNotificationSettings(payload: {
   period_summary_hour?: number;
   period_summary_frequency?: string;
   period_summary_weekday?: number;
+  monthly_summary_reminder_hour?: number;
+  monthly_summary_reminder_time?: string;
+  monthly_summary_reminder_timezone?: string;
   actualization_reminder_time?: string;
   actualization_reminder_timezone?: string;
   planned_payment_reminder_time?: string;
@@ -3801,6 +3809,124 @@ export async function fetchCapitalChangeFactors(
   const res = await authFetch(`${API_BASE}/reports/capital-change-factors?${qs}`);
   if (!res.ok) throw new Error(await readError(res));
   return res.json() as Promise<CapitalChangeFactorsOut>;
+}
+
+export type MonthlySummaryBudgetOut = {
+  id: number;
+  name: string;
+  category_id: number;
+  direction: "INCOME" | "EXPENSE";
+  plan_rub_cents: number;
+  fact_rub_cents: number;
+  remaining_rub_cents: number;
+  overrun_rub_cents: number;
+  execution_percent: number | null;
+  is_overrun: boolean;
+};
+
+export type MonthlySummaryCategoryChangeOut = {
+  category_id: number | null;
+  category_name: string;
+  direction: "INCOME" | "EXPENSE";
+  current_rub_cents: number;
+  previous_rub_cents: number;
+  delta_rub_cents: number;
+};
+
+export type MonthlySummaryLargestPurchaseOut = {
+  transaction_id: number;
+  date: string;
+  amount_rub_cents: number;
+  amount_primary_minor: number;
+  currency_code: string;
+  comment: string | null;
+  category_id: number | null;
+  category_name: string | null;
+  item_id: number | null;
+  item_name: string | null;
+};
+
+export type MonthlySummaryOut = {
+  month: string;
+  month_label: string;
+  start_date: string;
+  end_date: string;
+  is_current: boolean;
+  comparison_month: string;
+  comparison_start_date: string;
+  comparison_end_date: string;
+  comparison_is_partial: boolean;
+  has_data: boolean;
+  income_rub_cents: number;
+  expense_rub_cents: number;
+  savings_rub_cents: number;
+  savings_rate_percent: number | null;
+  previous_income_rub_cents: number;
+  previous_expense_rub_cents: number;
+  previous_savings_rub_cents: number;
+  previous_savings_rate_percent: number | null;
+  income_delta_rub_cents: number;
+  expense_delta_rub_cents: number;
+  savings_delta_rub_cents: number;
+  net_worth_opening_rub_cents: number;
+  net_worth_closing_rub_cents: number;
+  net_worth_change_rub_cents: number;
+  previous_net_worth_change_rub_cents: number;
+  net_worth_opening_assets_rub_cents: number;
+  net_worth_opening_liabilities_rub_cents: number;
+  net_worth_closing_assets_rub_cents: number;
+  net_worth_closing_liabilities_rub_cents: number;
+  net_worth_unvalued_items_count: number;
+  category_changes: MonthlySummaryCategoryChangeOut[];
+  largest_purchase: MonthlySummaryLargestPurchaseOut | null;
+  budgets: MonthlySummaryBudgetOut[];
+  budgets_overrun_count: number;
+  budgets_overrun_total_rub_cents: number;
+  summary_lines: string[];
+};
+
+export type MonthlySummaryMonthOptionOut = {
+  month: string;
+  label: string;
+};
+
+export type MonthlySummaryStatusOut = {
+  target_month: string;
+  target_month_label: string;
+  show_widget: boolean;
+  viewed_through_month: string | null;
+  months: MonthlySummaryMonthOptionOut[];
+};
+
+/** Отчёт «Итоги месяца». По умолчанию — последний завершённый месяц. */
+export async function fetchMonthlySummary(
+  month?: string | null
+): Promise<MonthlySummaryOut> {
+  const qs = new URLSearchParams();
+  if (month) qs.set("month", month);
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const res = await authFetch(`${API_BASE}/reports/monthly-summary${suffix}`);
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json() as Promise<MonthlySummaryOut>;
+}
+
+/** Доступные закрытые месяцы, месяц виджета и признак его показа. */
+export async function fetchMonthlySummaryStatus(): Promise<MonthlySummaryStatusOut> {
+  const res = await authFetch(`${API_BASE}/reports/monthly-summary/status`);
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json() as Promise<MonthlySummaryStatusOut>;
+}
+
+/** Отметить просмотр итогов месяца — виджет на дашборде исчезает. */
+export async function markMonthlySummaryViewed(
+  month: string
+): Promise<MonthlySummaryStatusOut> {
+  const res = await authFetch(`${API_BASE}/reports/monthly-summary/view`, {
+    method: "POST",
+    body: JSON.stringify({ month }),
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json() as Promise<MonthlySummaryStatusOut>;
 }
 
 /** Совет ИИ-помощника на дашборде. Суммы — в рублях. */

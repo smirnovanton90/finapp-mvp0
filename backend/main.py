@@ -73,6 +73,9 @@ from schemas import (
     CapitalStructureSideOut,
     CapitalStructureOut,
     CapitalChangeFactorsOut,
+    MonthlySummaryOut,
+    MonthlySummaryStatusOut,
+    MonthlySummaryViewIn,
     BalanceCheckpointCreate,
     BalanceCheckpointUpdate,
     BalanceCheckpointOut,
@@ -110,6 +113,13 @@ from mcp_server.server import get_mcp_app, get_mcp_oauth_starlette_routes
 from scheduler import start_scheduler, stop_scheduler
 from capital_flow import capital_position_event
 from capital_change import build_capital_change_factors as build_capital_change_factors_impl
+from item_lifecycle import item_closed_date, item_is_archived, item_is_closed_on_or_before
+from monthly_summary import (
+    build_monthly_summary,
+    build_monthly_summary_status,
+    latest_closed_month,
+    mark_month_viewed,
+)
 from market_utils import CRYPTO_BOARD_ID, is_crypto_item, is_crypto_type, is_moex_item, is_moex_type
 from timezones import (
     effective_timezone,
@@ -3625,6 +3635,7 @@ def _build_item_cost_history(
     while current <= date_to:
         dates.append(current.isoformat())
         current += timedelta(days=1)
+    closed_date = item_closed_date(item)
 
     # Balance: replay all transactions where item is primary or counterparty
     balance_txs = (
@@ -3804,6 +3815,20 @@ def _build_item_cost_history(
     now_utc = datetime.now(timezone.utc)
     for d_str in dates:
         d = date_type.fromisoformat(d_str)
+        if closed_date is not None and d >= closed_date:
+            # Закрытый объект на дату закрытия и позже в капитале не участвует.
+            result.append(
+                ItemCostHistoryPoint(
+                    date=d_str,
+                    balance_rub=0,
+                    acquisition_rub=0,
+                    invested_rub=0,
+                    market_rub=0,
+                    market_quantity_units=0,
+                    market_price_rub=None,
+                )
+            )
+            continue
         # Сегодня — сальдо на текущий момент, чтобы шапка и последняя точка графика совпали.
         # Прошлый день — конец этого дня в поясе пользователя.
         cutoff = now_utc if d == today_in_zone else datetime.combine(d, time.max, tzinfo=history_zone)
@@ -4113,6 +4138,10 @@ def build_capital_structure(
     unvalued: list[CapitalStructureItemOut] = []
 
     for item in items:
+        if item_is_archived(item):
+            continue
+        if item_is_closed_on_or_before(item, valuation_date):
+            continue
         if item.type_code == "bank_card" and getattr(item, "card_account_id", None):
             continue
         open_date = getattr(item, "open_date", None)
@@ -4289,6 +4318,57 @@ def get_capital_change_factors_report(
         end_date,
         selected_item_ids=item_ids,
     )
+
+
+@app.get("/reports/monthly-summary/status", response_model=MonthlySummaryStatusOut)
+def get_monthly_summary_status(
+    user: User = Depends(get_current_user),
+):
+    """Доступные закрытые месяцы, месяц для виджета и признак его показа."""
+    today = today_in_timezone(effective_timezone(user)).date()
+    return build_monthly_summary_status(user, today)
+
+
+@app.post("/reports/monthly-summary/view", response_model=MonthlySummaryStatusOut)
+def mark_monthly_summary_viewed(
+    payload: MonthlySummaryViewIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Отмечает просмотр итогов месяца — виджет на дашборде исчезает."""
+    today = today_in_timezone(effective_timezone(user)).date()
+    try:
+        changed = mark_month_viewed(user, payload.month, today)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if changed:
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+    return build_monthly_summary_status(user, today)
+
+
+@app.get("/reports/monthly-summary", response_model=MonthlySummaryOut)
+def get_monthly_summary_report(
+    month: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Отчёт «Итоги месяца». По умолчанию — последний завершённый месяц."""
+    zone_name = effective_timezone(user)
+    today = today_in_timezone(zone_name).date()
+    target_month = month.strip() if month else latest_closed_month(today)
+    try:
+        return build_monthly_summary(
+            db,
+            user,
+            target_month,
+            cost_history_fn=_build_item_cost_history,
+            fx_rate_fn=_get_fx_rate_for_date,
+            today=today,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.get("/items/{item_id}/balance-checkpoints", response_model=list[BalanceCheckpointOut])

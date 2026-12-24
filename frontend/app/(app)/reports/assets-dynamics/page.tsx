@@ -1007,8 +1007,14 @@ export default function AssetsDynamicsPage() {
     counts: itemCounts,
     getCount: getFilterItemCount,
   } = useSortedItemsByTransactionCount(activeItems, Boolean(session));
+  // В графике динамики закрытые объекты нужны только в исторической части
+  // (после даты закрытия их стоимость равна нулю), а удалённые в архив — не нужны.
   const sortedItems = useMemo(
-    () => sortItemsByTransactionCount(items, itemCounts),
+    () =>
+      sortItemsByTransactionCount(
+        items.filter((item) => !item.archived_at),
+        itemCounts
+      ),
     [items, itemCounts]
   );
   const itemsById = useMemo(
@@ -2179,6 +2185,14 @@ export default function AssetsDynamicsPage() {
               (reportLayers.fact
                 ? getItemDisplayInitialCents(item)
                 : getItemDisplayBalanceCents(item)));
+        }
+
+        const closedDateKey = item.closed_at?.slice(0, 10) ?? null;
+        if (closedDateKey && dateKey >= closedDateKey) {
+          valueCents = 0;
+          itemValuesAtStart[item.id] = 0;
+          itemQuantities[item.id] = 0;
+          itemUnitPriceCents[item.id] = null;
         }
 
         itemValues[item.id] = valueCents;

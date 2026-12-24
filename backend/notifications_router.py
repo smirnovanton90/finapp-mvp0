@@ -31,6 +31,7 @@ class NotificationSettingsOut(BaseModel):
     upcoming_payment_reminders_enabled: bool
     deposit_reminders_enabled: bool
     period_summary_reminders_enabled: bool
+    monthly_summary_reminders_enabled: bool
     actualization_reminder_hour: int
     actualization_reminder_repeat: str
     planned_payment_reminder_hour: int
@@ -44,6 +45,9 @@ class NotificationSettingsOut(BaseModel):
     period_summary_hour: int
     period_summary_frequency: str
     period_summary_weekday: int
+    monthly_summary_reminder_hour: int
+    monthly_summary_reminder_time: str
+    monthly_summary_reminder_timezone: str
     actualization_reminder_time: str
     actualization_reminder_timezone: str
     planned_payment_reminder_time: str
@@ -67,6 +71,7 @@ class NotificationSettingsUpdate(BaseModel):
     upcoming_payment_reminders_enabled: bool | None = None
     deposit_reminders_enabled: bool | None = None
     period_summary_reminders_enabled: bool | None = None
+    monthly_summary_reminders_enabled: bool | None = None
     actualization_reminder_hour: int | None = None
     actualization_reminder_repeat: str | None = None
     planned_payment_reminder_hour: int | None = None
@@ -80,6 +85,9 @@ class NotificationSettingsUpdate(BaseModel):
     period_summary_hour: int | None = None
     period_summary_frequency: str | None = None
     period_summary_weekday: int | None = None
+    monthly_summary_reminder_hour: int | None = None
+    monthly_summary_reminder_time: str | None = None
+    monthly_summary_reminder_timezone: str | None = None
     actualization_reminder_time: str | None = None
     actualization_reminder_timezone: str | None = None
     planned_payment_reminder_time: str | None = None
@@ -100,6 +108,7 @@ class NotificationSettingsUpdate(BaseModel):
         "budget_reminder_time",
         "deposit_reminder_time",
         "period_summary_time",
+        "monthly_summary_reminder_time",
     )
     @classmethod
     def _time(cls, value: str | None) -> str | None:
@@ -112,6 +121,7 @@ class NotificationSettingsUpdate(BaseModel):
         "budget_reminder_timezone",
         "deposit_reminder_timezone",
         "period_summary_timezone",
+        "monthly_summary_reminder_timezone",
     )
     @classmethod
     def _timezone(cls, value: str | None) -> str | None:
@@ -124,6 +134,7 @@ class NotificationSettingsUpdate(BaseModel):
         "budget_reminder_hour",
         "deposit_reminder_hour",
         "period_summary_hour",
+        "monthly_summary_reminder_hour",
     )
     @classmethod
     def _hour(cls, value: int | None) -> int | None:
@@ -188,6 +199,9 @@ def _settings_out(db: Session, user: User) -> NotificationSettingsOut:
         upcoming_payment_reminders_enabled=bool(user.upcoming_payment_reminders_enabled),
         deposit_reminders_enabled=bool(user.deposit_reminders_enabled),
         period_summary_reminders_enabled=bool(user.period_summary_reminders_enabled),
+        monthly_summary_reminders_enabled=bool(
+            getattr(user, "monthly_summary_reminders_enabled", True)
+        ),
         actualization_reminder_hour=int(user.actualization_reminder_hour),
         actualization_reminder_repeat=user.actualization_reminder_repeat or "DAILY",
         planned_payment_reminder_hour=int(user.planned_payment_reminder_hour),
@@ -201,6 +215,17 @@ def _settings_out(db: Session, user: User) -> NotificationSettingsOut:
         period_summary_hour=int(user.period_summary_hour),
         period_summary_frequency=user.period_summary_frequency or "BOTH",
         period_summary_weekday=int(user.period_summary_weekday),
+        monthly_summary_reminder_hour=int(
+            getattr(user, "monthly_summary_reminder_hour", 8)
+        ),
+        monthly_summary_reminder_time=getattr(
+            user, "monthly_summary_reminder_time", "08:00"
+        )
+        or "08:00",
+        monthly_summary_reminder_timezone=getattr(
+            user, "monthly_summary_reminder_timezone", user.timezone
+        )
+        or user.timezone,
         actualization_reminder_time=user.actualization_reminder_time or "08:00",
         actualization_reminder_timezone=user.actualization_reminder_timezone or user.timezone,
         planned_payment_reminder_time=user.planned_payment_reminder_time or "08:00",
@@ -240,6 +265,7 @@ def update_notification_settings(
         "budget_reminder_time": "budget_reminder_hour",
         "deposit_reminder_time": "deposit_reminder_hour",
         "period_summary_time": "period_summary_hour",
+        "monthly_summary_reminder_time": "monthly_summary_reminder_hour",
     }
     for field, value in updates.items():
         if value is None:

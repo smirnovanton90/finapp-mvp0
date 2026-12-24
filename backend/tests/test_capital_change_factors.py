@@ -64,6 +64,8 @@ def _item(
     history_status: str = "HISTORICAL",
     instrument_id: str | None = None,
     card_account_id: int | None = None,
+    closed_at: datetime | None = None,
+    archived_at: datetime | None = None,
 ):
     return SimpleNamespace(
         id=item_id,
@@ -77,6 +79,8 @@ def _item(
         instrument_id=instrument_id,
         card_account_id=card_account_id,
         start_date=USER.accounting_start_date,
+        closed_at=closed_at,
+        archived_at=archived_at,
     )
 
 
@@ -229,6 +233,61 @@ class BuildCapitalChangeFactorsTest(unittest.TestCase):
         )
         self.assertTrue(report.reconciled)
         self.assertEqual(len(_factor(report, "coupons").objects[0].operations), 1)
+
+    def test_closed_before_period_and_archived_items_are_excluded(self):
+        items = [
+            _item(1, "ASSET", "bank_account", "Счёт", initial_balance_minor=1_000_000),
+            _item(
+                2,
+                "ASSET",
+                "deposit",
+                "Закрытый вклад",
+                initial_balance_minor=5_000_000,
+                closed_at=datetime(2026, 11, 1, 0, 0),
+            ),
+            _item(
+                3,
+                "ASSET",
+                "deposit",
+                "Удалённый вклад",
+                initial_balance_minor=7_000_000,
+                archived_at=datetime(2026, 11, 1, 0, 0),
+            ),
+        ]
+        transactions = [
+            _tx(1, "INCOME", 1, 50_000, date(2026, 12, 1)),
+        ]
+
+        report = _build(items, transactions)
+
+        self.assertEqual(report.opening_rub_cents, 1_000_000)
+        self.assertEqual(report.closing_rub_cents, 1_050_000)
+        object_names = {
+            obj.name
+            for factor in report.factors
+            for obj in factor.objects
+        }
+        self.assertNotIn("Закрытый вклад", object_names)
+        self.assertNotIn("Удалённый вклад", object_names)
+
+    def test_deposit_closed_during_period_has_zero_closing_value(self):
+        items = [
+            _item(
+                1,
+                "ASSET",
+                "deposit",
+                "Вклад",
+                initial_balance_minor=5_000_000,
+                closed_at=datetime(2026, 12, 10, 0, 0),
+            ),
+        ]
+
+        report = _build(items, [])
+
+        self.assertEqual(report.opening_rub_cents, 5_000_000)
+        self.assertEqual(report.closing_rub_cents, 0)
+        self.assertEqual(report.change_rub_cents, -5_000_000)
+        self.assertTrue(report.reconciled)
 
     def test_purchase_with_market_difference_creates_market_revaluation(self):
         items = [
@@ -413,7 +472,7 @@ class BuildCapitalChangeFactorsTest(unittest.TestCase):
         self.assertEqual(report.closing_rub_cents, 0)
         self.assertFalse(report.has_data)
         self.assertTrue(report.reconciled)
-        self.assertEqual(len(report.factors), 10)
+        self.assertEqual(len(report.factors), 11)
 
     def test_missing_rate_lists_unvalued_without_breaking_reconciliation(self):
         items = [
@@ -459,7 +518,7 @@ class BuildCapitalChangeFactorsTest(unittest.TestCase):
         self.assertEqual(_factor(report, "expenses").objects[0].item_id, 1)
         self.assertTrue(report.reconciled)
 
-    def test_filter_boundary_transfer_is_accounting_composition(self):
+    def test_filter_boundary_transfer_is_transfers_factor(self):
         items = [
             _item(1, "ASSET", "bank_account", "Счёт 1", initial_balance_minor=1_000_000),
             _item(2, "ASSET", "bank_account", "Счёт 2", initial_balance_minor=0),
@@ -484,8 +543,12 @@ class BuildCapitalChangeFactorsTest(unittest.TestCase):
         self.assertEqual(only_first.opening_rub_cents, 1_000_000)
         self.assertEqual(only_first.closing_rub_cents, 900_000)
         self.assertEqual(
-            _factor(only_first, "accounting_composition").amount_rub_cents,
+            _factor(only_first, "transfers").amount_rub_cents,
             -100_000,
+        )
+        self.assertEqual(
+            _factor(only_first, "accounting_composition").amount_rub_cents,
+            0,
         )
         self.assertEqual(_factor(only_first, "unexplained").amount_rub_cents, 0)
         self.assertTrue(only_first.reconciled)
@@ -498,16 +561,20 @@ class BuildCapitalChangeFactorsTest(unittest.TestCase):
         self.assertEqual(only_second.opening_rub_cents, 0)
         self.assertEqual(only_second.closing_rub_cents, 100_000)
         self.assertEqual(
-            _factor(only_second, "accounting_composition").amount_rub_cents,
+            _factor(only_second, "transfers").amount_rub_cents,
             100_000,
         )
-        composition_objects = _factor(
-            only_second, "accounting_composition"
-        ).objects
-        self.assertEqual(len(composition_objects), 1)
-        self.assertEqual(composition_objects[0].amount_rub_cents, 100_000)
         self.assertEqual(
-            [op.transaction_id for op in composition_objects[0].operations],
+            _factor(only_second, "accounting_composition").amount_rub_cents,
+            0,
+        )
+        transfer_objects = _factor(
+            only_second, "transfers"
+        ).objects
+        self.assertEqual(len(transfer_objects), 1)
+        self.assertEqual(transfer_objects[0].amount_rub_cents, 100_000)
+        self.assertEqual(
+            [op.transaction_id for op in transfer_objects[0].operations],
             [1],
         )
         self.assertTrue(only_second.reconciled)
@@ -515,6 +582,7 @@ class BuildCapitalChangeFactorsTest(unittest.TestCase):
         both = _build(items, transactions, selected_item_ids=[1, 2])
         self.assertEqual(both.opening_rub_cents, 1_000_000)
         self.assertEqual(both.closing_rub_cents, 1_000_000)
+        self.assertEqual(_factor(both, "transfers").amount_rub_cents, 0)
         for factor in both.factors:
             self.assertEqual(factor.amount_rub_cents, 0, factor.key)
         self.assertTrue(both.reconciled)

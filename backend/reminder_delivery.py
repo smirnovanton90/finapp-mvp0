@@ -19,6 +19,7 @@ def deliver_user_reminder(
     push_text: str,
     fallback_url: str,
     ui_cards: list[dict] | None = None,
+    push_url: str | None = None,
 ) -> None:
     from actualization import post_assistant_message
     from ai_chat.availability import user_has_ai_chat
@@ -33,7 +34,7 @@ def deliver_user_reminder(
             db,
             user,
             push_text,
-            url="/assistant" if posted_to_chat else fallback_url,
+            url=push_url or ("/assistant" if posted_to_chat else fallback_url),
         )
     except Exception:
         logger.exception("Failed to send reminder push for user %s", user.id)

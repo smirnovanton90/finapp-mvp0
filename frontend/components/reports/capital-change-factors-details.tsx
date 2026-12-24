@@ -35,6 +35,7 @@ const FACTOR_ICON_SRC: Record<string, string> = {
   market_revaluation: "/images/dashboard-widgets/net-worth.png",
   currency_revaluation: "/icons-3d/transfer-arrow.png",
   adjustments: "/images/ui/edit.png",
+  transfers: "/images/navigation/transactions.png",
   accounting_composition: "/images/navigation/assets.png",
   unexplained: "/images/ui/filter.png",
 };
@@ -121,7 +122,12 @@ function buildFactorTransactionsHref(
   dateFromKey: string,
   dateToKey: string
 ) {
-  if (factor.key === "accounting_composition") return null;
+  if (
+    factor.key === "accounting_composition" ||
+    factor.key === "transfers"
+  ) {
+    return null;
+  }
   const operations = factor.objects.flatMap((object) => object.operations);
   return buildOperationsTransactionsHref(operations, dateFromKey, dateToKey);
 }
@@ -372,7 +378,8 @@ function FactorCard({
                 itemsById={itemsById}
                 counterpartiesById={counterpartiesById}
                 transactionsHref={
-                  factor.key === "accounting_composition"
+                  factor.key === "accounting_composition" ||
+                  factor.key === "transfers"
                     ? buildObjectTransactionsHref(
                         object,
                         dateFromKey,

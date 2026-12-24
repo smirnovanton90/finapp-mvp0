@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 
 from capital_flow import CONSUMPTION_TYPE_CODES
+from item_lifecycle import item_closed_date, item_is_archived
 from market_utils import MOEX_TYPE_CODES
 from models import Category, Item, Transaction, User
 from schemas import (
@@ -45,6 +46,7 @@ FACTOR_ORDER: tuple[str, ...] = (
     "market_revaluation",
     "currency_revaluation",
     "adjustments",
+    "transfers",
     "accounting_composition",
     "unexplained",
 )
@@ -69,6 +71,10 @@ FACTOR_META: dict[str, tuple[str, str]] = {
     "adjustments": (
         "Корректировки",
         "Ручные корректировки, переоценка и актуализация счетов",
+    ),
+    "transfers": (
+        "Переводы",
+        "Переводы средств между объектами учёта",
     ),
     "accounting_composition": (
         "Изменение состава учёта",
@@ -200,6 +206,12 @@ def build_capital_change_factors(
     base_tracked_items: list[Any] = []
     for item in all_items:
         if getattr(item, "open_date", None) is None:
+            continue
+        if item_is_archived(item):
+            continue
+        closed = item_closed_date(item)
+        # Закрытый до (или в день) начальной оценки объект уже не входит в капитал.
+        if closed is not None and closed <= valuation_open_date:
             continue
         # Карта, привязанная к счёту, не является отдельным объектом капитала.
         if (
@@ -573,6 +585,16 @@ def build_capital_change_factors(
         start_date = item_start_by_id.get(int(item.id))
         if start_date is None or start_date > on_date:
             return None
+        closed_date = item_closed_date(item)
+        if closed_date is not None and closed_date <= on_date:
+            currency = _item_currency(item)
+            rate = get_rate(on_date, currency)
+            return {
+                "signed_rub": 0,
+                "signed_currency": 0,
+                "rate": float(rate) if rate is not None and rate > 0 else 1.0,
+                "market_valued": False,
+            }
         point = get_cost_point(item, on_date)
         if point is None:
             add_unvalued(item, on_date, "Нет данных истории стоимости")
@@ -804,7 +826,7 @@ def build_capital_change_factors(
                         else "Первый объект вне выбранного набора"
                     )
                     add_factor_op(
-                        "accounting_composition",
+                        "transfers",
                         object_item,
                         amount_rub_cents=selected_flow,
                         date_value=date_iso,
@@ -941,7 +963,7 @@ def build_capital_change_factors(
                     else "Первый объект вне выбранного набора"
                 )
                 add_factor_op(
-                    "accounting_composition",
+                    "transfers",
                     object_item,
                     amount_rub_cents=selected_flow,
                     date_value=date_iso,

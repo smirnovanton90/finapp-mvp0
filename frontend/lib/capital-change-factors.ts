@@ -11,6 +11,7 @@ export const CAPITAL_CHANGE_FACTOR_COLORS: Record<string, string> = {
   market_revaluation: "#A79AFF",
   currency_revaluation: "#F2B84B",
   adjustments: "#B06AB3",
+  transfers: "#5B8DEF",
   accounting_composition: "#4FA8DC",
   unexplained: "#FF8D28",
 };
@@ -29,6 +30,7 @@ export const CAPITAL_CHANGE_FACTOR_SHORT_LINES: Record<
   market_revaluation: ["Рыночная", "переоценка"],
   currency_revaluation: ["Валютная", "переоценка"],
   adjustments: ["Корректировки"],
+  transfers: ["Переводы"],
   accounting_composition: ["Состав", "учёта"],
   unexplained: ["Необъяснено"],
 };

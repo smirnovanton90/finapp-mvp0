@@ -1,4 +1,5 @@
 export type ReportId =
+  | "monthly-summary"
   | "assets-dynamics"
   | "capital-structure"
   | "capital-change-factors"
@@ -9,6 +10,7 @@ export type ReportId =
   | "counterparty-settlements";
 
 export const REPORT_ICON_PATHS: Record<ReportId, string> = {
+  "monthly-summary": "/icons-3d/deposit.png",
   "assets-dynamics": "/icons-3d/brokerage.png",
   "capital-structure": "/images/dashboard-widgets/net-worth.png",
   "capital-change-factors": "/icons-3d/transfer-arrow.png",

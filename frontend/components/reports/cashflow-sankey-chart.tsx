@@ -28,10 +28,10 @@ function formatCompactRub(valueInCents: number) {
       minimumFractionDigits: 0,
       maximumFractionDigits,
     }).format(value);
-  if (rub >= 1_000_000_000) return `${compact(rub / 1_000_000_000, 1)} млрд ₽`;
-  if (rub >= 1_000_000) return `${compact(rub / 1_000_000, 1)} млн ₽`;
-  if (rub >= 100_000) return `${compact(rub / 1_000, 0)} тыс ₽`;
-  return `${compact(rub, 0)} ₽`;
+  if (rub >= 1_000_000_000) return `${compact(rub / 1_000_000_000, 1)} млрд`;
+  if (rub >= 1_000_000) return `${compact(rub / 1_000_000, 1)} млн`;
+  if (rub >= 100_000) return `${compact(rub / 1_000, 0)} тыс`;
+  return `${compact(rub, 0)}`;
 }
 
 function truncateSvgLabel(label: string, maxWidth: number, fontSize: number) {
@@ -557,8 +557,16 @@ export function CashflowSankeyChart({
   };
 
   const center = layout.center;
+  const centerCx = center.x + center.width / 2;
+  const centerMiddleY = center.y + center.height / 2;
   const centerFontSize = isCompact ? 10 : 12;
   const centerAmountFontSize = isCompact ? 10.5 : 13;
+  const centerAmountY = centerMiddleY + (isCompact ? 13 : 16);
+  const currencyChipWidth = isCompact ? 26 : 34;
+  const currencyChipHeight = isCompact ? 11 : 14;
+  const currencyChipY = centerAmountY + (isCompact ? 10 : 12);
+  const currencyChipRadius = isCompact ? 3 : 4;
+  const currencyChipFontSize = isCompact ? 6.5 : 8;
 
   return (
     <div ref={containerRef} className="w-full min-w-0">
@@ -592,14 +600,13 @@ export function CashflowSankeyChart({
             y={center.y}
             width={center.width}
             height={center.height}
-            rx={isCompact ? 5 : 8}
             fill={`url(#cashflow-center-${uid})`}
             stroke="rgba(255,255,255,0.22)"
             strokeWidth={1}
           />
           <text
-            x={center.x + center.width / 2}
-            y={center.y + center.height / 2 - (isCompact ? 16 : 19)}
+            x={centerCx}
+            y={centerMiddleY - (isCompact ? 16 : 19)}
             textAnchor="middle"
             dominantBaseline="central"
             fontSize={centerFontSize}
@@ -611,8 +618,8 @@ export function CashflowSankeyChart({
             Общий
           </text>
           <text
-            x={center.x + center.width / 2}
-            y={center.y + center.height / 2 - 5}
+            x={centerCx}
+            y={centerMiddleY - 5}
             textAnchor="middle"
             dominantBaseline="central"
             fontSize={centerFontSize}
@@ -624,8 +631,8 @@ export function CashflowSankeyChart({
             поток
           </text>
           <text
-            x={center.x + center.width / 2}
-            y={center.y + center.height / 2 + (isCompact ? 13 : 16)}
+            x={centerCx}
+            y={centerAmountY}
             textAnchor="middle"
             dominantBaseline="central"
             fontSize={centerAmountFontSize}
@@ -636,6 +643,30 @@ export function CashflowSankeyChart({
           >
             {formatCompactRub(model.totalFlowRubCents)}
           </text>
+          <g pointerEvents="none">
+            <rect
+              x={centerCx - currencyChipWidth / 2}
+              y={currencyChipY}
+              width={currencyChipWidth}
+              height={currencyChipHeight}
+              rx={currencyChipRadius}
+              fill="#5544D1"
+              stroke="rgba(255,255,255,0.22)"
+              strokeWidth={0.6}
+            />
+            <text
+              x={centerCx}
+              y={currencyChipY + currencyChipHeight / 2}
+              textAnchor="middle"
+              dominantBaseline="central"
+              fontSize={currencyChipFontSize}
+              fontWeight={600}
+              fill="#FFFFFF"
+              className="select-none"
+            >
+              RUB
+            </text>
+          </g>
         </g>
       </svg>
     </div>

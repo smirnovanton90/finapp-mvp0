@@ -872,6 +872,39 @@ function CashflowSankeyPreview() {
           stroke="rgba(255,255,255,0.2)"
           strokeWidth="0.8"
         />
+        <text
+          x={centerX + centerWidth / 2}
+          y={centerTop + flowHeight / 2 - 8}
+          textAnchor="middle"
+          dominantBaseline="central"
+          fontSize="8"
+          fontWeight="600"
+          fill="rgba(255,255,255,0.94)"
+          transform={`rotate(-90 ${centerX + centerWidth / 2} ${centerTop + flowHeight / 2 - 8})`}
+        >
+          Общий поток
+        </text>
+        <rect
+          x={centerX + centerWidth / 2 - 12}
+          y={centerTop + flowHeight / 2 + 20}
+          width="24"
+          height="10"
+          rx="3"
+          fill="#5544D1"
+          stroke="rgba(255,255,255,0.22)"
+          strokeWidth="0.5"
+        />
+        <text
+          x={centerX + centerWidth / 2}
+          y={centerTop + flowHeight / 2 + 25}
+          textAnchor="middle"
+          dominantBaseline="central"
+          fontSize="6.2"
+          fontWeight="600"
+          fill="#FFFFFF"
+        >
+          RUB
+        </text>
         {rightNodes.map((node) => (
           <rect
             key={node.key}

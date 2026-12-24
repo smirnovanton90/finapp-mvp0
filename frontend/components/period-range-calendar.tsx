@@ -92,8 +92,8 @@ export type PeriodRangeCalendarProps = {
   startKey: string;
   endKey: string;
   onChange: (range: { startKey: string; endKey: string }) => void;
-  /** "range" — произвольные даты; "fullPeriods" — только неделя / месяцы / год. */
-  selectionMode?: "range" | "fullPeriods";
+  /** "range" — произвольные даты; "fullPeriods" — только неделя / месяцы / год; "single" — одна дата. */
+  selectionMode?: "range" | "fullPeriods" | "single";
   viewMode?: "days" | "months";
   className?: string;
 };
@@ -160,6 +160,10 @@ export function PeriodRangeCalendar({
   };
 
   const handleDayClick = (dateKey: string) => {
+    if (selectionMode === "single") {
+      commitRange(dateKey, dateKey);
+      return;
+    }
     if (selectionMode === "fullPeriods") {
       const week = getIsoWeekBounds(dateKey);
       commitRange(week.startKey, week.endKey);
@@ -175,6 +179,10 @@ export function PeriodRangeCalendar({
 
   const handleMonthCellClick = (monthIndex: number) => {
     const bounds = getMonthBounds(viewYear, monthIndex);
+    if (selectionMode === "single") {
+      commitRange(bounds.endKey, bounds.endKey);
+      return;
+    }
     if (!awaitingEnd || !monthAnchor) {
       setMonthAnchor(bounds);
       setAwaitingEnd(true);
@@ -199,8 +207,12 @@ export function PeriodRangeCalendar({
             onNext={goNextMonth}
             prevLabel="Предыдущий месяц"
             nextLabel="Следующий месяц"
-            onLabelClick={handleMonthTitleClick}
-            labelTitle="Выбрать весь месяц"
+            onLabelClick={
+              selectionMode === "single" ? undefined : handleMonthTitleClick
+            }
+            labelTitle={
+              selectionMode === "single" ? undefined : "Выбрать весь месяц"
+            }
           />
 
           <div className="mb-1 grid grid-cols-7 gap-0.5">
@@ -274,11 +286,13 @@ export function PeriodRangeCalendar({
           </div>
 
           <p className="mt-3 text-center text-xs text-white/45">
-            {selectionMode === "fullPeriods"
-              ? "Нажмите на дату — выберется полная неделя (пн–вс). Название месяца — весь месяц."
-              : awaitingEnd && startKey && !endKey
-                ? "Выберите дату окончания"
-                : "Дата начала и окончания — или нажмите название месяца"}
+            {selectionMode === "single"
+              ? "Выберите дату"
+              : selectionMode === "fullPeriods"
+                ? "Нажмите на дату — выберется полная неделя (пн–вс). Название месяца — весь месяц."
+                : awaitingEnd && startKey && !endKey
+                  ? "Выберите дату окончания"
+                  : "Дата начала и окончания — или нажмите название месяца"}
           </p>
         </>
       ) : (
@@ -290,8 +304,12 @@ export function PeriodRangeCalendar({
             onNext={goNextYear}
             prevLabel="Предыдущий год"
             nextLabel="Следующий год"
-            onLabelClick={handleYearClick}
-            labelTitle="Выбрать весь год"
+            onLabelClick={
+              selectionMode === "single" ? undefined : handleYearClick
+            }
+            labelTitle={
+              selectionMode === "single" ? undefined : "Выбрать весь год"
+            }
           />
 
           <div className="grid grid-cols-3 gap-0.5">

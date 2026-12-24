@@ -3688,6 +3688,48 @@ export async function fetchPlanFactTable(params: {
   return res.json() as Promise<PlanFactTableOut>;
 }
 
+export type CapitalStructureItemOut = {
+  id: number;
+  name: string;
+  kind: ItemKind;
+  type_code: string;
+  card_kind: CardKind | null;
+  counterparty_id: number | null;
+  currency_code: string;
+  value_rub_cents: number | null;
+  value_currency_cents: number | null;
+};
+
+export type CapitalStructureGroupOut = {
+  type_code: string;
+  kind: ItemKind;
+  total_rub_cents: number;
+  items: CapitalStructureItemOut[];
+};
+
+export type CapitalStructureSideOut = {
+  total_rub_cents: number;
+  groups: CapitalStructureGroupOut[];
+};
+
+export type CapitalStructureOut = {
+  date: string;
+  assets: CapitalStructureSideOut;
+  liabilities: CapitalStructureSideOut;
+  net_rub_cents: number;
+  unvalued_items: CapitalStructureItemOut[];
+};
+
+/** Структура капитала на выбранную дату: активы и обязательства по видам. */
+export async function fetchCapitalStructure(
+  dateKey: string
+): Promise<CapitalStructureOut> {
+  const qs = new URLSearchParams({ date: dateKey });
+  const res = await authFetch(`${API_BASE}/reports/capital-structure?${qs}`);
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json() as Promise<CapitalStructureOut>;
+}
+
 /** Совет ИИ-помощника на дашборде. Суммы — в рублях. */
 export async function fetchAiDashboardBrief(payload: {
   net_worth_rub?: number | null;

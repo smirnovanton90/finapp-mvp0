@@ -1,0 +1,1021 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import Image from "next/image";
+import { useSession } from "next-auth/react";
+import { useAccountingStart } from "@/components/accounting-start-context";
+import { AssetItemIcon } from "@/components/asset-item-icon";
+import { CurrencyChip } from "@/components/currency-chip";
+import { FilterSectionTitle } from "@/components/filter-section-title";
+import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
+import { PeriodRangeSheet } from "@/components/period-range-sheet";
+import { QuickFilterChip } from "@/components/quick-filter-chip";
+import { CHIP_SHELL_CLASS } from "@/components/selection-chip";
+import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
+import { IconButton } from "@/components/ui/icon-button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useSidebar } from "@/components/ui/sidebar-context";
+import {
+  ReportChartHint,
+  ReportEmptyState,
+  ReportFilterChipIcon,
+  ReportFilterPortal,
+  ReportGhostButton,
+  ReportPage,
+  ReportPanel,
+  ReportPeriodChip,
+} from "@/components/reports/report-ui";
+import {
+  API_BASE,
+  fetchCapitalStructure,
+  fetchCounterparties,
+  fetchItems,
+  type CapitalStructureGroupOut,
+  type CapitalStructureItemOut,
+  type CapitalStructureOut,
+  type CounterpartyOut,
+  type ItemOut,
+} from "@/lib/api";
+import {
+  ASSET_TYPES,
+  LIABILITY_TYPES,
+} from "@/lib/asset-item-form-constants";
+import { TYPE_ICON_BY_CODE } from "@/lib/asset-type-icons";
+import {
+  ACCENT_FILL_LIGHT_SOLID,
+  ACTIVE_TEXT_DARK,
+  ORANGE,
+  PLACEHOLDER_COLOR_DARK,
+} from "@/lib/colors";
+import { formatFilterDateChipValue } from "@/lib/date-chip-label";
+import {
+  ASSET_SECTION_GRADIENT,
+  LIABILITY_SECTION_GRADIENT,
+} from "@/lib/gradients";
+import { formatAmount } from "@/lib/item-utils";
+import { ITEM_TYPE_LABELS } from "@/lib/item-types";
+import { todayDateKey } from "@/lib/timezone";
+import { cn } from "@/lib/utils";
+
+const ASSET_PALETTE = [
+  "#4FA8DC",
+  "#55C2A3",
+  "#7F5CFF",
+  "#F2B84B",
+  "#E07B9A",
+  "#5B8DEF",
+  "#45B8B0",
+  "#C792EA",
+  "#F08A5D",
+  "#8BC34A",
+  "#67B7DC",
+  "#D9B25C",
+];
+
+const LIABILITY_PALETTE = [
+  "#C95B7E",
+  "#F08A5D",
+  "#B06AB3",
+  "#E25D5D",
+  "#D9A441",
+  "#8B6FD8",
+  "#B85C9E",
+  "#E77A6A",
+  "#6C8FD9",
+  "#C9A227",
+  "#D9798C",
+  "#9B7EDE",
+];
+
+const DONUT_CENTER = 120;
+const DONUT_OUTER_RADIUS = 104;
+const DONUT_INNER_RADIUS = 72;
+
+type GroupWithColor = CapitalStructureGroupOut & { color: string };
+
+function parseDateKey(dateKey: string) {
+  const [year, month, day] = dateKey.split("-").map(Number);
+  return new Date(year, month - 1, day);
+}
+
+function formatFullDateLabel(dateKey: string) {
+  const date = parseDateKey(dateKey);
+  if (Number.isNaN(date.getTime())) return dateKey;
+  return date
+    .toLocaleDateString("ru-RU", {
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    })
+    .replace(/\s*г\.?\s*$/i, "");
+}
+
+function pluralObjects(count: number) {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return "объект";
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+    return "объекта";
+  }
+  return "объектов";
+}
+
+function formatSharePercent(value: number, total: number) {
+  if (total <= 0 || value <= 0) return "0%";
+  const percent = (value / total) * 100;
+  if (percent > 0 && percent < 0.1) return "<0,1%";
+  const formatted = new Intl.NumberFormat("ru-RU", {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 1,
+  }).format(percent);
+  return `${formatted}%`;
+}
+
+function getTypeLabel(typeCode: string) {
+  return ITEM_TYPE_LABELS[typeCode] ?? typeCode;
+}
+
+function preferredPaletteIndex(kind: "ASSET" | "LIABILITY", typeCode: string) {
+  const list = kind === "ASSET" ? ASSET_TYPES : LIABILITY_TYPES;
+  const found = list.findIndex((option) => option.code === typeCode);
+  if (found >= 0) return found;
+  if (typeCode === "bank_card_credit") return kind === "ASSET" ? 3 : 2;
+  if (typeCode === "bank_card_debit") return kind === "ASSET" ? 2 : 3;
+  let hash = 0;
+  for (let index = 0; index < typeCode.length; index += 1) {
+    hash = (hash * 31 + typeCode.charCodeAt(index)) >>> 0;
+  }
+  return hash;
+}
+
+function assignGroupColors(
+  sourceGroups: CapitalStructureGroupOut[],
+  kind: "ASSET" | "LIABILITY"
+): GroupWithColor[] {
+  const palette = kind === "ASSET" ? ASSET_PALETTE : LIABILITY_PALETTE;
+  const groups = [...sourceGroups]
+    .filter((group) => group.total_rub_cents > 0)
+    .sort(
+      (a, b) =>
+        b.total_rub_cents - a.total_rub_cents ||
+        a.type_code.localeCompare(b.type_code)
+    );
+  const used = new Set<number>();
+  return groups.map((group, groupIndex) => {
+    let slot =
+      preferredPaletteIndex(kind, group.type_code) % palette.length;
+    let tries = 0;
+    while (used.has(slot) && tries < palette.length) {
+      slot = (slot + 1) % palette.length;
+      tries += 1;
+    }
+    let color: string;
+    if (tries >= palette.length) {
+      const hue =
+        (groupIndex * 137.508 + (kind === "ASSET" ? 190 : 330)) % 360;
+      color = `hsl(${hue} 62% 64%)`;
+    } else {
+      used.add(slot);
+      color = palette[slot]!;
+    }
+    return { ...group, color };
+  });
+}
+
+function polarPoint(radius: number, angle: number) {
+  return [
+    DONUT_CENTER + radius * Math.cos(angle),
+    DONUT_CENTER + radius * Math.sin(angle),
+  ] as const;
+}
+
+function donutSlicePath(startAngle: number, endAngle: number) {
+  const largeArc = endAngle - startAngle > Math.PI ? 1 : 0;
+  const [outerStartX, outerStartY] = polarPoint(
+    DONUT_OUTER_RADIUS,
+    startAngle
+  );
+  const [outerEndX, outerEndY] = polarPoint(DONUT_OUTER_RADIUS, endAngle);
+  const [innerEndX, innerEndY] = polarPoint(
+    DONUT_INNER_RADIUS,
+    endAngle
+  );
+  const [innerStartX, innerStartY] = polarPoint(
+    DONUT_INNER_RADIUS,
+    startAngle
+  );
+  return [
+    `M ${outerStartX} ${outerStartY}`,
+    `A ${DONUT_OUTER_RADIUS} ${DONUT_OUTER_RADIUS} 0 ${largeArc} 1 ${outerEndX} ${outerEndY}`,
+    `L ${innerEndX} ${innerEndY}`,
+    `A ${DONUT_INNER_RADIUS} ${DONUT_INNER_RADIUS} 0 ${largeArc} 0 ${innerStartX} ${innerStartY}`,
+    "Z",
+  ].join(" ");
+}
+
+function fullDonutPath() {
+  return [
+    `M ${DONUT_CENTER} ${DONUT_CENTER - DONUT_OUTER_RADIUS}`,
+    `A ${DONUT_OUTER_RADIUS} ${DONUT_OUTER_RADIUS} 0 1 1 ${DONUT_CENTER} ${DONUT_CENTER + DONUT_OUTER_RADIUS}`,
+    `A ${DONUT_OUTER_RADIUS} ${DONUT_OUTER_RADIUS} 0 1 1 ${DONUT_CENTER} ${DONUT_CENTER - DONUT_OUTER_RADIUS}`,
+    "Z",
+    `M ${DONUT_CENTER} ${DONUT_CENTER - DONUT_INNER_RADIUS}`,
+    `A ${DONUT_INNER_RADIUS} ${DONUT_INNER_RADIUS} 0 1 0 ${DONUT_CENTER} ${DONUT_CENTER + DONUT_INNER_RADIUS}`,
+    `A ${DONUT_INNER_RADIUS} ${DONUT_INNER_RADIUS} 0 1 0 ${DONUT_CENTER} ${DONUT_CENTER - DONUT_INNER_RADIUS}`,
+    "Z",
+  ].join(" ");
+}
+
+type DonutSlice = {
+  group: GroupWithColor;
+  path: string;
+};
+
+function buildDonutSlices(
+  groups: GroupWithColor[],
+  totalRubCents: number
+): DonutSlice[] {
+  if (totalRubCents <= 0 || groups.length === 0) return [];
+  if (groups.length === 1) {
+    return [
+      {
+        group: groups[0]!,
+        path: fullDonutPath(),
+      },
+    ];
+  }
+  let cursor = -Math.PI / 2;
+  return groups.map((group) => {
+    const share = group.total_rub_cents / totalRubCents;
+    const start = cursor;
+    const end = cursor + share * Math.PI * 2;
+    cursor = end;
+    return { group, path: donutSlicePath(start, end) };
+  });
+}
+
+function GroupPlate({
+  kind,
+  kindGenitiveLabel,
+  group,
+  totalRubCents,
+  selected,
+  onToggle,
+  onHover,
+  itemsById,
+  counterpartiesById,
+}: {
+  kind: "ASSET" | "LIABILITY";
+  kindGenitiveLabel: string;
+  group: GroupWithColor;
+  totalRubCents: number;
+  selected: boolean;
+  onToggle: () => void;
+  onHover: (typeCode: string | null) => void;
+  itemsById: Map<number, ItemOut>;
+  counterpartiesById: Map<number, CounterpartyOut>;
+}) {
+  const label = getTypeLabel(group.type_code);
+  const share = formatSharePercent(group.total_rub_cents, totalRubCents);
+  const gradient =
+    kind === "ASSET" ? ASSET_SECTION_GRADIENT : LIABILITY_SECTION_GRADIENT;
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={selected}
+        aria-label={`${label}: ${formatAmount(group.total_rub_cents)} ₽, ${share} от ${kindGenitiveLabel}`}
+        onClick={onToggle}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            onToggle();
+          }
+        }}
+        onMouseEnter={() => onHover(group.type_code)}
+        onMouseLeave={() => onHover(null)}
+        onFocus={() => onHover(group.type_code)}
+        onBlur={() => onHover(null)}
+        className="w-full cursor-pointer rounded-lg px-4 py-3 text-left transition-transform active:scale-[0.995] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+        style={{ background: gradient }}
+      >
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+          <span
+            className="size-2.5 shrink-0 rounded-full"
+            style={{ backgroundColor: group.color }}
+            aria-hidden
+          />
+          <span
+            className="min-w-0 flex-1 overflow-hidden"
+            style={{
+              WebkitMaskImage:
+                "linear-gradient(to right, #000 calc(100% - 20px), transparent 100%)",
+              maskImage:
+                "linear-gradient(to right, #000 calc(100% - 20px), transparent 100%)",
+            }}
+          >
+            <span
+              className="block overflow-hidden whitespace-nowrap text-base font-medium leading-tight sm:text-lg"
+              style={{ color: "rgba(255,255,255,0.95)" }}
+              title={label}
+            >
+              {label}
+            </span>
+          </span>
+          <div className="flex shrink-0 flex-nowrap items-center justify-end gap-x-1 sm:gap-x-1.5">
+            <span
+              className="whitespace-nowrap text-sm font-semibold leading-tight tabular-nums sm:text-xl md:text-2xl"
+              style={{ color: "rgba(255,255,255,0.95)" }}
+            >
+              {formatAmount(group.total_rub_cents)}
+            </span>
+            <CurrencyChip code="RUB" className="shrink-0" />
+            <span
+              className={cn(CHIP_SHELL_CLASS, "tabular-nums")}
+              style={{
+                backgroundColor: "rgba(148, 163, 184, 0.22)",
+                color: "rgba(255, 255, 255, 0.75)",
+              }}
+            >
+              <span
+                className="font-semibold"
+                style={{ color: "rgba(255, 255, 255, 0.75)" }}
+              >
+                {share}
+              </span>
+            </span>
+            <IconButton
+              type="button"
+              className="max-[359px]:hidden"
+              aria-label={
+                selected
+                  ? `Свернуть ${label.toLowerCase()}`
+                  : `Раскрыть ${label.toLowerCase()}`
+              }
+              aria-expanded={selected}
+              onClick={(event) => {
+                event.stopPropagation();
+                onToggle();
+              }}
+            >
+              <Image
+                src="/images/navigation/expand.png"
+                width={20}
+                height={20}
+                alt=""
+                unoptimized
+                draggable={false}
+                className={`size-5 shrink-0 object-contain transition-transform ${
+                  selected ? "rotate-180" : ""
+                }`}
+                aria-hidden
+              />
+            </IconButton>
+          </div>
+        </div>
+      </div>
+      {selected ? (
+        <div className="flex flex-col gap-2 pt-1">
+          {group.items.map((item) => {
+            const sourceItem = itemsById.get(item.id);
+            const counterpartyId =
+              item.counterparty_id ?? sourceItem?.counterparty_id ?? null;
+            const counterparty = counterpartyId
+              ? counterpartiesById.get(counterpartyId) ?? null
+              : null;
+            return (
+              <ItemDetailsRow
+                key={item.id}
+                item={item}
+                groupTotalRubCents={group.total_rub_cents}
+                sourceItem={sourceItem}
+                counterparty={counterparty}
+              />
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function CapitalDonut({
+  kindLabel,
+  kindGenitiveLabel,
+  totalRubCents,
+  groups,
+  selectedTypeCode,
+  hoveredTypeCode,
+  onSelectGroup,
+  onHoverGroup,
+}: {
+  kindLabel: string;
+  kindGenitiveLabel: string;
+  totalRubCents: number;
+  groups: GroupWithColor[];
+  selectedTypeCode: string | null;
+  hoveredTypeCode: string | null;
+  onSelectGroup: (typeCode: string) => void;
+  onHoverGroup: (typeCode: string | null) => void;
+}) {
+  const slices = useMemo(
+    () => buildDonutSlices(groups, totalRubCents),
+    [groups, totalRubCents]
+  );
+  const formattedTotal = formatAmount(totalRubCents);
+  const centerTextClass =
+    formattedTotal.length >= 13
+      ? "text-lg"
+      : formattedTotal.length >= 10
+        ? "text-xl"
+        : "text-2xl";
+
+  return (
+    <div className="relative mx-auto aspect-square w-full max-w-[280px] shrink-0 sm:max-w-[300px]">
+      <svg
+        viewBox="0 0 240 240"
+        className="h-full w-full"
+        role="group"
+        aria-label={`Круговая диаграмма: ${kindLabel}`}
+      >
+        {slices.length > 0 ? (
+          slices.map(({ group, path }) => {
+            const selected = selectedTypeCode === group.type_code;
+            const hovered = hoveredTypeCode === group.type_code;
+            const label = getTypeLabel(group.type_code);
+            const shareLabel = formatSharePercent(
+              group.total_rub_cents,
+              totalRubCents
+            );
+            return (
+              <path
+                key={group.type_code}
+                d={path}
+                fill={group.color}
+                fillRule="evenodd"
+                fillOpacity={selected ? 1 : hovered ? 0.94 : 0.78}
+                stroke={
+                  selected
+                    ? "rgba(255,255,255,0.9)"
+                    : hovered
+                      ? "rgba(255,255,255,0.45)"
+                      : group.color
+                }
+                strokeWidth={selected ? 1.75 : hovered ? 1 : 0.75}
+                strokeLinejoin="round"
+                className="cursor-pointer outline-none transition-[fill-opacity] duration-150 focus-visible:stroke-white"
+                tabIndex={0}
+                role="button"
+                aria-pressed={selected}
+                aria-label={`${label}: ${formatAmount(group.total_rub_cents)} ₽, ${shareLabel} от ${kindGenitiveLabel}`}
+                onClick={() => onSelectGroup(group.type_code)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    onSelectGroup(group.type_code);
+                  }
+                }}
+                onMouseEnter={() => onHoverGroup(group.type_code)}
+                onMouseLeave={() => onHoverGroup(null)}
+                onFocus={() => onHoverGroup(group.type_code)}
+                onBlur={() => onHoverGroup(null)}
+              >
+                <title>{`${label}: ${formatAmount(group.total_rub_cents)} ₽ (${shareLabel})`}</title>
+              </path>
+            );
+          })
+        ) : (
+          <circle
+            cx={DONUT_CENTER}
+            cy={DONUT_CENTER}
+            r={(DONUT_OUTER_RADIUS + DONUT_INNER_RADIUS) / 2}
+            fill="none"
+            stroke="rgba(255,255,255,0.08)"
+            strokeWidth={DONUT_OUTER_RADIUS - DONUT_INNER_RADIUS}
+          />
+        )}
+      </svg>
+      <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-5 text-center">
+        <span
+          className={cn(
+            "max-w-full break-words font-semibold leading-tight tabular-nums",
+            centerTextClass
+          )}
+          style={{ color: "rgba(255,255,255,0.95)" }}
+        >
+          {formattedTotal}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function ItemDetailsRow({
+  item,
+  groupTotalRubCents,
+  sourceItem,
+  counterparty,
+}: {
+  item: CapitalStructureItemOut;
+  groupTotalRubCents: number;
+  sourceItem: ItemOut | undefined;
+  counterparty: CounterpartyOut | null;
+}) {
+  const FallbackIcon = TYPE_ICON_BY_CODE[item.type_code];
+  const valueRubCents = item.value_rub_cents ?? 0;
+  const valueCurrencyCents = item.value_currency_cents ?? valueRubCents;
+  const currencyCode = item.currency_code ?? "RUB";
+  return (
+    <Link
+      href={`/assets/${item.id}`}
+      className="block rounded-[10px] px-4 py-3 text-left transition-[transform,filter] hover:brightness-110 active:scale-[0.995] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+      style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+    >
+      <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+        <div
+          className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-md"
+          style={{ color: ACTIVE_TEXT_DARK }}
+        >
+          {sourceItem ? (
+            <AssetItemIcon
+              item={sourceItem}
+              counterparty={counterparty}
+              apiBase={API_BASE}
+              size={28}
+              className="size-7 rounded-md object-contain"
+              fallbackIconColor={ACTIVE_TEXT_DARK}
+              alt={item.name}
+            />
+          ) : FallbackIcon ? (
+            <FallbackIcon className="size-5" />
+          ) : (
+            <span
+              className="size-2 rounded-full"
+              style={{ backgroundColor: PLACEHOLDER_COLOR_DARK }}
+            />
+          )}
+        </div>
+        <div
+          className="min-w-0 flex-1 overflow-hidden"
+          style={{
+            WebkitMaskImage:
+              "linear-gradient(to right, #000 calc(100% - 20px), transparent 100%)",
+            maskImage:
+              "linear-gradient(to right, #000 calc(100% - 20px), transparent 100%)",
+          }}
+        >
+          <span
+            className="block overflow-hidden whitespace-nowrap text-xs font-medium sm:text-sm"
+            style={{ color: ACTIVE_TEXT_DARK }}
+            title={item.name}
+          >
+            {item.name}
+          </span>
+        </div>
+        <div
+          className="flex min-w-0 shrink flex-wrap items-center justify-end gap-x-1.5 gap-y-1 text-sm font-medium tabular-nums sm:text-base"
+          style={{ color: ACTIVE_TEXT_DARK }}
+        >
+          <span className="whitespace-nowrap">
+            {formatAmount(valueCurrencyCents)}
+          </span>
+          {currencyCode ? (
+            <CurrencyChip code={currencyCode} className="shrink-0" />
+          ) : null}
+          <span
+            className={cn(CHIP_SHELL_CLASS, "tabular-nums")}
+            style={{
+              backgroundColor: "rgba(148, 163, 184, 0.22)",
+              color: "rgba(255, 255, 255, 0.75)",
+            }}
+            title="Доля внутри вида"
+          >
+            <span
+              className="font-semibold"
+              style={{ color: "rgba(255, 255, 255, 0.75)" }}
+            >
+              {formatSharePercent(valueRubCents, groupTotalRubCents)}
+            </span>
+          </span>
+        </div>
+      </div>
+    </Link>
+  );
+}
+
+function CapitalStructureSideCard({
+  kind,
+  side,
+  itemsById,
+  counterpartiesById,
+  selectedTypeCode,
+  onSelectTypeCode,
+}: {
+  kind: "ASSET" | "LIABILITY";
+  side: CapitalStructureOut["assets"];
+  itemsById: Map<number, ItemOut>;
+  counterpartiesById: Map<number, CounterpartyOut>;
+  selectedTypeCode: string | null;
+  onSelectTypeCode: (typeCode: string | null) => void;
+}) {
+  const [hoveredTypeCode, setHoveredTypeCode] = useState<string | null>(null);
+  const groups = useMemo(
+    () => assignGroupColors(side.groups, kind),
+    [kind, side.groups]
+  );
+  const total = side.total_rub_cents;
+  const kindLabel = kind === "ASSET" ? "Активы" : "Обязательства";
+  const kindGenitiveLabel = kind === "ASSET" ? "активов" : "обязательств";
+  const sideAccent = kind === "ASSET" ? "#4FA8DC" : "#C95B7E";
+
+  const toggleGroup = useCallback(
+    (typeCode: string) => {
+      onSelectTypeCode(selectedTypeCode === typeCode ? null : typeCode);
+    },
+    [onSelectTypeCode, selectedTypeCode]
+  );
+
+  return (
+    <section className="@container flex min-w-0 flex-col gap-3">
+      <div className="flex min-w-0 items-center gap-2">
+        <span
+          className="size-2.5 shrink-0 rounded-full"
+          style={{ backgroundColor: sideAccent }}
+          aria-hidden
+        />
+        <h2
+          className="min-w-0 text-base font-semibold leading-tight sm:text-lg"
+          style={{ color: ACTIVE_TEXT_DARK }}
+        >
+          {kindLabel}
+        </h2>
+      </div>
+
+      <div className="flex min-w-0 flex-col gap-4 @[680px]:flex-row @[680px]:items-start @[680px]:gap-6">
+        <div className="flex min-w-0 justify-center @[680px]:w-[260px] @[680px]:shrink-0 @[860px]:w-[300px]">
+          <CapitalDonut
+            kindLabel={kindLabel}
+            kindGenitiveLabel={kindGenitiveLabel}
+            totalRubCents={total}
+            groups={groups}
+            selectedTypeCode={selectedTypeCode}
+            hoveredTypeCode={hoveredTypeCode}
+            onSelectGroup={toggleGroup}
+            onHoverGroup={setHoveredTypeCode}
+          />
+        </div>
+
+        <div className="flex min-w-0 flex-1 flex-col gap-3">
+          {groups.length > 0 ? (
+            <div
+              className="flex min-w-0 flex-col gap-3"
+              aria-label={`Виды: ${kindLabel}`}
+            >
+              {groups.map((group) => (
+                <GroupPlate
+                  key={group.type_code}
+                  kind={kind}
+                  kindGenitiveLabel={kindGenitiveLabel}
+                  group={group}
+                  totalRubCents={total}
+                  selected={selectedTypeCode === group.type_code}
+                  onToggle={() => toggleGroup(group.type_code)}
+                  onHover={setHoveredTypeCode}
+                  itemsById={itemsById}
+                  counterpartiesById={counterpartiesById}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="max-w-sm text-center @[680px]:text-left">
+              <p
+                className="text-sm font-medium leading-5"
+                style={{ color: ACTIVE_TEXT_DARK }}
+              >
+                {kind === "ASSET"
+                  ? "На эту дату активов нет"
+                  : "На эту дату обязательств нет"}
+              </p>
+              <p
+                className="mt-1 text-xs leading-4"
+                style={{ color: PLACEHOLDER_COLOR_DARK }}
+              >
+                {kind === "ASSET"
+                  ? "Когда появятся активы, здесь появится их структура по видам."
+                  : "Когда появятся обязательства, здесь появится их структура по видам."}
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function CapitalStructureSkeleton() {
+  return (
+    <div
+      className="flex min-w-0 flex-col gap-4 md:gap-5"
+      aria-hidden
+    >
+      <div className="flex flex-col gap-6">
+        {[0, 1].map((sideIndex) => (
+          <div
+            key={sideIndex}
+            className="@container flex min-w-0 flex-col gap-3"
+          >
+            <Skeleton className="h-5 w-28 rounded-md" />
+            <div className="flex min-w-0 flex-col gap-4 @[680px]:flex-row @[680px]:items-start @[680px]:gap-6">
+              <div className="flex justify-center @[680px]:w-[260px] @[680px]:shrink-0 @[860px]:w-[300px]">
+                <Skeleton className="aspect-square w-[280px] max-w-full rounded-full" />
+              </div>
+              <div className="flex min-w-0 flex-1 flex-col gap-2">
+                {[0, 1, 2].map((row) => (
+                  <Skeleton
+                    key={row}
+                    className="h-[64px] w-full rounded-lg"
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export default function CapitalStructurePage() {
+  const { data: session } = useSession();
+  const { openFilters } = useSidebar();
+  const { accountingStartDate } = useAccountingStart();
+  const [dateKey, setDateKey] = useState(() => todayDateKey());
+  const [dateSheetOpen, setDateSheetOpen] = useState(false);
+  const [items, setItems] = useState<ItemOut[]>([]);
+  const [counterparties, setCounterparties] = useState<CounterpartyOut[]>([]);
+  const [snapshot, setSnapshot] = useState<CapitalStructureOut | null>(null);
+  const [errorState, setErrorState] = useState<{
+    dateKey: string;
+    message: string;
+  } | null>(null);
+  const [selectedAssetType, setSelectedAssetType] = useState<string | null>(
+    null
+  );
+  const [selectedLiabilityType, setSelectedLiabilityType] = useState<
+    string | null
+  >(null);
+
+  const todayKey = todayDateKey();
+  const reportDateLabel = formatFullDateLabel(dateKey);
+  const currentError =
+    errorState && errorState.dateKey === dateKey ? errorState.message : null;
+  const loading =
+    !session || (!currentError && snapshot?.date !== dateKey);
+
+  const loadReport = useCallback(async () => {
+    const [itemsData, counterpartiesData, snapshotData] = await Promise.all([
+      fetchItems({ includeClosed: true, includeArchived: true }).catch(
+        () => [] as ItemOut[]
+      ),
+      fetchCounterparties().catch(() => [] as CounterpartyOut[]),
+      fetchCapitalStructure(dateKey),
+    ]);
+    return {
+      items: itemsData,
+      counterparties: counterpartiesData,
+      snapshot: snapshotData,
+    };
+  }, [dateKey]);
+
+  useEffect(() => {
+    if (!session) return;
+    let active = true;
+    loadReport()
+      .then((result) => {
+        if (!active) return;
+        setItems(result.items);
+        setCounterparties(result.counterparties);
+        setSnapshot(result.snapshot);
+        setErrorState(null);
+      })
+      .catch((e: unknown) => {
+        if (!active) return;
+        setSnapshot(null);
+        setErrorState({
+          dateKey,
+          message:
+            e instanceof Error && e.message
+              ? e.message
+              : "Не удалось загрузить структуру капитала.",
+        });
+      });
+    return () => {
+      active = false;
+    };
+  }, [session, loadReport, dateKey]);
+
+  usePullToRefresh(async () => {
+    if (!session) return;
+    try {
+      const result = await loadReport();
+      setItems(result.items);
+      setCounterparties(result.counterparties);
+      setSnapshot(result.snapshot);
+      setErrorState(null);
+    } catch (e: unknown) {
+      setErrorState({
+        dateKey,
+        message:
+          e instanceof Error && e.message
+            ? e.message
+            : "Не удалось загрузить структуру капитала.",
+      });
+    }
+  });
+
+  const itemsById = useMemo(
+    () => new Map(items.map((item) => [item.id, item])),
+    [items]
+  );
+  const counterpartiesById = useMemo(
+    () => new Map(counterparties.map((item) => [item.id, item])),
+    [counterparties]
+  );
+
+  const isEmpty = Boolean(
+    snapshot &&
+      snapshot.assets.total_rub_cents <= 0 &&
+      snapshot.liabilities.total_rub_cents <= 0
+  );
+  const dateBeforeAccountingStart = Boolean(
+    accountingStartDate && dateKey < accountingStartDate
+  );
+  const dateChanged = dateKey !== todayKey;
+
+  const applyDateKey = useCallback((nextDateKey: string) => {
+    if (!nextDateKey) return;
+    setDateKey(nextDateKey);
+    setSelectedAssetType(null);
+    setSelectedLiabilityType(null);
+  }, []);
+
+  const resetDate = useCallback(() => {
+    applyDateKey(todayDateKey());
+  }, [applyDateKey]);
+
+  const quickFilterBar = (
+    <SimpleMobileFilterBar
+      filtersActive={dateChanged}
+      onOpenFilters={openFilters}
+    >
+      <ReportPeriodChip
+        startKey={dateKey}
+        endKey={dateKey}
+        label={`На ${formatFilterDateChipValue(dateKey)}`}
+        active={dateChanged}
+        onClick={() => setDateSheetOpen(true)}
+        icon={
+          <ReportFilterChipIcon src="/images/assistant-prompts/scheduled.png" />
+        }
+      />
+    </SimpleMobileFilterBar>
+  );
+
+  const settingsForm = (
+    <FilterSectionTitle
+      title="Дата"
+      iconSrc="/images/assistant-prompts/scheduled.png"
+      showReset={dateChanged}
+      onReset={resetDate}
+    >
+      <div className="flex flex-wrap gap-2">
+        <QuickFilterChip
+          label="Сегодня"
+          active={!dateChanged}
+          onClick={resetDate}
+          iconSrc="/images/assistant-prompts/scheduled.png"
+        />
+        <ReportPeriodChip
+          startKey={dateKey}
+          endKey={dateKey}
+          label={`На ${formatFilterDateChipValue(dateKey)}`}
+          active={dateChanged}
+          onClick={() => setDateSheetOpen(true)}
+          icon={
+            <ReportFilterChipIcon src="/images/assistant-prompts/scheduled.png" />
+          }
+        />
+      </div>
+    </FilterSectionTitle>
+  );
+
+  return (
+    <>
+      <ReportPage
+        report="capital-structure"
+        title="Структура капитала"
+        description="Активы и обязательства по видам на выбранную дату: доли и чистый капитал"
+        filterBar={quickFilterBar}
+      >
+        {loading ? <CapitalStructureSkeleton /> : null}
+
+        {!loading && currentError ? (
+          <ReportPanel>
+            <ReportEmptyState
+              report="capital-structure"
+              title="Не удалось построить отчёт"
+              description={currentError}
+            />
+          </ReportPanel>
+        ) : null}
+
+        {!loading && !currentError && snapshot && isEmpty ? (
+          <ReportPanel>
+            <ReportEmptyState
+              report="capital-structure"
+              title="Нет данных на выбранную дату"
+              description={
+                dateBeforeAccountingStart && accountingStartDate
+                  ? `Выбранная дата раньше начала учёта (${formatFullDateLabel(accountingStartDate)}). Выберите другую дату.`
+                  : `На ${reportDateLabel} нет активов и обязательств. Выберите другую дату или добавьте активы.`
+              }
+              action={
+                dateChanged ? (
+                  <ReportGhostButton
+                    onClick={resetDate}
+                    className="px-3 text-white/85"
+                  >
+                    Вернуться к сегодня
+                  </ReportGhostButton>
+                ) : undefined
+              }
+            />
+          </ReportPanel>
+        ) : null}
+
+        {!loading && !currentError && snapshot && !isEmpty ? (
+          <div className="flex min-w-0 flex-col gap-4 md:gap-5">
+            {snapshot.unvalued_items.length > 0 ? (
+              <div
+                className="flex items-start gap-2 rounded-[10px] px-3 py-2 text-xs leading-4"
+                style={{
+                  backgroundColor: "rgba(255,141,40,0.12)",
+                  color: ORANGE,
+                }}
+              >
+                <span>
+                  Не удалось оценить{" "}
+                  {snapshot.unvalued_items.length}{" "}
+                  {pluralObjects(snapshot.unvalued_items.length)} на выбранную
+                  дату — они не вошли в круги.
+                </span>
+              </div>
+            ) : null}
+
+            <div className="flex min-w-0 flex-col gap-6">
+              <CapitalStructureSideCard
+                kind="ASSET"
+                side={snapshot.assets}
+                itemsById={itemsById}
+                counterpartiesById={counterpartiesById}
+                selectedTypeCode={selectedAssetType}
+                onSelectTypeCode={setSelectedAssetType}
+              />
+              <CapitalStructureSideCard
+                kind="LIABILITY"
+                side={snapshot.liabilities}
+                itemsById={itemsById}
+                counterpartiesById={counterpartiesById}
+                selectedTypeCode={selectedLiabilityType}
+                onSelectTypeCode={setSelectedLiabilityType}
+              />
+            </div>
+
+            <ReportChartHint className="px-1">
+              Нажмите на сектор или плашку вида, чтобы раскрыть объекты и их
+              стоимость. Доли считаются внутри активов и обязательств отдельно.
+            </ReportChartHint>
+          </div>
+        ) : null}
+      </ReportPage>
+
+      <ReportFilterPortal active={dateChanged} onReset={resetDate}>
+        {settingsForm}
+      </ReportFilterPortal>
+
+      <PeriodRangeSheet
+        open={dateSheetOpen}
+        onOpenChange={setDateSheetOpen}
+        startKey={dateKey}
+        endKey={dateKey}
+        onApply={(range) => {
+          if (range.startKey) applyDateKey(range.startKey);
+        }}
+        title="На дату"
+        selectionMode="single"
+      />
+    </>
+  );
+}

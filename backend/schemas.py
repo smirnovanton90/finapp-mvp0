@@ -616,6 +616,49 @@ class ItemCostHistoryOut(BaseModel):
     points: list[ItemCostHistoryPoint]
 
 
+class CapitalStructureItemOut(BaseModel):
+    """Объект в отчёте «Структура капитала» на выбранную дату."""
+
+    id: int
+    name: str
+    kind: ItemKind
+    type_code: str
+    card_kind: CardKind | None = None
+    counterparty_id: int | None = None
+    currency_code: str
+    value_rub_cents: int | None = None
+    """Стоимость в рублях на дату (копейки). None — объект не удалось оценить."""
+    value_currency_cents: int | None = None
+    """Стоимость в валюте актива на дату (копейки/центы)."""
+
+
+class CapitalStructureGroupOut(BaseModel):
+    """Вид актива/обязательства внутри круговой диаграммы."""
+
+    type_code: str
+    """Код вида для подписи и иконки (для карт — bank_card_debit / bank_card_credit)."""
+    kind: ItemKind
+    total_rub_cents: int
+    items: list[CapitalStructureItemOut] = Field(default_factory=list)
+
+
+class CapitalStructureSideOut(BaseModel):
+    """Одна сторона капитала (активы или обязательства)."""
+
+    total_rub_cents: int
+    groups: list[CapitalStructureGroupOut] = Field(default_factory=list)
+
+
+class CapitalStructureOut(BaseModel):
+    """Графический отчёт «Структура капитала — круговые диаграммы»."""
+
+    date: date
+    assets: CapitalStructureSideOut
+    liabilities: CapitalStructureSideOut
+    net_rub_cents: int
+    unvalued_items: list[CapitalStructureItemOut] = Field(default_factory=list)
+
+
 CheckpointStatus = Literal["OK", "MISMATCH"]
 
 

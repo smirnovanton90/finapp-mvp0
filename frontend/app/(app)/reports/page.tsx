@@ -42,6 +42,13 @@ const REPORTS: ReportListItem[] = [
       "Отслеживайте изменение вашего капитала, стоимости активов, динамику долгов",
   },
   {
+    id: "capital-structure",
+    href: "/reports/capital-structure",
+    title: "Структура капитала",
+    description:
+      "Активы и обязательства по видам на выбранную дату: доли и чистый капитал",
+  },
+  {
     id: "income-expense-by-period",
     href: "/reports/income-expense-by-period",
     title: "Доходы и расходы по периодам",
@@ -508,8 +515,93 @@ function CounterpartyPreview() {
   );
 }
 
+/** Компактный превью «Структуры капитала»: два мини-кольца и чистый капитал. */
+function CapitalStructurePreview() {
+  const radius = 15;
+  const circumference = 2 * Math.PI * radius;
+  const assetsSegments = [
+    { share: 46, color: "#4FA8DC" },
+    { share: 28, color: "#55C2A3" },
+    { share: 17, color: "#F2B84B" },
+    { share: 9, color: "#7F5CFF" },
+  ];
+  const liabilitiesSegments = [
+    { share: 64, color: "#C95B7E" },
+    { share: 23, color: "#F08A5D" },
+    { share: 13, color: "#B06AB3" },
+  ];
+  const renderDonut = (
+    segments: { share: number; color: string }[],
+    label: string
+  ) => {
+    let offset = 0;
+    return (
+      <div className="flex min-w-0 items-center gap-2">
+        <svg viewBox="0 0 40 40" className="size-11 shrink-0" aria-hidden>
+          <circle
+            cx="20"
+            cy="20"
+            r={radius}
+            fill="none"
+            stroke="rgba(255,255,255,0.1)"
+            strokeWidth="7"
+          />
+          {segments.map((segment, index) => {
+            const length = (circumference * segment.share) / 100;
+            const dashOffset = -offset;
+            offset += length;
+            return (
+              <circle
+                key={index}
+                cx="20"
+                cy="20"
+                r={radius}
+                fill="none"
+                stroke={segment.color}
+                strokeWidth="7"
+                strokeDasharray={`${length} ${circumference - length}`}
+                strokeDashoffset={dashOffset}
+                transform="rotate(-90 20 20)"
+              />
+            );
+          })}
+        </svg>
+        <span className="min-w-0 truncate text-[10px] leading-tight text-white/75">
+          {label}
+        </span>
+      </div>
+    );
+  };
+  return (
+    <div className="flex h-full w-full flex-col justify-center gap-1.5 overflow-hidden px-0.5 py-1">
+      <div className="flex min-w-0 items-stretch gap-1.5">
+        <div
+          className="flex min-w-0 flex-1 items-center rounded-[8px] px-2 py-2"
+          style={{ background: ASSET_SECTION_GRADIENT }}
+        >
+          {renderDonut(assetsSegments, "Активы")}
+        </div>
+        <div
+          className="flex min-w-0 flex-1 items-center rounded-[8px] px-2 py-2"
+          style={{ background: LIABILITY_SECTION_GRADIENT }}
+        >
+          {renderDonut(liabilitiesSegments, "Обязательства")}
+        </div>
+      </div>
+      <div
+        className="flex items-center justify-center gap-2 rounded-[8px] px-2 py-1.5 text-[10px] font-medium leading-none"
+        style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID, color: ACTIVE_TEXT_DARK }}
+      >
+        <span style={{ color: PLACEHOLDER_COLOR_DARK }}>Чистый капитал</span>
+        <span className="tabular-nums">+ 7,8 млн ₽</span>
+      </div>
+    </div>
+  );
+}
+
 function ReportPreview({ id }: { id: ReportId }) {
   if (id === "assets-dynamics") return <AssetsDynamicsPreview />;
+  if (id === "capital-structure") return <CapitalStructurePreview />;
   if (id === "income-expense-by-period") return <IncomeExpensePreview />;
   if (id === "plan-fact") return <PlanFactPreview />;
   return <CounterpartyPreview />;

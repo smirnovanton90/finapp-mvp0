@@ -58,8 +58,8 @@ export type PeriodRangeSheetProps = {
   title?: string;
   /** Когда шторка поверх другой (фильтры). */
   elevated?: boolean;
-  /** Режим выбора: произвольный диапазон дат или только полные периоды. */
-  selectionMode?: "range" | "fullPeriods";
+  /** Режим выбора: произвольный диапазон дат, только полные периоды или одна дата. */
+  selectionMode?: "range" | "fullPeriods" | "single";
 };
 
 export function PeriodRangeSheet({
@@ -99,10 +99,10 @@ export function PeriodRangeSheet({
   useEffect(() => {
     if (!open) return;
     setDraftStart(startKey);
-    setDraftEnd(endKey);
+    setDraftEnd(selectionMode === "single" ? startKey : endKey);
     setCalendarViewMode("days");
     setCalendarKey((key) => key + 1);
-  }, [open, startKey, endKey]);
+  }, [open, startKey, endKey, selectionMode]);
 
   useEffect(() => {
     if (!shouldRender) return;
@@ -122,12 +122,15 @@ export function PeriodRangeSheet({
       if (!range.startKey) return;
       const resolved = {
         startKey: range.startKey,
-        endKey: range.endKey || range.startKey,
+        endKey:
+          selectionMode === "single"
+            ? range.startKey
+            : range.endKey || range.startKey,
       };
       onApply(resolved);
       onOpenChange(false);
     },
-    [onApply, onOpenChange]
+    [onApply, onOpenChange, selectionMode]
   );
 
   const handleHeaderTouchStart = useCallback((e: TouchEvent) => {
@@ -168,7 +171,7 @@ export function PeriodRangeSheet({
       viewMode={calendarViewMode}
       onChange={(range) => {
         setDraftStart(range.startKey);
-        setDraftEnd(range.endKey);
+        setDraftEnd(selectionMode === "single" ? range.startKey : range.endKey);
       }}
     />
   );
@@ -205,6 +208,13 @@ export function PeriodRangeSheet({
     <button
       type="button"
       onClick={() => {
+        if (selectionMode === "single") {
+          const todayKey = toDateKey(new Date());
+          setDraftStart(todayKey);
+          setDraftEnd(todayKey);
+          setCalendarKey((key) => key + 1);
+          return;
+        }
         if (calendarViewMode === "months") {
           const year = new Date().getFullYear();
           setDraftStart(`${year}-01-01`);
@@ -218,7 +228,11 @@ export function PeriodRangeSheet({
       }}
       className="whitespace-nowrap text-sm font-medium text-violet-400 transition-opacity active:opacity-80"
     >
-      {calendarViewMode === "months" ? "Текущий год" : "Текущий месяц"}
+      {selectionMode === "single"
+        ? "Сегодня"
+        : calendarViewMode === "months"
+          ? "Текущий год"
+          : "Текущий месяц"}
     </button>
   );
 
@@ -262,7 +276,7 @@ export function PeriodRangeSheet({
       >
         <div className="flex shrink-0 items-center gap-3 px-5 pb-2 pt-5">
           <div className="flex min-w-0 flex-1 justify-start">
-            {viewModeSwitcher}
+            {selectionMode === "single" ? null : viewModeSwitcher}
           </div>
           <h2 className="shrink-0 text-center text-lg font-semibold text-white">
             {title}
@@ -322,7 +336,7 @@ export function PeriodRangeSheet({
           <div className="mx-auto h-1 w-10 rounded-full bg-white/25" aria-hidden />
           <div className="flex items-center gap-2 pt-4">
             <div className="flex min-w-0 flex-1 justify-start">
-              {viewModeSwitcher}
+              {selectionMode === "single" ? null : viewModeSwitcher}
             </div>
             <h2 className="shrink-0 text-center text-lg font-semibold text-white">
               {title}

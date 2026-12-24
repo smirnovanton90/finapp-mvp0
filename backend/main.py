@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 import logging
+import math
 
 from fastapi import FastAPI, Depends, HTTPException, Request, UploadFile, File, Query
 from fastapi.responses import Response, JSONResponse
@@ -67,6 +68,10 @@ from schemas import (
     ItemCostsBatchOut,
     ItemCostHistoryPoint,
     ItemCostHistoryOut,
+    CapitalStructureItemOut,
+    CapitalStructureGroupOut,
+    CapitalStructureSideOut,
+    CapitalStructureOut,
     BalanceCheckpointCreate,
     BalanceCheckpointUpdate,
     BalanceCheckpointOut,
@@ -4027,6 +4032,210 @@ def get_item_balance_at(
         raise HTTPException(status_code=400, detail="Balance checkpoints only for balance-type items")
     cents = _compute_balance_cents_at(db, user.id, item, at)
     return BalanceAtOut(computed_balance_cents=cents)
+
+
+def _js_round(value: float) -> int:
+    """Округление как Math.round в JS: половина — вверх, в том числе для отрицательных."""
+    return int(math.floor(value + 0.5))
+
+
+def _capital_structure_type_code(item: Item) -> str:
+    """Код вида для группировки: карта делится на дебетовую и кредитную."""
+    type_code = getattr(item, "type_code", "") or ""
+    if type_code == "bank_card":
+        card_kind = (getattr(item, "card_kind", None) or "DEBIT").upper()
+        return "bank_card_credit" if card_kind == "CREDIT" else "bank_card_debit"
+    return type_code
+
+
+def _capital_structure_unvalued_item(
+    item: Item,
+    *,
+    value_currency_cents: int | None = None,
+) -> CapitalStructureItemOut:
+    declared_kind = "LIABILITY" if (item.kind or "ASSET").upper() == "LIABILITY" else "ASSET"
+    return CapitalStructureItemOut(
+        id=item.id,
+        name=item.name,
+        kind=declared_kind,
+        type_code=getattr(item, "type_code", "") or "",
+        card_kind=getattr(item, "card_kind", None),
+        counterparty_id=getattr(item, "counterparty_id", None),
+        currency_code=(getattr(item, "currency_code", None) or "RUB").upper(),
+        value_rub_cents=None,
+        value_currency_cents=value_currency_cents,
+    )
+
+
+def build_capital_structure(
+    db: Session,
+    user: User,
+    report_date: date_type,
+) -> CapitalStructureOut:
+    """Снимок структуры капитала на дату по правилам оценки «Динамики капитала».
+
+    Берём фактические значения на дату: для рыночных активов — последнюю оценку/цену
+    на дату или раньше, для остальных — рыночную стоимость при наличии, иначе баланс.
+    Стоимость в валюте пересчитываем в рубли по курсу на дату (или ближайший предыдущий).
+    Привязанные к счёту карты не дублируем: их показывает счёт.
+    Плановые операции и бюджеты не включаются — это структура фактического капитала.
+    """
+    zone_name = effective_timezone(user)
+    today = today_in_timezone(zone_name).date()
+    accounting_start = getattr(user, "accounting_start_date", None)
+
+    def empty() -> CapitalStructureOut:
+        return CapitalStructureOut(
+            date=report_date,
+            assets=CapitalStructureSideOut(total_rub_cents=0),
+            liabilities=CapitalStructureSideOut(total_rub_cents=0),
+            net_rub_cents=0,
+            unvalued_items=[],
+        )
+
+    if accounting_start is not None and report_date < accounting_start:
+        return empty()
+
+    # Будущая дата: фактических операций и котировок на неё ещё нет —
+    # показываем текущее состояние (как «Динамика капитала» на прогнозе).
+    valuation_date = min(report_date, today)
+
+    items = (
+        db.query(Item)
+        .filter(Item.user_id == user.id)
+        .all()
+    )
+    items = sorted(items, key=lambda it: it.id)
+
+    grouped: dict[tuple[str, str], list[CapitalStructureItemOut]] = {}
+    unvalued: list[CapitalStructureItemOut] = []
+
+    for item in items:
+        if item.type_code == "bank_card" and getattr(item, "card_account_id", None):
+            continue
+        open_date = getattr(item, "open_date", None)
+        if open_date is None:
+            continue
+        start = max(open_date, accounting_start) if accounting_start is not None else open_date
+        if valuation_date < start or open_date > valuation_date:
+            continue
+
+        group_code = _capital_structure_type_code(item)
+        currency_code = (getattr(item, "currency_code", None) or "RUB").upper()
+        try:
+            points = _build_item_cost_history(
+                db, user.id, item, valuation_date, valuation_date, zone_name
+            )
+        except Exception as exc:  # одна ошибка оценки не должна ронять весь отчёт
+            logging.warning(
+                "capital structure cost history failed item=%s: %s", item.id, exc
+            )
+            points = []
+        point = points[0] if points else None
+        if point is None:
+            unvalued.append(_capital_structure_unvalued_item(item))
+            continue
+
+        value_currency_cents = (
+            point.market_rub if point.market_rub is not None else point.balance_rub
+        )
+        if value_currency_cents == 0:
+            continue
+
+        if currency_code == "RUB":
+            rate: float | None = 1.0
+        else:
+            try:
+                rate = _get_fx_rate_for_date(valuation_date, currency_code, db)
+            except Exception as exc:
+                logging.warning(
+                    "capital structure fx rate failed item=%s currency=%s: %s",
+                    item.id,
+                    currency_code,
+                    exc,
+                )
+                rate = None
+        if rate is None or rate <= 0:
+            unvalued.append(
+                _capital_structure_unvalued_item(
+                    item, value_currency_cents=value_currency_cents
+                )
+            )
+            continue
+
+        value_rub_cents = _js_round(value_currency_cents * rate)
+        if value_rub_cents == 0:
+            continue
+
+        declared_kind = (getattr(item, "kind", None) or "ASSET").upper()
+        signed = value_rub_cents if declared_kind != "LIABILITY" else -value_rub_cents
+        if signed > 0:
+            effective_kind = "ASSET"
+            magnitude = signed
+        else:
+            effective_kind = "LIABILITY"
+            magnitude = -signed
+
+        out_item = CapitalStructureItemOut(
+            id=item.id,
+            name=item.name,
+            kind=effective_kind,
+            type_code=getattr(item, "type_code", "") or "",
+            card_kind=getattr(item, "card_kind", None),
+            counterparty_id=getattr(item, "counterparty_id", None),
+            currency_code=currency_code,
+            value_rub_cents=magnitude,
+            value_currency_cents=abs(value_currency_cents),
+        )
+        grouped.setdefault((effective_kind, group_code), []).append(out_item)
+
+    def build_side(kind: str) -> CapitalStructureSideOut:
+        groups: list[CapitalStructureGroupOut] = []
+        for (group_kind, group_code), group_items in grouped.items():
+            if group_kind != kind:
+                continue
+            sorted_items = sorted(
+                group_items,
+                key=lambda it: (-(it.value_rub_cents or 0), it.name.casefold(), it.id),
+            )
+            total = sum(it.value_rub_cents or 0 for it in sorted_items)
+            if total <= 0:
+                continue
+            groups.append(
+                CapitalStructureGroupOut(
+                    type_code=group_code,
+                    kind=kind,
+                    total_rub_cents=total,
+                    items=sorted_items,
+                )
+            )
+        groups.sort(key=lambda g: (-g.total_rub_cents, g.type_code))
+        return CapitalStructureSideOut(
+            total_rub_cents=sum(g.total_rub_cents for g in groups),
+            groups=groups,
+        )
+
+    assets = build_side("ASSET")
+    liabilities = build_side("LIABILITY")
+    unvalued.sort(key=lambda it: (it.kind, it.name.casefold(), it.id))
+    return CapitalStructureOut(
+        date=report_date,
+        assets=assets,
+        liabilities=liabilities,
+        net_rub_cents=assets.total_rub_cents - liabilities.total_rub_cents,
+        unvalued_items=unvalued,
+    )
+
+
+@app.get("/reports/capital-structure", response_model=CapitalStructureOut)
+def get_capital_structure_report(
+    on_date: date_type | None = Query(default=None, alias="date"),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Графический отчёт «Структура капитала — круговые диаграммы» на дату."""
+    report_date = on_date or today_in_timezone(effective_timezone(user)).date()
+    return build_capital_structure(db, user, report_date)
 
 
 @app.get("/items/{item_id}/balance-checkpoints", response_model=list[BalanceCheckpointOut])

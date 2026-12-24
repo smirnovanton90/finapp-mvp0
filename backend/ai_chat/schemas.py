@@ -34,6 +34,7 @@ class AiTokenUsageOut(BaseModel):
     remaining_credits_micro: int | None = None
     period_start: datetime | None = None
     period_end: datetime | None = None
+    period_timezone: str = "Europe/Moscow"
 
 
 class AiConnectionPut(BaseModel):

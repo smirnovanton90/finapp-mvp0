@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -253,17 +253,29 @@ def get_or_create_balance(
     return row
 
 
-def month_bounds_utc(now: datetime | None = None) -> tuple[datetime, datetime]:
+# Moscow is permanently UTC+3 (no DST); the monthly limit resets at 00:00 MSK
+# on the 1st day of each month.
+MSK = timezone(timedelta(hours=3), name="Europe/Moscow")
+
+
+def month_bounds_msk(now: datetime | None = None) -> tuple[datetime, datetime]:
+    """Return current MSK calendar month as [start_utc, end_utc)."""
     current = now or datetime.now(timezone.utc)
     if current.tzinfo is None:
         current = current.replace(tzinfo=timezone.utc)
-    current = current.astimezone(timezone.utc)
-    start = current.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    if start.month == 12:
-        end = start.replace(year=start.year + 1, month=1)
+    current_msk = current.astimezone(MSK)
+    start_msk = current_msk.replace(
+        day=1, hour=0, minute=0, second=0, microsecond=0
+    )
+    if start_msk.month == 12:
+        end_msk = start_msk.replace(year=start_msk.year + 1, month=1)
     else:
-        end = start.replace(month=start.month + 1)
-    return start, end
+        end_msk = start_msk.replace(month=start_msk.month + 1)
+    return start_msk.astimezone(timezone.utc), end_msk.astimezone(timezone.utc)
+
+
+# Backward-compatible alias for any external imports.
+month_bounds_utc = month_bounds_msk
 
 
 def _event_credits_micro(event: AiTokenUsageEvent) -> int:
@@ -291,7 +303,7 @@ def monthly_credits_micro(
     billed_to: str | None = None,
     now: datetime | None = None,
 ) -> int:
-    start, end = month_bounds_utc(now)
+    start, end = month_bounds_msk(now)
     q = db.query(AiTokenUsageEvent).filter(
         AiTokenUsageEvent.user_id == user.id,
         AiTokenUsageEvent.created_at >= start,
@@ -440,7 +452,7 @@ def usage_summary(db: Session, user: User) -> dict[str, Any]:
     completion = int(balance.completion_tokens or 0) if balance else 0
     quota = platform_quota()
     remaining = None if quota <= 0 else max(0, quota - platform_used)
-    period_start, period_end = month_bounds_utc()
+    period_start, period_end = month_bounds_msk()
     platform_credits = monthly_credits_micro(
         db, user, billed_to=BILLED_PLATFORM, now=period_start
     )
@@ -466,5 +478,6 @@ def usage_summary(db: Session, user: User) -> dict[str, Any]:
         "remaining_credits_micro": remaining_credits,
         "period_start": period_start,
         "period_end": period_end,
+        "period_timezone": "Europe/Moscow",
         "quota_exhausted": bool(limit_credits > 0 and platform_credits >= limit_credits),
     }

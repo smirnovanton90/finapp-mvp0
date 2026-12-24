@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import and_, or_, text
 from sqlalchemy.orm import Session
 
@@ -396,9 +396,11 @@ def delete_yandex_connection(
 
 @router.get("/usage", response_model=AiTokenUsageOut)
 def get_ai_token_usage(
+    response: Response,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    response.headers["Cache-Control"] = "no-store, max-age=0"
     return AiTokenUsageOut(**usage_summary(db, user))
 
 

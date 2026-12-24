@@ -3003,6 +3003,7 @@ export type AiTokenUsageOut = {
   remaining_credits_micro: number | null;
   period_start?: string | null;
   period_end?: string | null;
+  period_timezone?: string | null;
 };
 
 export function isAiConnectionReady(
@@ -3110,7 +3111,9 @@ export type AiMessageSendResponse = {
 };
 
 export async function fetchAiTokenUsage(): Promise<AiTokenUsageOut> {
-  const res = await authFetch(`${API_BASE}/users/me/ai/usage`);
+  const res = await authFetch(`${API_BASE}/users/me/ai/usage`, {
+    cache: "no-store",
+  });
   if (!res.ok) throw new Error(await readError(res));
   return res.json();
 }

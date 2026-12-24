@@ -18,6 +18,7 @@ from ai_chat import credits, exchange_rate, orchestrator, widgets  # noqa: E402
 from ai_chat.usage import (  # noqa: E402
     estimate_prompt_tokens,
     extract_usage_details,
+    month_bounds_msk,
 )
 
 
@@ -237,6 +238,30 @@ class UsageBreakdownTests(unittest.TestCase):
         self.assertGreater(
             estimate_prompt_tokens(msgs, tools), estimate_prompt_tokens(msgs)
         )
+
+
+class MonthlyLimitMoscowTests(unittest.TestCase):
+    def test_month_resets_at_midnight_moscow(self) -> None:
+        # 2026-12-31 20:59 UTC = 23:59 MSK on Dec 31 -> still December.
+        start, end = month_bounds_msk(
+            datetime(2026, 12, 31, 20, 59, tzinfo=timezone.utc)
+        )
+        self.assertEqual(start, datetime(2026, 11, 30, 21, 0, tzinfo=timezone.utc))
+        self.assertEqual(end, datetime(2026, 12, 31, 21, 0, tzinfo=timezone.utc))
+
+        # 2026-12-31 21:00 UTC = 00:00 MSK on Jan 1 -> new month.
+        start, end = month_bounds_msk(
+            datetime(2026, 12, 31, 21, 0, tzinfo=timezone.utc)
+        )
+        self.assertEqual(start, datetime(2026, 12, 31, 21, 0, tzinfo=timezone.utc))
+        self.assertEqual(end, datetime(2027, 1, 31, 21, 0, tzinfo=timezone.utc))
+
+    def test_month_bounds_moscow_february(self) -> None:
+        start, end = month_bounds_msk(
+            datetime(2027, 1, 31, 21, 0, tzinfo=timezone.utc)
+        )
+        self.assertEqual(start, datetime(2027, 1, 31, 21, 0, tzinfo=timezone.utc))
+        self.assertEqual(end, datetime(2027, 2, 28, 21, 0, tzinfo=timezone.utc))
 
 
 class ContextHygieneTests(unittest.TestCase):

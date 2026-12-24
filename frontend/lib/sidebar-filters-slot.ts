@@ -15,6 +15,7 @@ export const FILTER_PAGES = [
   "/reports/plan-fact",
   "/reports/income-expense-by-period",
   "/reports/income-expense-structure",
+  "/reports/cashflow-sankey",
   "/reports/assets-dynamics",
   "/reports/capital-structure",
   "/reports/counterparty-settlements",

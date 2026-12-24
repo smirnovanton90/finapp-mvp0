@@ -1,0 +1,515 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  ArrowUpRight,
+  CircleHelp,
+  PiggyBank,
+  TrendingDown,
+  X,
+} from "lucide-react";
+import { CategoryIconImage } from "@/components/category-icon-image";
+import { CurrencyChip } from "@/components/currency-chip";
+import { CHIP_SHELL_CLASS } from "@/components/selection-chip";
+import {
+  collectCashflowOperations,
+  formatSankeyShare,
+  getCashflowNodeKindLabel,
+  type CashflowSankeyModel,
+  type CashflowSankeyNode,
+} from "@/lib/cashflow-sankey";
+import type { CounterpartyOut, ItemOut } from "@/lib/api";
+import type { CategoryLookup } from "@/lib/categories";
+import { buildCashflowTransactionsHref } from "@/lib/cashflow-buckets";
+import {
+  ACCENT,
+  ACCENT_FILL_LIGHT_SOLID,
+  ACTIVE_TEXT_DARK,
+  GREEN,
+  ORANGE,
+  PLACEHOLDER_COLOR_DARK,
+  RED,
+} from "@/lib/colors";
+import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
+import {
+  INCOME_SECTION_GRADIENT,
+  LIABILITY_SECTION_GRADIENT,
+} from "@/lib/gradients";
+import { formatAmount } from "@/lib/item-utils";
+import {
+  formatTransactionDateLabel,
+  formatTransactionTimeLabel,
+  transactionDateKey,
+} from "@/lib/timezone";
+import { cn } from "@/lib/utils";
+
+function pluralOperations(count: number) {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return "операция";
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+    return "операции";
+  }
+  return "операций";
+}
+
+function OperationRow({
+  operation,
+  categoryLookup,
+  itemsById,
+  counterpartiesById,
+  apiBase,
+}: {
+  operation: CashflowSankeyNode["operations"][number];
+  categoryLookup: CategoryLookup;
+  itemsById: Map<number, ItemOut>;
+  counterpartiesById: Map<number, CounterpartyOut>;
+  apiBase: string;
+}) {
+  const { tx } = operation;
+  const isIncome = tx.direction === "INCOME";
+  const displayItemId = tx.primary_card_item_id ?? tx.primary_item_id;
+  const item = itemsById.get(displayItemId);
+  const counterparty =
+    tx.counterparty_id != null
+      ? counterpartiesById.get(tx.counterparty_id) ?? null
+      : null;
+  const counterpartyName = counterparty
+    ? buildCounterpartyDisplayName(counterparty)
+    : null;
+  const comment = tx.comment?.trim() || "";
+  const dateLabel = formatTransactionDateLabel(
+    tx.transaction_date,
+    tx.timezone
+  );
+  const timeLabel = formatTransactionTimeLabel(tx.transaction_date, tx.timezone);
+  const categoryLabel =
+    operation.categoryPath.length > 0
+      ? operation.categoryPath.join(" › ")
+      : "Без категории";
+  const currencyCode = (item?.currency_code ?? "RUB").toUpperCase();
+  const foreignAmount =
+    currencyCode !== "RUB"
+      ? `${formatAmount(tx.amount)} ${currencyCode}`
+      : null;
+  const itemName = item?.name || "Счёт не указан";
+  const dateKey = transactionDateKey(tx.transaction_date, tx.timezone);
+
+  return (
+    <Link
+      href={`/transactions/${tx.id}`}
+      className="flex min-w-0 items-start gap-2.5 rounded-[9px] px-2 py-2.5 transition-colors hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7F5CFF]/70 sm:gap-3"
+    >
+      <span
+        className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-[8px]"
+        style={{ backgroundColor: "rgba(255,255,255,0.06)" }}
+      >
+        {operation.categoryId != null ? (
+          <CategoryIconImage
+            categoryId={operation.categoryId}
+            categoryLookup={categoryLookup}
+            apiBase={apiBase}
+            size={28}
+            className="size-7 shrink-0 rounded-[6px] object-contain"
+            fallbackIconColor={ACCENT}
+          />
+        ) : (
+          <CircleHelp
+            className="size-4"
+            style={{ color: "rgba(255,255,255,0.55)" }}
+            strokeWidth={1.6}
+            aria-hidden
+          />
+        )}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span
+          className="block truncate text-sm font-medium leading-5"
+          style={{ color: ACTIVE_TEXT_DARK }}
+          title={categoryLabel}
+        >
+          {categoryLabel}
+        </span>
+        <span
+          className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-4"
+          style={{ color: PLACEHOLDER_COLOR_DARK }}
+        >
+          <span className="whitespace-nowrap" title={dateKey}>
+            {dateLabel}
+            {timeLabel ? `, ${timeLabel}` : ""}
+          </span>
+          <span aria-hidden>·</span>
+          <span className="max-w-full truncate" title={itemName}>
+            {itemName}
+          </span>
+          {counterpartyName ? (
+            <>
+              <span aria-hidden>·</span>
+              <span className="max-w-full truncate" title={counterpartyName}>
+                {counterpartyName}
+              </span>
+            </>
+          ) : null}
+          {comment ? (
+            <>
+              <span aria-hidden>·</span>
+              <span className="min-w-0 max-w-full truncate" title={comment}>
+                {comment}
+              </span>
+            </>
+          ) : null}
+        </span>
+      </span>
+      <span className="shrink-0 text-right">
+        <span
+          className="block whitespace-nowrap text-sm font-semibold leading-5 tabular-nums"
+          style={{ color: isIncome ? GREEN : RED }}
+        >
+          {isIncome ? "+" : "−"} {formatAmount(operation.rubCents)} ₽
+        </span>
+        {foreignAmount ? (
+          <span
+            className="mt-0.5 block whitespace-nowrap text-[10px] leading-3 tabular-nums"
+            style={{ color: PLACEHOLDER_COLOR_DARK }}
+          >
+            {foreignAmount}
+          </span>
+        ) : null}
+      </span>
+    </Link>
+  );
+}
+
+function OperationsList({
+  operations,
+  categoryLookup,
+  itemsById,
+  counterpartiesById,
+  apiBase,
+  emptyMessage,
+}: {
+  operations: CashflowSankeyNode["operations"];
+  categoryLookup: CategoryLookup;
+  itemsById: Map<number, ItemOut>;
+  counterpartiesById: Map<number, CounterpartyOut>;
+  apiBase: string;
+  emptyMessage: string;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const initialCount = 6;
+  const visible = expanded ? operations : operations.slice(0, initialCount);
+
+  if (operations.length === 0) {
+    return (
+      <p
+        className="px-2 py-3 text-xs leading-4"
+        style={{ color: PLACEHOLDER_COLOR_DARK }}
+      >
+        {emptyMessage}
+      </p>
+    );
+  }
+
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <div className="flex min-w-0 flex-col">
+        {visible.map((operation) => (
+          <OperationRow
+            key={operation.tx.id}
+            operation={operation}
+            categoryLookup={categoryLookup}
+            itemsById={itemsById}
+            counterpartiesById={counterpartiesById}
+            apiBase={apiBase}
+          />
+        ))}
+      </div>
+      {operations.length > initialCount ? (
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          className="self-start rounded-[8px] px-2 py-1.5 text-xs font-medium transition-colors hover:bg-white/10 active:scale-[0.98]"
+          style={{ color: "#B7A8FF" }}
+        >
+          {expanded
+            ? "Свернуть"
+            : `Показать ещё ${operations.length - initialCount} ${pluralOperations(operations.length - initialCount)}`}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+export function CashflowSankeyDetails({
+  node,
+  model,
+  categoryLookup,
+  itemsById,
+  counterpartiesById,
+  apiBase,
+  rangeStartKey,
+  rangeEndKey,
+  onClear,
+}: {
+  node: CashflowSankeyNode;
+  model: CashflowSankeyModel;
+  categoryLookup: CategoryLookup;
+  itemsById: Map<number, ItemOut>;
+  counterpartiesById: Map<number, CounterpartyOut>;
+  apiBase: string;
+  rangeStartKey: string;
+  rangeEndKey: string;
+  onClear: () => void;
+}) {
+  const isDerived = node.kind === "remainder" || node.kind === "deficit";
+  const [derivedTab, setDerivedTab] = useState<"income" | "expense">(
+    node.kind === "deficit" ? "expense" : "income"
+  );
+  const share = formatSankeyShare(node.totalRubCents, model.totalFlowRubCents);
+  const kindColor =
+    node.kind === "income"
+      ? GREEN
+      : node.kind === "expense"
+        ? RED
+        : node.kind === "deficit"
+          ? ORANGE
+          : "#55C2A3";
+
+  const derivedOperations = useMemo(() => {
+    if (!isDerived) return null;
+    return {
+      income: collectCashflowOperations(
+        model.leftNodes.filter((item) => item.kind === "income")
+      ),
+      expense: collectCashflowOperations(
+        model.rightNodes.filter((item) => item.kind === "expense")
+      ),
+    };
+  }, [isDerived, model]);
+
+  const categoryHref = !isDerived
+    ? buildCashflowTransactionsHref({
+        direction: node.kind === "income" ? "INCOME" : "EXPENSE",
+        bucket: "actual",
+        periodStartKey: rangeStartKey,
+        periodEndKey: rangeEndKey,
+        ...(node.categoryId == null
+          ? { uncategorized: true }
+          : { categoryId: node.categoryId }),
+      })
+    : null;
+
+  const derivedOperationsList = derivedOperations
+    ? derivedOperations[derivedTab]
+    : [];
+  const derivedHref = derivedOperations
+    ? buildCashflowTransactionsHref({
+        direction: derivedTab === "income" ? "INCOME" : "EXPENSE",
+        bucket: "actual",
+        periodStartKey: rangeStartKey,
+        periodEndKey: rangeEndKey,
+      })
+    : null;
+
+  return (
+    <div className="flex min-w-0 flex-col gap-4">
+      <div className="flex items-start gap-3">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <span
+            className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-[10px]"
+            style={{ backgroundColor: "rgba(255,255,255,0.06)" }}
+          >
+            {node.kind === "income" || node.kind === "expense" ? (
+              node.categoryId != null ? (
+                <CategoryIconImage
+                  categoryId={node.categoryId}
+                  categoryLookup={categoryLookup}
+                  apiBase={apiBase}
+                  size={36}
+                  className="size-9 shrink-0 rounded-[8px] object-contain"
+                  fallbackIconColor={ACCENT}
+                />
+              ) : (
+                <CircleHelp
+                  className="size-5"
+                  style={{ color: "rgba(255,255,255,0.55)" }}
+                  strokeWidth={1.6}
+                  aria-hidden
+                />
+              )
+            ) : node.kind === "remainder" ? (
+              <PiggyBank
+                className="size-5"
+                style={{ color: kindColor }}
+                strokeWidth={1.8}
+                aria-hidden
+              />
+            ) : (
+              <TrendingDown
+                className="size-5"
+                style={{ color: kindColor }}
+                strokeWidth={1.8}
+                aria-hidden
+              />
+            )}
+          </span>
+          <div className="min-w-0 flex-1">
+            <span
+              className="block text-[11px] font-medium leading-4"
+              style={{ color: PLACEHOLDER_COLOR_DARK }}
+            >
+              {getCashflowNodeKindLabel(node.kind)}
+            </span>
+            <h3
+              className="mt-0.5 break-words text-base font-semibold leading-snug sm:text-lg"
+              style={{ color: ACTIVE_TEXT_DARK }}
+            >
+              {node.name}
+            </h3>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span
+                className="text-lg font-semibold leading-none tabular-nums sm:text-xl"
+                style={{ color: kindColor }}
+              >
+                {formatAmount(node.totalRubCents)}
+              </span>
+              <CurrencyChip code="RUB" className="shrink-0" />
+              <span
+                className={cn(CHIP_SHELL_CLASS, "tabular-nums")}
+                style={{
+                  backgroundColor: "rgba(148, 163, 184, 0.22)",
+                  color: "rgba(255, 255, 255, 0.78)",
+                }}
+              >
+                {share} от общего потока
+              </span>
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onClear}
+          aria-label="Скрыть детали"
+          className="grid size-8 shrink-0 place-items-center rounded-[9px] transition-colors hover:bg-white/10 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+          style={{ color: PLACEHOLDER_COLOR_DARK }}
+        >
+          <X className="size-4" aria-hidden />
+        </button>
+      </div>
+
+      {isDerived && derivedOperations && derivedHref ? (
+        <>
+          <p
+            className="text-sm leading-5"
+            style={{ color: PLACEHOLDER_COLOR_DARK }}
+          >
+            {node.kind === "remainder"
+              ? "Остаток — расчётная разница между доходами и расходами периода. Отдельной операции у него нет, поэтому остаток не привязан к конкретным доходам или покупкам."
+              : "Дефицит периода — расчётная разница: расходы превышают доходы. Это не отдельный доход и не операция, а сумма, которой не хватило для покрытия расходов."}
+          </p>
+          <div
+            className="flex min-w-0 gap-1 rounded-[10px] p-1"
+            style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+            role="tablist"
+            aria-label="Операции периода"
+          >
+            {(["income", "expense"] as const).map((side) => {
+              const active = derivedTab === side;
+              const count = derivedOperations[side].length;
+              return (
+                <button
+                  key={side}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setDerivedTab(side)}
+                  className="flex min-h-9 min-w-0 flex-1 items-center justify-center gap-2 rounded-lg px-2.5 text-xs font-medium transition-[transform,filter] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:text-sm"
+                  style={{
+                    background: active
+                      ? side === "income"
+                        ? INCOME_SECTION_GRADIENT
+                        : LIABILITY_SECTION_GRADIENT
+                      : "transparent",
+                    color: active
+                      ? "rgba(255,255,255,0.95)"
+                      : PLACEHOLDER_COLOR_DARK,
+                  }}
+                >
+                  <span className="truncate">
+                    {side === "income" ? "Доходы" : "Расходы"} ({count})
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+            <h4
+              className="text-sm font-semibold leading-5"
+              style={{ color: ACTIVE_TEXT_DARK }}
+            >
+              Операции{" "}
+              <span style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                ({derivedOperationsList.length})
+              </span>
+            </h4>
+            <Link
+              href={derivedHref}
+              className="inline-flex items-center gap-1 rounded-[8px] px-1.5 py-1 text-xs font-medium transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7F5CFF]/70"
+              style={{ color: "#B7A8FF" }}
+            >
+              Открыть в операциях
+              <ArrowUpRight className="size-3.5" aria-hidden />
+            </Link>
+          </div>
+          <OperationsList
+            key={`${node.id}-${derivedTab}`}
+            operations={derivedOperationsList}
+            categoryLookup={categoryLookup}
+            itemsById={itemsById}
+            counterpartiesById={counterpartiesById}
+            apiBase={apiBase}
+            emptyMessage={
+              derivedTab === "income"
+                ? "За период нет фактических доходов."
+                : "За период нет фактических расходов."
+            }
+          />
+        </>
+      ) : (
+        <>
+          {categoryHref ? (
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+              <h4
+                className="text-sm font-semibold leading-5"
+                style={{ color: ACTIVE_TEXT_DARK }}
+              >
+                Операции{" "}
+                <span style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                  ({node.operations.length})
+                </span>
+              </h4>
+              <Link
+                href={categoryHref}
+                className="inline-flex items-center gap-1 rounded-[8px] px-1.5 py-1 text-xs font-medium transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7F5CFF]/70"
+                style={{ color: "#B7A8FF" }}
+              >
+                Открыть в операциях
+                <ArrowUpRight className="size-3.5" aria-hidden />
+              </Link>
+            </div>
+          ) : null}
+          <OperationsList
+            key={node.id}
+            operations={node.operations}
+            categoryLookup={categoryLookup}
+            itemsById={itemsById}
+            counterpartiesById={counterpartiesById}
+            apiBase={apiBase}
+            emptyMessage="У этой категории нет операций за период."
+          />
+        </>
+      )}
+    </div>
+  );
+}

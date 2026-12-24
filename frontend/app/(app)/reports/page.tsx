@@ -56,6 +56,13 @@ const REPORTS: ReportListItem[] = [
       "Доходы и расходы по категориям за выбранный период: доли, подкатегории и операции",
   },
   {
+    id: "cashflow-sankey",
+    href: "/reports/cashflow-sankey",
+    title: "Структура денежных потоков",
+    description:
+      "Фактическое движение денег за период: источники доходов, общий поток, расходы и остаток",
+  },
+  {
     id: "income-expense-by-period",
     href: "/reports/income-expense-by-period",
     title: "Доходы и расходы по периодам",
@@ -91,7 +98,11 @@ const REPORT_SECTIONS: {
   {
     id: "income-expense",
     title: "Доходы и расходы",
-    reportIds: ["income-expense-structure", "income-expense-by-period"],
+    reportIds: [
+      "income-expense-structure",
+      "cashflow-sankey",
+      "income-expense-by-period",
+    ],
   },
   {
     id: "planning",
@@ -709,12 +720,168 @@ function IncomeExpenseStructurePreview() {
   );
 }
 
+function cashflowPreviewRibbonPath(
+  startX: number,
+  startTop: number,
+  startBottom: number,
+  endX: number,
+  endTop: number,
+  endBottom: number
+) {
+  const midX = (startX + endX) / 2;
+  return [
+    `M ${startX} ${startTop}`,
+    `C ${midX} ${startTop} ${midX} ${endTop} ${endX} ${endTop}`,
+    `L ${endX} ${endBottom}`,
+    `C ${midX} ${endBottom} ${midX} ${startBottom} ${startX} ${startBottom}`,
+    "Z",
+  ].join(" ");
+}
+
+/** Компактный превью «Структуры денежных потоков»: мини-диаграмма Санкей. */
+function CashflowSankeyPreview() {
+  const viewHeight = 150;
+  const centerTop = 16;
+  const flowHeight = 118;
+  const gap = 6;
+  const leftX = 16;
+  const centerX = 148;
+  const centerWidth = 24;
+  const rightX = 296;
+  const leftShares = [46, 30, 24];
+  const leftColors = ["#34D399", "#2FC7A3", "#4FA8DC"];
+  const rightShares = [34, 26, 20, 20];
+  const rightColors = ["#FB4C4F", "#F08A5D", "#C95B7E", "#55C2A3"];
+
+  const buildSide = (
+    shares: number[],
+    colors: string[],
+    x: number,
+    side: "left" | "right"
+  ) => {
+    const columnHeight = flowHeight + gap * Math.max(0, shares.length - 1);
+    let cursorY = (viewHeight - columnHeight) / 2;
+    let flowCursor = 0;
+    return shares.map((share, index) => {
+      const nodeHeight = (share / 100) * flowHeight;
+      const y = cursorY;
+      const sliceTop = centerTop + flowCursor;
+      const sliceBottom = sliceTop + nodeHeight;
+      const path =
+        side === "left"
+          ? cashflowPreviewRibbonPath(
+              x + 8,
+              y,
+              y + nodeHeight,
+              centerX,
+              sliceTop,
+              sliceBottom
+            )
+          : cashflowPreviewRibbonPath(
+              centerX + centerWidth,
+              sliceTop,
+              sliceBottom,
+              x,
+              y,
+              y + nodeHeight
+            );
+      cursorY += nodeHeight + gap;
+      flowCursor += nodeHeight;
+      return {
+        key: `${side}-${index}`,
+        color: colors[index] ?? "#94A3B8",
+        x,
+        y,
+        width: 8,
+        height: nodeHeight,
+        path,
+      };
+    });
+  };
+
+  const leftNodes = buildSide(leftShares, leftColors, leftX, "left");
+  const rightNodes = buildSide(rightShares, rightColors, rightX, "right");
+
+  return (
+    <div className="relative h-full w-full">
+      <svg
+        viewBox={`0 0 320 ${viewHeight}`}
+        preserveAspectRatio="none"
+        className="h-full w-full"
+        aria-hidden
+      >
+        <defs>
+          <linearGradient
+            id="report-sankey-center"
+            x1="0"
+            y1="0"
+            x2="0"
+            y2="1"
+          >
+            <stop offset="0%" stopColor="#4F7CFF" />
+            <stop offset="100%" stopColor={ACCENT} />
+          </linearGradient>
+        </defs>
+        {leftNodes.map((node) => (
+          <path
+            key={`link-${node.key}`}
+            d={node.path}
+            fill={node.color}
+            fillOpacity="0.42"
+          />
+        ))}
+        {rightNodes.map((node) => (
+          <path
+            key={`link-${node.key}`}
+            d={node.path}
+            fill={node.color}
+            fillOpacity="0.42"
+          />
+        ))}
+        {leftNodes.map((node) => (
+          <rect
+            key={node.key}
+            x={node.x}
+            y={node.y}
+            width={node.width}
+            height={node.height}
+            rx={node.width / 2}
+            fill={node.color}
+            opacity="0.95"
+          />
+        ))}
+        <rect
+          x={centerX}
+          y={centerTop}
+          width={centerWidth}
+          height={flowHeight}
+          rx="7"
+          fill="url(#report-sankey-center)"
+        />
+        {rightNodes.map((node) => (
+          <rect
+            key={node.key}
+            x={node.x}
+            y={node.y}
+            width={node.width}
+            height={node.height}
+            rx={node.width / 2}
+            fill={node.color}
+            opacity="0.95"
+          />
+        ))}
+      </svg>
+    </div>
+  );
+}
+
 function ReportPreview({ id }: { id: ReportId }) {
   if (id === "assets-dynamics") return <AssetsDynamicsPreview />;
   if (id === "capital-structure") return <CapitalStructurePreview />;
   if (id === "income-expense-structure") {
     return <IncomeExpenseStructurePreview />;
   }
+  if (id === "cashflow-sankey") return <CashflowSankeyPreview />;
   if (id === "income-expense-by-period") return <IncomeExpensePreview />;
   if (id === "plan-fact") return <PlanFactPreview />;
   return <CounterpartyPreview />;

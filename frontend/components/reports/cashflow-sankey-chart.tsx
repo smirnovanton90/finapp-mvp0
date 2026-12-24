@@ -559,12 +559,11 @@ export function CashflowSankeyChart({
   const center = layout.center;
   const centerCx = center.x + center.width / 2;
   const centerMiddleY = center.y + center.height / 2;
-  const centerFontSize = isCompact ? 10 : 12;
-  const centerAmountFontSize = isCompact ? 10.5 : 13;
-  const centerAmountY = centerMiddleY + (isCompact ? 13 : 16);
+  const centerAmountFontSize = isCompact ? 11 : 14;
+  const centerAmountY = centerMiddleY - (isCompact ? 6 : 8);
   const currencyChipWidth = isCompact ? 26 : 34;
   const currencyChipHeight = isCompact ? 11 : 14;
-  const currencyChipY = centerAmountY + (isCompact ? 10 : 12);
+  const currencyChipY = centerMiddleY + (isCompact ? 16 : 22);
   const currencyChipRadius = isCompact ? 3 : 4;
   const currencyChipFontSize = isCompact ? 6.5 : 8;
 
@@ -606,32 +605,6 @@ export function CashflowSankeyChart({
           />
           <text
             x={centerCx}
-            y={centerMiddleY - (isCompact ? 16 : 19)}
-            textAnchor="middle"
-            dominantBaseline="central"
-            fontSize={centerFontSize}
-            fontWeight={500}
-            fill="rgba(255,255,255,0.82)"
-            pointerEvents="none"
-            className="select-none"
-          >
-            Общий
-          </text>
-          <text
-            x={centerCx}
-            y={centerMiddleY - 5}
-            textAnchor="middle"
-            dominantBaseline="central"
-            fontSize={centerFontSize}
-            fontWeight={500}
-            fill="rgba(255,255,255,0.82)"
-            pointerEvents="none"
-            className="select-none"
-          >
-            поток
-          </text>
-          <text
-            x={centerCx}
             y={centerAmountY}
             textAnchor="middle"
             dominantBaseline="central"
@@ -640,6 +613,7 @@ export function CashflowSankeyChart({
             fill="rgba(255,255,255,0.98)"
             pointerEvents="none"
             className="select-none"
+            transform={`rotate(-90 ${centerCx} ${centerAmountY})`}
           >
             {formatCompactRub(model.totalFlowRubCents)}
           </text>

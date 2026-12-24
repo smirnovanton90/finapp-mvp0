@@ -738,8 +738,6 @@ export default function CashflowSankeyPage() {
               node={selectedNode}
               model={sankey}
               categoryLookup={categoryLookup}
-              itemsById={itemsById}
-              counterpartiesById={counterpartiesById}
               apiBase={API_BASE}
               rangeStartKey={rangeStartKey}
               rangeEndKey={rangeEndKey}

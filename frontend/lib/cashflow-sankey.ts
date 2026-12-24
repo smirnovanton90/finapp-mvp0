@@ -1,8 +1,8 @@
 import type {
   IncomeExpenseStructure,
   StructureOperation,
+  StructureSubcategory,
 } from "@/lib/income-expense-structure";
-import { transactionDateKey } from "@/lib/timezone";
 
 export type CashflowSankeyNodeKind =
   | "income"
@@ -20,6 +20,7 @@ export type CashflowSankeyNode = {
   categoryId: number | null;
   sectorKey: string | null;
   operations: StructureOperation[];
+  subcategories: StructureSubcategory[];
   color: string;
 };
 
@@ -170,6 +171,7 @@ export function buildCashflowSankey(
       categoryId: sector.categoryId,
       sectorKey: sector.key,
       operations: sector.operations,
+      subcategories: sector.subcategories,
       color: incomeColors.get(sector.key) ?? UNCATEGORIZED_COLOR,
     })
   );
@@ -185,6 +187,7 @@ export function buildCashflowSankey(
       categoryId: null,
       sectorKey: null,
       operations: [],
+      subcategories: [],
       color: CASHFLOW_DEFICIT_COLOR,
     });
   }
@@ -199,6 +202,7 @@ export function buildCashflowSankey(
       categoryId: sector.categoryId,
       sectorKey: sector.key,
       operations: sector.operations,
+      subcategories: sector.subcategories,
       color: expenseColors.get(sector.key) ?? UNCATEGORIZED_COLOR,
     })
   );
@@ -213,6 +217,7 @@ export function buildCashflowSankey(
       categoryId: null,
       sectorKey: null,
       operations: [],
+      subcategories: [],
       color: CASHFLOW_REMAINDER_COLOR,
     });
   }
@@ -230,19 +235,6 @@ export function buildCashflowSankey(
     leftNodes,
     rightNodes,
   };
-}
-
-export function collectCashflowOperations(
-  nodes: CashflowSankeyNode[]
-): StructureOperation[] {
-  return nodes
-    .flatMap((node) => node.operations)
-    .sort((a, b) => {
-      const da = transactionDateKey(a.tx.transaction_date, a.tx.timezone);
-      const db = transactionDateKey(b.tx.transaction_date, b.tx.timezone);
-      if (da !== db) return db.localeCompare(da);
-      return b.tx.id - a.tx.id;
-    });
 }
 
 export function formatSankeyShare(value: number, total: number) {

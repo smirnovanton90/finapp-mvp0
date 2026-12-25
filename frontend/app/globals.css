@@ -2143,3 +2143,44 @@
     animation: none !important;
   }
 }
+
+@keyframes notifications-bell-ring {
+  0%,
+  82%,
+  100% {
+    transform: rotate(0deg);
+  }
+  83.5% {
+    transform: rotate(-14deg);
+  }
+  85.5% {
+    transform: rotate(12deg);
+  }
+  87.5% {
+    transform: rotate(-10deg);
+  }
+  89.5% {
+    transform: rotate(8deg);
+  }
+  91.5% {
+    transform: rotate(-5deg);
+  }
+  93.5% {
+    transform: rotate(3deg);
+  }
+  96% {
+    transform: rotate(0deg);
+  }
+}
+
+.notifications-bell-ring {
+  transform-origin: 50% 6%;
+  animation: notifications-bell-ring 6s cubic-bezier(0.36, 0.07, 0.19, 0.97) infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notifications-bell-ring {
+    animation: none;
+  }
+}

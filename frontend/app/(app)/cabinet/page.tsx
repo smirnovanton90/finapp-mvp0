@@ -986,7 +986,7 @@ export default function CabinetPage() {
         <CabinetCard
           title={
             <>
-              <NotificationsBell3D className="size-7 shrink-0" />
+              <NotificationsBell3D className="size-7 shrink-0" animated={false} />
               Уведомления
             </>
           }
@@ -1466,12 +1466,6 @@ export default function CabinetPage() {
                 </>
               )}
             </div>
-
-            <p className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-              {aiConnection?.platform_available || yandexConnection?.platform_available
-                ? "Чат работает на ключе приложения. Свой ключ DeepSeek или Яндекса можно сохранить ниже — тогда расход пойдёт с него и не будет списываться с лимита."
-                : "Ключ приложения пока не задан. Сохраните свой ключ DeepSeek или Яндекса ниже, чтобы пользоваться чатом."}
-            </p>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-start">
               {/* DeepSeek */}

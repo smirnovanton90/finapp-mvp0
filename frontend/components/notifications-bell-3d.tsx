@@ -1,10 +1,22 @@
-export function NotificationsBell3D({ className }: { className?: string }) {
+export function NotificationsBell3D({
+  className,
+  animated = true,
+}: {
+  className?: string;
+  animated?: boolean;
+}) {
   return (
     <svg
       viewBox="0 0 128 128"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
-      className={className ? `notifications-bell-ring ${className}` : "notifications-bell-ring"}
+      className={
+        animated
+          ? className
+            ? `notifications-bell-ring ${className}`
+            : "notifications-bell-ring"
+          : className
+      }
       aria-hidden="true"
       focusable="false"
     >

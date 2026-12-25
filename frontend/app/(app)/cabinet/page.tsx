@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { TextField, DateField, SelectField, FormField } from "@/components/ui/form-field";
 import { TimeInput } from "@/components/ui/time-input";
+import { NotificationsBell3D } from "@/components/notifications-bell-3d";
 import { TxTimezoneField } from "@/components/mobile-transaction-fields";
 import { ArrowStepper } from "@/components/arrow-stepper";
 import {
@@ -1004,38 +1005,40 @@ export default function CabinetPage() {
                     Проверка подписки на этом устройстве…
                   </p>
                 ) : (
-                  <>
-                    <div className="min-w-0 space-y-1">
-                      <p className="text-base" style={{ color: ACTIVE_TEXT_DARK }}>
-                        Уведомления на этом устройстве
-                      </p>
-                      <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                        Включите уведомления, чтобы получать напоминания и прочие сообщения от
-                        Финатика. Состав уведомлений можно настроить индивидуально после включения
-                      </p>
+                  <div className="space-y-3">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <NotificationsBell3D className="size-12 shrink-0" />
+                        <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                          Включите уведомления, чтобы получать напоминания и прочие сообщения от
+                          Финатика. Состав уведомлений можно настроить индивидуально после
+                          включения
+                        </p>
+                      </div>
+                      {!pushSetupFailed ? (
+                        <Button
+                          type="button"
+                          variant="authPrimary"
+                          className="w-full shrink-0 rounded-lg border-0 text-sm sm:w-auto"
+                          style={CABINET_AUTH_PRIMARY_STYLE}
+                          disabled={pushDeviceBusy || notificationBusy || !pushSetupReady}
+                          onClick={handleEnablePushOnDevice}
+                        >
+                          {pushDeviceBusy
+                            ? "Подключение…"
+                            : !pushSetupReady
+                              ? "Подготовка…"
+                              : "Включить уведомления на этом устройстве"}
+                        </Button>
+                      ) : null}
                     </div>
                     {pushSetupFailed ? (
                       <p className="text-sm" style={{ color: "#FB4C4F" }}>
                         Не удалось подготовить push на этом устройстве. Проверьте соединение и
                         обновите страницу.
                       </p>
-                    ) : (
-                      <Button
-                        type="button"
-                        variant="authPrimary"
-                        className="w-full rounded-lg border-0 text-sm sm:w-auto"
-                        style={CABINET_AUTH_PRIMARY_STYLE}
-                        disabled={pushDeviceBusy || notificationBusy || !pushSetupReady}
-                        onClick={handleEnablePushOnDevice}
-                      >
-                        {pushDeviceBusy
-                          ? "Подключение…"
-                          : !pushSetupReady
-                            ? "Подготовка…"
-                            : "Включить уведомления на этом устройстве"}
-                      </Button>
-                    )}
-                  </>
+                    ) : null}
+                  </div>
                 )}
               </div>
             ) : null}

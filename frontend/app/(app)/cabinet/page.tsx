@@ -272,6 +272,19 @@ export default function CabinetPage() {
   const [aiUsageError, setAiUsageError] = useState<string | null>(null);
   const deepseekByokUsage = aiUsage?.byok_by_provider?.deepseek;
   const yandexByokUsage = aiUsage?.byok_by_provider?.yandex;
+  const platformUsedCredits = Math.round((aiUsage?.platform_used_credits_micro ?? 0) / 1_000_000);
+  const monthlyLimitCredits = Math.round(
+    (aiUsage?.monthly_limit_credits_micro ?? 0) / 1_000_000
+  );
+  const platformLimitPercent =
+    aiUsage && aiUsage.monthly_limit_credits_micro > 0
+      ? Math.min(
+          100,
+          Math.round(
+            (aiUsage.platform_used_credits_micro / aiUsage.monthly_limit_credits_micro) * 100
+          )
+        )
+      : 0;
   const [notificationSettings, setNotificationSettings] =
     useState<NotificationSettingsOut | null>(null);
   const [notificationBusy, setNotificationBusy] = useState(false);
@@ -1348,12 +1361,9 @@ export default function CabinetPage() {
         >
           <div id="ai-settings" className="scroll-mt-6 space-y-4">
             <div
-              className="space-y-4 overflow-hidden rounded-[10px] p-4"
+              className="space-y-2 overflow-hidden rounded-[10px] p-4"
               style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
             >
-              <p className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                Расход кредитов AI за месяц
-              </p>
               {aiUsageError ? (
                 <p className="text-sm font-normal" style={{ color: "#FB4C4F" }}>
                   {aiUsageError}
@@ -1364,58 +1374,62 @@ export default function CabinetPage() {
                 </p>
               ) : (
                 <>
-                  <div className="space-y-2">
-                    <p className="text-base font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-                      Общий ключ
-                    </p>
+                  <div className="flex flex-wrap items-center gap-2">
                     <p
                       className="text-2xl font-semibold leading-tight tracking-tight md:text-3xl"
                       style={{ color: ACTIVE_TEXT_DARK }}
                     >
-                      {formatCreditCountMicro(aiUsage?.platform_used_credits_micro ?? 0)} кр.
+                      {formatTokenCount(platformUsedCredits)}
+                      {monthlyLimitCredits > 0
+                        ? ` / ${formatTokenCount(monthlyLimitCredits)}`
+                        : ""}{" "}
+                      кр.
                     </p>
-                    <p className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                      {aiUsage && aiUsage.monthly_limit_credits_micro > 0
-                        ? `Из ${formatCreditCountMicro(aiUsage.monthly_limit_credits_micro)} кредитов в месяц`
-                        : "Месячный лимит кредитов не задан"}
-                    </p>
-                    {aiUsage && aiUsage.monthly_limit_credits_micro > 0 ? (
-                      <div
-                        className="h-2 overflow-hidden rounded-full"
-                        style={{ backgroundColor: "rgba(108, 93, 215, 0.22)" }}
-                        role="progressbar"
-                        aria-valuemin={0}
-                        aria-valuemax={aiUsage.monthly_limit_credits_micro}
-                        aria-valuenow={Math.min(
-                          aiUsage.platform_used_credits_micro,
-                          aiUsage.monthly_limit_credits_micro
-                        )}
-                        aria-label="Расход месячного лимита кредитов"
+                    {monthlyLimitCredits > 0 ? (
+                      <span
+                        className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium"
+                        style={
+                          aiUsage?.quota_exhausted
+                            ? { backgroundColor: "rgba(251, 76, 79, 0.22)", color: "#FB4C4F" }
+                            : { backgroundColor: "rgba(108, 93, 215, 0.28)", color: "#DDD8FF" }
+                        }
                       >
-                        <div
-                          className="h-full rounded-full"
-                          style={{
-                            width: `${Math.min(
-                              100,
-                              (aiUsage.platform_used_credits_micro /
-                                aiUsage.monthly_limit_credits_micro) *
-                                100
-                            )}%`,
-                            backgroundColor: aiUsage.quota_exhausted ? "#FB4C4F" : ACCENT,
-                          }}
-                        />
-                      </div>
-                    ) : null}
-                    {aiUsage?.quota_exhausted ? (
-                      <p className="text-sm font-normal" style={{ color: "#FB4C4F" }}>
-                        Месячный лимит кредитов исчерпан. Можно сохранить свой API-ключ ниже.
-                      </p>
-                    ) : aiUsage?.remaining_credits_micro != null ? (
-                      <p className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                        Осталось {formatCreditCountMicro(aiUsage.remaining_credits_micro)} кредитов
-                      </p>
+                        {platformLimitPercent}%
+                      </span>
                     ) : null}
                   </div>
+                  {aiUsage && aiUsage.monthly_limit_credits_micro > 0 ? (
+                    <div
+                      className="h-2 overflow-hidden rounded-full"
+                      style={{ backgroundColor: "rgba(108, 93, 215, 0.22)" }}
+                      role="progressbar"
+                      aria-valuemin={0}
+                      aria-valuemax={aiUsage.monthly_limit_credits_micro}
+                      aria-valuenow={Math.min(
+                        aiUsage.platform_used_credits_micro,
+                        aiUsage.monthly_limit_credits_micro
+                      )}
+                      aria-label="Расход месячного лимита кредитов"
+                    >
+                      <div
+                        className="h-full rounded-full"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            (aiUsage.platform_used_credits_micro /
+                              aiUsage.monthly_limit_credits_micro) *
+                              100
+                          )}%`,
+                          backgroundColor: aiUsage.quota_exhausted ? "#FB4C4F" : ACCENT,
+                        }}
+                      />
+                    </div>
+                  ) : null}
+                  {aiUsage?.quota_exhausted ? (
+                    <p className="text-sm font-normal" style={{ color: "#FB4C4F" }}>
+                      Месячный лимит кредитов исчерпан. Можно сохранить свой API-ключ ниже.
+                    </p>
+                  ) : null}
                 </>
               )}
             </div>

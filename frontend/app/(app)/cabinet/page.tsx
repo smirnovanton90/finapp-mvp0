@@ -5,7 +5,7 @@ import { signOut, useSession } from "next-auth/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
-import { Bot, Camera, ChevronDown, LogOut, Upload, CircleCheck } from "lucide-react";
+import { Bot, Camera, ChevronDown, Download, LogOut, RotateCcw, Upload, CircleCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { TextField, DateField, SelectField, FormField } from "@/components/ui/form-field";
@@ -272,10 +272,6 @@ export default function CabinetPage() {
   const [aiUsageError, setAiUsageError] = useState<string | null>(null);
   const deepseekByokUsage = aiUsage?.byok_by_provider?.deepseek;
   const yandexByokUsage = aiUsage?.byok_by_provider?.yandex;
-  const byokTotalTokens = Object.values(aiUsage?.byok_by_provider ?? {}).reduce(
-    (sum, item) => sum + (item?.used_tokens ?? 0),
-    0
-  );
   const [notificationSettings, setNotificationSettings] =
     useState<NotificationSettingsOut | null>(null);
   const [notificationBusy, setNotificationBusy] = useState(false);
@@ -1420,28 +1416,6 @@ export default function CabinetPage() {
                       </p>
                     ) : null}
                   </div>
-
-                  <div
-                    className="h-px w-full"
-                    style={{ backgroundColor: "rgba(197, 191, 241, 0.14)" }}
-                  />
-
-                  <div className="space-y-2">
-                    <p className="text-base font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-                      Собственные ключи
-                    </p>
-                    <p
-                      className="text-2xl font-semibold leading-tight tracking-tight md:text-3xl"
-                      style={{ color: ACTIVE_TEXT_DARK }}
-                    >
-                      {formatTokenCount(byokTotalTokens)} токенов
-                    </p>
-                    <p className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                      {byokTotalTokens > 0 || (aiUsage?.byok_used_credits_micro ?? 0) > 0
-                        ? `${aiUsage && aiUsage.byok_used_credits_micro > 0 ? `≈ ${formatCreditCountMicro(aiUsage.byok_used_credits_micro)} кр. · ` : ""}Детализация по каждому ключу — в его разделе ниже`
-                        : "Пока нет расхода по собственным ключам"}
-                    </p>
-                  </div>
                 </>
               )}
             </div>
@@ -1503,9 +1477,7 @@ export default function CabinetPage() {
                       >
                         <CircleCheck className="size-4 shrink-0" strokeWidth={2} aria-hidden />
                         <span>
-                          {aiConnection?.has_key
-                            ? `Свой ключ · ${formatTokenCount(deepseekByokUsage?.used_tokens ?? 0)} токенов за месяц`
-                            : "Ключ приложения"}
+                          {aiConnection?.has_key ? "Свой ключ" : "Ключ приложения"}
                         </span>
                       </div>
                     ) : (
@@ -1675,9 +1647,7 @@ export default function CabinetPage() {
                       >
                         <CircleCheck className="size-4 shrink-0" strokeWidth={2} aria-hidden />
                         <span>
-                          {yandexConnection?.has_key
-                            ? `Свой ключ · ${formatTokenCount(yandexByokUsage?.used_tokens ?? 0)} токенов за месяц`
-                            : "Ключ приложения"}
+                          {yandexConnection?.has_key ? "Свой ключ" : "Ключ приложения"}
                         </span>
                       </div>
                     ) : (
@@ -1932,52 +1902,77 @@ export default function CabinetPage() {
 
         {/* Данные: экспорт и восстановление из резервной копии */}
         <CabinetCard title="Данные">
-          <div className="space-y-4">
-            <div className="flex flex-col gap-3 md:flex-row md:flex-wrap">
-              <Button
-                variant="authPrimary"
-                className="w-full rounded-lg border-0 md:w-auto"
-                disabled={exporting}
-                style={
-                  {
-                    "--auth-primary-bg":
-                      "linear-gradient(135deg, #483BA6 0%, #6C5DD7 57%, #6C5DD7 79%, #9487F3 100%)",
-                    "--auth-primary-bg-hover":
-                      "linear-gradient(315deg, #9487F3 0%, #6C5DD7 57%, #6C5DD7 79%, #483BA6 100%)",
-                  } as React.CSSProperties
-                }
-                onClick={handleExportData}
-              >
-                {exporting ? "Экспорт..." : "Экспорт данных"}
-              </Button>
-              <Button
-                variant="authPrimary"
-                className="w-full rounded-lg border-0 md:w-auto"
-                style={
-                  {
-                    "--auth-primary-bg":
-                      "linear-gradient(135deg, #483BA6 0%, #6C5DD7 57%, #6C5DD7 79%, #9487F3 100%)",
-                    "--auth-primary-bg-hover":
-                      "linear-gradient(315deg, #9487F3 0%, #6C5DD7 57%, #6C5DD7 79%, #483BA6 100%)",
-                  } as React.CSSProperties
-                }
-                onClick={() => setRestoreModalOpen(true)}
-              >
-                Восстановление из резервной копии
-              </Button>
+          <div className="space-y-3">
+            <div
+              className="flex flex-col gap-3 overflow-hidden rounded-[10px] p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+              style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+            >
+              <div className="min-w-0 space-y-1">
+                <p className="text-base" style={{ color: ACTIVE_TEXT_DARK }}>
+                  Экспорт данных
+                </p>
+                <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                  Скачайте резервную копию активов, транзакций, планов и настроек.
+                </p>
+              </div>
               <Button
                 type="button"
-                variant="glass"
-                className="w-full rounded-lg border-0 md:ml-auto md:w-auto"
-                style={
-                  {
-                    "--glass-bg": "rgba(239, 68, 68, 0.2)",
-                    "--glass-bg-hover": "rgba(239, 68, 68, 0.4)",
-                    color: "#EF4444",
-                  } as React.CSSProperties
-                }
+                variant="authPrimary"
+                className="h-11 w-full shrink-0 rounded-lg border-0 px-5 text-sm sm:w-auto"
+                style={CABINET_AUTH_PRIMARY_STYLE}
+                disabled={exporting}
+                onClick={handleExportData}
+              >
+                <Download className="size-4 shrink-0" aria-hidden />
+                {exporting ? "Экспорт..." : "Экспортировать"}
+              </Button>
+            </div>
+
+            <div
+              className="flex flex-col gap-3 overflow-hidden rounded-[10px] p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+              style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+            >
+              <div className="min-w-0 space-y-1">
+                <p className="text-base" style={{ color: ACTIVE_TEXT_DARK }}>
+                  Восстановление из резервной копии
+                </p>
+                <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                  Загрузите сохранённую резервную копию и восстановите данные.
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="authPrimary"
+                className="h-11 w-full shrink-0 rounded-lg border-0 px-5 text-sm sm:w-auto"
+                style={CABINET_AUTH_PRIMARY_STYLE}
+                onClick={() => setRestoreModalOpen(true)}
+              >
+                <Upload className="size-4 shrink-0" aria-hidden />
+                Восстановить
+              </Button>
+            </div>
+
+            <div
+              className="flex flex-col gap-3 overflow-hidden rounded-[10px] p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+              style={{
+                backgroundColor: "rgba(239, 68, 68, 0.16)",
+                border: "1px solid rgba(239, 68, 68, 0.35)",
+              }}
+            >
+              <div className="min-w-0 space-y-1">
+                <p className="text-base" style={{ color: "#FF9A9A" }}>
+                  Начать сначала
+                </p>
+                <p className="text-sm" style={{ color: "rgba(255, 214, 214, 0.72)" }}>
+                  Безвозвратно удалить все данные и вернуться к онбордингу.
+                </p>
+              </div>
+              <Button
+                type="button"
+                className="h-11 w-full shrink-0 rounded-lg border-0 bg-[#EF4444] px-5 text-sm text-white hover:bg-[#DC2626] sm:w-auto"
                 onClick={openResetConfirm}
               >
+                <RotateCcw className="size-4 shrink-0" aria-hidden />
                 Начать сначала
               </Button>
             </div>

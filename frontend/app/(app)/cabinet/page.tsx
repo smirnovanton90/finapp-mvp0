@@ -1015,12 +1015,12 @@ export default function CabinetPage() {
                         <Button
                           type="button"
                           variant="authPrimary"
-                          className="w-full shrink-0 rounded-lg border-0 text-sm sm:w-auto"
+                          className="h-11 w-full shrink-0 rounded-lg border-0 px-5 text-sm sm:w-auto"
                           style={CABINET_AUTH_PRIMARY_STYLE}
                           disabled={pushDeviceBusy || notificationBusy || !pushSetupReady}
                           onClick={handleEnablePushOnDevice}
                         >
-                          <NotificationsBell3D className="size-5 shrink-0" />
+                          <NotificationsBell3D className="size-6 shrink-0" />
                           {pushDeviceBusy
                             ? "Подключение…"
                             : !pushSetupReady

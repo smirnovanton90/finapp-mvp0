@@ -1346,11 +1346,8 @@ export default function CabinetPage() {
         >
           <div id="ai-settings" className="scroll-mt-6 space-y-4">
             <div
-              className="space-y-3 rounded-lg px-4 py-4"
-              style={{
-                backgroundColor: "#1B1A2E",
-                border: "1px solid rgba(108, 93, 215, 0.28)",
-              }}
+              className="space-y-3 overflow-hidden rounded-[10px] p-4"
+              style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
             >
               <p className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
                 Расход кредитов AI за месяц
@@ -1504,11 +1501,8 @@ export default function CabinetPage() {
                 </button>
                 {expandedAiProviders.deepseek ? (
                   <div
-                    className="w-full min-w-0 space-y-4 rounded-lg px-4 py-4"
-                    style={{
-                      backgroundColor: "#1B1A2E",
-                      border: "1px solid rgba(108, 93, 215, 0.28)",
-                    }}
+                    className="w-full min-w-0 space-y-4 overflow-hidden rounded-[10px] p-4"
+                    style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
                   >
                     <p
                       className="text-sm font-normal"
@@ -1651,11 +1645,8 @@ export default function CabinetPage() {
                 </button>
                 {expandedAiProviders.yandex ? (
                   <div
-                    className="w-full min-w-0 space-y-4 rounded-lg px-4 py-4"
-                    style={{
-                      backgroundColor: "#1B1A2E",
-                      border: "1px solid rgba(108, 93, 215, 0.28)",
-                    }}
+                    className="w-full min-w-0 space-y-4 overflow-hidden rounded-[10px] p-4"
+                    style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
                   >
                     <p
                       className="text-sm font-normal"

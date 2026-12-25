@@ -66,6 +66,7 @@ import { DEEPSEEK_MODELS, YANDEX_MODELS } from "@/lib/ai-chat-providers";
 import { useAccountingStart } from "@/components/accounting-start-context";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { RestoreFromBackupModal } from "@/components/restore-from-backup-modal";
+import { CabinetEmailCard } from "@/components/cabinet-email-card";
 import { TbankInvestConnectModal } from "@/components/tbank-invest-connect-modal";
 import { buildExportCsv } from "@/lib/data-export-import";
 import {
@@ -959,6 +960,12 @@ export default function CabinetPage() {
             </div>
           </div>
         </CabinetCard>
+
+        {profile && (
+          <CabinetCard title="Электронная почта">
+            <CabinetEmailCard profile={profile} onUpdated={setProfile} />
+          </CabinetCard>
+        )}
 
         <CabinetCard
           title={

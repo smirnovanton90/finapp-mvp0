@@ -14,9 +14,16 @@ from html import escape
 from fastapi import APIRouter, Depends, Form, HTTPException, Query
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from auth import _get_user_by_yandex_token, get_current_user, verify_password
+from auth import (
+    YandexAuthError,
+    get_current_user,
+    is_valid_email,
+    normalize_email,
+    resolve_yandex_user,
+    verify_password,
+)
 from config import settings
 from db import SessionLocal
 from models import McpOAuthClient, User
@@ -56,7 +63,7 @@ class McpOAuthPermissionOut(BaseModel):
 class McpOAuthUserOut(BaseModel):
     id: int
     name: str | None = None
-    login: str | None = None
+    email: str | None = None
 
 
 class McpOAuthContextOut(BaseModel):
@@ -117,8 +124,8 @@ def _permissions(scopes: list[str]) -> list[McpOAuthPermissionOut]:
 def _user_out(user: User) -> McpOAuthUserOut:
     return McpOAuthUserOut(
         id=user.id,
-        name=user.name or user.first_name or user.login,
-        login=user.login,
+        name=user.name or user.first_name or user.email,
+        email=user.email,
     )
 
 
@@ -502,7 +509,7 @@ def _login_panel(
     *,
     client_label: str = "нейросети",
     error: str | None = None,
-    login_value: str = "",
+    email_value: str = "",
 ) -> str:
     err = f'<div class="err">{escape(error)}</div>' if error else ""
     yandex = ""
@@ -524,8 +531,8 @@ def _login_panel(
     <form method="post" action="/oauth/login" style="display:flex;flex-direction:column;gap:16px;">
       <input type="hidden" name="session" value="{escape(session)}"/>
       <div class="field-wrap">
-        <input class="field" type="text" name="login" value="{escape(login_value)}"
-               autocomplete="username" placeholder="Логин"/>
+        <input class="field" type="email" name="email" value="{escape(email_value)}"
+               autocomplete="email" placeholder="Электронная почта"/>
       </div>
       <div class="field-wrap">
         <input class="field" type="password" name="password"
@@ -567,7 +574,7 @@ def oauth_login_get(session: str, error: str | None = None):
 @router.post("/oauth/login", response_class=HTMLResponse)
 def oauth_login_post(
     session: str = Form(...),
-    login: str = Form(""),
+    email: str = Form(""),
     password: str = Form(""),
 ):
     db = SessionLocal()
@@ -581,15 +588,27 @@ def oauth_login_post(
             )
         label = _client_label(row.params, db=db, client_id=row.client_id)
 
-        user = db.execute(select(User).where(User.login == login.strip())).scalar_one_or_none()
-        if not user or not user.password_hash or not verify_password(password, user.password_hash):
+        normalized_email = normalize_email(email)
+        user = (
+            db.execute(
+                select(User).where(func.lower(User.email) == normalized_email)
+            ).scalar_one_or_none()
+            if is_valid_email(normalized_email)
+            else None
+        )
+        if (
+            not user
+            or user.email_verified_at is None
+            or not user.password_hash
+            or not verify_password(password, user.password_hash)
+        ):
             return _shell(
                 "Вход в ФИНАТИК",
                 _login_panel(
                     session,
                     client_label=label,
-                    error="Неверный логин или пароль",
-                    login_value=login,
+                    error="Неверный email или пароль",
+                    email_value=email,
                 ),
             )
 
@@ -688,10 +707,16 @@ def oauth_yandex_callback(
                 status_code=303,
             )
 
-        user = _get_user_by_yandex_token(token, db)
+        try:
+            user = resolve_yandex_user(token, db)
+        except YandexAuthError as exc:
+            user = None
+            yandex_error_message = exc.message
+        else:
+            yandex_error_message = "Не удалось определить пользователя Яндекса"
         if user is None:
             front = _frontend_login_url(state)
-            msg = "Не удалось определить пользователя Яндекса"
+            msg = yandex_error_message
             if front:
                 return RedirectResponse(
                     url=f"{front}&error={urllib.parse.quote(msg)}",
@@ -752,13 +777,13 @@ def oauth_consent_get(session: str):
         user = db.get(User, int(row.user_id))
         account = ""
         if user:
-            display = escape(user.name or user.first_name or user.login or "аккаунт")
-            login = escape(user.login or "")
+            display = escape(user.name or user.first_name or user.email or "аккаунт")
+            account_email = escape(user.email or "")
             account = f"""
             <div class="account">
               <p class="label">Вы вошли как</p>
               <p class="name">{display}</p>
-              {f'<p class="login">{login}</p>' if login else ''}
+              {f'<p class="login">{account_email}</p>' if account_email else ''}
             </div>
             """
         body = f"""

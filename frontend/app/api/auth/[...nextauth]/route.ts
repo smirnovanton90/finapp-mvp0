@@ -7,6 +7,22 @@ const BACKEND_BASE =
   process.env.NEXT_PUBLIC_BACKEND_URL ??
   "http://localhost:8000";
 
+type AppTokenFields = {
+  provider?: string;
+  idToken?: string;
+  error?: string;
+};
+
+type AppUserFields = {
+  idToken?: string;
+};
+
+type AppSessionFields = {
+  idToken?: string;
+  error?: string;
+  user?: { id?: string } | null;
+};
+
 const NEXTAUTH_URL = process.env.NEXTAUTH_URL ?? "";
 // When deploying by IP over plain HTTP, secure cookies break the session (browser won't send them).
 // We tie this to NEXTAUTH_URL so deployments can control it explicitly.
@@ -47,18 +63,18 @@ const handler = NextAuth({
     CredentialsProvider({
       name: "Credentials",
       credentials: {
-        login: { label: "Login", type: "text" },
+        email: { label: "Email", type: "email" },
         password: { label: "Password", type: "password" },
       },
       async authorize(credentials) {
-        const login = credentials?.login?.trim();
+        const email = credentials?.email?.trim().toLowerCase();
         const password = credentials?.password ?? "";
-        if (!login || !password) return null;
+        if (!email || !password) return null;
 
         const response = await fetch(`${BACKEND_BASE}/auth/login`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ login, password }),
+          body: JSON.stringify({ email, password }),
         });
 
         if (!response.ok) return null;
@@ -66,8 +82,8 @@ const handler = NextAuth({
         const data = await response.json();
         return {
           id: String(data.user?.id ?? ""),
-          name: data.user?.name ?? data.user?.login ?? login,
-          login: data.user?.login ?? login,
+          name: data.user?.name ?? data.user?.email ?? email,
+          email: data.user?.email ?? email,
           idToken: data.access_token,
         };
       },
@@ -75,30 +91,44 @@ const handler = NextAuth({
   ],
   callbacks: {
     async jwt({ token, account, user }) {
+      const appToken = token as typeof token & AppTokenFields;
       if (account?.provider === "yandex") {
-        (token as any).provider = "yandex";
-        (token as any).idToken = (account as any).access_token;
-        (token as any).accessToken = (account as any).access_token;
-        return token;
+        // Меняем Яндекс-токен на собственный access-токен приложения:
+        // только он отзывается при сбросе пароля (token_version).
+        const yandexToken = account.access_token;
+        if (!yandexToken) throw new Error("YandexExchangeFailed");
+        const response = await fetch(`${BACKEND_BASE}/auth/yandex/exchange`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ access_token: yandexToken }),
+        });
+        if (!response.ok) throw new Error("YandexExchangeFailed");
+        const data = await response.json();
+        appToken.provider = "yandex";
+        appToken.idToken = data.access_token;
+        return appToken;
       }
 
-      if ((user as any)?.idToken) {
-        (token as any).provider = account?.provider ?? "credentials";
-        (token as any).idToken = (user as any).idToken;
-        return token;
+      const appUser = user as (typeof user & AppUserFields) | undefined;
+      if (appUser?.idToken) {
+        appToken.provider = account?.provider ?? "credentials";
+        appToken.idToken = appUser.idToken;
+        return appToken;
       }
 
-      return token;
+      return appToken;
     },
     async session({ session, token }) {
-      (session as any).idToken = (token as any).idToken;
-      if ((token as any).error) (session as any).error = (token as any).error;
-      if (session.user) {
-        (session.user as any).id = token.sub ?? (session.user as any).id;
+      const appSession = session as typeof session & AppSessionFields;
+      const appToken = token as typeof token & AppTokenFields;
+      appSession.idToken = appToken.idToken;
+      if (appToken.error) appSession.error = appToken.error;
+      if (appSession.user) {
+        appSession.user.id = token.sub ?? appSession.user.id;
       } else {
-        (session as any).user = { id: token.sub };
+        appSession.user = { id: token.sub };
       }
-      return session;
+      return appSession;
     },
   },
 });

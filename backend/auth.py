@@ -1,20 +1,71 @@
 from fastapi import Header, HTTPException, Depends
 from sqlalchemy.orm import Session
-from sqlalchemy import select
+from sqlalchemy import select, func
+from sqlalchemy.exc import IntegrityError
 import base64
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import time
 import urllib.request
-from datetime import date as date_type
+from datetime import date as date_type, datetime, timezone
 
 from config import settings
 from db import get_db
 from models import OnboardingState, User
 
 AUTH_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 7
+
+_LOCAL_PART_RE = re.compile(r"^[A-Za-z0-9._%+-]{1,64}$")
+_DOMAIN_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$")
+
+
+def normalize_email(value: str | None) -> str:
+    return str(value or "").strip().lower()
+
+
+def is_valid_email(value: str | None) -> bool:
+    email = normalize_email(value)
+    if not email or len(email) > 254:
+        return False
+    if email.count("@") != 1:
+        return False
+    local, domain = email.split("@", 1)
+    labels = domain.split(".")
+    if len(labels) < 2:
+        return False
+    if any(len(label) > 63 for label in labels):
+        return False
+    return bool(
+        _LOCAL_PART_RE.fullmatch(local)
+        and all(_DOMAIN_LABEL_RE.fullmatch(label) for label in labels)
+        and len(labels[-1]) >= 2
+    )
+
+
+def _auth_pepper() -> bytes:
+    return (settings.email_token_secret or settings.auth_secret).encode("utf-8")
+
+
+def hash_auth_secret(value: str, purpose: str) -> str:
+    """Необратимый ключевой хеш для OTP и одноразовых ссылок."""
+    return hmac.new(
+        _auth_pepper(), f"{purpose}:{value}".encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+
+
+def generate_otp() -> str:
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
+def generate_reset_token() -> str:
+    return secrets.token_urlsafe(32)
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def _b64url_encode(data: bytes) -> str:
@@ -32,10 +83,11 @@ def _sign(payload: bytes) -> str:
     return _b64url_encode(signature)
 
 
-def create_access_token(user_id: int) -> str:
+def create_access_token(user_id: int, token_version: int = 0) -> str:
     payload = {
         "sub": user_id,
         "exp": int(time.time()) + AUTH_TOKEN_TTL_SECONDS,
+        "ver": int(token_version),
     }
     raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
     encoded = _b64url_encode(raw)
@@ -75,6 +127,13 @@ def hash_password(password: str) -> str:
 YANDEX_USERINFO_URL = "https://login.yandex.ru/info?format=json"
 
 
+class YandexAuthError(Exception):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
 def _parse_yandex_birthday(value: str | None) -> date_type | None:
     """Парсит дату рождения из ответа Яндекса (YYYY-MM-DD или null)."""
     if not value or not isinstance(value, str):
@@ -94,8 +153,7 @@ def _parse_yandex_birthday(value: str | None) -> date_type | None:
         return None
 
 
-def _get_user_by_yandex_token(token: str, db: Session) -> User | None:
-    """Проверяет токен через API Яндекса, возвращает пользователя или None."""
+def _fetch_yandex_profile(token: str) -> dict | None:
     try:
         req = urllib.request.Request(
             YANDEX_USERINFO_URL,
@@ -105,51 +163,121 @@ def _get_user_by_yandex_token(token: str, db: Session) -> User | None:
             data = json.loads(resp.read().decode())
     except Exception:
         return None
-    yandex_id = data.get("id")
-    if not yandex_id:
+    if not isinstance(data, dict) or not data.get("id"):
         return None
-    yandex_id_str = str(yandex_id)
-    stmt = select(User).where(User.yandex_id == yandex_id_str)
-    user = db.execute(stmt).scalar_one_or_none()
-    if not user:
-        display_name = data.get("display_name") or data.get("real_name")
-        default_email = data.get("default_email")
-        login = data.get("login")
-        first_name = data.get("first_name")
-        birth_date = _parse_yandex_birthday(data.get("birthday"))
+    return data
+
+
+def resolve_yandex_user(token: str, db: Session) -> User:
+    """Проверяет токен Яндекса и возвращает/создаёт пользователя.
+
+    Почта Яндекса считается подтверждённой провайдером. Автоматически
+    привязывать Яндекс к уже существующему аккаунту по совпадению email
+    запрещено: при конфликте возвращаем ошибку.
+    """
+    data = _fetch_yandex_profile(token)
+    if data is None:
+        raise YandexAuthError("invalid_token", "Не удалось подтвердить вход через Яндекс.")
+
+    yandex_id_str = str(data.get("id"))
+    display_name = data.get("display_name") or data.get("real_name")
+    raw_email = data.get("default_email")
+    email = normalize_email(raw_email) if raw_email else ""
+    login = data.get("login")
+    first_name = data.get("first_name")
+    birth_date = _parse_yandex_birthday(data.get("birthday"))
+    now = utcnow()
+
+    user = db.execute(
+        select(User).where(User.yandex_id == yandex_id_str)
+    ).scalar_one_or_none()
+
+    if email and not is_valid_email(email):
+        raise YandexAuthError("email_required", "Яндекс передал некорректный адрес почты.")
+
+    if user is None:
+        if not email:
+            raise YandexAuthError(
+                "email_required",
+                "Яндекс не передал электронную почту. Разрешите доступ к email и попробуйте снова.",
+            )
+        conflict = db.execute(
+            select(User).where(func.lower(User.email) == email)
+        ).scalar_one_or_none()
+        if conflict is not None:
+            raise YandexAuthError(
+                "email_conflict",
+                "Этот адрес уже используется другим аккаунтом. Войдите по email и паролю или обратитесь в поддержку.",
+            )
         user = User(
             yandex_id=yandex_id_str,
-            email=default_email,
+            email=email,
+            email_verified_at=now,
+            email_source="YANDEX",
             name=display_name or login,
             first_name=first_name,
-            login=login,
             birth_date=birth_date,
         )
         db.add(user)
-        db.commit()
-        db.refresh(user)
-        db.add(
-            OnboardingState(
-                user_id=user.id,
-                device_type="WEB",
-                status="PENDING",
+        try:
+            db.flush()
+            db.add(
+                OnboardingState(
+                    user_id=user.id,
+                    device_type="WEB",
+                    status="PENDING",
+                )
             )
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise YandexAuthError(
+                "email_conflict",
+                "Этот адрес уже используется другим аккаунтом. Обратитесь в поддержку.",
+            )
+        db.refresh(user)
+        return user
+
+    if email and email != normalize_email(user.email):
+        conflict = db.execute(
+            select(User).where(
+                func.lower(User.email) == email,
+                User.id != user.id,
+            )
+        ).scalar_one_or_none()
+        if conflict is not None:
+            raise YandexAuthError(
+                "email_conflict",
+                "Почта Яндекса уже используется другим аккаунтом. Измените её в Яндексе или обратитесь в поддержку.",
+            )
+        user.email = email
+        user.email_verified_at = now
+        user.email_source = "YANDEX"
+    elif email and user.email_verified_at is None:
+        user.email_verified_at = now
+        user.email_source = "YANDEX"
+
+    if not user.email:
+        raise YandexAuthError(
+            "email_required",
+            "Яндекс не передал электронную почту. Разрешите доступ к email и попробуйте снова.",
         )
+
+    if not user.first_name and first_name:
+        user.first_name = first_name
+    if not user.name and display_name:
+        user.name = display_name
+    if not user.birth_date and birth_date is not None:
+        user.birth_date = birth_date
+    try:
         db.commit()
-    else:
-        display_name = data.get("display_name") or data.get("real_name")
-        default_email = data.get("default_email")
-        first_name = data.get("first_name")
-        birth_date = _parse_yandex_birthday(data.get("birthday"))
-        if not user.first_name and first_name:
-            user.first_name = first_name
-        if not user.email and default_email:
-            user.email = default_email
-        if not user.name and display_name:
-            user.name = display_name
-        if not user.birth_date and birth_date is not None:
-            user.birth_date = birth_date
-        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise YandexAuthError(
+            "email_conflict",
+            "Почта Яндекса уже используется другим аккаунтом. Обратитесь в поддержку.",
+        )
+    db.refresh(user)
     return user
 
 
@@ -179,24 +307,23 @@ def get_current_user(
         raise HTTPException(status_code=401, detail="Missing Bearer token")
 
     token = authorization.removeprefix("Bearer ").strip()
-    parts = token.split(".")
-
-    if len(parts) == 2:
-        payload = verify_access_token(token)
-        user_id = payload.get("sub")
-        if not isinstance(user_id, int):
-            raise HTTPException(status_code=401, detail="Invalid token subject")
-        user = db.get(User, user_id)
-        if not user:
-            raise HTTPException(status_code=401, detail="User not found")
-        return user
-
-    if len(parts) == 3:
-        # JWT-токены (включая устаревшие Google ID token) больше не принимаются
-        # и не пересылаются другим провайдерам, например Яндексу.
+    # Принимаем только собственные access-токены приложения (payload.signature).
+    # Сырые Яндекс-токены и JWT сторонних провайдеров больше не используются.
+    if token.count(".") != 1:
         raise HTTPException(status_code=401, detail="Invalid token")
 
-    user = _get_user_by_yandex_token(token, db)
-    if user is not None:
-        return user
-    raise HTTPException(status_code=401, detail="Invalid token")
+    payload = verify_access_token(token)
+    user_id = payload.get("sub")
+    if not isinstance(user_id, int):
+        raise HTTPException(status_code=401, detail="Invalid token subject")
+    ver = payload.get("ver")
+    if not isinstance(ver, int):
+        raise HTTPException(status_code=401, detail="Token revoked")
+    user = db.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=401, detail="User not found")
+    if ver != int(user.token_version or 0):
+        raise HTTPException(status_code=401, detail="Token revoked")
+    if not user.email or user.email_verified_at is None:
+        raise HTTPException(status_code=401, detail="Email is not verified")
+    return user

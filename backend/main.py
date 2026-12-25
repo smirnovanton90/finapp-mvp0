@@ -51,10 +51,6 @@ from schemas import (
     FxRateOut,
     BankOut,
     FxRatesBatchRequest,
-    AuthRegister,
-    AuthLogin,
-    AuthResponse,
-    AuthUserOut,
     FeaturesOut,
     UserMeOut,
     UserProfileUpdate,
@@ -83,7 +79,8 @@ from schemas import (
     DashboardCashflowCategoryOut,
     DashboardCashflowMonthOut,
 )
-from auth import get_current_user, create_access_token, hash_password, verify_password
+from auth import get_current_user
+from auth_router import router as auth_router
 
 from item_balance_cache import ensure_user_balances_reconciled, signed_item_delta
 from transactions import (
@@ -213,6 +210,7 @@ _OPTIONAL_COUNTERPARTY_TYPE_CODES = {
     "transport_tax_debt",
 }
 
+app.include_router(auth_router)
 app.include_router(transactions_router)
 app.include_router(plans_router)
 app.include_router(plan_snapshots_router)
@@ -307,10 +305,11 @@ def _cors_headers(origin: str | None) -> dict:
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: Request, exc: HTTPException):
     origin = request.headers.get("origin")
+    headers = {**_cors_headers(origin), **(exc.headers or {})}
     return JSONResponse(
         status_code=exc.status_code,
         content={"detail": exc.detail},
-        headers=_cors_headers(origin),
+        headers=headers,
     )
 
 
@@ -1023,55 +1022,6 @@ def get_features():
     """Публичные выключатели функций для клиента (FIN-198)."""
     return FeaturesOut(integrations_enabled=settings.integrations_enabled)
 
-
-@app.post("/auth/register", response_model=AuthResponse)
-def register(
-    payload: AuthRegister,
-    db: Session = Depends(get_db),
-):
-    existing = db.execute(select(User).where(User.login == payload.login)).scalar_one_or_none()
-    if existing:
-        raise HTTPException(status_code=400, detail="Login already exists")
-
-    user = User(
-        login=payload.login,
-        password_hash=hash_password(payload.password),
-        name=payload.name or payload.login,
-    )
-    db.add(user)
-    db.commit()
-    db.refresh(user)
-
-    db.add(
-        OnboardingState(
-            user_id=user.id,
-            device_type="WEB",
-            status="PENDING",
-        )
-    )
-    db.commit()
-
-    token = create_access_token(user.id)
-    return AuthResponse(
-        access_token=token,
-        user=AuthUserOut(id=user.id, login=user.login, name=user.name),
-    )
-
-
-@app.post("/auth/login", response_model=AuthResponse)
-def login(
-    payload: AuthLogin,
-    db: Session = Depends(get_db),
-):
-    user = db.execute(select(User).where(User.login == payload.login)).scalar_one_or_none()
-    if not user or not verify_password(payload.password, user.password_hash):
-        raise HTTPException(status_code=401, detail="Invalid credentials")
-
-    token = create_access_token(user.id)
-    return AuthResponse(
-        access_token=token,
-        user=AuthUserOut(id=user.id, login=user.login, name=user.name),
-    )
 
 MAX_PHOTO_BYTES = 2 * 1024 * 1024
 MAX_PHOTO_DIM = 1024

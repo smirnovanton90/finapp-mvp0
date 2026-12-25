@@ -1,4 +1,4 @@
-import { getSession } from "next-auth/react";
+import { getSession, signOut } from "next-auth/react";
 import {
   readStoredCategories,
   readStoredCategoriesEtag,
@@ -472,6 +472,10 @@ export type UserMeOut = {
   id: number;
   login: string | null;
   email: string | null;
+  email_verified?: boolean;
+  email_source?: string | null;
+  has_password?: boolean;
+  yandex_linked?: boolean;
   name: string | null;
   first_name: string | null;
   birth_date: string | null;
@@ -733,6 +737,20 @@ export type TransactionTheyPaidForMeCreate = {
 
 export const API_BASE = process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8000";
 
+let sessionExpiryHandling = false;
+
+async function handleRevokedSession() {
+  if (typeof window === "undefined" || sessionExpiryHandling) return;
+  if (window.location.pathname.startsWith("/login")) return;
+  sessionExpiryHandling = true;
+  try {
+    await signOut({ redirect: false });
+  } catch {
+    /* ignore */
+  }
+  window.location.replace("/login?error=SessionExpired");
+}
+
 export async function authFetch(input: RequestInfo, init?: RequestInit) {
   // broadcast: false — не уведомлять другие вкладки при каждом запросе, чтобы не вызывать
   // каскад refetch сессии во всех вкладках и не блокировать загрузку данных (мультисессия).
@@ -749,7 +767,11 @@ export async function authFetch(input: RequestInfo, init?: RequestInit) {
     headers.set("Content-Type", "application/json");
   }
 
-  return fetch(input, { ...init, headers, cache: init?.cache ?? "no-store" });
+  const response = await fetch(input, { ...init, headers, cache: init?.cache ?? "no-store" });
+  if (response.status === 401) {
+    void handleRevokedSession();
+  }
+  return response;
 }
 
 export async function fetchUserMe(): Promise<UserMeOut> {

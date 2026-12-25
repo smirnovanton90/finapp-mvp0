@@ -1,0 +1,593 @@
+from __future__ import annotations
+
+import re
+import secrets
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from unittest.mock import patch
+
+from fastapi import Depends, FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, delete, select, text
+from sqlalchemy.orm import sessionmaker
+
+import auth_router
+import db as db_module
+import email_service
+from auth import (
+    YandexAuthError,
+    get_current_user,
+    hash_auth_secret,
+    resolve_yandex_user,
+    utcnow,
+)
+from auth_router import router as auth_router_instance
+from config import settings
+from db import Base, get_db
+from email_service import EmailDeliveryError, build_password_reset_email, deliver_email
+from models import (
+    AuthRateLimitEvent,
+    EmailChangeRequest,
+    OnboardingState,
+    PasswordResetToken,
+    PendingRegistration,
+    User,
+)
+
+PASSWORD = "correct-horse-42"
+
+
+class EmailAuthTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.schema = f"test_email_auth_{secrets.token_hex(4)}"
+        cls.admin_engine = create_engine(settings.database_url, isolation_level="AUTOCOMMIT")
+        with cls.admin_engine.connect() as conn:
+            conn.execute(text(f'CREATE SCHEMA "{cls.schema}"'))
+
+        cls.engine = create_engine(
+            settings.database_url,
+            connect_args={"options": f"-csearch_path={cls.schema}"},
+            pool_pre_ping=True,
+        )
+        cls.Session = sessionmaker(autocommit=False, autoflush=False, bind=cls.engine)
+        Base.metadata.create_all(
+            cls.engine,
+            tables=[
+                User.__table__,
+                OnboardingState.__table__,
+                PendingRegistration.__table__,
+                EmailChangeRequest.__table__,
+                PasswordResetToken.__table__,
+                AuthRateLimitEvent.__table__,
+            ],
+        )
+
+        app = FastAPI()
+        app.include_router(auth_router_instance)
+
+        @app.get("/test/me")
+        def test_me(user: User = Depends(get_current_user)):
+            return {"id": user.id, "email": user.email}
+
+        def override_get_db():
+            db = cls.Session()
+            try:
+                yield db
+            finally:
+                db.close()
+
+        app.dependency_overrides[get_db] = override_get_db
+        cls.app = app
+        cls.client = TestClient(app)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.engine.dispose()
+        with cls.admin_engine.connect() as conn:
+            conn.execute(text(f'DROP SCHEMA IF EXISTS "{cls.schema}" CASCADE'))
+        cls.admin_engine.dispose()
+
+    def setUp(self):
+        self._settings_before = {
+            name: getattr(settings, name)
+            for name in (
+                "auth_resend_cooldown_seconds",
+                "auth_code_requests_per_hour",
+                "auth_reset_requests_per_hour",
+                "auth_ip_requests_per_hour",
+                "auth_login_failures_per_window",
+                "email_code_max_attempts",
+            )
+        }
+        settings.auth_resend_cooldown_seconds = 0
+        settings.auth_code_requests_per_hour = 100
+        settings.auth_reset_requests_per_hour = 100
+        settings.auth_ip_requests_per_hour = 1000
+        settings.auth_login_failures_per_window = 100
+        settings.email_code_max_attempts = 5
+
+        with self.Session() as db:
+            for model in (
+                AuthRateLimitEvent,
+                PasswordResetToken,
+                EmailChangeRequest,
+                PendingRegistration,
+                OnboardingState,
+                User,
+            ):
+                db.execute(delete(model))
+            db.commit()
+        self.outbox = []
+        self._queue_patch = patch.object(
+            auth_router,
+            "queue_email",
+            side_effect=lambda background_tasks, message: self.outbox.append(message),
+        )
+        self._queue_patch.start()
+
+    def tearDown(self):
+        self._queue_patch.stop()
+        for name, value in self._settings_before.items():
+            setattr(settings, name, value)
+
+    # --- helpers ---------------------------------------------------------
+
+    def _latest(self, template: str):
+        matches = [m for m in self.outbox if m.template == template]
+        self.assertTrue(matches, f"no email with template {template}")
+        return matches[-1]
+
+    def _code_from(self, template: str = "verify_email") -> str:
+        message = self._latest(template)
+        match = re.search(r"(\d{6})", message.text)
+        self.assertIsNotNone(match)
+        return match.group(1)
+
+    def _reset_token_from(self, message) -> str:
+        match = re.search(r"/reset-password#token=([A-Za-z0-9_\-]+)", message.text)
+        self.assertIsNotNone(match)
+        return match.group(1)
+
+    def _register(self, email: str, password: str = PASSWORD) -> None:
+        res = self.client.post(
+            "/auth/register/request-code",
+            json={"email": email, "password": password},
+        )
+        self.assertEqual(res.status_code, 202, res.text)
+        code = self._code_from()
+        res = self.client.post(
+            "/auth/register/verify-code",
+            json={"email": email, "code": code},
+        )
+        self.assertEqual(res.status_code, 200, res.text)
+
+    def _login(self, email: str, password: str = PASSWORD) -> str:
+        res = self.client.post("/auth/login", json={"email": email, "password": password})
+        self.assertEqual(res.status_code, 200, res.text)
+        return res.json()["access_token"]
+
+    # --- registration / login -------------------------------------------
+
+    def test_registration_requires_code_and_then_allows_email_login(self):
+        email = "New.User+tag@Example.com"
+        res = self.client.post(
+            "/auth/register/request-code",
+            json={"email": email, "password": PASSWORD},
+        )
+        self.assertEqual(res.status_code, 202)
+        generic_message = res.json()["message"]
+        code = self._code_from()
+        self.assertEqual(len(code), 6)
+        self.assertNotIn(code, res.text)
+        with self.Session() as db:
+            self.assertIsNone(db.execute(select(User)).scalar_one_or_none())
+            self.assertIsNotNone(db.execute(select(PendingRegistration)).scalar_one_or_none())
+
+        # неверный код не создаёт пользователя
+        res = self.client.post(
+            "/auth/register/verify-code",
+            json={"email": email.lower(), "code": "000000" if code != "000000" else "111111"},
+        )
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.json()["detail"]["code"], "INVALID_CODE")
+
+        res = self.client.post(
+            "/auth/register/verify-code",
+            json={"email": email.lower(), "code": code},
+        )
+        self.assertEqual(res.status_code, 200, res.text)
+        # повторное использование кода невозможно
+        res = self.client.post(
+            "/auth/register/verify-code",
+            json={"email": email.lower(), "code": code},
+        )
+        self.assertEqual(res.status_code, 400)
+
+        # вход по нормализованному email
+        token = self._login("  NEW.USER+TAG@example.com ")
+        res = self.client.get("/test/me", headers={"Authorization": f"Bearer {token}"})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["email"], "new.user+tag@example.com")
+        with self.Session() as db:
+            user = db.execute(select(User)).scalar_one()
+            self.assertEqual(user.email, "new.user+tag@example.com")
+            self.assertEqual(user.email_source, "LOCAL")
+            self.assertIsNotNone(user.email_verified_at)
+            self.assertIsNone(user.login)
+
+        # повторная заявка на существующий email: тот же ответ, письмо-уведомление, без кода
+        res = self.client.post(
+            "/auth/register/request-code",
+            json={"email": email, "password": PASSWORD},
+        )
+        self.assertEqual(res.status_code, 202)
+        self.assertEqual(res.json()["message"], generic_message)
+        self.assertEqual(self._latest("account_exists").to, "new.user+tag@example.com")
+
+        # неверный пароль
+        res = self.client.post(
+            "/auth/login",
+            json={"email": email, "password": "wrong-password"},
+        )
+        self.assertEqual(res.status_code, 401)
+        self.assertEqual(res.json()["detail"]["code"], "INVALID_CREDENTIALS")
+
+    def test_code_resend_cooldown_and_attempt_limit(self):
+        settings.auth_resend_cooldown_seconds = 60
+        email = "cooldown@example.com"
+        res = self.client.post(
+            "/auth/register/request-code", json={"email": email, "password": PASSWORD}
+        )
+        self.assertEqual(res.status_code, 202)
+        first_code = self._code_from()
+        res = self.client.post("/auth/register/resend-code", json={"email": email})
+        self.assertEqual(res.status_code, 429)
+        self.assertEqual(res.json()["detail"]["code"], "RATE_LIMITED")
+        self.assertEqual(len([m for m in self.outbox if m.template == "verify_email"]), 1)
+
+        settings.auth_resend_cooldown_seconds = 0
+        res = self.client.post("/auth/register/resend-code", json={"email": email})
+        self.assertEqual(res.status_code, 202)
+        second_code = self._code_from()
+        if first_code != second_code:
+            res = self.client.post(
+                "/auth/register/verify-code", json={"email": email, "code": first_code}
+            )
+            self.assertEqual(res.status_code, 400)
+
+        # после 5 неверных попыток даже верный код не принимается
+        for _ in range(5):
+            self.client.post(
+                "/auth/register/verify-code", json={"email": email, "code": "999999"}
+            )
+        res = self.client.post(
+            "/auth/register/verify-code", json={"email": email, "code": second_code}
+        )
+        self.assertEqual(res.status_code, 400)
+
+    def test_raw_and_foreign_tokens_are_rejected(self):
+        for token in ("y0_AgAAAAB123", "aaa.bbb.ccc", "garbage"):
+            res = self.client.get(
+                "/test/me", headers={"Authorization": f"Bearer {token}"}
+            )
+            self.assertEqual(res.status_code, 401)
+
+    # --- password reset --------------------------------------------------
+
+    def test_password_reset_revokes_sessions_and_old_password(self):
+        email = "reset@example.com"
+        self._register(email)
+        token_one = self._login(email)
+        token_two = self._login(email)
+        with self.Session() as db:
+            user_id = db.execute(select(User.id)).scalar_one()
+
+        res = self.client.post("/auth/password-reset/request", json={"email": email})
+        self.assertEqual(res.status_code, 202)
+        reset_message = self._latest("password_reset")
+        raw_token = self._reset_token_from(reset_message)
+        self.assertNotIn("token=", res.text)
+
+        # ссылка валидна, но открытие/проверка не меняет пароль
+        res = self.client.post("/auth/password-reset/validate", json={"token": raw_token})
+        self.assertEqual(res.status_code, 200)
+        for token in (token_one, token_two):
+            res = self.client.get("/test/me", headers={"Authorization": f"Bearer {token}"})
+            self.assertEqual(res.status_code, 200)
+
+        # повторный запрос отзывает предыдущую ссылку
+        res = self.client.post("/auth/password-reset/request", json={"email": email})
+        self.assertEqual(res.status_code, 202)
+        second_token = self._reset_token_from(self._latest("password_reset"))
+        self.assertNotEqual(raw_token, second_token)
+        res = self.client.post("/auth/password-reset/validate", json={"token": raw_token})
+        self.assertEqual(res.status_code, 410)
+        self.assertEqual(res.json()["detail"]["code"], "RESET_LINK_INVALID")
+
+        new_password = "brand-new-password-77"
+        res = self.client.post(
+            "/auth/password-reset/confirm",
+            json={"token": second_token, "new_password": new_password},
+        )
+        self.assertEqual(res.status_code, 204, res.text)
+        # одноразовость
+        res = self.client.post(
+            "/auth/password-reset/confirm",
+            json={"token": second_token, "new_password": "another-password-99"},
+        )
+        self.assertEqual(res.status_code, 410)
+        self.assertEqual(self._latest("password_changed").to, email)
+
+        # старый пароль не работает, новый работает
+        res = self.client.post("/auth/login", json={"email": email, "password": PASSWORD})
+        self.assertEqual(res.status_code, 401)
+        fresh_token = self._login(email, new_password)
+
+        # старые сессии отозваны через token_version, новая — работает
+        for old_token in (token_one, token_two):
+            res = self.client.get(
+                "/test/me", headers={"Authorization": f"Bearer {old_token}"}
+            )
+            self.assertEqual(res.status_code, 401)
+        res = self.client.get(
+            "/test/me", headers={"Authorization": f"Bearer {fresh_token}"}
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["id"], user_id)
+        with self.Session() as db:
+            user = db.get(User, user_id)
+            self.assertEqual(user.email, email)
+            self.assertEqual(user.token_version, 1)
+            self.assertEqual(
+                db.execute(
+                    select(OnboardingState).where(OnboardingState.user_id == user_id)
+                ).scalar_one().status,
+                "PENDING",
+            )
+
+    def test_password_reset_concurrent_confirm_only_one_wins(self):
+        email = "race@example.com"
+        self._register(email)
+        res = self.client.post("/auth/password-reset/request", json={"email": email})
+        self.assertEqual(res.status_code, 202)
+        raw_token = self._reset_token_from(self._latest("password_reset"))
+        passwords = ["concurrent-password-one", "concurrent-password-two"]
+
+        def confirm(password: str):
+            with TestClient(self.app) as client:
+                return client.post(
+                    "/auth/password-reset/confirm",
+                    json={"token": raw_token, "new_password": password},
+                ).status_code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            statuses = list(pool.map(confirm, passwords))
+        self.assertEqual(sorted(statuses), [204, 410])
+        winner_index = statuses.index(204)
+        loser_index = 1 - winner_index
+        self.assertEqual(
+            self.client.post(
+                "/auth/login", json={"email": email, "password": passwords[loser_index]}
+            ).status_code,
+            401,
+        )
+        self._login(email, passwords[winner_index])
+
+    def test_expired_reset_link_is_rejected(self):
+        email = "expired@example.com"
+        self._register(email)
+        res = self.client.post("/auth/password-reset/request", json={"email": email})
+        self.assertEqual(res.status_code, 202)
+        raw_token = self._reset_token_from(self._latest("password_reset"))
+        with self.Session() as db:
+            row = db.execute(select(PasswordResetToken)).scalar_one()
+            row.expires_at = utcnow() - timedelta(seconds=1)
+            db.commit()
+        res = self.client.post("/auth/password-reset/validate", json={"token": raw_token})
+        self.assertEqual(res.status_code, 410)
+        res = self.client.post(
+            "/auth/password-reset/confirm",
+            json={"token": raw_token, "new_password": "new-password-123"},
+        )
+        self.assertEqual(res.status_code, 410)
+
+    def test_reset_request_is_generic_for_unknown_and_unverified(self):
+        res = self.client.post(
+            "/auth/password-reset/request", json={"email": "nobody@example.com"}
+        )
+        self.assertEqual(res.status_code, 202)
+        message_unknown = res.json()["message"]
+        self.assertEqual(self.outbox, [])
+
+        self._register("known@example.com")
+        res = self.client.post(
+            "/auth/password-reset/request", json={"email": "known@example.com"}
+        )
+        self.assertEqual(res.status_code, 202)
+        self.assertEqual(res.json()["message"], message_unknown)
+
+    def test_reset_link_is_created_for_yandex_email(self):
+        profile = {
+            "id": 555001,
+            "default_email": "yandex-user@example.com",
+            "display_name": "Yandex User",
+            "login": "yandex-user",
+        }
+        with patch("auth._fetch_yandex_profile", return_value=dict(profile)):
+            res = self.client.post(
+                "/auth/yandex/exchange", json={"access_token": "yandex-access"}
+            )
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertTrue(res.json()["user"]["email_verified"])
+        self.assertEqual(res.json()["user"]["email_source"], "YANDEX")
+
+        res = self.client.post(
+            "/auth/password-reset/request", json={"email": "yandex-user@example.com"}
+        )
+        self.assertEqual(res.status_code, 202)
+        self.assertEqual(self._latest("password_reset").to, "yandex-user@example.com")
+
+    def test_failed_email_delivery_revokes_reset_token(self):
+        self._register("mailfail@example.com")
+        with self.Session() as db:
+            user = db.execute(select(User)).scalar_one()
+            token_row = PasswordResetToken(
+                user_id=user.id,
+                token_hash=hash_auth_secret("raw-token-value", "password-reset"),
+                expires_at=utcnow() + timedelta(minutes=30),
+            )
+            db.add(token_row)
+            db.commit()
+            token_id = token_row.id
+            target_email = user.email
+            self.assertIsNone(token_row.revoked_at)
+
+        message = build_password_reset_email(target_email, "raw-token-value", token_id)
+        with patch.object(
+            email_service,
+            "send_email_now",
+            side_effect=EmailDeliveryError("SMTP delivery failed"),
+        ), patch.object(email_service.time, "sleep", return_value=None), patch.object(
+            db_module, "SessionLocal", self.Session
+        ):
+            delivered = deliver_email(message)
+        self.assertFalse(delivered)
+        with self.Session() as db:
+            row = db.get(PasswordResetToken, token_id)
+            self.assertIsNotNone(row.revoked_at)
+
+    # --- Yandex resolution ----------------------------------------------
+
+    def test_yandex_does_not_auto_link_existing_email_and_updates_own_email(self):
+        self._register("taken@example.com")
+        with patch(
+            "auth._fetch_yandex_profile",
+            return_value={
+                "id": 777001,
+                "default_email": "taken@example.com",
+                "display_name": "Yandex",
+            },
+        ):
+            res = self.client.post(
+                "/auth/yandex/exchange", json={"access_token": "yandex-token"}
+            )
+        self.assertEqual(res.status_code, 409)
+        self.assertEqual(res.json()["detail"]["code"], "EMAIL_CONFLICT")
+        with self.Session() as db:
+            local_user = db.execute(
+                select(User).where(User.email == "taken@example.com")
+            ).scalar_one()
+            self.assertIsNone(local_user.yandex_id)
+
+        with patch(
+            "auth._fetch_yandex_profile",
+            return_value={
+                "id": 777002,
+                "default_email": "first-yandex@example.com",
+                "display_name": "Yandex",
+            },
+        ):
+            res = self.client.post(
+                "/auth/yandex/exchange", json={"access_token": "yandex-token"}
+            )
+        self.assertEqual(res.status_code, 200)
+        yandex_user_id = res.json()["user"]["id"]
+
+        with patch(
+            "auth._fetch_yandex_profile",
+            return_value={
+                "id": 777002,
+                "default_email": "second-yandex@example.com",
+                "display_name": "Yandex Updated",
+            },
+        ):
+            res = self.client.post(
+                "/auth/yandex/exchange", json={"access_token": "yandex-token-2"}
+            )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["user"]["id"], yandex_user_id)
+        self.assertEqual(res.json()["user"]["email"], "second-yandex@example.com")
+
+        with self.assertRaises(YandexAuthError) as ctx:
+            with self.Session() as db:
+                with patch(
+                    "auth._fetch_yandex_profile",
+                    return_value={"id": 777003, "display_name": "No Email"},
+                ):
+                    resolve_yandex_user("token", db)
+        self.assertEqual(ctx.exception.code, "email_required")
+
+    # --- email change in cabinet ----------------------------------------
+
+    def test_email_change_requires_password_and_code(self):
+        email = "cabinet@example.com"
+        self._register(email)
+        token = self._login(email)
+        headers = {"Authorization": f"Bearer {token}"}
+
+        res = self.client.post(
+            "/users/me/email/request-code",
+            headers=headers,
+            json={"new_email": "new-cabinet@example.com", "current_password": "wrong"},
+        )
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.json()["detail"]["code"], "INVALID_PASSWORD")
+
+        res = self.client.post(
+            "/users/me/email/request-code",
+            headers=headers,
+            json={"new_email": "new-cabinet@example.com", "current_password": PASSWORD},
+        )
+        self.assertEqual(res.status_code, 202)
+        code = self._code_from("email_change_code")
+        self.assertEqual(self._latest("email_change_code").to, "new-cabinet@example.com")
+
+        res = self.client.post(
+            "/users/me/email/confirm", headers=headers, json={"code": code}
+        )
+        self.assertEqual(res.status_code, 200, res.text)
+        templates = [m.template for m in self.outbox]
+        self.assertIn("email_changed_new", templates)
+        self.assertIn("email_changed_old", templates)
+
+        self.assertEqual(
+            self.client.post(
+                "/auth/login", json={"email": email, "password": PASSWORD}
+            ).status_code,
+            401,
+        )
+        self._login("new-cabinet@example.com")
+        with self.Session() as db:
+            user = db.execute(
+                select(User).where(User.email == "new-cabinet@example.com")
+            ).scalar_one()
+            self.assertEqual(user.email_source, "LOCAL")
+            self.assertIsNotNone(user.email_verified_at)
+
+    def test_yandex_email_cannot_be_changed_in_cabinet(self):
+        with patch(
+            "auth._fetch_yandex_profile",
+            return_value={
+                "id": 888001,
+                "default_email": "ya-email@example.com",
+                "display_name": "Yandex",
+            },
+        ):
+            res = self.client.post(
+                "/auth/yandex/exchange", json={"access_token": "yandex"}
+            )
+        self.assertEqual(res.status_code, 200)
+        token = res.json()["access_token"]
+        res = self.client.post(
+            "/users/me/email/request-code",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"new_email": "other@example.com", "current_password": PASSWORD},
+        )
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.json()["detail"]["code"], "YANDEX_EMAIL_MANAGED")
+
+
+if __name__ == "__main__":
+    unittest.main()

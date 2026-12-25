@@ -91,6 +91,20 @@ async def _actualization_reminders_job() -> None:
         db.close()
 
 
+async def _cleanup_auth_storage_job() -> None:
+    """Раз в сутки: чистит просроченные заявки, reset-токены и старые события rate limit."""
+    from auth_service import cleanup_expired_auth_rows
+
+    db = SessionLocal()
+    try:
+        cleanup_expired_auth_rows(db)
+    except Exception:
+        logger.exception("Failed auth storage cleanup")
+        db.rollback()
+    finally:
+        db.close()
+
+
 def start_scheduler() -> None:
     """Start the application scheduler."""
     global _scheduler
@@ -110,6 +124,13 @@ def start_scheduler() -> None:
         "interval",
         minutes=1,
         id="actualization_reminders",
+    )
+    _scheduler.add_job(
+        _cleanup_auth_storage_job,
+        "cron",
+        hour=3,
+        minute=20,
+        id="auth_storage_cleanup",
     )
     _scheduler.start()
     logger.info("Application scheduler started")

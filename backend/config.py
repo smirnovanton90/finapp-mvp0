@@ -62,6 +62,33 @@ class Settings(BaseSettings):
     public_base_url: str = "http://localhost:8000"
     # Web app origin for MCP OAuth login/consent UI (AuthShell + NextAuth session).
     frontend_public_url: str = "http://localhost:3000"
+
+    # Email auth: OTP / reset link lifetime, cooldowns and limits.
+    email_verification_ttl_seconds: int = 900
+    password_reset_ttl_seconds: int = 1800
+    auth_resend_cooldown_seconds: int = 60
+    email_code_max_attempts: int = 5
+    auth_code_requests_per_hour: int = 5
+    auth_reset_requests_per_hour: int = 5
+    auth_ip_requests_per_hour: int = 20
+    auth_login_failures_per_window: int = 10
+    auth_login_failure_window_seconds: int = 900
+    # Доверять X-Forwarded-For (только если backend стоит за доверенным прокси).
+    trust_proxy_headers: bool = False
+    # Optional separate secret for OTP/reset token hashes; falls back to auth_secret.
+    email_token_secret: str | None = None
+
+    # Outgoing mail (mailcow SMTP). For local development use Mailpit.
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_use_tls: bool = True
+    smtp_ssl: bool = False
+    smtp_timeout_seconds: int = 15
+    smtp_from_email: str | None = None
+    smtp_from_name: str = "ФИНАТИК"
+    smtp_reply_to: str | None = None
     moex_base_url: str = "https://iss.moex.com/iss"
     moex_timeout_seconds: int = 20
 
@@ -101,6 +128,13 @@ class Settings(BaseSettings):
     ai_vat_rate: float = 0.06
     ai_cbr_rate_url: str = "https://www.cbr.ru/scripts/XML_daily.asp"
     ai_cbr_refresh_seconds: int = 21600
+
+    @field_validator("smtp_use_tls", "smtp_ssl", "trust_proxy_headers", mode="before")
+    @classmethod
+    def _coerce_smtp_flags(cls, v: object) -> bool:
+        if v is None:
+            return False
+        return _parse_env_bool(v)
 
     @field_validator("mcp_auth_disabled", mode="before")
     @classmethod

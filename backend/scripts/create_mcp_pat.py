@@ -2,7 +2,7 @@
 
 Usage (from backend/ with venv active):
   python -m scripts.create_mcp_pat --user-id 1
-  python -m scripts.create_mcp_pat --login anton --name chatgpt-local
+  python -m scripts.create_mcp_pat --email user@example.com --name chatgpt-local
 """
 
 from __future__ import annotations
@@ -16,8 +16,9 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
+from auth import normalize_email
 from db import SessionLocal
 from mcp_server.auth import create_pat
 from models import User
@@ -26,7 +27,7 @@ from models import User
 def main() -> int:
     parser = argparse.ArgumentParser(description="Create Finatic MCP PAT")
     parser.add_argument("--user-id", type=int, default=None)
-    parser.add_argument("--login", type=str, default=None)
+    parser.add_argument("--email", type=str, default=None)
     parser.add_argument("--name", type=str, default="local-mcp")
     parser.add_argument(
         "--ttl-seconds",
@@ -36,15 +37,17 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    if args.user_id is None and not args.login:
-        parser.error("Provide --user-id or --login")
+    if args.user_id is None and not args.email:
+        parser.error("Provide --user-id or --email")
 
     db = SessionLocal()
     try:
         if args.user_id is not None:
             user = db.get(User, args.user_id)
         else:
-            user = db.execute(select(User).where(User.login == args.login)).scalar_one_or_none()
+            user = db.execute(
+                select(User).where(func.lower(User.email) == normalize_email(args.email))
+            ).scalar_one_or_none()
         if not user:
             print("User not found", file=sys.stderr)
             return 1

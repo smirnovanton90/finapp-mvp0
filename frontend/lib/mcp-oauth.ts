@@ -9,7 +9,7 @@ export type McpOAuthPermission = {
 export type McpOAuthUser = {
   id: number;
   name: string | null;
-  login: string | null;
+  email: string | null;
 };
 
 export type McpOAuthContext = {

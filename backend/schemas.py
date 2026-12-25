@@ -32,18 +32,10 @@ CheckpointSource = Literal["MANUAL", "IMPORTED", "AI"]
 EntitySource = Literal["MANUAL", "AI", "IMPORTED"]
 
 
-class AuthRegister(BaseModel):
-    login: str = Field(min_length=3, max_length=64)
+class AuthRegisterRequestCode(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
     password: str = Field(min_length=8, max_length=128)
     name: str | None = Field(default=None, max_length=200)
-
-    @field_validator("login", mode="before")
-    @classmethod
-    def normalize_login(cls, value: object) -> object:
-        if isinstance(value, str):
-            cleaned = value.strip()
-            return cleaned.lower()
-        return value
 
     @field_validator("name", mode="before")
     @classmethod
@@ -56,29 +48,65 @@ class AuthRegister(BaseModel):
         return value
 
 
-class AuthLogin(BaseModel):
-    login: str = Field(min_length=3, max_length=64)
-    password: str = Field(min_length=8, max_length=128)
+class AuthRegisterVerifyCode(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    code: str = Field(min_length=1, max_length=12)
 
-    @field_validator("login", mode="before")
-    @classmethod
-    def normalize_login(cls, value: object) -> object:
-        if isinstance(value, str):
-            cleaned = value.strip()
-            return cleaned.lower()
-        return value
+
+class AuthEmailRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+
+
+class AuthLogin(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    password: str = Field(min_length=1, max_length=128)
 
 
 class AuthUserOut(BaseModel):
     id: int
-    login: str
-    name: str | None
+    email: str | None = None
+    name: str | None = None
+    email_verified: bool = False
+    email_source: str | None = None
+    login: str | None = None
 
 
 class AuthResponse(BaseModel):
     access_token: str
     token_type: str = "Bearer"
     user: AuthUserOut
+
+
+class AuthMessageOut(BaseModel):
+    message: str
+    retry_after_seconds: int | None = None
+
+
+class PasswordResetValidateIn(BaseModel):
+    token: str = Field(min_length=10, max_length=512)
+
+
+class PasswordResetValidateOut(BaseModel):
+    valid: bool = True
+
+
+class PasswordResetConfirmIn(BaseModel):
+    token: str = Field(min_length=10, max_length=512)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class YandexExchangeIn(BaseModel):
+    access_token: str = Field(min_length=1, max_length=4096)
+
+
+class EmailChangeRequestIn(BaseModel):
+    new_email: str = Field(min_length=3, max_length=320)
+    current_password: str | None = Field(default=None, max_length=128)
+
+
+class EmailChangeConfirmIn(BaseModel):
+    code: str = Field(min_length=1, max_length=12)
+
 
 class FeaturesOut(BaseModel):
     integrations_enabled: bool = False
@@ -88,6 +116,10 @@ class UserMeOut(BaseModel):
     id: int
     login: str | None
     email: str | None
+    email_verified: bool = False
+    email_source: str | None = None
+    has_password: bool = False
+    yandex_linked: bool = False
     name: str | None
     first_name: str | None
     birth_date: date | None

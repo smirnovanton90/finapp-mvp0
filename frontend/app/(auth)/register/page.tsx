@@ -2,11 +2,19 @@
 
 import { signIn } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+import { AuthOtpInput } from "@/components/auth-otp-input";
 import { AuthShell, AuthTextLink, AUTH_PRIMARY_STYLE } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
 import { AuthInput } from "@/components/ui/auth-input";
-import { ACCENT_FILL_LIGHT, RED } from "@/lib/colors";
+import { ACCENT, ACCENT_FILL_LIGHT, RED } from "@/lib/colors";
+import { AuthApiError, requestRegistrationCode, resendRegistrationCode, verifyRegistrationCode } from "@/lib/auth-api";
+import {
+  isValidEmail,
+  normalizeEmail,
+  passwordsMatch,
+  validatePassword,
+} from "@/lib/auth-validation";
 import {
   cancelPageTransition,
   PAGE_TRANSITION_TIMING,
@@ -15,101 +23,100 @@ import {
 
 const AUTH_WINDOW_EXPAND_MS = 920;
 
-const API_BASE =
-  process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://localhost:8000";
-
-async function readError(res: Response) {
-  try {
-    const data = await res.json();
-    // Handle validation errors (422)
-    if (Array.isArray(data?.detail)) {
-      const errors = data.detail.map((err: any) => {
-        const field = err.loc?.[err.loc.length - 1] || "поле";
-        const msg = err.msg || "неверное значение";
-        if (field === "login") {
-          if (msg.includes("at least") || msg.includes("ensure this value has at least")) {
-            return "Логин должен содержать минимум 3 символа";
-          }
-          if (msg.includes("at most") || msg.includes("ensure this value has at most")) {
-            return "Логин должен содержать максимум 64 символа";
-          }
-        }
-        if (field === "password") {
-          if (msg.includes("at least") || msg.includes("ensure this value has at least")) {
-            return "Пароль должен содержать минимум 8 символов";
-          }
-          if (msg.includes("at most") || msg.includes("ensure this value has at most")) {
-            return "Пароль должен содержать максимум 128 символов";
-          }
-        }
-        return `${field}: ${msg}`;
-      });
-      return errors.join(". ");
-    }
-    if (typeof data?.detail === "string") {
-      // Translate specific error messages
-      if (data.detail === "Login already exists") {
-        return "Пользователь уже зарегистрирован";
-      }
-      return data.detail;
-    }
-  } catch {
-    // ignore parse errors
-  }
-  return "Что-то пошло не так...";
-}
-
 export default function RegisterPage() {
   const router = useRouter();
-  const [login, setLogin] = useState("");
+  const [step, setStep] = useState<"form" | "code" | "done">("form");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLeaving, setIsLeaving] = useState(false);
+  const [resendIn, setResendIn] = useState(0);
+  const [isResending, setIsResending] = useState(false);
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  useEffect(() => {
+    if (resendIn <= 0) return;
+    const timer = window.setInterval(() => {
+      setResendIn((value) => Math.max(0, value - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [resendIn]);
+
+  async function handleRequestCode(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
-
-    // Validate login length
-    const trimmedLogin = login.trim();
-    if (trimmedLogin.length < 3) {
-      setError("Логин должен содержать минимум 3 символа");
+    setInfo(null);
+    const normalizedEmail = normalizeEmail(email);
+    if (!isValidEmail(normalizedEmail)) {
+      setError("Введите корректный адрес электронной почты");
       return;
     }
-    if (trimmedLogin.length > 64) {
-      setError("Логин должен содержать максимум 64 символа");
+    const passwordError = validatePassword(password);
+    if (passwordError) {
+      setError(passwordError);
       return;
     }
-
-    // Validate password length
-    if (password.length < 8) {
-      setError("Пароль должен содержать минимум 8 символов");
-      return;
-    }
-    if (password.length > 128) {
-      setError("Пароль должен содержать максимум 128 символов");
-      return;
-    }
-
-    // Validate password confirmation
-    if (password !== confirmPassword) {
+    if (!passwordsMatch(password, confirmPassword)) {
       setError("Пароли не совпадают");
       return;
     }
-
     setIsSubmitting(true);
-
-    const response = await fetch(`${API_BASE}/auth/register`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ login: trimmedLogin, password }),
-    });
-
-    if (!response.ok) {
-      setError(await readError(response));
+    try {
+      const result = await requestRegistrationCode(normalizedEmail, password);
+      setEmail(normalizedEmail);
+      setCode("");
+      setInfo(result.message);
+      setResendIn(result.retry_after_seconds ?? 60);
+      setStep("code");
+    } catch (cause) {
+      if (cause instanceof AuthApiError) {
+        setError(cause.message);
+        if (cause.status === 429 && cause.retryAfterSeconds) setResendIn(cause.retryAfterSeconds);
+      } else {
+        setError("Не удалось отправить код. Попробуйте ещё раз.");
+      }
+    } finally {
       setIsSubmitting(false);
+    }
+  }
+
+  async function handleResend() {
+    if (resendIn > 0 || isResending) return;
+    setError(null);
+    setIsResending(true);
+    try {
+      const result = await resendRegistrationCode(email);
+      setInfo(result.message);
+      setResendIn(result.retry_after_seconds ?? 60);
+      setCode("");
+    } catch (cause) {
+      if (cause instanceof AuthApiError) {
+        setError(cause.message);
+        if (cause.retryAfterSeconds) setResendIn(cause.retryAfterSeconds);
+      } else {
+        setError("Не удалось отправить код. Попробуйте ещё раз.");
+      }
+    } finally {
+      setIsResending(false);
+    }
+  }
+
+  async function handleVerifyCode(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    if (!/^\d{6}$/.test(code)) {
+      setError("Введите шестизначный код из письма");
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      await verifyRegistrationCode(email, code);
+    } catch (cause) {
+      setIsSubmitting(false);
+      setError(cause instanceof AuthApiError ? cause.message : "Не удалось подтвердить код. Попробуйте ещё раз.");
       return;
     }
 
@@ -121,80 +128,155 @@ export default function RegisterPage() {
     } else {
       await new Promise((resolve) => window.setTimeout(resolve, AUTH_WINDOW_EXPAND_MS));
       startPageTransition("onboarding");
-      await new Promise((resolve) =>
-        window.setTimeout(resolve, PAGE_TRANSITION_TIMING.onboarding.coverMs)
-      );
+      await new Promise((resolve) => window.setTimeout(resolve, PAGE_TRANSITION_TIMING.onboarding.coverMs));
     }
 
     const signInResult = await signIn("credentials", {
       redirect: false,
-      login: trimmedLogin,
+      email,
       password,
       callbackUrl: "/dashboard",
     });
-
     setIsSubmitting(false);
 
     if (signInResult?.error) {
       cancelPageTransition("onboarding");
       setIsLeaving(false);
-      setError("Регистрация завершена, но вход не удался. Попробуйте войти.");
+      setError("Почта подтверждена, но автоматический вход не удался. Войдите с новым паролем.");
+      setStep("done");
       return;
     }
-
     router.replace("/dashboard");
   }
 
   return (
     <AuthShell leaving={isLeaving}>
-      <h2 className="text-center text-2xl font-semibold leading-none text-white md:text-4xl md:leading-[1.125]">
-        Регистрация
-      </h2>
+      {step === "form" && (
+        <>
+          <h2 className="text-center text-2xl font-semibold leading-none text-white md:text-4xl md:leading-[1.125]">
+            Регистрация
+          </h2>
+          <form className="flex w-full flex-col gap-[18px] md:gap-4" onSubmit={handleRequestCode}>
+            {error && (
+              <div className="w-full rounded-lg px-4 py-3 text-center" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
+                <p className="text-sm" style={{ color: RED }}>{error}</p>
+              </div>
+            )}
+            <AuthInput
+              autoComplete="email"
+              inputMode="email"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              placeholder="Электронная почта"
+              controlClassName="h-[50px] md:h-10"
+            />
+            <AuthInput
+              autoComplete="new-password"
+              type="password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder="Введите желаемый пароль"
+              controlClassName="h-[50px] md:h-10"
+            />
+            <AuthInput
+              autoComplete="new-password"
+              type="password"
+              value={confirmPassword}
+              onChange={(event) => setConfirmPassword(event.target.value)}
+              placeholder="Повторите введённый пароль"
+              controlClassName="h-[50px] md:h-10"
+            />
+            <Button
+              variant="authPrimary"
+              className="h-[50px] w-full rounded-[10px] border-0 text-base font-medium md:h-12 md:font-bold"
+              style={AUTH_PRIMARY_STYLE}
+              type="submit"
+              disabled={isSubmitting}
+            >
+              {isSubmitting ? "Отправляем код..." : "Зарегистрироваться"}
+            </Button>
+          </form>
+          <AuthTextLink href="/login" muted="Есть аккаунт?" label="Войти" />
+        </>
+      )}
 
-      <form className="flex w-full flex-col gap-[18px] md:gap-4" onSubmit={handleSubmit}>
-        {error && (
-          <div className="w-full rounded-lg px-4 py-3 text-center" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
-            <p className="text-sm" style={{ color: RED }}>
-              {error}
-            </p>
+      {step === "code" && (
+        <>
+          <h2 className="text-center text-2xl font-semibold leading-none text-white md:text-4xl md:leading-[1.125]">
+            Подтверждение почты
+          </h2>
+          <p className="text-center text-sm leading-snug" style={{ color: "rgba(255,255,255,0.7)" }}>
+            {info ?? "Мы отправили код подтверждения на почту."}
+            <br />
+            <span className="font-medium text-white/90">{email}</span>
+          </p>
+          <form className="flex w-full flex-col gap-[18px] md:gap-4" onSubmit={handleVerifyCode}>
+            {error && (
+              <div className="w-full rounded-lg px-4 py-3 text-center" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
+                <p className="text-sm" style={{ color: RED }}>{error}</p>
+              </div>
+            )}
+            <AuthOtpInput value={code} onChange={setCode} disabled={isSubmitting} />
+            <Button
+              variant="authPrimary"
+              className="h-[50px] w-full rounded-[10px] border-0 text-base font-medium md:h-12 md:font-bold"
+              style={AUTH_PRIMARY_STYLE}
+              type="submit"
+              disabled={isSubmitting}
+            >
+              {isSubmitting ? "Проверяем..." : "Подтвердить почту"}
+            </Button>
+          </form>
+          <div className="flex flex-col items-center gap-2 text-sm">
+            <button
+              type="button"
+              onClick={() => void handleResend()}
+              disabled={resendIn > 0 || isResending}
+              className="font-medium disabled:cursor-default disabled:opacity-60"
+              style={{ color: ACCENT }}
+            >
+              {isResending
+                ? "Отправляем..."
+                : resendIn > 0
+                  ? `Отправить код повторно через ${resendIn} с`
+                  : "Отправить код повторно"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setStep("form");
+                setCode("");
+                setError(null);
+                setInfo(null);
+              }}
+              className="text-white/60 hover:text-white/90"
+            >
+              Изменить почту
+            </button>
           </div>
-        )}
+          <AuthTextLink href="/login" muted="Уже есть аккаунт?" label="Войти" />
+        </>
+      )}
 
-        <AuthInput
-          autoComplete="username"
-          value={login}
-          onChange={(event) => setLogin(event.target.value)}
-          placeholder="Введите желаемый логин"
-          controlClassName="h-[50px] md:h-10"
-        />
-        <AuthInput
-          autoComplete="new-password"
-          type="password"
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-          placeholder="Введите желаемый пароль"
-          controlClassName="h-[50px] md:h-10"
-        />
-        <AuthInput
-          autoComplete="new-password"
-          type="password"
-          value={confirmPassword}
-          onChange={(event) => setConfirmPassword(event.target.value)}
-          placeholder="Повторите введенный пароль"
-          controlClassName="h-[50px] md:h-10"
-        />
-        <Button
-          variant="authPrimary"
-          className="h-[50px] w-full rounded-[10px] border-0 text-base font-medium md:h-12 md:font-bold"
-          style={AUTH_PRIMARY_STYLE}
-          type="submit"
-          disabled={isSubmitting}
-        >
-          {isSubmitting ? "Регистрация..." : "Зарегистрироваться"}
-        </Button>
-      </form>
-
-      <AuthTextLink href="/login" muted="Есть аккаунт?" label="Войти" />
+      {step === "done" && (
+        <>
+          <h2 className="text-center text-2xl font-semibold leading-none text-white md:text-4xl md:leading-[1.125]">
+            Почта подтверждена
+          </h2>
+          <p className="text-center text-sm leading-snug" style={{ color: "rgba(255,255,255,0.7)" }}>
+            {error ?? "Аккаунт создан. Теперь можно войти с новым паролем."}
+          </p>
+          <Button
+            variant="authPrimary"
+            className="h-[50px] w-full rounded-[10px] border-0 text-base font-medium md:h-12 md:font-bold"
+            style={AUTH_PRIMARY_STYLE}
+            type="button"
+            onClick={() => router.replace("/login")}
+          >
+            Перейти ко входу
+          </Button>
+        </>
+      )}
     </AuthShell>
   );
 }

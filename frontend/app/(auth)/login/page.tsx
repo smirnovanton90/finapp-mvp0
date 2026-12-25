@@ -1,28 +1,51 @@
 "use client";
 
 import { signIn } from "next-auth/react";
-import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useState, type FormEvent } from "react";
 import { AuthShell, AuthTextLink, AUTH_PRIMARY_STYLE, YandexAuthButton } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
 import { AuthInput } from "@/components/ui/auth-input";
 import { ACCENT, ACCENT_FILL_LIGHT, RED } from "@/lib/colors";
+import { isValidEmail, normalizeEmail } from "@/lib/auth-validation";
 
-export default function LoginPage() {
+const YANDEX_LOGIN_ERROR =
+  "Не удалось войти через Яндекс. Проверьте доступ к почте в Яндекс ID или войдите по email и паролю.";
+
+function initialLoginError(authError: string | null): string | null {
+  if (authError === "SessionExpired") return "Сессия завершена. Войдите снова.";
+  if (authError && authError !== "CredentialsSignin") return YANDEX_LOGIN_ERROR;
+  return null;
+}
+
+function LoginForm() {
   const router = useRouter();
-  const [login, setLogin] = useState("");
+  const searchParams = useSearchParams();
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() =>
+    initialLoginError(searchParams.get("error"))
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+    const normalizedEmail = normalizeEmail(email);
+    if (!isValidEmail(normalizedEmail)) {
+      setError("Введите корректный адрес электронной почты");
+      return;
+    }
+    if (!password) {
+      setError("Введите пароль");
+      return;
+    }
     setIsSubmitting(true);
 
     const result = await signIn("credentials", {
       redirect: false,
-      login,
+      email: normalizedEmail,
       password,
       callbackUrl: "/dashboard",
     });
@@ -30,7 +53,7 @@ export default function LoginPage() {
     setIsSubmitting(false);
 
     if (result?.error) {
-      setError("Неверный логин или пароль");
+      setError("Неверный email или пароль");
       return;
     }
 
@@ -53,10 +76,11 @@ export default function LoginPage() {
         )}
 
         <AuthInput
-          autoComplete="username"
-          value={login}
-          onChange={(event) => setLogin(event.target.value)}
-          placeholder="Логин"
+          autoComplete="email"
+          inputMode="email"
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+          placeholder="Электронная почта"
           controlClassName="h-[50px] md:h-10"
         />
         <AuthInput
@@ -68,17 +92,13 @@ export default function LoginPage() {
           controlClassName="h-[50px] md:h-10"
         />
         <div className="flex justify-end">
-          <button
-            type="button"
-            onClick={(event) => {
-              event.preventDefault();
-              setError("Грустно, конечно, но пока эта кнопка не работает 😉");
-            }}
-            className="cursor-pointer text-[13px] font-medium"
+          <Link
+            href="/forgot-password"
+            className="text-[13px] font-medium hover:underline"
             style={{ color: ACCENT }}
           >
             Забыли пароль?
-          </button>
+          </Link>
         </div>
         <Button
           variant="authPrimary"
@@ -101,10 +121,24 @@ export default function LoginPage() {
             redirect: true,
           });
           if (result?.error) {
-            setError("Не удалось начать вход через Яндекс. Обновите страницу и попробуйте снова.");
+            setError(YANDEX_LOGIN_ERROR);
           }
         }}
       />
     </AuthShell>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <AuthShell>
+          <div />
+        </AuthShell>
+      }
+    >
+      <LoginForm />
+    </Suspense>
   );
 }

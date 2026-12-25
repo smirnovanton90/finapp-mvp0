@@ -11,6 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { AuthInput } from "@/components/ui/auth-input";
 import { ACCENT_FILL_LIGHT, RED, SIDEBAR_TEXT_INACTIVE } from "@/lib/colors";
+import { isValidEmail, normalizeEmail } from "@/lib/auth-validation";
 import { AppLoadingScreen } from "@/components/app-loading-screen";
 import { APP_BG_START } from "@/lib/gradients";
 import {
@@ -39,7 +40,7 @@ function McpOAuthLoginInner() {
   const { data: nextSession, status } = useSession();
 
   const [ctx, setCtx] = useState<McpOAuthContext | null>(null);
-  const [login, setLogin] = useState("");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(urlError);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -93,11 +94,16 @@ function McpOAuthLoginInner() {
     event.preventDefault();
     if (!sessionId) return;
     setError(null);
+    const normalizedEmail = normalizeEmail(email);
+    if (!isValidEmail(normalizedEmail)) {
+      setError("Введите корректный адрес электронной почты");
+      return;
+    }
     setIsSubmitting(true);
 
     const result = await signIn("credentials", {
       redirect: false,
-      login,
+      email: normalizedEmail,
       password,
       callbackUrl: `/oauth/mcp?session=${encodeURIComponent(sessionId)}`,
     });
@@ -105,7 +111,7 @@ function McpOAuthLoginInner() {
     setIsSubmitting(false);
 
     if (result?.error) {
-      setError("Неверный логин или пароль");
+      setError("Неверный email или пароль");
       return;
     }
     setSkipAutoAttach(false);
@@ -168,10 +174,11 @@ function McpOAuthLoginInner() {
         )}
 
         <AuthInput
-          autoComplete="username"
-          value={login}
-          onChange={(event) => setLogin(event.target.value)}
-          placeholder="Логин"
+          autoComplete="email"
+          inputMode="email"
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+          placeholder="Электронная почта"
           controlClassName="h-[50px] md:h-10"
         />
         <AuthInput

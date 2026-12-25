@@ -184,7 +184,7 @@ function McpOAuthConsentInner() {
   }
 
   const clientName = ctx.client_name || "нейросети";
-  const displayName = ctx.user.name || ctx.user.login || "аккаунт";
+  const displayName = ctx.user.name || ctx.user.email || "аккаунт";
   const scopes = new Set(ctx.scopes.length ? ctx.scopes : ["mcp:read", "mcp:write"]);
   const showRead = scopes.has("mcp:read") || scopes.has("mcp:write");
   const showWrite = scopes.has("mcp:write");
@@ -211,9 +211,9 @@ function McpOAuthConsentInner() {
         <p className="mt-1 text-base font-semibold" style={{ color: ACTIVE_TEXT_DARK }}>
           {displayName}
         </p>
-        {ctx.user.login && (
+        {ctx.user.email && (
           <p className="mt-1 text-sm" style={{ color: SIDEBAR_TEXT_INACTIVE }}>
-            {ctx.user.login}
+            {ctx.user.email}
           </p>
         )}
         <button

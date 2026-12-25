@@ -1534,7 +1534,7 @@ def get_user_context(db: Session, user: User) -> dict[str, Any]:
     return {
         "user": {
             "id": user.id,
-            "name": user.name or user.login,
+            "name": user.name or user.email,
             "timezone": user.timezone,
             "accounting_start_date": (
                 user.accounting_start_date.isoformat() if user.accounting_start_date else None

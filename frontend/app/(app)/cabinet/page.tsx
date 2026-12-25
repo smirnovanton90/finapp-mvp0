@@ -5,7 +5,7 @@ import { signOut, useSession } from "next-auth/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
-import { Camera, ChevronDown, LogOut, Upload, CircleCheck } from "lucide-react";
+import { Camera, ChevronDown, Upload, CircleCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { TextField, DateField, SelectField, FormField } from "@/components/ui/form-field";
@@ -2151,11 +2151,11 @@ export default function CabinetPage() {
           }}
         />
 
-        <div>
+        <div className="md:hidden">
           <Button
             type="button"
             variant="glass"
-            className="h-11 w-full rounded-lg border-0 px-5 text-sm md:w-auto"
+            className="h-11 w-full rounded-lg border-0 px-5 text-sm"
             style={
               {
                 "--glass-bg": "rgba(215, 93, 172, 0.22)",
@@ -2165,7 +2165,14 @@ export default function CabinetPage() {
             disabled={signingOut}
             onClick={() => void handleSignOut()}
           >
-            <LogOut className="size-4" strokeWidth={1.5} />
+            <Image
+              src="/images/navigation/logout.png"
+              width={24}
+              height={24}
+              alt=""
+              unoptimized
+              className="size-6 shrink-0 object-contain"
+            />
             {signingOut ? "Выход..." : "Выйти из аккаунта"}
           </Button>
         </div>

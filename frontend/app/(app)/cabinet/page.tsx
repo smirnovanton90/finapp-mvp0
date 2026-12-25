@@ -5,12 +5,13 @@ import { signOut, useSession } from "next-auth/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
-import { Camera, ChevronDown, Download, LogOut, RotateCcw, Upload, CircleCheck } from "lucide-react";
+import { Camera, ChevronDown, LogOut, Upload, CircleCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { TextField, DateField, SelectField, FormField } from "@/components/ui/form-field";
 import { TimeInput } from "@/components/ui/time-input";
 import { NotificationsBell3D } from "@/components/notifications-bell-3d";
+import { Clock3D } from "@/components/clock-3d";
 import { TxTimezoneField } from "@/components/mobile-transaction-fields";
 import { ArrowStepper } from "@/components/arrow-stepper";
 import {
@@ -962,14 +963,7 @@ export default function CabinetPage() {
         <CabinetCard
           title={
             <>
-              <Image
-                src="/images/assistant-prompts/scheduled.png"
-                width={28}
-                height={28}
-                alt=""
-                unoptimized
-                className="size-7 shrink-0 object-contain"
-              />
+              <Clock3D className="size-7 shrink-0" />
               Часовой пояс
             </>
           }
@@ -1990,7 +1984,14 @@ export default function CabinetPage() {
                 disabled={exporting}
                 onClick={handleExportData}
               >
-                <Download className="size-4 shrink-0" aria-hidden />
+                <Image
+                  src="/images/ui/data-export.png"
+                  width={24}
+                  height={24}
+                  alt=""
+                  unoptimized
+                  className="size-6 shrink-0 object-contain"
+                />
                 {exporting ? "Экспорт..." : "Экспортировать"}
               </Button>
             </div>
@@ -2014,7 +2015,14 @@ export default function CabinetPage() {
                 style={CABINET_AUTH_PRIMARY_STYLE}
                 onClick={() => setRestoreModalOpen(true)}
               >
-                <Upload className="size-4 shrink-0" aria-hidden />
+                <Image
+                  src="/images/ui/data-import.png"
+                  width={24}
+                  height={24}
+                  alt=""
+                  unoptimized
+                  className="size-6 shrink-0 object-contain"
+                />
                 Восстановить
               </Button>
             </div>
@@ -2037,7 +2045,14 @@ export default function CabinetPage() {
                 style={{ backgroundColor: RED }}
                 onClick={openResetConfirm}
               >
-                <RotateCcw className="size-4 shrink-0" aria-hidden />
+                <Image
+                  src="/images/ui/data-reset.png"
+                  width={24}
+                  height={24}
+                  alt=""
+                  unoptimized
+                  className="size-6 shrink-0 object-contain"
+                />
                 Начать сначала
               </Button>
             </div>

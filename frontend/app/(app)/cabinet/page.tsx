@@ -996,11 +996,11 @@ export default function CabinetPage() {
               </p>
             ) : null}
             {notificationSettings && notificationSettings.vapid_configured ? (
-              <div
-                className="space-y-3 overflow-hidden rounded-[10px] p-4"
-                style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
-              >
-                {!isWebPushSupported() || isIosNonStandalone() ? (
+              !isWebPushSupported() || isIosNonStandalone() ? (
+                <div
+                  className="space-y-3 overflow-hidden rounded-[10px] p-4"
+                  style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+                >
                   <div className="min-w-0 space-y-1">
                     <p className="text-base" style={{ color: ACTIVE_TEXT_DARK }}>
                       Системные уведомления
@@ -1011,7 +1011,12 @@ export default function CabinetPage() {
                       Safari push недоступен.
                     </p>
                   </div>
-                ) : pushPermission === "denied" ? (
+                </div>
+              ) : pushPermission === "denied" ? (
+                <div
+                  className="space-y-3 overflow-hidden rounded-[10px] p-4"
+                  style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+                >
                   <div className="min-w-0 space-y-1">
                     <p className="text-base" style={{ color: ACTIVE_TEXT_DARK }}>
                       Системные уведомления
@@ -1021,42 +1026,29 @@ export default function CabinetPage() {
                       приложения и обновите страницу.
                     </p>
                   </div>
-                ) : pushDeviceSubscribed === true ? (
-                  <div className="flex items-center gap-2">
-                    <CircleCheck
-                      className="size-5 shrink-0"
-                      strokeWidth={2}
-                      aria-hidden
-                      style={{ color: ACCENT }}
-                    />
-                    <p className="text-base" style={{ color: ACTIVE_TEXT_DARK }}>
-                      Уведомления на этом устройстве подключены
-                    </p>
-                  </div>
-                ) : pushDeviceSubscribed === null ? (
-                  <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                    Проверка подписки на этом устройстве…
+                </div>
+              ) : pushDeviceSubscribed === true ? (
+                <div
+                  className="flex items-center gap-2 rounded-[10px] p-4"
+                  style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+                >
+                  <CircleCheck
+                    className="size-5 shrink-0"
+                    strokeWidth={2}
+                    aria-hidden
+                    style={{ color: ACCENT }}
+                  />
+                  <p className="text-base" style={{ color: ACTIVE_TEXT_DARK }}>
+                    Уведомления на этом устройстве подключены
                   </p>
-                ) : (
-                  <>
-                    <div className="min-w-0 space-y-1">
-                      <p className="text-base" style={{ color: ACTIVE_TEXT_DARK }}>
-                        Системные уведомления
-                      </p>
-                      <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                        На этом устройстве они не подключены. Нажмите «Включить уведомления» в
-                        заголовке — на каждом устройстве нужно включать отдельно.
-                      </p>
-                    </div>
-                    {pushSetupFailed ? (
-                      <p className="text-sm" style={{ color: "#FB4C4F" }}>
-                        Не удалось подготовить push на этом устройстве. Проверьте соединение и
-                        обновите страницу.
-                      </p>
-                    ) : null}
-                  </>
-                )}
-              </div>
+                </div>
+              ) : null
+            ) : null}
+            {pushSetupFailed ? (
+              <p className="text-sm" style={{ color: "#FB4C4F" }}>
+                Не удалось подготовить push на этом устройстве. Проверьте соединение и обновите
+                страницу.
+              </p>
             ) : null}
             {notificationError ? (
               <p className="text-sm" style={{ color: "#FB4C4F" }}>

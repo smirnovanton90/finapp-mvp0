@@ -7,13 +7,41 @@ Create Date: 2026-12-25
 
 from __future__ import annotations
 
+import logging
+
 import sqlalchemy as sa
 from alembic import op
+from sqlalchemy.exc import ProgrammingError
 
 revision = "9c4e7a1b2d3f"
 down_revision = "f4e5d6c7b8a9"
 branch_labels = None
 depends_on = None
+
+logger = logging.getLogger("alembic.runtime.migration")
+
+
+def _execute_cleanup_statement(bind, statement: str) -> None:
+    """Выполняет cleanup-запрос, пропуская отсутствующие в БД таблицы/колонки.
+
+    Продовая база может отличаться от локальной набором вспомогательных таблиц
+    (например, item_market_value_history). Savepoint не даёт ошибке отменить
+    всю транзакцию миграции.
+    """
+    savepoint = bind.begin_nested()
+    try:
+        bind.execute(sa.text(statement))
+        savepoint.commit()
+    except ProgrammingError as exc:
+        pgcode = getattr(exc.orig, "pgcode", None)
+        savepoint.rollback()
+        if pgcode in ("42P01", "42703"):  # undefined_table / undefined_column
+            logger.warning(
+                "Skipping legacy cleanup statement (missing relation/column): %s",
+                statement.split(" WHERE ", 1)[0],
+            )
+            return
+        raise
 
 
 def _purge_legacy_local_accounts(bind) -> None:
@@ -85,7 +113,7 @@ def _purge_legacy_local_accounts(bind) -> None:
         "DELETE FROM users WHERE id IN (SELECT id FROM _legacy_local_users)",
     ]
     for statement in statements:
-        bind.execute(sa.text(statement))
+        _execute_cleanup_statement(bind, statement)
 
 
 def upgrade() -> None:

@@ -1055,7 +1055,7 @@ export default function CabinetPage() {
                 {notificationError}
               </p>
             ) : null}
-            {(
+            {pushDeviceSubscribed === true ? (
               [
                 {
                   key: "actualization_reminders_enabled" as const,
@@ -1342,7 +1342,7 @@ export default function CabinetPage() {
               ) : null}
               </div>
               );
-            })}
+            }) : null}
           </div>
         </CabinetCard>
 

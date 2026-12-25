@@ -1548,7 +1548,9 @@ def get_user_context(db: Session, user: User) -> dict[str, Any]:
             "100 RUB = 10000, 2.12 USD = 212. Never send major units with decimals and "
             "never multiply an already-minor amount by 100.",
             "Direction is INCOME, EXPENSE or TRANSFER — never encode direction in the amount sign.",
-            "transaction_type is ACTUAL (default) or PLANNED. MCP writes status=UNCONFIRMED.",
+            "transaction_type is ACTUAL (default) or PLANNED. MCP writes status=UNCONFIRMED "
+            "(already saved, awaiting confirmation; not shown in recent_transaction_examples — "
+            "use search_transactions without a status filter to find them).",
             "Optional parts=[{amount, category_id, comment?}] splits ACTUAL or PLANNED into "
             "category parts attached to the parent. Sum of parts must not exceed the parent amount. "
             "Parts keep the parent direction and cannot be a transfer.",
@@ -1906,7 +1908,20 @@ def create_transactions_batch(
                 }
             )
     created = sum(1 for r in results if r.get("ok"))
-    return {"created": created, "total": len(payloads), "results": results}
+    note = (
+        "Saved with status UNCONFIRMED (awaiting confirmation). "
+        "They already exist in the DB: do not recreate them; use confirm_transactions with their ids."
+        if created
+        else "Nothing was saved: see results[].error and fix the payload before retrying."
+    )
+    return {
+        "created": created,
+        "failed": len(payloads) - created,
+        "total": len(payloads),
+        "all_succeeded": created == len(payloads),
+        "note": note,
+        "results": results,
+    }
 
 
 def split_transaction_mcp(

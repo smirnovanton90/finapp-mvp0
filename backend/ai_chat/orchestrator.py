@@ -16,7 +16,12 @@ from ai_chat import memory as ai_memory
 from ai_chat.chat_onboarding import prepare_turn, settle_reply, strip_chip_markers
 from ai_chat.created_cards import created_card_refs, visible_created_cards
 from ai_chat.credentials import require_credentials, resolve_credentials
-from ai_chat.journal import conversation_preamble, prepare_undo, record_tool_action
+from ai_chat.journal import (
+    WRITE_TOOLS,
+    conversation_preamble,
+    prepare_undo,
+    record_tool_action,
+)
 from ai_chat.personas import get_persona, route_persona
 from ai_chat.providers import deepseek as deepseek_provider
 from ai_chat.providers import yandex as yandex_provider
@@ -35,6 +40,7 @@ from models import AiChatMessage, AiChatThread, User
 logger = logging.getLogger(__name__)
 
 MAX_TOOL_ROUNDS = 32
+MAX_WRITE_CLAIM_RETRIES = 2
 # Автолинк сущностей в тексте временно отключён. Карточки созданных сущностей идут через ui_cards.
 # Синхронный Reasoner на минуты держит worker/DB; без лимита остальные запросы «висят».
 MAX_CONCURRENT_AI_TURNS = 2
@@ -63,6 +69,234 @@ WEB_ENABLED_NOTICE = (
     "Если вопрос про курсы, новости, законы, ставки, условия банков, рынок или «что сейчас» "
     "во внешнем мире — СНАЧАЛА вызови web_search, потом отвечай по результатам со ссылками."
 )
+
+_WRITE_CLAIM_PATTERNS: tuple[tuple[str, re.Pattern[str], re.Pattern[str]], ...] = (
+    (
+        "create",
+        re.compile(
+            r"\b(?:записал(?:а)?|вн[её]с(?:ла)?|добавил(?:а)?|создал(?:а)?|"
+            r"сохранил(?:а)?|зан[её]с(?:ла)?|оформил(?:а)?|зачислил(?:а)?|"
+            r"перев[её]л(?:а)?)\b",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"\b(?:записан(?:а|о|ы)?|внес[её]н(?:а|о|ы)?|добавлен(?:а|о|ы)?|"
+            r"создан(?:а|о|ы)?|сохран[её]н(?:а|о|ы)?|оформлен(?:а|о|ы)?|"
+            r"зачислен(?:а|о|ы)?|перевед[её]н(?:а|о|ы)?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "update",
+        re.compile(
+            r"\b(?:обновил(?:а)?|изменил(?:а)?|исправил(?:а)?|поправил(?:а)?|"
+            r"отредактировал(?:а)?|привязал(?:а)?|отвязал(?:а)?|отметил(?:а)?|"
+            r"проставил(?:а)?)\b",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"\b(?:обновл[её]н(?:а|о|ы)?|измен[её]н(?:а|о|ы)?|исправлен(?:а|о|ы)?|"
+            r"привязан(?:а|о|ы)?|отвязан(?:а|о|ы)?|отмечен(?:а|о|ы)?|"
+            r"проставлен(?:а|о|ы)?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "delete",
+        re.compile(
+            r"\b(?:удалил(?:а)?|убрал(?:а)?|ст[её]р(?:ла)?|отменил(?:а)?)\b",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"\b(?:удал[её]н(?:а|о|ы)?|отмен[её]н(?:а|о|ы)?|убран(?:а|о|ы)?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "restore",
+        re.compile(r"\bвосстановил(?:а)?\b", re.IGNORECASE),
+        re.compile(r"\bвосстановлен(?:а|о|ы)?\b", re.IGNORECASE),
+    ),
+    (
+        "confirm",
+        re.compile(r"\bподтвердил(?:а)?\b", re.IGNORECASE),
+        re.compile(r"\bподтвержд[её]н(?:а|о|ы)?\b", re.IGNORECASE),
+    ),
+)
+_NON_CLAIM_PREFIX_RE = re.compile(
+    r"\b(?:не|ни|бы|если|чтобы|нужно|надо|можно|стоит|следует|готов|готова|"
+    r"предлагаю|хочу|хотите|будут|будет|буду|будешь|будем|будете|"
+    r"ранее|раньше|вчера|позавчера|прежде)\b",
+    re.IGNORECASE,
+)
+_PASSIVE_STATE_PREFIX_RE = re.compile(
+    r"\b(?:был|была|было|были|уже)\b",
+    re.IGNORECASE,
+)
+_PAST_MARKER_SUFFIX_RE = re.compile(
+    r"\b(?:ранее|раньше|вчера|позавчера|прежде|в прошлом)\b",
+    re.IGNORECASE,
+)
+_CLAUSE_BOUNDARIES = ".!?;:\n,"
+
+
+def _write_tool_categories(name: str) -> set[str]:
+    if name == "confirm_transactions":
+        return {"confirm"}
+    if name.startswith("restore_"):
+        return {"restore"}
+    if name.startswith("delete_"):
+        return {"delete"}
+    if name == "rollback_chat_actions":
+        return {"delete", "update"}
+    if name.startswith("create_"):
+        return {"create"}
+    if name.startswith(
+        (
+            "update_",
+            "set_",
+            "attach_",
+            "link_",
+            "unlink_",
+            "skip_",
+            "unskip_",
+            "split_",
+            "add_",
+        )
+    ) or name in ("archive_item", "close_item"):
+        return {"update"}
+    return set()
+
+
+def _write_result_applied(name: str, result: Any) -> bool:
+    """True only when a write tool actually changed data (not a preview or a 0-row result)."""
+    if not isinstance(result, dict):
+        return False
+    if result.get("ok") is False:
+        return False
+    if result.get("apply") is False:
+        return False
+    if result.get("changed") is False:
+        return False
+    if name == "create_plan_with_transactions":
+        if isinstance(result.get("plan"), dict) and result["plan"].get("id") is not None:
+            return True
+        return int(result.get("created_transactions") or 0) > 0
+    for key in (
+        "created",
+        "created_transactions",
+        "updated",
+        "deleted",
+        "restored",
+        "rolled_back",
+        "patched",
+    ):
+        if key in result:
+            try:
+                return int(result.get(key) or 0) > 0
+            except (TypeError, ValueError):
+                return False
+    rows = result.get("results")
+    if isinstance(rows, list):
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            if row.get("ok") is False or row.get("changed") is False or row.get("skipped"):
+                continue
+            if row.get("ok") is True or row.get("id") is not None or row.get("action_id") is not None:
+                return True
+        return False
+    return result.get("ok") is True
+
+
+def _write_outcome(name: str, result: Any) -> dict[str, Any]:
+    applied = _write_result_applied(name, result)
+    error: str | None = None
+    if not applied:
+        if isinstance(result, dict):
+            error = str(result.get("error") or result.get("error_code") or "").strip() or None
+            if not error:
+                for row in result.get("results") or []:
+                    if isinstance(row, dict) and row.get("error"):
+                        error = str(row["error"])
+                        break
+        error = error or "изменений нет"
+    return {
+        "name": name,
+        "categories": _write_tool_categories(name),
+        "applied": applied,
+        "error": error,
+    }
+
+
+def _has_claim(text: str, pattern: re.Pattern[str], *, passive: bool) -> bool:
+    for match in pattern.finditer(text):
+        start, end = match.span()
+        clause_start = 0
+        for boundary in _CLAUSE_BOUNDARIES:
+            idx = text.rfind(boundary, 0, start)
+            if idx + 1 > clause_start:
+                clause_start = idx + 1
+        prefix = text[clause_start:start].lower().replace("ё", "е").replace("не только", "")
+        if _NON_CLAIM_PREFIX_RE.search(prefix):
+            continue
+        if passive and _PASSIVE_STATE_PREFIX_RE.search(prefix):
+            continue
+        suffix = text[end : min(len(text), end + 28)].lower()
+        if re.search(r"\bбы\b", suffix) or _PAST_MARKER_SUFFIX_RE.search(suffix):
+            continue
+        return True
+    return False
+
+
+def _unbacked_write_claims(text: str | None, write_events: list[dict[str, Any]]) -> list[str]:
+    """Categories the reply says were written, but no successful write tool backs them."""
+    if not text:
+        return []
+    applied: set[str] = set()
+    for event in write_events:
+        if event.get("applied"):
+            applied.update(event.get("categories") or _write_tool_categories(str(event.get("name") or "")))
+    violations: list[str] = []
+    for category, active_re, passive_re in _WRITE_CLAIM_PATTERNS:
+        if category in applied:
+            continue
+        if _has_claim(text, active_re, passive=False) or _has_claim(text, passive_re, passive=True):
+            violations.append(category)
+    return violations
+
+
+def _write_guard_correction(
+    violations: list[str], write_events: list[dict[str, Any]]
+) -> str:
+    failures = [
+        f"{event.get('name')}: {event.get('error') or 'изменений нет'}"
+        for event in write_events
+        if not event.get("applied")
+    ]
+    facts = "; ".join(failures) if failures else "инструменты записи в этом ходе не вызывались"
+    return (
+        "САМОПРОВЕРКА ПЕРЕД ОТВЕТОМ: в ответе есть утверждение об успешной записи/изменении "
+        f"({', '.join(violations)}), но в этом ходе для него нет успешного результата инструмента. "
+        f"Факт: {facts}. "
+        "ЗАПРЕЩЕНО писать «записал», «внёс», «добавил», «создал», «обновил», «удалил», «подтвердил» "
+        "и аналогичные слова, если инструмент не вернул успех (created>0 / updated>0 / deleted>0). "
+        "Если пользователь просил изменить данные и это возможно — вызови нужный инструмент сейчас "
+        "и проверь его результат. Если изменение не удалось — честно скажи пользователю, "
+        "что данные не сохранены, и коротко объясни, что нужно уточнить или исправить."
+    )
+
+
+def _safe_write_guard_reply(write_events: list[dict[str, Any]]) -> str:
+    if any(event.get("applied") for event in write_events):
+        return (
+            "Изменения применились не полностью. Проверьте операции в разделе «Транзакции» "
+            "и при необходимости повторите запрос."
+        )
+    return (
+        "Не получилось внести изменения: данные не сохранены. "
+        "Попробуйте ещё раз или уточните запрос."
+    )
 
 SYSTEM_PROMPT = (
     "Ты Финатик, герой и финансовый помощник приложения Финатик. "
@@ -138,8 +372,13 @@ SYSTEM_PROMPT = (
     "и expense_asset_link_type=ASSET_EXPENSE в create_loan_repayment. "
     "Тогда и плановый платёж, и проценты будут расходом по этому активу. "
     "Перевод основного долга к активу не привязывается. "
-    "После created>0 скажи пользователю простым языком, что записал (счёт, сумма RUB, категория) "
-    "и предложи подтвердить, затем confirm_transactions. "
+    "После created>0 скажи пользователю простым языком, что создал операции (счёт, сумма RUB, категория) "
+    "и они ждут подтверждения; confirm_transactions вызывай только после явного согласия пользователя. "
+    "Если create_transactions вернул created=0 или ошибку — ничего не сохранено: НЕ говори, что записал/создал; "
+    "исправь payload и повтори или честно скажи, что запись не удалась. "
+    "Операции со статусом UNCONFIRMED уже сохранены в базе — не говори, что их «ещё не записали», "
+    "и не создавай их повторно; проверяй через search_transactions без фильтра status "
+    "(get_user_context показывает только подтверждённые примеры) и предлагай confirm_transactions по их id. "
     "Контрольные точки баланса (не путать с изменением баланса через операции): "
     "list_balance_checkpoints, create_balance_checkpoint, "
     "update_balance_checkpoint, delete_balance_checkpoint. "
@@ -742,10 +981,12 @@ def _run_chat_turn_locked(
 
     tools = openai_tool_definitions(include_web=include_web)
     tool_trace: list[AiToolTraceItem] = []
+    write_events: list[dict[str, Any]] = []
     created_refs: list[dict[str, Any]] = []
     entity_cards: list[AiEntityCard] = []
     assistant_msg: AiChatMessage | None = None
     web_refusal_retried = False
+    write_guard_retries = 0
 
     logger.info(
         "ai_chat turn user=%s provider=%s model=%s persona=%s include_web=%s",
@@ -861,6 +1102,8 @@ def _run_chat_turn_locked(
             elif "error" in result and result.get("ok") is not True:
                 ok = False
                 summary = f"{name}: {result.get('error')}"
+        if name in WRITE_TOOLS:
+            write_events.append(_write_outcome(name, result))
         tool_trace.append(AiToolTraceItem(name=name, ok=ok, summary=summary))
         if ok:
             created_refs.extend(created_card_refs(name, result))
@@ -1024,6 +1267,32 @@ def _run_chat_turn_locked(
             continue
 
         reply_text = content or ""
+        violations = _unbacked_write_claims(reply_text, write_events)
+        if violations:
+            if write_guard_retries < MAX_WRITE_CLAIM_RETRIES:
+                write_guard_retries += 1
+                logger.warning(
+                    "ai_chat blocked unbacked write claim user=%s thread=%s round=%s categories=%s tools=%s",
+                    user.id,
+                    thread.id,
+                    _round,
+                    ",".join(violations),
+                    ",".join(str(e.get("name")) for e in write_events),
+                )
+                messages.append(
+                    {
+                        "role": "system",
+                        "content": _write_guard_correction(violations, write_events),
+                    }
+                )
+                continue
+            logger.error(
+                "ai_chat write claim guard fallback user=%s thread=%s categories=%s",
+                user.id,
+                thread.id,
+                ",".join(violations),
+            )
+            reply_text = _safe_write_guard_reply(write_events)
         quick_replies: list[str] = []
         if onboarding_turn:
             try:

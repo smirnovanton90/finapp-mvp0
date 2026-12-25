@@ -595,6 +595,8 @@ def register_tools(mcp: FastMCP) -> None:
             "(AUTO_ITEM_OPENING is opening balance, not earned cash). "
             "Other sources: MANUAL, TBANK_IMPORT, AI_MCP_IMPORT. "
             "For habits use transaction_type=['ACTUAL'] and status=['CONFIRMED']. "
+            "When checking whether AI/T-Bank rows were already saved, omit status or pass "
+            "status=['UNCONFIRMED','CONFIRMED']: UNCONFIRMED rows already exist in the DB. "
             "include_deleted=true also returns soft-deleted txs (deleted_at set). "
             "deleted_only=true returns only the recycle bin. Default hides deleted. "
             "amount_minor is minor units of currency_code (kopecks/cents). "
@@ -773,7 +775,10 @@ def register_tools(mcp: FastMCP) -> None:
             "parent_transaction_id, realizes_planned_id (ACTUAL only: 1:1 link to a PLANNED id; "
             "marks that planned REALIZED). Prefer link_actual_to_planned for existing txs. "
             "For a new named plan with many PLANNED rows prefer create_plan_with_transactions. "
-            "After create, offer confirm_transactions with returned ids. "
+            "Created rows are already saved as UNCONFIRMED: never say they were not recorded, "
+            "and do not recreate them — check search_transactions first and offer "
+            "confirm_transactions with returned ids. "
+            "If created=0 or ok:false, nothing was saved: never claim success; fix the payload and retry. "
             "Do not invent IDs — resolve via get_* / get_user_context first."
         ),
     )
@@ -1088,7 +1093,8 @@ def register_tools(mcp: FastMCP) -> None:
         description=(
             "Set transaction status (default CONFIRMED). Pass ids after create_transactions, "
             "or filters (same as search_transactions). With filters only, apply defaults to false "
-            "(preview matched/sample); set apply=true to write. Max 200."
+            "(preview matched/sample); set apply=true to write. Max 200. "
+            "Only say rows are confirmed when the result has updated>0; updated=0 means nothing changed."
         ),
     )
     def confirm_transactions(

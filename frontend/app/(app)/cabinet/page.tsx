@@ -1007,14 +1007,10 @@ export default function CabinetPage() {
                 ) : (
                   <div className="space-y-3">
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-                      <div className="flex min-w-0 items-center gap-3">
-                        <NotificationsBell3D className="size-12 shrink-0" />
-                        <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                          Включите уведомления, чтобы получать напоминания и прочие сообщения от
-                          Финатика. Состав уведомлений можно настроить индивидуально после
-                          включения
-                        </p>
-                      </div>
+                      <p className="min-w-0 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                        Включите уведомления, чтобы получать напоминания и прочие сообщения от
+                        Финатика. Состав уведомлений можно настроить индивидуально после включения
+                      </p>
                       {!pushSetupFailed ? (
                         <Button
                           type="button"
@@ -1024,11 +1020,12 @@ export default function CabinetPage() {
                           disabled={pushDeviceBusy || notificationBusy || !pushSetupReady}
                           onClick={handleEnablePushOnDevice}
                         >
+                          <NotificationsBell3D className="size-5 shrink-0" />
                           {pushDeviceBusy
                             ? "Подключение…"
                             : !pushSetupReady
                               ? "Подготовка…"
-                              : "Включить уведомления на этом устройстве"}
+                              : "Включить уведомления"}
                         </Button>
                       ) : null}
                     </div>

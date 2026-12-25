@@ -69,24 +69,6 @@ class User(Base):
     )
     period_summary_weekly_sent_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     period_summary_monthly_sent_on: Mapped[date | None] = mapped_column(Date, nullable=True)
-    monthly_summary_reminders_enabled: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default="true", default=True
-    )
-    monthly_summary_reminder_sent_on: Mapped[date | None] = mapped_column(
-        Date, nullable=True
-    )
-    monthly_summary_reminder_hour: Mapped[int] = mapped_column(
-        Integer, nullable=False, server_default="8", default=8
-    )
-    monthly_summary_reminder_time: Mapped[str] = mapped_column(
-        String(5), nullable=False, server_default="08:00", default="08:00"
-    )
-    monthly_summary_reminder_timezone: Mapped[str] = mapped_column(
-        String(64), nullable=False, server_default="Europe/Moscow", default="Europe/Moscow"
-    )
-    monthly_summary_last_viewed_month: Mapped[str | None] = mapped_column(
-        String(7), nullable=True
-    )
     actualization_reminder_hour: Mapped[int] = mapped_column(
         Integer, nullable=False, server_default="8", default=8
     )

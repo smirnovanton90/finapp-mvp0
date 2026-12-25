@@ -25,13 +25,6 @@ type ReportListItem = {
 
 const REPORTS: ReportListItem[] = [
   {
-    id: "monthly-summary",
-    href: "/reports/monthly-summary",
-    title: "Итоги месяца",
-    description:
-      "Доходы, расходы, сбережения, капитал и бюджеты за месяц — коротко и по шагам",
-  },
-  {
     id: "assets-dynamics",
     href: "/reports/assets-dynamics",
     title: "Динамика капитала",
@@ -125,7 +118,6 @@ const REPORT_SECTIONS: {
 ];
 
 const REPORT_PREVIEW_SRC: Record<ReportId, string | null> = {
-  "monthly-summary": null,
   "assets-dynamics": "/images/report-previews/assets-dynamics.png",
   "capital-structure": "/images/report-previews/capital-structure.png",
   "capital-change-factors":
@@ -155,43 +147,6 @@ function ReportPreview({ id }: { id: ReportId }) {
       height={173}
       className="h-full w-full select-none object-fill"
     />
-  );
-}
-
-function MonthlySummaryBanner({
-  report,
-  isDesktop,
-}: {
-  report: ReportListItem;
-  isDesktop: boolean;
-}) {
-  return (
-    <Link
-      href={report.href}
-      className={cn(
-        "reports-monthly-summary-banner group relative flex w-full min-w-0 items-center overflow-hidden outline-none transition-[transform,box-shadow,filter] duration-200 focus-visible:ring-2 focus-visible:ring-[#A99BFF]/80 focus-visible:ring-offset-2 focus-visible:ring-offset-transparent hover:brightness-105",
-        isDesktop
-          ? "rounded-[12px] hover:-translate-y-0.5"
-          : "rounded-lg active:scale-[0.99]"
-      )}
-    >
-      <div className="relative z-10 flex min-w-0 flex-1 items-center gap-3 px-4 py-4 sm:gap-4 sm:px-5 sm:py-5">
-        <ReportIconBadge report={report.id} size={isDesktop ? 64 : 52} />
-        <div className="min-w-0 flex-1">
-          <h2
-            className={cn(
-              "font-semibold leading-snug text-white/95",
-              isDesktop ? "text-xl" : "text-lg"
-            )}
-          >
-            {report.title}
-          </h2>
-          <p className="mt-1 text-sm leading-snug text-white/75 sm:text-base">
-            {report.description}
-          </p>
-        </div>
-      </div>
-    </Link>
   );
 }
 
@@ -252,9 +207,6 @@ function ReportCard({
 
 export default function ReportsPage() {
   const { isDesktop } = useSidebar();
-  const monthlySummaryReport = REPORTS.find(
-    (report) => report.id === "monthly-summary"
-  );
 
   return (
     <ReportScrollArea
@@ -273,12 +225,6 @@ export default function ReportsPage() {
         )}
       >
         <div className="flex flex-col gap-7">
-          {monthlySummaryReport ? (
-            <MonthlySummaryBanner
-              report={monthlySummaryReport}
-              isDesktop={isDesktop}
-            />
-          ) : null}
           {REPORT_SECTIONS.map((section) => {
             const reports = section.reportIds
               .map((id) => REPORTS.find((report) => report.id === id))

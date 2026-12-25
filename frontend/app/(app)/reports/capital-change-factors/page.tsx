@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { useAccountingStart } from "@/components/accounting-start-context";
 import { useSortedItemsByTransactionCount } from "@/hooks/use-item-transaction-counts";
@@ -207,23 +206,11 @@ export default function CapitalChangeFactorsPage() {
   const { data: session } = useSession();
   const { openFilters } = useSidebar();
   const { accountingStartDate } = useAccountingStart();
-  const searchParams = useSearchParams();
   const todayKey = todayDateKey();
-  const dateFromParam = searchParams.get("date_from") ?? "";
-  const dateToParam = searchParams.get("date_to") ?? "";
-  const hasCustomPeriodParam =
-    /^\d{4}-\d{2}-\d{2}$/.test(dateFromParam) &&
-    /^\d{4}-\d{2}-\d{2}$/.test(dateToParam);
 
-  const [preset, setPreset] = useState<PeriodPreset>(() =>
-    hasCustomPeriodParam ? "custom" : "last_month"
-  );
-  const [customStart, setCustomStart] = useState(() =>
-    hasCustomPeriodParam ? dateFromParam : ""
-  );
-  const [customEnd, setCustomEnd] = useState(() =>
-    hasCustomPeriodParam ? dateToParam : ""
-  );
+  const [preset, setPreset] = useState<PeriodPreset>("last_month");
+  const [customStart, setCustomStart] = useState("");
+  const [customEnd, setCustomEnd] = useState("");
   const [periodSheetOpen, setPeriodSheetOpen] = useState(false);
   const [assetFilterOverlayOpen, setAssetFilterOverlayOpen] = useState(false);
   const [selectedItemIds, setSelectedItemIds] = useState<Set<number>>(

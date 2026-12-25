@@ -53,11 +53,8 @@ import {
   fetchItems,
   fetchDashboardTransactions,
   fetchDashboardCashflow,
-  fetchMonthlySummary,
-  fetchMonthlySummaryStatus,
   fetchPlannedDueSummary,
   type DashboardCashflowOut,
-  type MonthlySummaryOut,
   type PlannedDueItemOut,
   type PlannedDueSummaryOut,
   fetchAiDashboardBrief,
@@ -72,7 +69,6 @@ import { CategoryIconImage } from "@/components/category-icon-image";
 import { CurrencyChip, type CurrencyChipTone } from "@/components/currency-chip";
 import { GoalProgressBar } from "@/components/goal-progress-bar";
 import { MobileWidgetStack, WidgetDragHandle } from "@/components/mobile-widget-stack";
-import { MonthlySummaryWidget } from "@/components/reports/monthly-summary-widget";
 import { MobileCardPress } from "@/components/mobile-card-press";
 import { MobileProfileHeader } from "@/components/mobile-profile-header";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
@@ -1587,8 +1583,6 @@ export default function DashboardPage() {
   const [budgetsProgressLoading, setBudgetsProgressLoading] = useState(true);
   const [aiBriefText, setAiBriefText] = useState<string | null>(null);
   const [aiBriefLoading, setAiBriefLoading] = useState(false);
-  const [monthlySummaryWidget, setMonthlySummaryWidget] =
-    useState<MonthlySummaryOut | null>(null);
   const [advisorNonce, setAdvisorNonce] = useState(0);
   const [advisorRobotEyesClosed, setAdvisorRobotEyesClosed] = useState(false);
   const advisorRobotBlinkTimersRef = useRef<number[]>([]);
@@ -1790,42 +1784,6 @@ export default function DashboardPage() {
       active = false;
     };
   }, [session]);
-
-  const loadMonthlySummaryWidget = useCallback(async () => {
-    try {
-      const status = await fetchMonthlySummaryStatus();
-      if (!status.show_widget) {
-        setMonthlySummaryWidget(null);
-        return;
-      }
-      const summary = await fetchMonthlySummary(status.target_month);
-      setMonthlySummaryWidget(summary);
-    } catch {
-      setMonthlySummaryWidget(null);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!session) return;
-    let active = true;
-    fetchMonthlySummaryStatus()
-      .then((status) => {
-        if (!active) return null;
-        if (!status.show_widget) {
-          setMonthlySummaryWidget(null);
-          return null;
-        }
-        return fetchMonthlySummary(status.target_month).then((summary) => {
-          if (active) setMonthlySummaryWidget(summary);
-        });
-      })
-      .catch(() => {
-        if (active) setMonthlySummaryWidget(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, [session, accountingStartDate]);
 
   const rateByCode = useMemo(() => {
     const map: Record<string, number> = { RUB: 1 };
@@ -3179,9 +3137,7 @@ export default function DashboardPage() {
     twelveMonthStartKey,
   ]);
 
-  usePullToRefresh(async () => {
-    await Promise.all([refreshDashboard(), loadMonthlySummaryWidget()]);
-  });
+  usePullToRefresh(refreshDashboard);
 
   const mobileCashflowPeriodLabel = formatMobileCashflowPeriod(
     periodStartKey,
@@ -3611,12 +3567,6 @@ export default function DashboardPage() {
         <MobileProfileHeader showSearch={false} />
 
         <div className="flex flex-col gap-8 pt-4">
-          {monthlySummaryWidget ? (
-            <MonthlySummaryWidget
-              summary={monthlySummaryWidget}
-              onOpen={() => setMonthlySummaryWidget(null)}
-            />
-          ) : null}
           <MobileWidgetStack
             storageKey="finapp.dashboard.mobileWidgets"
             columns={isDesktop ? 2 : 1}

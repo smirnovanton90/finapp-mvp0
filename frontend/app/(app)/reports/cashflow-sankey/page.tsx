@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CurrencyChip } from "@/components/currency-chip";
@@ -171,22 +170,11 @@ export default function CashflowSankeyPage() {
     error: string | null;
   } | null>(null);
 
-  const searchParams = useSearchParams();
-  const dateFromParam = searchParams.get("date_from") ?? "";
-  const dateToParam = searchParams.get("date_to") ?? "";
-  const hasCustomPeriodParam =
-    /^\d{4}-\d{2}-\d{2}$/.test(dateFromParam) &&
-    /^\d{4}-\d{2}-\d{2}$/.test(dateToParam);
-
   const [periodMode, setPeriodMode] = useState<
     "last_month" | "current_month" | "custom"
-  >(() => (hasCustomPeriodParam ? "custom" : "last_month"));
-  const [customStart, setCustomStart] = useState(() =>
-    hasCustomPeriodParam ? dateFromParam : ""
-  );
-  const [customEnd, setCustomEnd] = useState(() =>
-    hasCustomPeriodParam ? dateToParam : ""
-  );
+  >("last_month");
+  const [customStart, setCustomStart] = useState("");
+  const [customEnd, setCustomEnd] = useState("");
   const [periodSheetOpen, setPeriodSheetOpen] = useState(false);
   const [selectedItemIds, setSelectedItemIds] = useState<Set<number>>(
     () => new Set()

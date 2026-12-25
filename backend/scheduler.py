@@ -60,7 +60,6 @@ async def _actualization_reminders_job() -> None:
                     send_monthly_period_summary,
                     send_weekly_period_summary,
                 )
-                from monthly_summary_reminders import send_monthly_summary_reminder
                 from planned_reminders import send_upcoming_planned_payment_reminders
 
                 actualization_now = reminder_now(user.actualization_reminder_timezone, fallback_tz)
@@ -80,15 +79,6 @@ async def _actualization_reminders_job() -> None:
                 if schedule_reached(summary_now, user.period_summary_time):
                     send_weekly_period_summary(db, user, summary_now)
                     send_monthly_period_summary(db, user, summary_now)
-                monthly_summary_now = reminder_now(
-                    getattr(user, "monthly_summary_reminder_timezone", None),
-                    fallback_tz,
-                )
-                if schedule_reached(
-                    monthly_summary_now,
-                    getattr(user, "monthly_summary_reminder_time", None),
-                ):
-                    send_monthly_summary_reminder(db, user, monthly_summary_now)
                 budget_now = reminder_now(user.timezone, fallback_tz)
                 send_due_budget_reminders(db, user, budget_now)
                 upcoming_now = reminder_now(user.upcoming_payment_reminder_timezone, fallback_tz)

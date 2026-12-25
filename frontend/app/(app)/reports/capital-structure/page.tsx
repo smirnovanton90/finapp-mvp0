@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { useSession } from "next-auth/react";
@@ -757,11 +756,7 @@ export default function CapitalStructurePage() {
   const { data: session } = useSession();
   const { openFilters, isDesktop } = useSidebar();
   const { accountingStartDate } = useAccountingStart();
-  const searchParams = useSearchParams();
-  const dateParam = searchParams.get("date") ?? "";
-  const [dateKey, setDateKey] = useState(() =>
-    /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : todayDateKey()
-  );
+  const [dateKey, setDateKey] = useState(() => todayDateKey());
   const [dateSheetOpen, setDateSheetOpen] = useState(false);
   const [mobileSide, setMobileSide] = useState<CapitalStructureSide>("ASSET");
   const [items, setItems] = useState<ItemOut[]>([]);

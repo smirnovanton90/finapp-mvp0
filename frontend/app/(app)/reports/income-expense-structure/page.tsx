@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { ChevronDown, ChevronUp, CircleHelp } from "lucide-react";
 import { AssetItemIcon } from "@/components/asset-item-icon";
@@ -866,22 +866,11 @@ export default function IncomeExpenseStructurePage() {
     error: string | null;
   } | null>(null);
 
-  const searchParams = useSearchParams();
-  const dateFromParam = searchParams.get("date_from") ?? "";
-  const dateToParam = searchParams.get("date_to") ?? "";
-  const hasCustomPeriodParam =
-    /^\d{4}-\d{2}-\d{2}$/.test(dateFromParam) &&
-    /^\d{4}-\d{2}-\d{2}$/.test(dateToParam);
-
   const [periodMode, setPeriodMode] = useState<
     "last_month" | "current_month" | "custom"
-  >(() => (hasCustomPeriodParam ? "custom" : "last_month"));
-  const [customStart, setCustomStart] = useState(() =>
-    hasCustomPeriodParam ? dateFromParam : ""
-  );
-  const [customEnd, setCustomEnd] = useState(() =>
-    hasCustomPeriodParam ? dateToParam : ""
-  );
+  >("last_month");
+  const [customStart, setCustomStart] = useState("");
+  const [customEnd, setCustomEnd] = useState("");
   const [periodSheetOpen, setPeriodSheetOpen] = useState(false);
   const [selectedItemIds, setSelectedItemIds] = useState<Set<number>>(
     () => new Set()

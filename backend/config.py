@@ -76,7 +76,7 @@ class Settings(BaseSettings):
 
     vapid_public_key: str | None = None
     vapid_private_key: str | None = None
-    vapid_subject: str = "mailto:noreply@localhost"
+    vapid_subject: str = "mailto:noreply@example.com"
 
     # MCP auth: False = OAuth 2.1 (ChatGPT) + PAT; True = open /mcp as mcp_dev_user_id.
     # NEVER leave True on a publicly reachable tunnel/production host.

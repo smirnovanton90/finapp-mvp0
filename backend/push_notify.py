@@ -17,6 +17,26 @@ def vapid_configured() -> bool:
     return bool(settings.vapid_public_key and settings.vapid_private_key)
 
 
+def _vapid_subject() -> str:
+    """Contact for VAPID JWT.
+
+    Apple's push service (web.push.apple.com, used by Safari/iOS/macOS PWAs)
+    rejects `mailto:...@localhost` with 403 BadJwtToken, so require a real
+    e-mail address or https URL.
+    """
+    subject = (settings.vapid_subject or "").strip() or "mailto:noreply@example.com"
+    if subject.startswith("mailto:"):
+        email = subject[len("mailto:"):]
+        domain = email.rsplit("@", 1)[-1].strip().lower() if "@" in email else ""
+        if not domain or domain == "localhost" or domain.endswith(".localhost"):
+            logger.error(
+                "VAPID_SUBJECT=%r will be rejected by Apple push service; "
+                "set a real mailto: address or https: URL",
+                subject,
+            )
+    return subject
+
+
 def _notification_body(message: str | None) -> str:
     text = (message or "").strip()
     if not text:
@@ -53,7 +73,7 @@ def send_chat_push(
         },
         ensure_ascii=False,
     )
-    subject = settings.vapid_subject or "mailto:noreply@localhost"
+    subject = _vapid_subject()
     stale: list[PushSubscription] = []
     for row in rows:
         try:
@@ -65,6 +85,9 @@ def send_chat_push(
                 data=payload,
                 vapid_private_key=settings.vapid_private_key,
                 vapid_claims={"sub": subject},
+                # pywebpush defaults to TTL=0 (drop if device is offline); reminders
+                # should survive a short offline window on iOS/macOS.
+                ttl=86400,
             )
         except WebPushException as exc:
             status = getattr(getattr(exc, "response", None), "status_code", None)

@@ -51,9 +51,14 @@ import {
   type NotificationSettingsOut,
 } from "@/lib/api";
 import {
+  getCachedPushSetup,
+  getLocalPushSubscription,
+  getPushPermission,
+  isIosNonStandalone,
   isWebPushSupported,
   subscribeBrowserPush,
   unsubscribeBrowserPush,
+  warmPushSetup,
 } from "@/lib/web-push";
 import { DEEPSEEK_MODELS, YANDEX_MODELS } from "@/lib/ai-chat-providers";
 import { useAccountingStart } from "@/components/accounting-start-context";
@@ -74,6 +79,13 @@ import { cn } from "@/lib/utils";
 import { DEFAULT_TIMEZONE, detectDeviceTimezone } from "@/lib/timezone";
 import { useDisplayTimezone } from "@/components/timezone-context";
 import { useIntegrationsEnabled } from "@/hooks/use-integrations-enabled";
+
+function pushErrorMessage(error: unknown): string {
+  if (error instanceof DOMException && error.name === "NotAllowedError") {
+    return "Браузер не разрешил уведомления. Разрешите их в настройках и нажмите ещё раз.";
+  }
+  return error instanceof Error ? error.message : "Не удалось включить уведомления";
+}
 
 const NOTIFICATION_WEEKDAY_OPTIONS = [
   { value: "0", label: "Понедельник" },
@@ -261,6 +273,11 @@ export default function CabinetPage() {
     useState<NotificationSettingsOut | null>(null);
   const [notificationBusy, setNotificationBusy] = useState(false);
   const [notificationError, setNotificationError] = useState<string | null>(null);
+  const [pushSetupReady, setPushSetupReady] = useState(false);
+  const [pushSetupFailed, setPushSetupFailed] = useState(false);
+  const [pushDeviceSubscribed, setPushDeviceSubscribed] = useState<boolean | null>(null);
+  const [pushPermission, setPushPermission] = useState<NotificationPermission | null>(null);
+  const [pushDeviceBusy, setPushDeviceBusy] = useState(false);
 
   const toggleAiProvider = (id: "deepseek" | "yandex") => {
     setExpandedAiProviders((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -291,6 +308,94 @@ export default function CabinetPage() {
         })
       );
   }, []);
+
+  const vapidConfigured = notificationSettings?.vapid_configured ?? false;
+
+  // Safari/iOS требуют, чтобы pushManager.subscribe() вызывался из жеста
+  // пользователя без сетевых await перед ним, поэтому VAPID-ключ и SW
+  // прогреваем заранее, как только открыли настройки уведомлений.
+  useEffect(() => {
+    if (!vapidConfigured || !isWebPushSupported()) {
+      setPushSetupReady(false);
+      setPushSetupFailed(false);
+      return;
+    }
+    let cancelled = false;
+    setPushSetupFailed(false);
+    void warmPushSetup(async () => (await fetchVapidPublicKey()).public_key)
+      .then((setup) => {
+        if (cancelled) return;
+        setPushSetupReady(Boolean(setup));
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setPushSetupReady(false);
+        setPushSetupFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [vapidConfigured]);
+
+  // Проверяем, подписано ли именно это устройство, и восстанавливаем
+  // подписку на сервере, если локальная подписка осталась, а записи нет.
+  useEffect(() => {
+    if (!vapidConfigured || !isWebPushSupported()) return;
+    let cancelled = false;
+    setPushPermission(getPushPermission());
+    void (async () => {
+      try {
+        const local = await getLocalPushSubscription();
+        if (cancelled) return;
+        setPushDeviceSubscribed(Boolean(local));
+        if (local) {
+          try {
+            const next = await subscribePush(local);
+            if (!cancelled) setNotificationSettings(next);
+          } catch {
+            // Сервер недоступен — не блокируем настройки.
+          }
+        }
+      } catch {
+        if (!cancelled) setPushDeviceSubscribed(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [vapidConfigured]);
+
+  const handleEnablePushOnDevice = () => {
+    // subscribeBrowserPush вызывается синхронно в обработчике клика —
+    // до любых сетевых await, иначе Safari не покажет запрос разрешения.
+    const setup = getCachedPushSetup();
+    if (!setup) {
+      setNotificationError(
+        "Подготовка ещё не завершена — подождите секунду и нажмите ещё раз."
+      );
+      void warmPushSetup(async () => (await fetchVapidPublicKey()).public_key)
+        .then((warm) => setPushSetupReady(Boolean(warm)))
+        .catch(() => setPushSetupFailed(true));
+      return;
+    }
+    const subscriptionPromise = subscribeBrowserPush(setup);
+    void (async () => {
+      setPushDeviceBusy(true);
+      setNotificationError(null);
+      try {
+        const subscription = await subscriptionPromise;
+        const next = await subscribePush(subscription);
+        setNotificationSettings(next);
+        setPushDeviceSubscribed(true);
+        setPushPermission(getPushPermission());
+      } catch (e) {
+        setPushPermission(getPushPermission());
+        setNotificationError(pushErrorMessage(e));
+      } finally {
+        setPushDeviceBusy(false);
+      }
+    })();
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -925,6 +1030,19 @@ export default function CabinetPage() {
                   checked={enabled}
                   disabled={notificationBusy || !notificationSettings}
                   onCheckedChange={(checked) => {
+                    const shouldSubscribe =
+                      checked &&
+                      Boolean(notificationSettings?.vapid_configured) &&
+                      isWebPushSupported();
+                    const setup = shouldSubscribe ? getCachedPushSetup() : null;
+                    // Safari/iOS: subscribe() должен стартовать из жеста пользователя,
+                    // до любых сетевых await (PATCH настроек и т.п.).
+                    const pushAttempt = setup
+                      ? subscribeBrowserPush(setup).then(
+                          (subscription) => ({ ok: true as const, subscription }),
+                          (error: unknown) => ({ ok: false as const, error })
+                        )
+                      : null;
                     void (async () => {
                       setNotificationBusy(true);
                       setNotificationError(null);
@@ -939,13 +1057,37 @@ export default function CabinetPage() {
                           Boolean(next.deposit_reminders_enabled) ||
                           Boolean(next.period_summary_reminders_enabled) ||
                           Boolean(next.monthly_summary_reminders_enabled);
-                        if (checked && next.vapid_configured && isWebPushSupported()) {
-                          const { public_key } = await fetchVapidPublicKey();
-                          const sub = await subscribeBrowserPush(public_key);
-                          setNotificationSettings(await subscribePush(sub));
+                        if (shouldSubscribe) {
+                          try {
+                            let subscription;
+                            if (pushAttempt) {
+                              const result = await pushAttempt;
+                              if (!result.ok) throw result.error;
+                              subscription = result.subscription;
+                            } else {
+                              const warm = await warmPushSetup(
+                                async () => (await fetchVapidPublicKey()).public_key
+                              );
+                              if (!warm) throw new Error("Push недоступен в этом браузере");
+                              subscription = await subscribeBrowserPush(warm);
+                            }
+                            setNotificationSettings(await subscribePush(subscription));
+                            setPushDeviceSubscribed(true);
+                            setPushPermission(getPushPermission());
+                          } catch (pushError) {
+                            setPushPermission(getPushPermission());
+                            setNotificationError(
+                              pushAttempt
+                                ? pushErrorMessage(pushError)
+                                : "Настройки сохранены. Чтобы подключить уведомления на этом устройстве, нажмите кнопку «Включить уведомления на этом устройстве»."
+                            );
+                          }
                         } else if (!anyEnabled && next.push_subscribed) {
                           const endpoint = await unsubscribeBrowserPush();
-                          setNotificationSettings(await unsubscribePush(endpoint));
+                          if (endpoint) {
+                            setNotificationSettings(await unsubscribePush(endpoint));
+                          }
+                          setPushDeviceSubscribed(false);
                         }
                       } catch (e) {
                         setNotificationError(
@@ -1107,10 +1249,58 @@ export default function CabinetPage() {
                 Push на сервере ещё не настроен.
               </p>
             ) : null}
-            {notificationSettings && !isWebPushSupported() ? (
-              <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                Этот браузер не показывает уведомления.
-              </p>
+            {notificationSettings && notificationSettings.vapid_configured ? (
+              <div
+                className="space-y-2 rounded-[10px] p-4"
+                style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+              >
+                {!isWebPushSupported() || isIosNonStandalone() ? (
+                  <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                    Этот браузер не показывает системные уведомления. На iPhone откройте приложение
+                    с экрана «Домой» (Добавить на экран «Домой»), в обычной вкладке Safari push
+                    недоступен.
+                  </p>
+                ) : pushPermission === "denied" ? (
+                  <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                    Уведомления запрещены в настройках браузера или системы. Разрешите их для
+                    приложения и обновите страницу.
+                  </p>
+                ) : pushDeviceSubscribed === true ? (
+                  <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                    Системные уведомления на этом устройстве подключены.
+                  </p>
+                ) : pushDeviceSubscribed === null ? (
+                  <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                    Проверка подписки на этом устройстве…
+                  </p>
+                ) : (
+                  <>
+                    <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                      Уведомления включаются на каждом устройстве отдельно. Подключите это
+                      устройство, чтобы получать системные push-уведомления.
+                    </p>
+                    {pushSetupFailed ? (
+                      <p className="text-sm" style={{ color: "#FB4C4F" }}>
+                        Не удалось подготовить push на этом устройстве. Проверьте соединение и
+                        обновите страницу.
+                      </p>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={pushDeviceBusy || notificationBusy || !pushSetupReady}
+                        onClick={handleEnablePushOnDevice}
+                      >
+                        {pushDeviceBusy
+                          ? "Подключение…"
+                          : !pushSetupReady
+                            ? "Подготовка…"
+                            : "Включить уведомления на этом устройстве"}
+                      </Button>
+                    )}
+                  </>
+                )}
+              </div>
             ) : null}
             {notificationError ? (
               <p className="text-sm" style={{ color: "#FB4C4F" }}>

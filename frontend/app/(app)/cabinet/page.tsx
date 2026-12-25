@@ -191,21 +191,16 @@ function CabinetCard({
   title,
   children,
   className,
-  action,
 }: {
   title: React.ReactNode;
   children: React.ReactNode;
   className?: string;
-  action?: React.ReactNode;
 }) {
   return (
     <section className={cn("flex flex-col gap-3", className)}>
-      <div className="flex items-center justify-between gap-3">
-        <h3 className="flex min-w-0 flex-1 items-center gap-2 text-[22px] font-semibold leading-[23px] tracking-[-0.3px] text-white/95 md:text-2xl md:font-medium md:leading-normal md:tracking-normal">
-          {title}
-        </h3>
-        {action ? <div className="shrink-0">{action}</div> : null}
-      </div>
+      <h3 className="flex min-w-0 items-center gap-2 text-[22px] font-semibold leading-[23px] tracking-[-0.3px] text-white/95 md:text-2xl md:font-medium md:leading-normal md:tracking-normal">
+        {title}
+      </h3>
       {children}
     </section>
   );
@@ -369,14 +364,6 @@ export default function CabinetPage() {
       cancelled = true;
     };
   }, [vapidConfigured]);
-
-  const showPushEnableButton =
-    Boolean(notificationSettings?.vapid_configured) &&
-    isWebPushSupported() &&
-    !isIosNonStandalone() &&
-    pushPermission !== "denied" &&
-    pushDeviceSubscribed === false &&
-    !pushSetupFailed;
 
   const handleEnablePushOnDevice = () => {
     // subscribeBrowserPush вызывается синхронно в обработчике клика —
@@ -967,28 +954,7 @@ export default function CabinetPage() {
           </div>
         </CabinetCard>
 
-        <CabinetCard
-          title="Уведомления"
-          action={
-            showPushEnableButton ? (
-              <Button
-                type="button"
-                variant="authPrimary"
-                size="sm"
-                className="rounded-lg border-0 text-sm"
-                style={CABINET_AUTH_PRIMARY_STYLE}
-                disabled={pushDeviceBusy || notificationBusy || !pushSetupReady}
-                onClick={handleEnablePushOnDevice}
-              >
-                {pushDeviceBusy
-                  ? "Подключение…"
-                  : !pushSetupReady
-                    ? "Подготовка…"
-                    : "Включить уведомления"}
-              </Button>
-            ) : undefined
-          }
-        >
+        <CabinetCard title="Уведомления">
           <div className="space-y-4">
             {notificationSettings && !notificationSettings.vapid_configured ? (
               <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
@@ -996,11 +962,11 @@ export default function CabinetPage() {
               </p>
             ) : null}
             {notificationSettings && notificationSettings.vapid_configured ? (
-              !isWebPushSupported() || isIosNonStandalone() ? (
-                <div
-                  className="space-y-3 overflow-hidden rounded-[10px] p-4"
-                  style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
-                >
+              <div
+                className="space-y-3 overflow-hidden rounded-[10px] p-4"
+                style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+              >
+                {!isWebPushSupported() || isIosNonStandalone() ? (
                   <div className="min-w-0 space-y-1">
                     <p className="text-base" style={{ color: ACTIVE_TEXT_DARK }}>
                       Системные уведомления
@@ -1011,12 +977,7 @@ export default function CabinetPage() {
                       Safari push недоступен.
                     </p>
                   </div>
-                </div>
-              ) : pushPermission === "denied" ? (
-                <div
-                  className="space-y-3 overflow-hidden rounded-[10px] p-4"
-                  style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
-                >
+                ) : pushPermission === "denied" ? (
                   <div className="min-w-0 space-y-1">
                     <p className="text-base" style={{ color: ACTIVE_TEXT_DARK }}>
                       Системные уведомления
@@ -1026,29 +987,57 @@ export default function CabinetPage() {
                       приложения и обновите страницу.
                     </p>
                   </div>
-                </div>
-              ) : pushDeviceSubscribed === true ? (
-                <div
-                  className="flex items-center gap-2 rounded-[10px] p-4"
-                  style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
-                >
-                  <CircleCheck
-                    className="size-5 shrink-0"
-                    strokeWidth={2}
-                    aria-hidden
-                    style={{ color: ACCENT }}
-                  />
-                  <p className="text-base" style={{ color: ACTIVE_TEXT_DARK }}>
-                    Уведомления на этом устройстве подключены
+                ) : pushDeviceSubscribed === true ? (
+                  <div className="flex items-center gap-2">
+                    <CircleCheck
+                      className="size-5 shrink-0"
+                      strokeWidth={2}
+                      aria-hidden
+                      style={{ color: ACCENT }}
+                    />
+                    <p className="text-base" style={{ color: ACTIVE_TEXT_DARK }}>
+                      Уведомления на этом устройстве подключены
+                    </p>
+                  </div>
+                ) : pushDeviceSubscribed === null ? (
+                  <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                    Проверка подписки на этом устройстве…
                   </p>
-                </div>
-              ) : null
-            ) : null}
-            {pushSetupFailed ? (
-              <p className="text-sm" style={{ color: "#FB4C4F" }}>
-                Не удалось подготовить push на этом устройстве. Проверьте соединение и обновите
-                страницу.
-              </p>
+                ) : (
+                  <>
+                    <div className="min-w-0 space-y-1">
+                      <p className="text-base" style={{ color: ACTIVE_TEXT_DARK }}>
+                        Уведомления на этом устройстве
+                      </p>
+                      <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                        Подключите это устройство, чтобы получать системные push-уведомления.
+                        На каждом устройстве нужно включить отдельно.
+                      </p>
+                    </div>
+                    {pushSetupFailed ? (
+                      <p className="text-sm" style={{ color: "#FB4C4F" }}>
+                        Не удалось подготовить push на этом устройстве. Проверьте соединение и
+                        обновите страницу.
+                      </p>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="authPrimary"
+                        className="w-full rounded-lg border-0 text-sm sm:w-auto"
+                        style={CABINET_AUTH_PRIMARY_STYLE}
+                        disabled={pushDeviceBusy || notificationBusy || !pushSetupReady}
+                        onClick={handleEnablePushOnDevice}
+                      >
+                        {pushDeviceBusy
+                          ? "Подключение…"
+                          : !pushSetupReady
+                            ? "Подготовка…"
+                            : "Включить уведомления на этом устройстве"}
+                      </Button>
+                    )}
+                  </>
+                )}
+              </div>
             ) : null}
             {notificationError ? (
               <p className="text-sm" style={{ color: "#FB4C4F" }}>

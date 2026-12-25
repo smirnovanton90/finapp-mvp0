@@ -530,7 +530,6 @@ export function TransactionsMobileFiltersForm(props: TransactionsMobileFiltersFo
                 next instanceof Set ? next : new Set(next as string[])
               )
             }
-            defaultIconSrc={FILTER_CHIP_ICON_SRC.currency}
           />
         )}
       </FilterSectionTitle>

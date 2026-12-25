@@ -493,7 +493,6 @@ export function AssetsMobileFiltersForm(props: AssetsMobileFiltersFormProps) {
                 next instanceof Set ? next : new Set(next as string[])
               )
             }
-            defaultIconSrc={FILTER_CHIP_ICON_SRC.currency}
           />
         )}
       </FilterSectionTitle>

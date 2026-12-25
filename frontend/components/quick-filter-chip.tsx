@@ -33,7 +33,6 @@ export const FILTER_CHIP_ICON_SRC = {
   statusPending: "/images/transaction-status/unconfirmed.png",
   deleted: "/images/ui/delete.png",
   creator: "/images/ui/edit.png",
-  currency: "/images/assets/precious_metals.png",
   amount: "/images/assets/deposit.png",
   assets: "/images/navigation/assets.png",
   contacts: "/images/navigation/contacts.png",

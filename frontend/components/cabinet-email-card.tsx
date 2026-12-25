@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { AUTH_GLASS_STYLE, AUTH_PRIMARY_STYLE } from "@/components/auth-shell";
+import { AuthOtpInput } from "@/components/auth-otp-input";
 import { Button } from "@/components/ui/button";
 import { TextField } from "@/components/ui/form-field";
 import { ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK, RED, RED_FILL } from "@/lib/colors";
@@ -225,15 +226,12 @@ export function CabinetEmailCard({
             {info ?? "Мы отправили код подтверждения."} Новый адрес:{" "}
             <span className="font-medium" style={{ color: ACTIVE_TEXT_DARK }}>{newEmail}</span>
           </p>
-          <TextField
-            label="Код из письма"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            maxLength={6}
-            value={code}
-            onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
-            className="text-center text-lg font-semibold tracking-[0.45em]"
-          />
+          <div className="grid max-w-[360px] gap-2">
+            <p className="text-sm" style={{ color: ACTIVE_TEXT_DARK }}>
+              Код из письма
+            </p>
+            <AuthOtpInput value={code} onChange={setCode} disabled={isSubmitting} />
+          </div>
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
             <Button
               type="submit"

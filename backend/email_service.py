@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.message import EmailMessage as MimeMessage
 from email.utils import formataddr, formatdate, make_msgid
+from pathlib import Path
 
 from fastapi import BackgroundTasks
 from sqlalchemy import update
@@ -16,6 +17,9 @@ from sqlalchemy import update
 from config import settings
 
 logger = logging.getLogger(__name__)
+
+BRAND_LOGO_CID = "finatik-brand@finatik.ru"
+_BRAND_LOGO_PATH = Path(__file__).resolve().parent / "assets" / "email" / "finatik-brand.png"
 
 
 class EmailDeliveryError(Exception):
@@ -44,7 +48,8 @@ def _layout(title: str, body_html: str) -> str:
 <title>{html.escape(title)}</title></head>
 <body style="margin:0;padding:24px;background:#f4f4f7;font-family:Arial,Helvetica,sans-serif;color:#1c1b22;">
   <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;padding:32px;">
-    <div style="font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:#6c5dd7;font-weight:700;margin-bottom:16px;">ФИНАТИК</div>
+    <img src="cid:{BRAND_LOGO_CID}" width="250" height="50" alt="ФИНАТИК"
+         style="display:block;width:250px;max-width:100%;height:auto;border:0;outline:none;text-decoration:none;margin:0 0 24px;">
     {body_html}
     <p style="margin:28px 0 0;font-size:12px;line-height:1.5;color:#8b8a96;">
       Это автоматическое письмо. Не отвечайте на него.
@@ -208,6 +213,16 @@ def send_email_now(message: OutboundEmail) -> None:
         mime["Reply-To"] = settings.smtp_reply_to
     mime.set_content(message.text)
     mime.add_alternative(message.html, subtype="html")
+    html_part = mime.get_body(preferencelist=("html",))
+    if html_part is not None and _BRAND_LOGO_PATH.is_file():
+        html_part.add_related(
+            _BRAND_LOGO_PATH.read_bytes(),
+            maintype="image",
+            subtype="png",
+            cid=f"<{BRAND_LOGO_CID}>",
+            filename="finatik-brand.png",
+            disposition="inline",
+        )
 
     try:
         if settings.smtp_ssl:

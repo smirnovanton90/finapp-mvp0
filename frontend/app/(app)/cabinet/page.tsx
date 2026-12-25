@@ -956,6 +956,94 @@ export default function CabinetPage() {
 
         <CabinetCard title="Уведомления">
           <div className="space-y-4">
+            {notificationSettings && !notificationSettings.vapid_configured ? (
+              <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                Push на сервере ещё не настроен.
+              </p>
+            ) : null}
+            {notificationSettings && notificationSettings.vapid_configured ? (
+              <div
+                className="space-y-3 overflow-hidden rounded-[10px] p-4"
+                style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+              >
+                {!isWebPushSupported() || isIosNonStandalone() ? (
+                  <div className="min-w-0 space-y-1">
+                    <p className="text-base" style={{ color: ACTIVE_TEXT_DARK }}>
+                      Системные уведомления
+                    </p>
+                    <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                      Этот браузер не показывает системные уведомления. На iPhone откройте
+                      приложение с экрана «Домой» (Добавить на экран «Домой»), в обычной вкладке
+                      Safari push недоступен.
+                    </p>
+                  </div>
+                ) : pushPermission === "denied" ? (
+                  <div className="min-w-0 space-y-1">
+                    <p className="text-base" style={{ color: ACTIVE_TEXT_DARK }}>
+                      Системные уведомления
+                    </p>
+                    <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                      Уведомления запрещены в настройках браузера или системы. Разрешите их для
+                      приложения и обновите страницу.
+                    </p>
+                  </div>
+                ) : pushDeviceSubscribed === true ? (
+                  <div className="flex items-center gap-2">
+                    <CircleCheck
+                      className="size-5 shrink-0"
+                      strokeWidth={2}
+                      aria-hidden
+                      style={{ color: ACCENT }}
+                    />
+                    <p className="text-base" style={{ color: ACTIVE_TEXT_DARK }}>
+                      Уведомления на этом устройстве подключены
+                    </p>
+                  </div>
+                ) : pushDeviceSubscribed === null ? (
+                  <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                    Проверка подписки на этом устройстве…
+                  </p>
+                ) : (
+                  <>
+                    <div className="min-w-0 space-y-1">
+                      <p className="text-base" style={{ color: ACTIVE_TEXT_DARK }}>
+                        Уведомления на этом устройстве
+                      </p>
+                      <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                        Подключите это устройство, чтобы получать системные push-уведомления.
+                        На каждом устройстве нужно включить отдельно.
+                      </p>
+                    </div>
+                    {pushSetupFailed ? (
+                      <p className="text-sm" style={{ color: "#FB4C4F" }}>
+                        Не удалось подготовить push на этом устройстве. Проверьте соединение и
+                        обновите страницу.
+                      </p>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="authPrimary"
+                        className="w-full rounded-lg border-0 text-sm sm:w-auto"
+                        style={CABINET_AUTH_PRIMARY_STYLE}
+                        disabled={pushDeviceBusy || notificationBusy || !pushSetupReady}
+                        onClick={handleEnablePushOnDevice}
+                      >
+                        {pushDeviceBusy
+                          ? "Подключение…"
+                          : !pushSetupReady
+                            ? "Подготовка…"
+                            : "Включить уведомления на этом устройстве"}
+                      </Button>
+                    )}
+                  </>
+                )}
+              </div>
+            ) : null}
+            {notificationError ? (
+              <p className="text-sm" style={{ color: "#FB4C4F" }}>
+                {notificationError}
+              </p>
+            ) : null}
             {(
               [
                 {
@@ -1244,69 +1332,6 @@ export default function CabinetPage() {
               </div>
               );
             })}
-            {notificationSettings && !notificationSettings.vapid_configured ? (
-              <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                Push на сервере ещё не настроен.
-              </p>
-            ) : null}
-            {notificationSettings && notificationSettings.vapid_configured ? (
-              <div
-                className="space-y-2 rounded-[10px] p-4"
-                style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
-              >
-                {!isWebPushSupported() || isIosNonStandalone() ? (
-                  <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                    Этот браузер не показывает системные уведомления. На iPhone откройте приложение
-                    с экрана «Домой» (Добавить на экран «Домой»), в обычной вкладке Safari push
-                    недоступен.
-                  </p>
-                ) : pushPermission === "denied" ? (
-                  <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                    Уведомления запрещены в настройках браузера или системы. Разрешите их для
-                    приложения и обновите страницу.
-                  </p>
-                ) : pushDeviceSubscribed === true ? (
-                  <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                    Системные уведомления на этом устройстве подключены.
-                  </p>
-                ) : pushDeviceSubscribed === null ? (
-                  <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                    Проверка подписки на этом устройстве…
-                  </p>
-                ) : (
-                  <>
-                    <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                      Уведомления включаются на каждом устройстве отдельно. Подключите это
-                      устройство, чтобы получать системные push-уведомления.
-                    </p>
-                    {pushSetupFailed ? (
-                      <p className="text-sm" style={{ color: "#FB4C4F" }}>
-                        Не удалось подготовить push на этом устройстве. Проверьте соединение и
-                        обновите страницу.
-                      </p>
-                    ) : (
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={pushDeviceBusy || notificationBusy || !pushSetupReady}
-                        onClick={handleEnablePushOnDevice}
-                      >
-                        {pushDeviceBusy
-                          ? "Подключение…"
-                          : !pushSetupReady
-                            ? "Подготовка…"
-                            : "Включить уведомления на этом устройстве"}
-                      </Button>
-                    )}
-                  </>
-                )}
-              </div>
-            ) : null}
-            {notificationError ? (
-              <p className="text-sm" style={{ color: "#FB4C4F" }}>
-                {notificationError}
-              </p>
-            ) : null}
           </div>
         </CabinetCard>
 

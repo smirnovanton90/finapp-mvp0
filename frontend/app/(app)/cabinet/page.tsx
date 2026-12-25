@@ -74,8 +74,11 @@ import {
   ACTIVE_TEXT_DARK,
   ACTIVE_TEXT_LIGHT,
   PLACEHOLDER_COLOR_DARK,
+  RED,
+  RED_FILL,
   TBANK,
 } from "@/lib/colors";
+import { CHIP_SHELL_CLASS } from "@/components/selection-chip";
 import { cn } from "@/lib/utils";
 import { DEFAULT_TIMEZONE, detectDeviceTimezone } from "@/lib/timezone";
 import { useDisplayTimezone } from "@/components/timezone-context";
@@ -1382,19 +1385,19 @@ export default function CabinetPage() {
                       {formatTokenCount(platformUsedCredits)}
                       {monthlyLimitCredits > 0
                         ? ` / ${formatTokenCount(monthlyLimitCredits)}`
-                        : ""}{" "}
-                      кр.
+                        : ""}
                     </p>
                     {monthlyLimitCredits > 0 ? (
                       <span
-                        className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium"
-                        style={
-                          aiUsage?.quota_exhausted
-                            ? { backgroundColor: "rgba(251, 76, 79, 0.22)", color: "#FB4C4F" }
-                            : { backgroundColor: "rgba(108, 93, 215, 0.28)", color: "#DDD8FF" }
-                        }
+                        className={cn(CHIP_SHELL_CLASS, "tabular-nums")}
+                        style={{
+                          backgroundColor: aiUsage?.quota_exhausted
+                            ? RED_FILL
+                            : "rgba(127, 92, 255, 0.18)",
+                          color: aiUsage?.quota_exhausted ? RED : "#B7A8FF",
+                        }}
                       >
-                        {platformLimitPercent}%
+                        <span className="font-semibold">{platformLimitPercent}%</span>
                       </span>
                     ) : null}
                   </div>
@@ -1968,22 +1971,20 @@ export default function CabinetPage() {
 
             <div
               className="flex flex-col gap-3 overflow-hidden rounded-[10px] p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
-              style={{
-                backgroundColor: "rgba(239, 68, 68, 0.16)",
-                border: "1px solid rgba(239, 68, 68, 0.35)",
-              }}
+              style={{ backgroundColor: "rgba(251, 76, 79, 0.22)" }}
             >
               <div className="min-w-0 space-y-1">
-                <p className="text-base" style={{ color: "#FF9A9A" }}>
+                <p className="text-base" style={{ color: RED }}>
                   Начать сначала
                 </p>
-                <p className="text-sm" style={{ color: "rgba(255, 214, 214, 0.72)" }}>
+                <p className="text-sm" style={{ color: RED, opacity: 0.8 }}>
                   Безвозвратно удалить все данные и вернуться к онбордингу.
                 </p>
               </div>
               <Button
                 type="button"
-                className="h-11 w-full shrink-0 rounded-lg border-0 bg-[#EF4444] px-5 text-sm text-white hover:bg-[#DC2626] sm:w-auto"
+                className="h-11 w-full shrink-0 rounded-lg border-0 px-5 text-sm text-white hover:opacity-90 sm:w-auto"
+                style={{ backgroundColor: RED }}
                 onClick={openResetConfirm}
               >
                 <RotateCcw className="size-4 shrink-0" aria-hidden />
@@ -2085,29 +2086,24 @@ export default function CabinetPage() {
           }}
         />
 
-        <CabinetCard title="Аккаунт">
-          <div className="space-y-4">
-            <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-              Завершить сессию на этом устройстве.
-            </p>
-            <Button
-              type="button"
-              variant="glass"
-              className="w-full rounded-lg border-0 md:w-auto"
-              style={
-                {
-                  "--glass-bg": "rgba(215, 93, 172, 0.22)",
-                  "--glass-bg-hover": "rgba(215, 93, 172, 0.32)",
-                } as React.CSSProperties
-              }
-              disabled={signingOut}
-              onClick={() => void handleSignOut()}
-            >
-              <LogOut className="size-4" strokeWidth={1.5} />
-              {signingOut ? "Выход..." : "Выйти из аккаунта"}
-            </Button>
-          </div>
-        </CabinetCard>
+        <div>
+          <Button
+            type="button"
+            variant="glass"
+            className="h-11 w-full rounded-lg border-0 px-5 text-sm md:w-auto"
+            style={
+              {
+                "--glass-bg": "rgba(215, 93, 172, 0.22)",
+                "--glass-bg-hover": "rgba(215, 93, 172, 0.32)",
+              } as React.CSSProperties
+            }
+            disabled={signingOut}
+            onClick={() => void handleSignOut()}
+          >
+            <LogOut className="size-4" strokeWidth={1.5} />
+            {signingOut ? "Выход..." : "Выйти из аккаунта"}
+          </Button>
+        </div>
       </div>
 
     </main>

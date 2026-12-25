@@ -270,6 +270,12 @@ export default function CabinetPage() {
   const [aiProvidersLoaded, setAiProvidersLoaded] = useState(false);
   const [aiUsage, setAiUsage] = useState<AiTokenUsageOut | null>(null);
   const [aiUsageError, setAiUsageError] = useState<string | null>(null);
+  const deepseekByokUsage = aiUsage?.byok_by_provider?.deepseek;
+  const yandexByokUsage = aiUsage?.byok_by_provider?.yandex;
+  const byokTotalTokens = Object.values(aiUsage?.byok_by_provider ?? {}).reduce(
+    (sum, item) => sum + (item?.used_tokens ?? 0),
+    0
+  );
   const [notificationSettings, setNotificationSettings] =
     useState<NotificationSettingsOut | null>(null);
   const [notificationBusy, setNotificationBusy] = useState(false);
@@ -1346,7 +1352,7 @@ export default function CabinetPage() {
         >
           <div id="ai-settings" className="scroll-mt-6 space-y-4">
             <div
-              className="space-y-3 overflow-hidden rounded-[10px] p-4"
+              className="space-y-4 overflow-hidden rounded-[10px] p-4"
               style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
             >
               <p className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
@@ -1362,56 +1368,80 @@ export default function CabinetPage() {
                 </p>
               ) : (
                 <>
-                  <p
-                    className="text-2xl font-semibold leading-tight tracking-tight md:text-3xl"
-                    style={{ color: ACTIVE_TEXT_DARK }}
-                  >
-                    {formatCreditCountMicro(aiUsage?.used_credits_micro ?? 0)} кр.
-                  </p>
-                  <p className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                    {aiUsage && aiUsage.monthly_limit_credits_micro > 0
-                      ? `По ключу приложения: ${formatCreditCountMicro(aiUsage.platform_used_credits_micro)} из ${formatCreditCountMicro(aiUsage.monthly_limit_credits_micro)} кредитов`
-                      : "Месячный лимит кредитов не задан"}
-                    {aiUsage && aiUsage.byok_used_credits_micro > 0
-                      ? ` · своим ключом: ${formatCreditCountMicro(aiUsage.byok_used_credits_micro)} кредитов`
-                      : ""}
-                  </p>
-                  {aiUsage && aiUsage.monthly_limit_credits_micro > 0 ? (
-                    <div
-                      className="h-2 overflow-hidden rounded-full"
-                      style={{ backgroundColor: "rgba(108, 93, 215, 0.22)" }}
-                      role="progressbar"
-                      aria-valuemin={0}
-                      aria-valuemax={aiUsage.monthly_limit_credits_micro}
-                      aria-valuenow={Math.min(
-                        aiUsage.platform_used_credits_micro,
-                        aiUsage.monthly_limit_credits_micro
-                      )}
-                      aria-label="Расход месячного лимита кредитов"
+                  <div className="space-y-2">
+                    <p className="text-base font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+                      Общий ключ
+                    </p>
+                    <p
+                      className="text-2xl font-semibold leading-tight tracking-tight md:text-3xl"
+                      style={{ color: ACTIVE_TEXT_DARK }}
                     >
-                      <div
-                        className="h-full rounded-full"
-                        style={{
-                          width: `${Math.min(
-                            100,
-                            (aiUsage.platform_used_credits_micro /
-                              aiUsage.monthly_limit_credits_micro) *
-                              100
-                          )}%`,
-                          backgroundColor: aiUsage.quota_exhausted ? "#FB4C4F" : ACCENT,
-                        }}
-                      />
-                    </div>
-                  ) : null}
-                  {aiUsage?.quota_exhausted ? (
-                    <p className="text-sm font-normal" style={{ color: "#FB4C4F" }}>
-                      Месячный лимит кредитов исчерпан. Можно сохранить свой API-ключ ниже.
+                      {formatCreditCountMicro(aiUsage?.platform_used_credits_micro ?? 0)} кр.
                     </p>
-                  ) : aiUsage?.remaining_credits_micro != null ? (
                     <p className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                      Осталось {formatCreditCountMicro(aiUsage.remaining_credits_micro)} кредитов
+                      {aiUsage && aiUsage.monthly_limit_credits_micro > 0
+                        ? `Из ${formatCreditCountMicro(aiUsage.monthly_limit_credits_micro)} кредитов в месяц`
+                        : "Месячный лимит кредитов не задан"}
                     </p>
-                  ) : null}
+                    {aiUsage && aiUsage.monthly_limit_credits_micro > 0 ? (
+                      <div
+                        className="h-2 overflow-hidden rounded-full"
+                        style={{ backgroundColor: "rgba(108, 93, 215, 0.22)" }}
+                        role="progressbar"
+                        aria-valuemin={0}
+                        aria-valuemax={aiUsage.monthly_limit_credits_micro}
+                        aria-valuenow={Math.min(
+                          aiUsage.platform_used_credits_micro,
+                          aiUsage.monthly_limit_credits_micro
+                        )}
+                        aria-label="Расход месячного лимита кредитов"
+                      >
+                        <div
+                          className="h-full rounded-full"
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              (aiUsage.platform_used_credits_micro /
+                                aiUsage.monthly_limit_credits_micro) *
+                                100
+                            )}%`,
+                            backgroundColor: aiUsage.quota_exhausted ? "#FB4C4F" : ACCENT,
+                          }}
+                        />
+                      </div>
+                    ) : null}
+                    {aiUsage?.quota_exhausted ? (
+                      <p className="text-sm font-normal" style={{ color: "#FB4C4F" }}>
+                        Месячный лимит кредитов исчерпан. Можно сохранить свой API-ключ ниже.
+                      </p>
+                    ) : aiUsage?.remaining_credits_micro != null ? (
+                      <p className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                        Осталось {formatCreditCountMicro(aiUsage.remaining_credits_micro)} кредитов
+                      </p>
+                    ) : null}
+                  </div>
+
+                  <div
+                    className="h-px w-full"
+                    style={{ backgroundColor: "rgba(197, 191, 241, 0.14)" }}
+                  />
+
+                  <div className="space-y-2">
+                    <p className="text-base font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+                      Собственные ключи
+                    </p>
+                    <p
+                      className="text-2xl font-semibold leading-tight tracking-tight md:text-3xl"
+                      style={{ color: ACTIVE_TEXT_DARK }}
+                    >
+                      {formatTokenCount(byokTotalTokens)} токенов
+                    </p>
+                    <p className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                      {byokTotalTokens > 0 || (aiUsage?.byok_used_credits_micro ?? 0) > 0
+                        ? `${aiUsage && aiUsage.byok_used_credits_micro > 0 ? `≈ ${formatCreditCountMicro(aiUsage.byok_used_credits_micro)} кр. · ` : ""}Детализация по каждому ключу — в его разделе ниже`
+                        : "Пока нет расхода по собственным ключам"}
+                    </p>
+                  </div>
                 </>
               )}
             </div>
@@ -1473,7 +1503,9 @@ export default function CabinetPage() {
                       >
                         <CircleCheck className="size-4 shrink-0" strokeWidth={2} aria-hidden />
                         <span>
-                          {aiConnection?.has_key ? "Свой ключ" : "Ключ приложения"}
+                          {aiConnection?.has_key
+                            ? `Свой ключ · ${formatTokenCount(deepseekByokUsage?.used_tokens ?? 0)} токенов за месяц`
+                            : "Ключ приложения"}
                         </span>
                       </div>
                     ) : (
@@ -1504,6 +1536,32 @@ export default function CabinetPage() {
                     className="w-full min-w-0 space-y-4 overflow-hidden rounded-[10px] p-4"
                     style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
                   >
+                    {aiConnection?.has_key ? (
+                      <div className="space-y-1">
+                        <p
+                          className="text-sm font-normal"
+                          style={{ color: PLACEHOLDER_COLOR_DARK }}
+                        >
+                          Расход токенов по ключу за месяц
+                        </p>
+                        <p
+                          className="text-xl font-semibold leading-tight tracking-tight"
+                          style={{ color: ACTIVE_TEXT_DARK }}
+                        >
+                          {formatTokenCount(deepseekByokUsage?.used_tokens ?? 0)} токенов
+                        </p>
+                        <p
+                          className="text-xs font-normal"
+                          style={{ color: PLACEHOLDER_COLOR_DARK }}
+                        >
+                          Запросы: {formatTokenCount(deepseekByokUsage?.prompt_tokens ?? 0)} ·
+                          Ответы: {formatTokenCount(deepseekByokUsage?.completion_tokens ?? 0)}
+                          {deepseekByokUsage && deepseekByokUsage.credits_micro > 0
+                            ? ` · ${formatCreditCountMicro(deepseekByokUsage.credits_micro)} кр.`
+                            : ""}
+                        </p>
+                      </div>
+                    ) : null}
                     <p
                       className="text-sm font-normal"
                       style={{ color: PLACEHOLDER_COLOR_DARK }}
@@ -1617,7 +1675,9 @@ export default function CabinetPage() {
                       >
                         <CircleCheck className="size-4 shrink-0" strokeWidth={2} aria-hidden />
                         <span>
-                          {yandexConnection?.has_key ? "Свой ключ" : "Ключ приложения"}
+                          {yandexConnection?.has_key
+                            ? `Свой ключ · ${formatTokenCount(yandexByokUsage?.used_tokens ?? 0)} токенов за месяц`
+                            : "Ключ приложения"}
                         </span>
                       </div>
                     ) : (
@@ -1648,6 +1708,32 @@ export default function CabinetPage() {
                     className="w-full min-w-0 space-y-4 overflow-hidden rounded-[10px] p-4"
                     style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
                   >
+                    {yandexConnection?.has_key ? (
+                      <div className="space-y-1">
+                        <p
+                          className="text-sm font-normal"
+                          style={{ color: PLACEHOLDER_COLOR_DARK }}
+                        >
+                          Расход токенов по ключу за месяц
+                        </p>
+                        <p
+                          className="text-xl font-semibold leading-tight tracking-tight"
+                          style={{ color: ACTIVE_TEXT_DARK }}
+                        >
+                          {formatTokenCount(yandexByokUsage?.used_tokens ?? 0)} токенов
+                        </p>
+                        <p
+                          className="text-xs font-normal"
+                          style={{ color: PLACEHOLDER_COLOR_DARK }}
+                        >
+                          Запросы: {formatTokenCount(yandexByokUsage?.prompt_tokens ?? 0)} · Ответы:{" "}
+                          {formatTokenCount(yandexByokUsage?.completion_tokens ?? 0)}
+                          {yandexByokUsage && yandexByokUsage.credits_micro > 0
+                            ? ` · ${formatCreditCountMicro(yandexByokUsage.credits_micro)} кр.`
+                            : ""}
+                        </p>
+                      </div>
+                    ) : null}
                     <p
                       className="text-sm font-normal"
                       style={{ color: PLACEHOLDER_COLOR_DARK }}

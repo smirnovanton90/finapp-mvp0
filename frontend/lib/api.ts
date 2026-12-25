@@ -2995,6 +2995,14 @@ export type AiConnectionOut = {
   updated_at?: string | null;
 };
 
+export type AiProviderTokenUsage = {
+  provider: string;
+  used_tokens: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  credits_micro: number;
+};
+
 export type AiTokenUsageOut = {
   used_tokens: number;
   platform_used_tokens: number;
@@ -3012,6 +3020,7 @@ export type AiTokenUsageOut = {
   period_start?: string | null;
   period_end?: string | null;
   period_timezone?: string | null;
+  byok_by_provider?: Record<string, AiProviderTokenUsage>;
 };
 
 export function isAiConnectionReady(

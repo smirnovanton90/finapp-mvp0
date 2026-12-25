@@ -17,6 +17,14 @@ class AiConnectionOut(BaseModel):
     updated_at: datetime | None = None
 
 
+class AiProviderTokenUsageOut(BaseModel):
+    provider: str
+    used_tokens: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    credits_micro: int = 0
+
+
 class AiTokenUsageOut(BaseModel):
     used_tokens: int = 0
     platform_used_tokens: int = 0
@@ -35,6 +43,8 @@ class AiTokenUsageOut(BaseModel):
     period_start: datetime | None = None
     period_end: datetime | None = None
     period_timezone: str = "Europe/Moscow"
+    # Monthly BYOK tokens/credits broken down by provider ("deepseek", "yandex").
+    byok_by_provider: dict[str, AiProviderTokenUsageOut] = Field(default_factory=dict)
 
 
 class AiConnectionPut(BaseModel):

@@ -440,6 +440,44 @@ def record_usage(
     return details.total_tokens
 
 
+def monthly_byok_usage_by_provider(
+    db: Session,
+    user: User,
+    *,
+    now: datetime | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Monthly token/credit usage of the user's own keys, grouped by provider."""
+    start, end = month_bounds_msk(now)
+    events = (
+        db.query(AiTokenUsageEvent)
+        .filter(
+            AiTokenUsageEvent.user_id == user.id,
+            AiTokenUsageEvent.created_at >= start,
+            AiTokenUsageEvent.created_at < end,
+            AiTokenUsageEvent.billed_to == BILLED_BYOK,
+        )
+        .all()
+    )
+    result: dict[str, dict[str, Any]] = {}
+    for event in events:
+        provider = (event.provider or "").strip().lower() or "unknown"
+        item = result.setdefault(
+            provider,
+            {
+                "provider": provider,
+                "used_tokens": 0,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "credits_micro": 0,
+            },
+        )
+        item["used_tokens"] += int(event.total_tokens or 0)
+        item["prompt_tokens"] += int(event.prompt_tokens or 0)
+        item["completion_tokens"] += int(event.completion_tokens or 0)
+        item["credits_micro"] += _event_credits_micro(event)
+    return result
+
+
 def usage_summary(db: Session, user: User) -> dict[str, Any]:
     balance = (
         db.query(AiUserTokenBalance)
@@ -480,4 +518,7 @@ def usage_summary(db: Session, user: User) -> dict[str, Any]:
         "period_end": period_end,
         "period_timezone": "Europe/Moscow",
         "quota_exhausted": bool(limit_credits > 0 and platform_credits >= limit_credits),
+        "byok_by_provider": monthly_byok_usage_by_provider(
+            db, user, now=period_start
+        ),
     }

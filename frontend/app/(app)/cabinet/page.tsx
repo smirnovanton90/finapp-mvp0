@@ -5,7 +5,7 @@ import { signOut, useSession } from "next-auth/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
-import { Bot, Camera, ChevronDown, Download, LogOut, RotateCcw, Upload, CircleCheck } from "lucide-react";
+import { Camera, ChevronDown, Download, LogOut, RotateCcw, Upload, CircleCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { TextField, DateField, SelectField, FormField } from "@/components/ui/form-field";
@@ -196,15 +196,17 @@ function CabinetCard({
   children,
   className,
 }: {
-  title: React.ReactNode;
+  title?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
 }) {
   return (
     <section className={cn("flex flex-col gap-3", className)}>
-      <h3 className="flex min-w-0 items-center gap-2 text-[22px] font-semibold leading-[23px] tracking-[-0.3px] text-white/95 md:text-2xl md:font-medium md:leading-normal md:tracking-normal">
-        {title}
-      </h3>
+      {title ? (
+        <h3 className="flex min-w-0 items-center gap-2 text-[22px] font-semibold leading-[23px] tracking-[-0.3px] text-white/95 md:text-2xl md:font-medium md:leading-normal md:tracking-normal">
+          {title}
+        </h3>
+      ) : null}
       {children}
     </section>
   );
@@ -877,7 +879,7 @@ export default function CabinetPage() {
         )}
 
         {/* Профиль */}
-        <CabinetCard title="Профиль">
+        <CabinetCard>
           <div className="flex flex-col items-stretch gap-4 md:flex-row md:items-start md:gap-6">
             {/* Фото: на мобилке компактнее и над полями */}
             <div className="relative mx-auto w-fit shrink-0 md:mx-0">
@@ -957,7 +959,21 @@ export default function CabinetPage() {
           </div>
         </CabinetCard>
 
-        <CabinetCard title="Часовой пояс">
+        <CabinetCard
+          title={
+            <>
+              <Image
+                src="/images/assistant-prompts/scheduled.png"
+                width={28}
+                height={28}
+                alt=""
+                unoptimized
+                className="size-7 shrink-0 object-contain"
+              />
+              Часовой пояс
+            </>
+          }
+        >
           <div className="space-y-4">
             <div className="flex items-center justify-between gap-4">
               <label className="text-base" style={{ color: ACTIVE_TEXT_DARK }}>
@@ -973,7 +989,14 @@ export default function CabinetPage() {
           </div>
         </CabinetCard>
 
-        <CabinetCard title="Уведомления">
+        <CabinetCard
+          title={
+            <>
+              <NotificationsBell3D className="size-7 shrink-0" />
+              Уведомления
+            </>
+          }
+        >
           <div className="space-y-4">
             {notificationSettings && !notificationSettings.vapid_configured ? (
               <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
@@ -1357,7 +1380,20 @@ export default function CabinetPage() {
         <CabinetCard
           title={
             <>
-              <Bot className="size-6 shrink-0" strokeWidth={1.5} aria-hidden />
+              <picture className="flex shrink-0">
+                <source
+                  media="(prefers-reduced-motion: no-preference)"
+                  srcSet="/images/navigation/assistant-blink.webp"
+                />
+                <Image
+                  src="/images/navigation/assistant.png"
+                  width={28}
+                  height={28}
+                  alt=""
+                  unoptimized
+                  className="size-7 object-contain"
+                />
+              </picture>
               AI-чат
             </>
           }
@@ -1918,7 +1954,21 @@ export default function CabinetPage() {
         )}
 
         {/* Данные: экспорт и восстановление из резервной копии */}
-        <CabinetCard title="Данные">
+        <CabinetCard
+          title={
+            <>
+              <Image
+                src="/images/ui/copy.png"
+                width={28}
+                height={28}
+                alt=""
+                unoptimized
+                className="size-7 shrink-0 object-contain"
+              />
+              Данные
+            </>
+          }
+        >
           <div className="space-y-3">
             <div
               className="flex flex-col gap-3 overflow-hidden rounded-[10px] p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4"

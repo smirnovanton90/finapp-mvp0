@@ -17,20 +17,21 @@ export function AiChatTokenRemainder({ usage }: { usage: AiTokenUsageOut | null 
     return null;
   }
 
-  const usedRatio = Math.min(
-    1,
-    Math.max(0, usage.platform_used_credits_micro / usage.monthly_limit_credits_micro)
-  );
-  const usedPercent = usage.quota_exhausted
+  const limit = usage.monthly_limit_credits_micro;
+  // Считаем все фактически израсходованные кредиты (ключ приложения + свой ключ).
+  const spent = Math.max(0, usage.used_credits_micro || 0);
+  const usedRatio = Math.min(1, spent / limit);
+  const limitReached = usage.quota_exhausted || spent >= limit;
+  const usedPercent = limitReached
     ? 100
     : Math.min(99, Math.round(usedRatio * 100));
-  const low = usage.quota_exhausted || usedRatio >= 0.9;
+  const low = limitReached || usedRatio >= 0.9;
   const tone = low ? RED : ACCENT;
-  const label = usage.quota_exhausted
+  const label = limitReached
     ? "Месячный лимит кредитов использован на 100%"
     : `Месячный лимит кредитов использован на ${usedPercent}%`;
-  const title = `Израсходовано ${formatCredits(usage.platform_used_credits_micro)} из ${formatCredits(usage.monthly_limit_credits_micro)} кредитов`;
-  const fill = usage.quota_exhausted
+  const title = `Израсходовано ${formatCredits(spent)} из ${formatCredits(limit)} кредитов`;
+  const fill = limitReached
     ? 100
     : Math.max(usedRatio > 0 ? 2 : 0, usedRatio * 100);
 
@@ -46,7 +47,7 @@ export function AiChatTokenRemainder({ usage }: { usage: AiTokenUsageOut | null 
         role="progressbar"
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={usage.quota_exhausted ? 100 : usedPercent}
+        aria-valuenow={limitReached ? 100 : usedPercent}
         aria-label={label}
       >
         <div
@@ -61,8 +62,7 @@ export function AiChatTokenRemainder({ usage }: { usage: AiTokenUsageOut | null 
         className="shrink-0 text-[11px] font-normal leading-none tabular-nums"
         style={{ color: low ? RED : PLACEHOLDER_COLOR_DARK }}
       >
-        {formatCredits(usage.platform_used_credits_micro)} /{" "}
-        {formatCredits(usage.monthly_limit_credits_micro)} кр.
+        {formatCredits(spent)} / {formatCredits(limit)} кр.
       </span>
     </div>
   );

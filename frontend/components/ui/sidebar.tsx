@@ -3,22 +3,25 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { cn } from "@/lib/utils";
-import { User, Clock, LogOut } from "lucide-react";
+import { User, Clock } from "lucide-react";
 import { signOut } from "next-auth/react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useSidebar } from "./sidebar-context";
-import { fetchUserMe, fetchUserPhotoAsBlob, isUserPhotoEndpoint } from "@/lib/api";
-import { ACTIVE_TEXT_DARK, MODAL_BG, SIDEBAR_BG, SIDEBAR_TEXT_ACTIVE, SIDEBAR_TEXT_INACTIVE } from "@/lib/colors";
+import { ACTIVE_TEXT_DARK, SIDEBAR_TEXT_INACTIVE } from "@/lib/colors";
 import { useDisplayTimezone } from "@/components/timezone-context";
 import { timeInTimezone, timezoneCityName, timezoneUtcOffset } from "@/lib/timezone";
 import { SIDEBAR_FILTERS_SLOT_ID, pageHasFilterPanel } from "@/lib/sidebar-filters-slot";
 import { APP_NAV } from "@/lib/app-nav";
 import { requestAssistantHome } from "@/lib/assistant-home";
 import { ChatUnreadBadge } from "@/components/chat-unread-context";
+import {
+  refreshCurrentUserPortrait,
+  useCurrentUserPortrait,
+} from "@/hooks/use-current-user-portrait";
 
 const SIDEBAR_BASE_WIDTH = 300;
 const FILTER_PANEL_WIDTH = 400;
@@ -129,6 +132,21 @@ function IconFrame({
   );
 }
 
+function UserPortrait({ photoUrl, initial }: { photoUrl: string | null; initial: string }) {
+  return (
+    <span className="grid size-[30px] shrink-0 place-items-center overflow-hidden rounded-full bg-[rgba(93,95,215,0.22)] text-xs font-semibold text-white">
+      {photoUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element -- protected blob / external avatar URL
+        <img src={photoUrl} alt="" className="h-full w-full object-cover" />
+      ) : initial ? (
+        initial
+      ) : (
+        <User className="size-4" aria-hidden />
+      )}
+    </span>
+  );
+}
+
 export function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
@@ -139,8 +157,7 @@ export function Sidebar() {
     toggleFilterPanel,
     isDesktop,
   } = useSidebar();
-  const [userPhotoUrl, setUserPhotoUrl] = useState<string | null>(null);
-  const userPhotoBlobRef = useRef<string | null>(null);
+  const { photoUrl: userPhotoUrl, initial: userInitial } = useCurrentUserPortrait();
   const isCabinetActive = pathname === "/cabinet" || pathname.startsWith("/cabinet/");
   // List pages with filters only; entity detail routes hide the empty panel.
   // isFilterPanelCollapsed is kept, so returning to the list restores open/closed.
@@ -151,53 +168,11 @@ export function Sidebar() {
   // На мобильном фильтры рендерятся в MobileFiltersDrawer, не в сайдбаре
   const renderFilterSlot = hasFilters && isDesktop;
 
-  // Загрузка фото пользователя и обновление при смене в личном кабинете
+  // Общий портрет обновляется сразу после загрузки новой фотографии в кабинете.
   useEffect(() => {
-    const loadUserPhoto = async () => {
-      try {
-        const me = await fetchUserMe();
-        if (me.photo_url) {
-          if (!isUserPhotoEndpoint(me.photo_url)) {
-            if (userPhotoBlobRef.current) {
-              URL.revokeObjectURL(userPhotoBlobRef.current);
-              userPhotoBlobRef.current = null;
-            }
-            setUserPhotoUrl(me.photo_url);
-          } else {
-            const blob = await fetchUserPhotoAsBlob();
-            if (blob) {
-              if (userPhotoBlobRef.current) {
-                URL.revokeObjectURL(userPhotoBlobRef.current);
-              }
-              userPhotoBlobRef.current = blob;
-              setUserPhotoUrl(blob);
-            } else {
-              userPhotoBlobRef.current = null;
-              setUserPhotoUrl(null);
-            }
-          }
-        } else {
-          userPhotoBlobRef.current = null;
-          setUserPhotoUrl(null);
-        }
-      } catch {
-        userPhotoBlobRef.current = null;
-        setUserPhotoUrl(null);
-      }
-    };
-
-    loadUserPhoto();
-
-    const onPhotoUpdated = () => loadUserPhoto();
+    const onPhotoUpdated = () => void refreshCurrentUserPortrait();
     window.addEventListener("user-photo-updated", onPhotoUpdated);
-
-    return () => {
-      window.removeEventListener("user-photo-updated", onPhotoUpdated);
-      if (userPhotoBlobRef.current) {
-        URL.revokeObjectURL(userPhotoBlobRef.current);
-        userPhotoBlobRef.current = null;
-      }
-    };
+    return () => window.removeEventListener("user-photo-updated", onPhotoUpdated);
   }, []);
 
   const filtersOpen = hasFilters && !isFilterPanelCollapsed;
@@ -373,19 +348,7 @@ export function Sidebar() {
                   }
                   onClick={() => router.push("/cabinet")}
                 >
-                  {userPhotoUrl ? (
-                    <IconFrame>
-                      <img
-                        src={userPhotoUrl}
-                        alt="Фото профиля"
-                        className="h-[30px] w-[30px] shrink-0 rounded-full object-cover"
-                      />
-                    </IconFrame>
-                  ) : (
-                    <IconFrame>
-                      <Image src="/images/counterparties/person.png" width={30} height={30} alt="" unoptimized />
-                    </IconFrame>
-                  )}
+                  <UserPortrait photoUrl={userPhotoUrl} initial={userInitial} />
                 </Button>
               </Tooltip>
             ) : (
@@ -408,19 +371,7 @@ export function Sidebar() {
                 onClick={() => router.push("/cabinet")}
               >
                 <div className="flex w-full items-center gap-[10px] min-w-0">
-                  {userPhotoUrl ? (
-                    <IconFrame>
-                      <img
-                        src={userPhotoUrl}
-                        alt="Фото профиля"
-                        className="h-[30px] w-[30px] shrink-0 rounded-full object-cover"
-                      />
-                    </IconFrame>
-                  ) : (
-                    <IconFrame>
-                      <Image src="/images/counterparties/person.png" width={30} height={30} alt="" unoptimized />
-                    </IconFrame>
-                  )}
+                  <UserPortrait photoUrl={userPhotoUrl} initial={userInitial} />
                   <span
                     className="flex-1 truncate text-base font-normal"
                     style={{ color: ACTIVE_TEXT_DARK }}

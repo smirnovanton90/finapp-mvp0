@@ -20,6 +20,7 @@ const EMPTY: CurrentUserPortrait = {
 let shared: CurrentUserPortrait | null = null;
 let sharedPromise: Promise<CurrentUserPortrait> | null = null;
 let sharedKey = "";
+let sharedFallbackName = "";
 let loadGeneration = 0;
 const listeners = new Set<(value: CurrentUserPortrait) => void>();
 
@@ -33,6 +34,7 @@ function resetShared() {
   shared = null;
   sharedPromise = null;
   sharedKey = "";
+  sharedFallbackName = "";
 }
 
 function sessionCacheKey(
@@ -67,6 +69,43 @@ async function loadPortrait(sessionFallbackName: string): Promise<CurrentUserPor
   return { photoUrl, initial, displayName };
 }
 
+function beginPortraitLoad(
+  cacheKey: string,
+  sessionFallbackName: string
+): Promise<CurrentUserPortrait> {
+  resetShared();
+  sharedKey = cacheKey;
+  sharedFallbackName = sessionFallbackName;
+  const generation = loadGeneration;
+  sharedPromise = loadPortrait(sessionFallbackName)
+    .then((value) => {
+      if (generation !== loadGeneration || sharedKey !== cacheKey) return value;
+      notify(value);
+      return value;
+    })
+    .catch(() => {
+      const fallback: CurrentUserPortrait = {
+        photoUrl: null,
+        initial: sessionFallbackName.slice(0, 1).toUpperCase(),
+        displayName: sessionFallbackName,
+      };
+      if (generation === loadGeneration && sharedKey === cacheKey) {
+        notify(fallback);
+      }
+      return fallback;
+    })
+    .finally(() => {
+      if (generation === loadGeneration) sharedPromise = null;
+    });
+  return sharedPromise;
+}
+
+/** Повторно загружает общий портрет после изменения фотографии в профиле. */
+export function refreshCurrentUserPortrait(): Promise<CurrentUserPortrait> | null {
+  if (!sharedKey) return null;
+  return beginPortraitLoad(sharedKey, sharedFallbackName);
+}
+
 export function useCurrentUserPortrait(): CurrentUserPortrait {
   const { data: session, status } = useSession();
   const sessionName = firstNameFromSession(session);
@@ -88,6 +127,8 @@ export function useCurrentUserPortrait(): CurrentUserPortrait {
     if (status === "loading") return;
     if (status === "unauthenticated" || !session || !cacheKey) {
       resetShared();
+      // Session state is the external source for this shared portrait cache.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setPortrait(EMPTY);
       return;
     }
@@ -108,34 +149,12 @@ export function useCurrentUserPortrait(): CurrentUserPortrait {
       });
       void sharedPromise.then(onUpdate);
     } else {
-      resetShared();
-      sharedKey = cacheKey;
-      const generation = loadGeneration;
       setPortrait({
         photoUrl: null,
         initial: sessionName.slice(0, 1).toUpperCase(),
         displayName: sessionName,
       });
-      sharedPromise = loadPortrait(sessionName)
-        .then((value) => {
-          if (generation !== loadGeneration || sharedKey !== cacheKey) return value;
-          notify(value);
-          return value;
-        })
-        .catch(() => {
-          const fallback: CurrentUserPortrait = {
-            photoUrl: null,
-            initial: sessionName.slice(0, 1).toUpperCase(),
-            displayName: sessionName,
-          };
-          if (generation === loadGeneration && sharedKey === cacheKey) {
-            notify(fallback);
-          }
-          return fallback;
-        })
-        .finally(() => {
-          if (generation === loadGeneration) sharedPromise = null;
-        });
+      sharedPromise = beginPortraitLoad(cacheKey, sessionName);
       void sharedPromise.then(onUpdate);
     }
 

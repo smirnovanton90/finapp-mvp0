@@ -167,12 +167,14 @@ export function TxDateField({
 export function TxTimezoneField({
   value,
   onChange,
+  disabled = false,
   placeholder = "Часовой пояс",
   searchPlaceholder = "Поиск города",
   ariaLabel = "Часовой пояс",
 }: {
   value: string;
   onChange: (value: string) => void;
+  disabled?: boolean;
   placeholder?: string;
   searchPlaceholder?: string;
   ariaLabel?: string;
@@ -190,6 +192,7 @@ export function TxTimezoneField({
       getOptionLabel={(option) => option.label}
       getOptionKey={(option) => option.value}
       onSelect={(option) => onChange(option.value)}
+      disabled={disabled}
       placeholder={placeholder}
       searchPlaceholder={searchPlaceholder}
       ariaLabel={ariaLabel}

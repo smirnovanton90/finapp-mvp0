@@ -12,6 +12,8 @@ import { TextField, DateField, SelectField, FormField } from "@/components/ui/fo
 import { TimeInput } from "@/components/ui/time-input";
 import { NotificationsBell3D } from "@/components/notifications-bell-3d";
 import { Clock3D } from "@/components/clock-3d";
+import { Key3D } from "@/components/key-3d";
+import { Mail3D } from "@/components/mail-3d";
 import { TxTimezoneField } from "@/components/mobile-transaction-fields";
 import { ArrowStepper } from "@/components/arrow-stepper";
 import {
@@ -67,6 +69,7 @@ import { useAccountingStart } from "@/components/accounting-start-context";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { RestoreFromBackupModal } from "@/components/restore-from-backup-modal";
 import { CabinetEmailCard } from "@/components/cabinet-email-card";
+import { CabinetPasswordCard } from "@/components/cabinet-password-card";
 import { TbankInvestConnectModal } from "@/components/tbank-invest-connect-modal";
 import { buildExportCsv } from "@/lib/data-export-import";
 import {
@@ -79,6 +82,7 @@ import {
   RED,
   RED_FILL,
   TBANK,
+  TX_HEADER_EXPENSE_BG,
 } from "@/lib/colors";
 import { CHIP_SHELL_CLASS } from "@/components/selection-chip";
 import { cn } from "@/lib/utils";
@@ -195,19 +199,24 @@ function formatCreditCountMicro(micro: number) {
 
 function CabinetCard({
   title,
+  headerAction,
   children,
   className,
 }: {
   title?: React.ReactNode;
+  headerAction?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
 }) {
   return (
     <section className={cn("flex flex-col gap-3", className)}>
       {title ? (
-        <h3 className="flex min-w-0 items-center gap-2 text-[22px] font-semibold leading-[23px] tracking-[-0.3px] text-white/95 md:text-2xl md:font-medium md:leading-normal md:tracking-normal">
-          {title}
-        </h3>
+        <div className={cn(headerAction && "flex flex-wrap items-center justify-between gap-x-4 gap-y-2")}>
+          <h3 className="flex min-w-0 items-center gap-2 text-[22px] font-semibold leading-[23px] tracking-[-0.3px] text-white/95 md:text-2xl md:font-medium md:leading-normal md:tracking-normal">
+            {title}
+          </h3>
+          {headerAction}
+        </div>
       ) : null}
       {children}
     </section>
@@ -766,7 +775,6 @@ export default function CabinetPage() {
       saveProfileRef.current = null;
       setSaving(true);
       setError(null);
-      setSuccess(null);
       const payload: UserProfileUpdate = {
         first_name: fn || null,
         birth_date: bd || null,
@@ -781,8 +789,6 @@ export default function CabinetPage() {
           setTimezone(updated.timezone || DEFAULT_TIMEZONE);
           setTimezoneAuto(Boolean(updated.timezone_auto));
           await refreshTimezone();
-          setSuccess("Профиль сохранён.");
-          setTimeout(() => setSuccess(null), 3000);
         })
         .catch((err) => {
           setError(err instanceof Error ? err.message : "Не удалось обновить профиль.");
@@ -962,8 +968,32 @@ export default function CabinetPage() {
         </CabinetCard>
 
         {profile && (
-          <CabinetCard title="Электронная почта">
+          <CabinetCard
+            title={
+              <>
+                <Mail3D className="size-7 shrink-0" />
+                Электронная почта
+              </>
+            }
+          >
             <CabinetEmailCard profile={profile} onUpdated={setProfile} />
+          </CabinetCard>
+        )}
+
+        {profile && (
+          <CabinetCard
+            title={
+              <>
+                <Key3D className="size-7 shrink-0" />
+                Пароль
+              </>
+            }
+          >
+            <CabinetPasswordCard
+              key={`${profile.id}:${profile.email ?? ""}`}
+              email={profile.email}
+              emailVerified={profile.email_verified}
+            />
           </CabinetCard>
         )}
 
@@ -974,19 +1004,35 @@ export default function CabinetPage() {
               Часовой пояс
             </>
           }
-        >
-          <div className="space-y-4">
-            <div className="flex items-center justify-between gap-4">
-              <label className="text-base" style={{ color: ACTIVE_TEXT_DARK }}>
-                Определять автоматически
+          headerAction={
+            <div className="flex items-center gap-3">
+              <label htmlFor="cabinet-timezone-auto" className="text-sm" style={{ color: ACTIVE_TEXT_DARK }}>
+                Автоопределение
               </label>
-              <Switch checked={timezoneAuto} onCheckedChange={setTimezoneAuto} />
+              <Switch id="cabinet-timezone-auto" checked={timezoneAuto} onCheckedChange={setTimezoneAuto} />
             </div>
-            <TimezoneSelector
-              value={timezoneAuto ? deviceTimezone : timezone}
-              onChange={setTimezone}
-              disabled={timezoneAuto}
-            />
+          }
+        >
+          <div className="rounded-[10px] p-4" style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
+            <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between md:gap-4">
+              <span className="shrink-0 text-base" style={{ color: ACTIVE_TEXT_DARK }}>Часовой пояс</span>
+              <div className="min-w-0 md:flex-1 md:max-w-xs">
+                {isDesktop ? (
+                  <TimezoneSelector
+                    value={timezoneAuto ? deviceTimezone : timezone}
+                    onChange={setTimezone}
+                    disabled={timezoneAuto}
+                  />
+                ) : (
+                  <TxTimezoneField
+                    value={timezoneAuto ? deviceTimezone : timezone}
+                    onChange={setTimezone}
+                    disabled={timezoneAuto}
+                    placeholder="Выбрать"
+                  />
+                )}
+              </div>
+            </div>
           </div>
         </CabinetCard>
 
@@ -2008,13 +2054,13 @@ export default function CabinetPage() {
 
             <div
               className="flex flex-col gap-3 overflow-hidden rounded-[10px] p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
-              style={{ backgroundColor: "rgba(251, 76, 79, 0.22)" }}
+              style={{ backgroundColor: TX_HEADER_EXPENSE_BG }}
             >
               <div className="min-w-0 space-y-1">
                 <p className="text-base" style={{ color: RED }}>
                   Начать сначала
                 </p>
-                <p className="text-sm" style={{ color: RED, opacity: 0.8 }}>
+                <p className="text-sm" style={{ color: RED }}>
                   Безвозвратно удалить все данные и вернуться к онбордингу.
                 </p>
               </div>

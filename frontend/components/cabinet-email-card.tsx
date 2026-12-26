@@ -1,11 +1,13 @@
 "use client";
 
+import Image from "next/image";
 import { useEffect, useState, type FormEvent } from "react";
+import confirmedIcon from "@/public/images/transaction-status/confirmed.png";
 import { AUTH_GLASS_STYLE, AUTH_PRIMARY_STYLE } from "@/components/auth-shell";
 import { AuthOtpInput } from "@/components/auth-otp-input";
 import { Button } from "@/components/ui/button";
 import { TextField } from "@/components/ui/form-field";
-import { ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK, RED, RED_FILL } from "@/lib/colors";
+import { ACCENT_FILL_LIGHT_SOLID, ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK, RED, RED_FILL } from "@/lib/colors";
 import { AuthApiError, confirmEmailChange, requestEmailChangeCode } from "@/lib/auth-api";
 import { isValidEmail, normalizeEmail } from "@/lib/auth-validation";
 import { fetchUserMe, type UserMeOut } from "@/lib/api";
@@ -38,6 +40,7 @@ export function CabinetEmailCard({
   }, [cooldown]);
 
   const isYandexEmail = Boolean(profile.yandex_linked || profile.email_source === "YANDEX");
+  const isEmailVerified = isYandexEmail || profile.email_verified;
 
   function resetFlow() {
     setMode("idle");
@@ -126,26 +129,35 @@ export function CabinetEmailCard({
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <p className="break-all text-base font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-            {profile.email || "Почта не указана"}
+    <div className="space-y-4 rounded-[10px] p-4" style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+        <div className="min-w-0 space-y-1">
+          <p className="flex min-w-0 items-center gap-2 text-base" style={{ color: ACTIVE_TEXT_DARK }}>
+            {profile.email && isEmailVerified && (
+              <Image
+                src={confirmedIcon}
+                width={20}
+                height={20}
+                alt="Почта подтверждена"
+                title="Почта подтверждена"
+                unoptimized
+                className="size-5 shrink-0 object-contain"
+              />
+            )}
+            <span className="min-w-0 wrap-anywhere">{profile.email || "Почта не указана"}</span>
           </p>
-          <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-            {isYandexEmail
-              ? "Почта Яндекса — подтверждена через Яндекс ID"
-              : profile.email_verified
-                ? "Почта подтверждена"
-                : "Почта не подтверждена"}
-          </p>
+          {profile.email && !isEmailVerified && (
+            <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+              Почта не подтверждена
+            </p>
+          )}
         </div>
         {!isYandexEmail && mode === "idle" && (
           <Button
             type="button"
-            variant="glass"
-            style={AUTH_GLASS_STYLE}
-            className="w-full rounded-lg border-0 text-sm sm:w-auto"
+            variant="authPrimary"
+            style={AUTH_PRIMARY_STYLE}
+            className="h-11 w-full shrink-0 rounded-lg border-0 px-5 text-sm sm:w-auto"
             onClick={() => {
               setSuccess(null);
               setError(null);
@@ -156,12 +168,6 @@ export function CabinetEmailCard({
           </Button>
         )}
       </div>
-
-      {isYandexEmail && (
-        <p className="text-sm leading-relaxed" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-          Адрес управляется в Яндекс ID. Чтобы изменить его, поменяйте основную почту в Яндексе — при следующем входе через Яндекс она обновится здесь.
-        </p>
-      )}
 
       {success && (
         <div

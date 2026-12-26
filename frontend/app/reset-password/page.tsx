@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { AuthInput } from "@/components/ui/auth-input";
 import { ACCENT_FILL_LIGHT, RED } from "@/lib/colors";
 import { AuthApiError, confirmPasswordReset, validatePasswordResetToken } from "@/lib/auth-api";
-import { passwordsMatch, validatePassword } from "@/lib/auth-validation";
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, passwordsMatch, validatePassword } from "@/lib/auth-validation";
 
 type ResetState = "checking" | "form" | "invalid" | "success";
 
@@ -95,8 +95,12 @@ export default function ResetPasswordPage() {
           <h2 className="text-center text-2xl font-semibold leading-none text-white md:text-4xl md:font-bold">
             Новый пароль
           </h2>
-          <p className="text-center text-sm leading-snug" style={{ color: "rgba(255,255,255,0.7)" }}>
-            Придумайте новый пароль. После сохранения все прежние сессии завершатся.
+          <p
+            id="new-password-requirements"
+            className="text-center text-sm leading-snug"
+            style={{ color: "rgba(255,255,255,0.7)" }}
+          >
+            Пароль должен содержать от {PASSWORD_MIN_LENGTH} до {PASSWORD_MAX_LENGTH} символов.
           </p>
           <form className="flex w-full flex-col gap-[18px] md:gap-4" onSubmit={handleSubmit}>
             {error && (
@@ -106,6 +110,7 @@ export default function ResetPasswordPage() {
             )}
             <AuthInput
               autoComplete="new-password"
+              aria-describedby="new-password-requirements"
               type="password"
               value={newPassword}
               onChange={(event) => setNewPassword(event.target.value)}
@@ -161,7 +166,7 @@ export default function ResetPasswordPage() {
             Пароль изменён
           </h2>
           <p className="text-center text-sm leading-relaxed" style={{ color: "rgba(255,255,255,0.7)" }}>
-            Все прежние сессии завершены. Войдите в аккаунт с новым паролем.
+            Войдите в аккаунт с новым паролем.
           </p>
           <Button
             variant="authPrimary"

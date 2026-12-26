@@ -103,18 +103,18 @@ def _layout(title: str, body_html: str) -> str:
         _frontend_url("/fonts/3_CodecProVariable-Regular.ttf"), quote=True
     )
     return f"""<!doctype html>
-<html lang="ru">
+<html lang="ru" class="email-root">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <!-- Письмо свёрстано как тёмная карточка на белом фоне и не должно
-       инвертироваться принудительной тёмной темой Gmail на iOS/Android. -->
+  <!-- Gmail iOS/Android не должен принудительно инвертировать письмо:
+       meta "light only" отключает инверсию, а CSS ниже сообщает Apple Mail
+       и другим клиентам, что письмо поддерживает собственную тёмную тему. -->
   <meta name="color-scheme" content="light only">
-  <meta name="supported-color-schemes" content="light only">
   <title>{html.escape(title)}</title>
   <style>
     :root {{
-      color-scheme: light only;
+      color-scheme: light dark;
     }}
     @font-face {{
       font-family: 'CodecProVariable';
@@ -123,17 +123,25 @@ def _layout(title: str, body_html: str) -> str:
       font-style: normal;
       font-display: swap;
     }}
+    @media (prefers-color-scheme: dark) {{
+      html.email-root,
+      body.email-body,
+      center.email-outer,
+      table.email-outer-table {{
+        background-color: #0B0914 !important;
+      }}
+    }}
   </style>
 </head>
-<body style="margin:0;padding:0;background-color:transparent;font-family:{_BODY_FONT_STACK};color:{TEXT};">
-  <center style="width:100%;background-color:transparent;">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+<body class="email-body" style="margin:0;padding:0;background-color:transparent;font-family:{_BODY_FONT_STACK};color:{TEXT};">
+  <center class="email-outer" style="width:100%;background-color:transparent;">
+    <table class="email-outer-table" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
            style="width:100%;background-color:transparent;border-collapse:collapse;">
       <tr>
         <td align="center" style="padding:24px 12px;">
           <!-- Заливка, рамка и скругление — на одном внешнем блоке.
                Внутренние ячейки без фона, иначе Gmail рисует квадратные углы. -->
-          <div style="width:100%;max-width:600px;margin:0 auto;background-color:{CARD_BG};border:1px solid {CARD_BORDER};border-radius:{CARD_RADIUS};box-sizing:border-box;overflow:hidden;">
+          <div class="email-card" style="width:100%;max-width:600px;margin:0 auto;background-color:{CARD_BG};border:1px solid {CARD_BORDER};border-radius:{CARD_RADIUS};box-sizing:border-box;overflow:hidden;">
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
               <tr>
                 <td style="padding:32px 32px 0 32px;">

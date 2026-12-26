@@ -21,9 +21,8 @@ logger = logging.getLogger(__name__)
 BRAND_ICON_CID = "finatik-icon@finatik.ru"
 _BRAND_ICON_PATH = Path(__file__).resolve().parent / "assets" / "email" / "finatik-icon.png"
 
-# Палитра письма. Карточка всегда тёмная, поэтому она одинаково читаема
-# в светлой и тёмной теме почтовых клиентов (Gmail, Thunderbird и др.).
-OUTER_BG = "#FFFFFF"
+# Палитра письма. Внешний фон прозрачный (без заливки), чтобы письмо
+# выглядело как отдельная тёмная карточка на фоне почтового клиента.
 CARD_BG = "#17132B"
 CARD_BORDER = "#3D3175"
 HEADING = "#FFFFFF"
@@ -125,10 +124,10 @@ def _layout(title: str, body_html: str) -> str:
     }}
   </style>
 </head>
-<body style="margin:0;padding:0;background-color:{OUTER_BG};font-family:{_BODY_FONT_STACK};color:{TEXT};" bgcolor="{OUTER_BG}">
-  <center style="width:100%;background-color:{OUTER_BG};" bgcolor="{OUTER_BG}">
+<body style="margin:0;padding:0;background-color:transparent;font-family:{_BODY_FONT_STACK};color:{TEXT};">
+  <center style="width:100%;background-color:transparent;">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
-           bgcolor="{OUTER_BG}" style="width:100%;background-color:{OUTER_BG};border-collapse:collapse;">
+           style="width:100%;background-color:transparent;border-collapse:collapse;">
       <tr>
         <td align="center" style="padding:24px 12px;">
           <!-- Заливка, рамка и скругление — на одном внешнем блоке.

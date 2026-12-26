@@ -71,6 +71,7 @@ import { RestoreFromBackupModal } from "@/components/restore-from-backup-modal";
 import { CabinetEmailCard } from "@/components/cabinet-email-card";
 import { CabinetSignInMethods } from "@/components/cabinet-sign-in-methods";
 import { CabinetPasswordCard } from "@/components/cabinet-password-card";
+import { CabinetDeleteAccount } from "@/components/cabinet-delete-account";
 import { TbankInvestConnectModal } from "@/components/tbank-invest-connect-modal";
 import { buildExportCsv } from "@/lib/data-export-import";
 import {
@@ -2118,6 +2119,12 @@ export default function CabinetPage() {
             </div>
           </div>
         </CabinetCard>
+
+        {profile && (
+          <CabinetCard title="Удаление аккаунта">
+            <CabinetDeleteAccount hasPassword={Boolean(profile.has_password)} />
+          </CabinetCard>
+        )}
 
         {/* Подтверждение сброса данных: 2 шага */}
         <Dialog open={resetConfirmOpen} onOpenChange={(open) => { if (!resetting) { setResetConfirmOpen(open); if (!open) setResetConfirmStep(1); } }}>

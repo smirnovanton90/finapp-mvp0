@@ -5,11 +5,11 @@ import secrets
 from datetime import date, timedelta
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, Response
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from account_link import discard_duplicate
+from account_deletion import delete_user_account
 from auth import (
     AUTH_TOKEN_TTL_SECONDS,
     YandexAuthError,
@@ -65,15 +65,15 @@ from schemas import (
     AuthResponse,
     AuthUserOut,
     CurrentPasswordIn,
+    DeleteAccountIn,
     EmailChangeConfirmIn,
     EmailChangeRequestIn,
     PasswordResetConfirmIn,
     PasswordResetValidateIn,
     PasswordResetValidateOut,
     PrepareProviderLinkIn,
-    ProviderMergeConfirmIn,
-    ProviderMergeIn,
     ProviderProfileApplyIn,
+    UnlinkProviderIn,
     YandexExchangeIn,
     YandexLinkIn,
     VkExchangeIn,
@@ -247,10 +247,12 @@ def vk_exchange(payload: VkExchangeIn, db: Session = Depends(get_db)):
     return _token_response(user)
 
 
-def _require_current_password(db: Session, user: User, password: str) -> None:
+def _require_current_password(
+    db: Session, user: User, password: str, *, status_code: int = 401,
+) -> None:
     _enforce_limit(db, action="vk_reauth", raw_key=str(user.id), limit=10, window_seconds=900)
     if not user.password_hash or not user.email_verified or not verify_password(password, user.password_hash):
-        raise _auth_error(401, "INVALID_PASSWORD", "Неверный текущий пароль.")
+        raise _auth_error(status_code, "INVALID_PASSWORD", "Неверный текущий пароль.")
 
 
 def _link_signature(user: User, provider: str, expires: int) -> str:
@@ -293,14 +295,6 @@ def _check_link_grant(grant: str, user: User, provider: str) -> None:
         raise _auth_error(401, "LINK_EXPIRED", "Начните привязку ещё раз.")
 
 
-def _merge_signature(target: User, source: User, provider: str, expires: int) -> str:
-    subject = getattr(source, _PROVIDER_COLUMNS[provider].key)
-    return hash_auth_secret(
-        f"{target.id}:{target.token_version}:{source.id}:{source.token_version}:{provider}:{subject}:{expires}",
-        "provider-merge",
-    )
-
-
 def _link_provider(db: Session, user: User, provider: str, subject: str, grant: str) -> AuthResponse:
     db.refresh(user, with_for_update=True)
     _check_link_grant(grant, user, provider)
@@ -310,12 +304,13 @@ def _link_provider(db: Session, user: User, provider: str, subject: str, grant: 
         raise _auth_error(409, "PROVIDER_ALREADY_LINKED", "В профиле уже привязан другой аккаунт этого провайдера.")
     source = db.scalar(select(User).where(column == subject, User.id != user.id))
     if source is not None:
-        expires = int(utcnow().timestamp()) + 600
-        signature = _merge_signature(user, source, provider, expires)
-        raise HTTPException(409, detail={
-            "code": "PROVIDER_MERGE_REQUIRED",
-            "grant": f"{provider}.{source.id}.{expires}.{signature}",
-        })
+        label = "VK ID" if provider == "vk" else "Яндекс ID"
+        raise _auth_error(
+            409,
+            "PROVIDER_ACCOUNT_IN_USE",
+            f"Этот аккаунт {label} уже привязан к другому профилю ФИНАТИК. "
+            "Войдите в тот профиль, удалите аккаунт и повторите подключение.",
+        )
     setattr(user, column.key, subject)
     try:
         db.commit()
@@ -348,73 +343,109 @@ def link_yandex(
     return _link_provider(db, user, "yandex", subject, payload.grant)
 
 
-def _merge_users(db: Session, target: User, grant: str, *, lock: bool = False) -> tuple[User, User, str]:
-    invalid = _auth_error(409, "MERGE_EXPIRED", "Профили изменились или подтверждение истекло. Начните привязку ещё раз.")
-    parts = grant.split(".")
-    if len(parts) != 4 or parts[0] not in _PROVIDER_COLUMNS:
-        raise invalid
-    provider, raw_source, raw_expiration, signature = parts
-    if not (raw_source.isascii() and raw_source.isdecimal() and len(raw_source) <= 18
-            and raw_expiration.isascii() and raw_expiration.isdecimal() and len(raw_expiration) <= 12):
-        raise invalid
-    source_id, expires = int(raw_source), int(raw_expiration)
-    if source_id == target.id or expires <= utcnow().timestamp():
-        raise invalid
-    stmt = select(User).where(User.id.in_([target.id, source_id])).order_by(User.id)
-    if lock:
-        stmt = stmt.with_for_update()
-    users = {u.id: u for u in db.scalars(stmt.execution_options(populate_existing=True))}
-    source, target = users.get(source_id), users.get(target.id)
-    key = _PROVIDER_COLUMNS[provider].key
-    if not source or not target or not getattr(source, key) or getattr(target, key):
-        raise invalid
-    if not hmac.compare_digest(_merge_signature(target, source, provider, expires).encode(), signature.encode()):
-        raise invalid
-    return target, source, provider
+_PROVIDER_LABELS = {"vk": "VK ID", "yandex": "Яндекс ID"}
 
 
-@router.post("/users/me/providers/merge-preview")
-def preview_provider_merge(
-    payload: ProviderMergeIn, user: User = Depends(get_current_user), db: Session = Depends(get_db),
-):
-    target, source, provider = _merge_users(db, user, payload.grant)
-    return {
-        "provider": provider,
-        "keep": {"id": target.id, "name": target.name, "email": target.email},
-        "discard": {"id": source.id, "name": source.name, "email": source.email},
-    }
+def _unlink_provider(
+    db: Session, user: User, provider: str, password: str | None,
+) -> AuthMessageOut:
+    label = _PROVIDER_LABELS[provider]
+    column = _PROVIDER_COLUMNS[provider]
+    other_provider = "yandex" if provider == "vk" else "vk"
+    other_column = _PROVIDER_COLUMNS[other_provider]
+    if not getattr(user, column.key):
+        return AuthMessageOut(message=f"{label} не привязан.")
 
+    if not getattr(user, other_column.key):
+        if not user.password_hash and not user.email_verified:
+            raise _auth_error(
+                409,
+                "PASSWORD_REQUIRED",
+                f"Сначала подтвердите почту и добавьте пароль, чтобы отвязать {label}.",
+            )
+        if not user.password_hash:
+            raise _auth_error(
+                409,
+                "PASSWORD_REQUIRED",
+                f"Сначала добавьте пароль, чтобы отвязать {label}.",
+            )
+        if not user.email_verified:
+            raise _auth_error(
+                409,
+                "EMAIL_REQUIRED",
+                f"Сначала подтвердите почту, чтобы отвязать {label}.",
+            )
+        _require_current_password(db, user, password or "", status_code=400)
 
-@router.post("/users/me/providers/merge", response_model=AuthMessageOut)
-def merge_provider(
-    payload: ProviderMergeConfirmIn, user: User = Depends(get_current_user), db: Session = Depends(get_db),
-):
-    target, source, provider = _merge_users(db, user, payload.grant, lock=True)
-    key = _PROVIDER_COLUMNS[provider].key
-    subject = getattr(source, key)
-    try:
-        discard_duplicate(db, source)
-        setattr(target, key, subject)
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise _auth_error(409, "MERGE_FAILED", "Не удалось удалить второй профиль. Данные обоих профилей сохранены.") from None
-    return AuthMessageOut(message="Способ входа привязан. Данные второго профиля удалены.")
+    db.refresh(user, with_for_update=True)
+    if not getattr(user, column.key):
+        return AuthMessageOut(message=f"{label} не привязан.")
+    if not getattr(user, other_column.key):
+        if not user.password_hash and not user.email_verified:
+            raise _auth_error(
+                409,
+                "PASSWORD_REQUIRED",
+                f"Сначала подтвердите почту и добавьте пароль, чтобы отвязать {label}.",
+            )
+        if not user.password_hash:
+            raise _auth_error(
+                409,
+                "PASSWORD_REQUIRED",
+                f"Сначала добавьте пароль, чтобы отвязать {label}.",
+            )
+        if not user.email_verified:
+            raise _auth_error(
+                409,
+                "EMAIL_REQUIRED",
+                f"Сначала подтвердите почту, чтобы отвязать {label}.",
+            )
+        if not password or not verify_password(password, user.password_hash):
+            raise _auth_error(400, "INVALID_PASSWORD", "Неверный текущий пароль.")
+    setattr(user, column.key, None)
+    db.commit()
+    return AuthMessageOut(message=f"{label} отвязан.")
 
 
 @router.post("/users/me/vk/unlink", response_model=AuthMessageOut)
 def unlink_vk(
-    payload: CurrentPasswordIn,
+    payload: UnlinkProviderIn | None = None,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _require_current_password(db, user, payload.password)
+    return _unlink_provider(db, user, "vk", payload.password if payload else None)
+
+
+@router.post("/users/me/yandex/unlink", response_model=AuthMessageOut)
+def unlink_yandex(
+    payload: UnlinkProviderIn | None = None,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return _unlink_provider(db, user, "yandex", payload.password if payload else None)
+
+
+@router.post("/users/me/delete", response_model=AuthMessageOut)
+def delete_account(
+    payload: DeleteAccountIn | None = None,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     db.refresh(user, with_for_update=True)
-    if not user.has_password or not user.email_verified or not verify_password(payload.password, user.password_hash):
-        raise _auth_error(401, "INVALID_PASSWORD", "Неверный текущий пароль.")
-    user.vk_id = None
-    db.commit()
-    return AuthMessageOut(message="VK ID отвязан.")
+    if user.password_hash and not (
+        payload and payload.password and verify_password(payload.password, user.password_hash)
+    ):
+        raise _auth_error(400, "INVALID_PASSWORD", "Неверный текущий пароль.")
+    try:
+        delete_user_account(db, user)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise _auth_error(
+            409,
+            "ACCOUNT_DELETE_FAILED",
+            "Не удалось удалить аккаунт. Данные сохранены. Попробуйте ещё раз или обратитесь в поддержку.",
+        ) from None
+    return AuthMessageOut(message="Аккаунт удалён.")
 
 
 def _reset_hash(token: str) -> str:

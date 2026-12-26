@@ -114,20 +114,20 @@ class CurrentPasswordIn(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
+class DeleteAccountIn(BaseModel):
+    password: str | None = Field(default=None, max_length=128)
+
+
+class UnlinkProviderIn(BaseModel):
+    password: str | None = Field(default=None, max_length=128)
+
+
 class PrepareProviderLinkIn(BaseModel):
     password: str | None = Field(default=None, max_length=128)
 
 
 class YandexLinkIn(YandexExchangeIn):
     grant: str = Field(min_length=1, max_length=128)
-
-
-class ProviderMergeIn(BaseModel):
-    grant: str = Field(min_length=1, max_length=512)
-
-
-class ProviderMergeConfirmIn(ProviderMergeIn):
-    confirm_delete: Literal[True]
 
 
 class ProviderProfileApplyIn(BaseModel):

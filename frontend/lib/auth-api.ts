@@ -100,8 +100,20 @@ export function confirmEmailChange(code: string, expectedEmail?: string) {
   return postJson<AuthMessage>("/users/me/email/confirm", { code, expected_email: expectedEmail }, { authenticated: true });
 }
 
-export function unlinkVkId(password: string) {
-  return postJson<AuthMessage>("/users/me/vk/unlink", { password }, { authenticated: true });
+export function unlinkProvider(provider: "vk" | "yandex", password?: string) {
+  return postJson<AuthMessage>(
+    `/users/me/${provider}/unlink`,
+    password ? { password } : {},
+    { authenticated: true },
+  );
+}
+
+export function deleteAccount(password?: string) {
+  return postJson<AuthMessage>(
+    "/users/me/delete",
+    password ? { password } : {},
+    { authenticated: true },
+  );
 }
 
 export type ProfileReviewField = "first_name" | "birth_date" | "email" | "photo";

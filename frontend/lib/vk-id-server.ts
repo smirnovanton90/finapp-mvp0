@@ -11,7 +11,6 @@ export const SECURE_AUTH_COOKIES = process.env.NEXTAUTH_URL?.startsWith("https:/
 const COOKIE_PREFIX = SECURE_AUTH_COOKIES ? "__Secure-finatic-" : "finatic-";
 export type LinkProvider = "vk" | "yandex";
 export const linkCookie = (provider: LinkProvider) => `${COOKIE_PREFIX}${provider}-link`;
-export const MERGE_COOKIE = `${COOKIE_PREFIX}provider-merge`;
 export const providerCookieOptions = (path: string) => ({
   path,
   httpOnly: true,
@@ -21,14 +20,14 @@ export const providerCookieOptions = (path: string) => ({
 
 export async function oauthError(response: Response, linking: boolean) {
   const { detail } = await response.json().catch(() => ({}));
-  if (linking && detail?.code === "PROVIDER_MERGE_REQUIRED" && typeof detail.grant === "string") {
-    return { reason: "merge", grant: detail.grant };
+  if (linking && response.status === 409) {
+    return { reason: detail?.code === "PROVIDER_ACCOUNT_IN_USE" ? "account-in-use" : "conflict" };
   }
   if (!linking && response.status === 409) {
     const method = ["both", "yandex", "vk", "password"].includes(detail?.sign_in) ? detail.sign_in : "";
     return { reason: method ? `email-conflict-${method}` : "email-conflict" };
   }
-  return { reason: response.status === 409 ? "conflict" : "failed" };
+  return { reason: "failed" };
 }
 
 interface FinaticProfile extends Profile {
@@ -43,7 +42,7 @@ export async function currentFinaticToken(request: NextRequest) {
 export function vkProvider(
   request: NextRequest,
   linking: boolean,
-  onError: (reason: string, grant?: string) => void,
+  onError: (reason: string) => void,
 ): OAuthConfig<FinaticProfile> {
   return {
     id: linking ? "vk-link" : "vk",
@@ -85,7 +84,7 @@ export function vkProvider(
         );
         if (!result.ok) {
           const error = await oauthError(result, linking);
-          onError(error.reason, error.grant);
+          onError(error.reason);
           throw new Error("VkExchangeFailed");
         }
         const data = await result.json();

@@ -2,9 +2,8 @@ import NextAuth, { type AuthOptions } from "next-auth";
 import YandexProvider from "next-auth/providers/yandex";
 import CredentialsProvider from "next-auth/providers/credentials";
 import { NextResponse, type NextRequest } from "next/server";
-import { ACCOUNT_LINK_PATH } from "@/lib/account-link-path";
 import {
-  BACKEND_BASE, currentFinaticToken, linkCookie, MERGE_COOKIE, oauthError,
+  BACKEND_BASE, currentFinaticToken, linkCookie, oauthError,
   providerCookieOptions, VK_CLIENT_ID, vkProvider, YANDEX_LINK_ENABLED,
 } from "@/lib/vk-id-server";
 
@@ -130,10 +129,8 @@ async function handler(request: NextRequest, context: { params: Promise<{ nextau
   const linking = provider === "vk-link" || provider === "yandex-link";
   const linkOptions = providerCookieOptions(`/api/auth/callback/${providerName}-link`);
   let reason = "failed";
-  let mergeGrant: string | undefined;
-  const recordError = (value: string, grant?: string) => {
+  const recordError = (value: string) => {
     reason = value;
-    mergeGrant = grant;
   };
   const fallback = () => {
     const url = new URL(linking ? "/cabinet" : "/login", NEXTAUTH_URL || request.nextUrl.origin);
@@ -141,9 +138,6 @@ async function handler(request: NextRequest, context: { params: Promise<{ nextau
     const response = NextResponse.redirect(url);
     if (linking) {
       response.cookies.set(linkCookie(providerName), "", { ...linkOptions, maxAge: 0 });
-      if (mergeGrant) response.cookies.set(MERGE_COOKIE, mergeGrant, {
-        ...providerCookieOptions(ACCOUNT_LINK_PATH), maxAge: 600,
-      });
     }
     response.headers.set("Cache-Control", "no-store");
     response.headers.set("Referrer-Policy", "no-referrer");
@@ -190,7 +184,7 @@ async function handler(request: NextRequest, context: { params: Promise<{ nextau
         });
         if (!response.ok) {
           const error = await oauthError(response, linking);
-          recordError(error.reason, error.grant);
+          recordError(error.reason);
           throw new Error("YandexExchangeFailed");
         }
         const { access_token, user } = await response.json();

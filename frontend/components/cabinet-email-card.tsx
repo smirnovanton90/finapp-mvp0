@@ -10,6 +10,7 @@ import { TextField } from "@/components/ui/form-field";
 import { ACCENT_FILL_LIGHT_SOLID, ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK, RED, RED_FILL } from "@/lib/colors";
 import { AuthApiError, confirmEmailChange, requestEmailChangeCode } from "@/lib/auth-api";
 import { isValidEmail, normalizeEmail } from "@/lib/auth-validation";
+import { formatWaitTime } from "@/lib/wait-time";
 import { fetchUserMe, type UserMeOut } from "@/lib/api";
 
 type Mode = "idle" | "form" | "code";
@@ -256,7 +257,7 @@ export function CabinetEmailCard({
               disabled={isSubmitting || cooldown > 0}
               onClick={() => void handleResend()}
             >
-              {cooldown > 0 ? `Повторить через ${cooldown} с` : "Отправить код ещё раз"}
+              {cooldown > 0 ? `Повторить через ${formatWaitTime(cooldown)}` : "Отправить код ещё раз"}
             </Button>
             <Button
               type="button"

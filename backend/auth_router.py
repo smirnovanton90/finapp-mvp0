@@ -29,6 +29,7 @@ from auth_service import (
     clear_rate_limit,
     client_ip,
     enforce_rate_limit,
+    format_retry_after,
     record_rate_limit_event,
 )
 from config import settings
@@ -121,7 +122,7 @@ def _enforce_limit(
         raise _auth_error(
             429,
             "RATE_LIMITED",
-            f"Слишком много запросов. Попробуйте через {exc.retry_after} с.",
+            f"Слишком много запросов. Попробуйте через {format_retry_after(exc.retry_after)}.",
             retry_after=exc.retry_after,
         )
 
@@ -389,7 +390,7 @@ def login(
         raise _auth_error(
             429,
             "RATE_LIMITED",
-            f"Слишком много попыток входа. Попробуйте через {exc.retry_after} с.",
+            f"Слишком много попыток входа. Попробуйте через {format_retry_after(exc.retry_after)}.",
             retry_after=exc.retry_after,
         )
 

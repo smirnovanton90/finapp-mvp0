@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { AUTH_PRIMARY_STYLE } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
 import { AuthApiError, requestPasswordReset } from "@/lib/auth-api";
+import { formatWaitTime } from "@/lib/wait-time";
 import { ACCENT_FILL_LIGHT_SOLID, ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK, RED } from "@/lib/colors";
 
 export function CabinetPasswordCard({
@@ -67,7 +68,7 @@ export function CabinetPasswordCard({
           disabled={!canSend || isSending || cooldown > 0}
           onClick={sendLink}
         >
-          {isSending ? "Отправляем…" : cooldown > 0 ? `Повторить через ${cooldown} с` : "Изменить пароль"}
+          {isSending ? "Отправляем…" : cooldown > 0 ? `Повторить через ${formatWaitTime(cooldown)}` : "Изменить пароль"}
         </Button>
       </div>
       {linkRequested && (

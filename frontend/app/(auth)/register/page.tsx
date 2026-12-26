@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { AuthInput } from "@/components/ui/auth-input";
 import { ACCENT, ACCENT_FILL_LIGHT, RED } from "@/lib/colors";
 import { AuthApiError, requestRegistrationCode, resendRegistrationCode, verifyRegistrationCode } from "@/lib/auth-api";
+import { formatWaitTime } from "@/lib/wait-time";
 import {
   isValidEmail,
   normalizeEmail,
@@ -238,7 +239,7 @@ export default function RegisterPage() {
               {isResending
                 ? "Отправляем..."
                 : resendIn > 0
-                  ? `Отправить код повторно через ${resendIn} с`
+                  ? `Отправить код повторно через ${formatWaitTime(resendIn)}`
                   : "Отправить код повторно"}
             </button>
             <button

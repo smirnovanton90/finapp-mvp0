@@ -8,6 +8,7 @@ import { AuthInput } from "@/components/ui/auth-input";
 import { ACCENT, ACCENT_FILL_LIGHT, RED } from "@/lib/colors";
 import { AuthApiError, requestPasswordReset } from "@/lib/auth-api";
 import { isValidEmail, normalizeEmail } from "@/lib/auth-validation";
+import { formatWaitTime } from "@/lib/wait-time";
 
 export default function ForgotPasswordPage() {
   const [step, setStep] = useState<"form" | "sent">("form");
@@ -125,7 +126,7 @@ export default function ForgotPasswordPage() {
             {isSubmitting
               ? "Отправляем..."
               : cooldown > 0
-                ? `Отправить ещё раз через ${cooldown} с`
+                ? `Отправить ещё раз через ${formatWaitTime(cooldown)}`
                 : "Отправить ещё раз"}
           </Button>
           <button

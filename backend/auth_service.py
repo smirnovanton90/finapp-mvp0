@@ -18,6 +18,23 @@ class RateLimitExceeded(Exception):
         self.retry_after = max(1, int(retry_after))
 
 
+def _plural_ru(value: int, one: str, few: str, many: str) -> str:
+    if value % 10 == 1 and value % 100 != 11:
+        return one
+    if value % 10 in (2, 3, 4) and value % 100 not in (12, 13, 14):
+        return few
+    return many
+
+
+def format_retry_after(seconds: int) -> str:
+    """Человекочитаемое ожидание: до минуты — секунды, дальше — минуты."""
+    total = max(1, int(seconds))
+    if total < 60:
+        return f"{total} {_plural_ru(total, 'секунду', 'секунды', 'секунд')}"
+    minutes = math.ceil(total / 60)
+    return f"{minutes} {_plural_ru(minutes, 'минуту', 'минуты', 'минут')}"
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 

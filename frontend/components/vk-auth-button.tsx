@@ -2,6 +2,8 @@
 
 import { getProviders, signIn } from "next-auth/react";
 import { useEffect, useState } from "react";
+import { YANDEX_BUTTON_STYLE } from "@/components/auth-shell";
+import { VkIdIcon } from "@/components/oauth-provider-icon";
 
 export function useVkIdAvailable() {
   const [available, setAvailable] = useState(false);
@@ -32,7 +34,8 @@ export function VkAuthButton({
       <button
         type="button"
         disabled={pending}
-        className="h-[50px] w-full rounded-[10px] bg-[#0077ff] px-4 text-[15px] font-medium text-white hover:bg-[#0067dc] disabled:opacity-70 md:h-12"
+        className="flex h-[50px] w-full items-center justify-center gap-2.5 rounded-[10px] px-4 text-[15px] font-medium text-white transition-[background] duration-1000 ease-[ease] [background:var(--yandex-bg)] hover:[background:var(--yandex-bg-hover)] disabled:opacity-70 md:h-12"
+        style={YANDEX_BUTTON_STYLE}
         onClick={async () => {
           setFailed(false);
           setPending(true);
@@ -44,12 +47,10 @@ export function VkAuthButton({
           }
         }}
       >
+        <VkIdIcon className="size-6 shrink-0" />
         {pending ? "Переходим в VK…" : label}
       </button>
       {failed && <p role="alert" className="text-center text-sm text-red-300">Не удалось открыть VK.</p>}
-      <p className="text-center text-xs text-white/70">
-        VK передаёт ФИНАТИК идентификатор аккаунта, имя и адрес почты, если он доступен.
-      </p>
     </div>
   );
 }

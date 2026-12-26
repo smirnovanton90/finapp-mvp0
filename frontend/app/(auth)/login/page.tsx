@@ -125,8 +125,7 @@ function LoginForm() {
       </form>
 
       <AuthTextLink href="/register" muted="Нет аккаунта?" label="Зарегистрируйтесь" />
-      <div className="w-full space-y-3">
-        <p className="text-center text-sm text-white/75">Войти с помощью</p>
+      <div className="w-full space-y-3 pt-8">
         <YandexAuthButton
           onClick={async () => {
             setError(null);

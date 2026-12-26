@@ -1,10 +1,10 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { BrandIcon } from "@/components/brand-icon";
 import { Finatik3DMark } from "@/components/finatik-3d-mark";
+import { YandexIdIcon } from "@/components/oauth-provider-icon";
 import { ACCENT, SIDEBAR_TEXT_INACTIVE } from "@/lib/colors";
 import { APP_BG_START, AUTH_WINDOW_GRADIENT } from "@/lib/gradients";
 import { cn } from "@/lib/utils";
@@ -104,7 +104,7 @@ export function AuthTextLink({
   );
 }
 
-const YANDEX_BUTTON_STYLE = {
+export const YANDEX_BUTTON_STYLE = {
   "--yandex-bg":
     "linear-gradient(135deg, rgba(72, 59, 166, 0.72) 0%, rgba(108, 93, 215, 0.5) 57%, rgba(108, 93, 215, 0.5) 79%, rgba(148, 135, 243, 0.62) 100%)",
   "--yandex-bg-hover":
@@ -119,14 +119,7 @@ export function YandexAuthButton({ onClick }: { onClick: () => void }) {
       className="flex h-[50px] w-full items-center justify-center gap-2.5 rounded-[10px] px-4 text-[15px] font-medium text-white transition-[background] duration-1000 ease-[ease] [background:var(--yandex-bg)] hover:[background:var(--yandex-bg-hover)] md:h-12"
       style={YANDEX_BUTTON_STYLE}
     >
-      <Image
-        src="/images/counterparties/counterparty-7736207543.png"
-        alt=""
-        width={20}
-        height={20}
-        className="size-5 shrink-0 rounded-full"
-        aria-hidden
-      />
+      <YandexIdIcon className="size-6 shrink-0" />
       Войти через Яндекс
     </button>
   );

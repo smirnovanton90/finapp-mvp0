@@ -4,6 +4,7 @@ import { signIn } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { AuthOtpInput } from "@/components/auth-otp-input";
+import { VkAuthButton } from "@/components/vk-auth-button";
 import { AuthShell, AuthTextLink, AUTH_PRIMARY_STYLE } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
 import { AuthInput } from "@/components/ui/auth-input";
@@ -198,6 +199,7 @@ export default function RegisterPage() {
             </Button>
           </form>
           <AuthTextLink href="/login" muted="Есть аккаунт?" label="Войти" />
+          <VkAuthButton label="Зарегистрироваться через VK ID" />
         </>
       )}
 

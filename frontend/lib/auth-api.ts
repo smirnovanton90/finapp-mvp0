@@ -99,3 +99,7 @@ export function requestEmailChangeCode(newEmail: string, currentPassword: string
 export function confirmEmailChange(code: string) {
   return postJson<AuthMessage>("/users/me/email/confirm", { code }, { authenticated: true });
 }
+
+export function unlinkVkId(password: string) {
+  return postJson<AuthMessage>("/users/me/vk/unlink", { password }, { authenticated: true });
+}

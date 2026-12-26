@@ -9,11 +9,17 @@ import { Button } from "@/components/ui/button";
 import { AuthInput } from "@/components/ui/auth-input";
 import { ACCENT, ACCENT_FILL_LIGHT, RED } from "@/lib/colors";
 import { isValidEmail, normalizeEmail } from "@/lib/auth-validation";
+import { VkAuthButton } from "@/components/vk-auth-button";
 
 const YANDEX_LOGIN_ERROR =
   "Не удалось войти через Яндекс. Проверьте доступ к почте в Яндекс ID или войдите по email и паролю.";
 
 function initialLoginError(authError: string | null): string | null {
+  if (authError === "VK-cancelled") return "Вход через VK ID отменён.";
+  if (authError === "VK-email-conflict") {
+    return "Этот email уже используется. Войдите в существующий аккаунт и привяжите VK ID в профиле.";
+  }
+  if (authError === "VK-failed") return "Не удалось войти через VK ID. Попробуйте ещё раз.";
   if (authError === "SessionExpired") return "Сессия завершена. Войдите снова.";
   if (authError && authError !== "CredentialsSignin") return YANDEX_LOGIN_ERROR;
   return null;
@@ -125,6 +131,7 @@ function LoginForm() {
           }
         }}
       />
+      <VkAuthButton />
     </AuthShell>
   );
 }

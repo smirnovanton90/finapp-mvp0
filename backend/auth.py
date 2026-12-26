@@ -324,6 +324,6 @@ def get_current_user(
         raise HTTPException(status_code=401, detail="User not found")
     if ver != int(user.token_version or 0):
         raise HTTPException(status_code=401, detail="Token revoked")
-    if not user.email or user.email_verified_at is None:
+    if not user.vk_id and (not user.email or user.email_verified_at is None):
         raise HTTPException(status_code=401, detail="Email is not verified")
     return user

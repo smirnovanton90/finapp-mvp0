@@ -58,13 +58,17 @@ from schemas import (
     AuthRegisterVerifyCode,
     AuthResponse,
     AuthUserOut,
+    CurrentPasswordIn,
     EmailChangeConfirmIn,
     EmailChangeRequestIn,
     PasswordResetConfirmIn,
     PasswordResetValidateIn,
     PasswordResetValidateOut,
     YandexExchangeIn,
+    VkExchangeIn,
+    VkLinkIn,
 )
+from vk_id import VkIdError, get_vk_profile
 
 router = APIRouter(tags=["auth"])
 
@@ -153,6 +157,124 @@ def _token_response(user: User) -> AuthResponse:
 
 def _code_hash(code: str) -> str:
     return hash_auth_secret(code.strip(), "email-verify")
+
+
+def _vk_profile(payload: VkExchangeIn, *, linking: bool = False) -> dict:
+    if not settings.vk_id_client_id:
+        raise _auth_error(503, "VK_DISABLED", "Вход через VK ID недоступен.")
+    provider = "vk-link" if linking else "vk"
+    redirect_uri = f"{settings.frontend_public_url.rstrip('/')}/api/auth/callback/{provider}"
+    try:
+        return get_vk_profile(
+            client_id=settings.vk_id_client_id,
+            redirect_uri=redirect_uri,
+            code=payload.code,
+            device_id=payload.device_id,
+            state=payload.state,
+            code_verifier=payload.code_verifier,
+        )
+    except VkIdError:
+        raise _auth_error(401, "VK_FAILED", "Не удалось подтвердить вход через VK ID.") from None
+
+
+@router.post("/auth/vk/exchange", response_model=AuthResponse)
+def vk_exchange(payload: VkExchangeIn, db: Session = Depends(get_db)):
+    profile = _vk_profile(payload)
+    subject = str(profile["user_id"])
+    stmt = select(User).where(User.vk_id == subject)
+    user = db.scalar(stmt)
+    if user is not None:
+        return _token_response(user)
+
+    # VK's email can signal a possible existing account. Finatic verifies
+    # mailbox ownership separately before enabling password recovery.
+    email = profile.get("email")
+    if isinstance(email, str) and is_valid_email(email) and _find_user_by_email(db, normalize_email(email)):
+        raise _auth_error(409, "VK_EMAIL_CONFLICT", "Войдите в существующий аккаунт и привяжите VK ID в профиле.")
+
+    first_name = profile.get("first_name")
+    name = first_name.strip()[:100] if isinstance(first_name, str) else None
+    user = User(vk_id=subject, name=name, first_name=name)
+    db.add(user)
+    try:
+        db.flush()
+        db.add(OnboardingState(user_id=user.id, device_type="WEB", status="PENDING"))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        user = db.scalar(stmt)
+        if user is None:
+            raise
+    return _token_response(user)
+
+
+def _require_current_password(db: Session, user: User, password: str) -> None:
+    _enforce_limit(db, action="vk_reauth", raw_key=str(user.id), limit=10, window_seconds=900)
+    if not user.password_hash or not user.email_verified or not verify_password(password, user.password_hash):
+        raise _auth_error(401, "INVALID_PASSWORD", "Неверный текущий пароль.")
+
+
+def _vk_grant_signature(user: User, expires: int) -> str:
+    return hash_auth_secret(f"{user.id}:{user.token_version}:{expires}", "vk-link")
+
+
+@router.post("/users/me/vk/prepare")
+def prepare_vk_link(
+    payload: CurrentPasswordIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not settings.vk_id_client_id:
+        raise _auth_error(503, "VK_DISABLED", "Вход через VK ID недоступен.")
+    _require_current_password(db, user, payload.password)
+    expires = int(utcnow().timestamp()) + 600
+    return {"grant": f"{expires}.{_vk_grant_signature(user, expires)}"}
+
+
+@router.post("/users/me/vk/link", response_model=AuthResponse)
+def link_vk(
+    payload: VkLinkIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    expiration, _, signature = payload.grant.partition(".")
+    if not expiration.isascii() or not expiration.isdecimal():
+        raise _auth_error(401, "VK_REAUTH", "Подтвердите пароль ещё раз.")
+    expires = int(expiration)
+    if expires <= utcnow().timestamp() or not hmac.compare_digest(
+        _vk_grant_signature(user, expires).encode(), signature.encode()
+    ):
+        raise _auth_error(401, "VK_REAUTH", "Подтвердите пароль ещё раз.")
+    subject = str(_vk_profile(payload, linking=True)["user_id"])
+    # Refresh the row after the external request, under lock, in case a
+    # concurrent password reset or another link changed it.
+    db.refresh(user, with_for_update=True)
+    if not hmac.compare_digest(_vk_grant_signature(user, expires).encode(), signature.encode()):
+        raise _auth_error(401, "VK_REAUTH", "Подтвердите пароль ещё раз.")
+    if user.vk_id and user.vk_id != subject:
+        raise _auth_error(409, "VK_ALREADY_LINKED", "Сначала отвяжите текущий VK ID.")
+    user.vk_id = subject
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise _auth_error(409, "VK_ALREADY_USED", "Этот VK ID уже привязан к другому профилю.") from None
+    return _token_response(user)
+
+
+@router.post("/users/me/vk/unlink", response_model=AuthMessageOut)
+def unlink_vk(
+    payload: CurrentPasswordIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_current_password(db, user, payload.password)
+    db.refresh(user, with_for_update=True)
+    if not user.has_password or not user.email_verified or not verify_password(payload.password, user.password_hash):
+        raise _auth_error(401, "INVALID_PASSWORD", "Неверный текущий пароль.")
+    user.vk_id = None
+    db.commit()
+    return AuthMessageOut(message="VK ID отвязан.")
 
 
 def _reset_hash(token: str) -> str:
@@ -598,9 +720,10 @@ def email_change_request_code(
         raise _auth_error(400, "INVALID_EMAIL", "Введите корректный адрес электронной почты.")
     if normalize_email(user.email) == new_email:
         raise _auth_error(400, "SAME_EMAIL", "Этот адрес уже указан в профиле.")
-    if not payload.current_password or not verify_password(
+    initial_vk_email = bool(user.vk_id and not user.email and not user.password_hash)
+    if not initial_vk_email and (not payload.current_password or not verify_password(
         payload.current_password, user.password_hash
-    ):
+    )):
         raise _auth_error(400, "INVALID_PASSWORD", "Неверный текущий пароль.")
     conflict = _find_user_by_email(db, new_email)
     if conflict is not None and conflict.id != user.id:

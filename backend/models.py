@@ -31,6 +31,7 @@ class User(Base):
     login: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
     password_hash: Mapped[str | None] = mapped_column(String(256), nullable=True)
     yandex_id: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
+    vk_id: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
     email: Mapped[str | None] = mapped_column(String(320), nullable=True)
     email_verified_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
@@ -224,6 +225,10 @@ class User(Base):
     @property
     def yandex_linked(self) -> bool:
         return bool(self.yandex_id)
+
+    @property
+    def vk_linked(self) -> bool:
+        return bool(self.vk_id)
 
 
 class AiProviderConnection(Base):

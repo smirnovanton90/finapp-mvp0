@@ -62,6 +62,7 @@ class Settings(BaseSettings):
     public_base_url: str = "http://localhost:8000"
     # Web app origin for MCP OAuth login/consent UI (AuthShell + NextAuth session).
     frontend_public_url: str = "http://localhost:3000"
+    vk_id_client_id: str = ""
 
     # Email auth: OTP / reset link lifetime, cooldowns and limits.
     email_verification_ttl_seconds: int = 900

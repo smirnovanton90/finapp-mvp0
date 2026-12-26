@@ -69,6 +69,7 @@ import { useAccountingStart } from "@/components/accounting-start-context";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { RestoreFromBackupModal } from "@/components/restore-from-backup-modal";
 import { CabinetEmailCard } from "@/components/cabinet-email-card";
+import { CabinetSignInMethods } from "@/components/cabinet-sign-in-methods";
 import { CabinetPasswordCard } from "@/components/cabinet-password-card";
 import { TbankInvestConnectModal } from "@/components/tbank-invest-connect-modal";
 import { buildExportCsv } from "@/lib/data-export-import";
@@ -977,6 +978,12 @@ export default function CabinetPage() {
             }
           >
             <CabinetEmailCard profile={profile} onUpdated={setProfile} />
+          </CabinetCard>
+        )}
+
+        {profile && (
+          <CabinetCard title="Способы входа">
+            <CabinetSignInMethods key={profile.id} profile={profile} onUpdated={setProfile} />
           </CabinetCard>
         )}
 

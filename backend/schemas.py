@@ -99,6 +99,21 @@ class YandexExchangeIn(BaseModel):
     access_token: str = Field(min_length=1, max_length=4096)
 
 
+class VkExchangeIn(BaseModel):
+    code: str = Field(min_length=1, max_length=4096)
+    device_id: str = Field(min_length=1, max_length=512)
+    state: str = Field(min_length=1, max_length=512)
+    code_verifier: str = Field(min_length=43, max_length=128, pattern=r"^[A-Za-z0-9._~-]+$")
+
+
+class VkLinkIn(VkExchangeIn):
+    grant: str = Field(min_length=1, max_length=128)
+
+
+class CurrentPasswordIn(BaseModel):
+    password: str = Field(min_length=1, max_length=128)
+
+
 class EmailChangeRequestIn(BaseModel):
     new_email: str = Field(min_length=3, max_length=320)
     current_password: str | None = Field(default=None, max_length=128)
@@ -120,6 +135,7 @@ class UserMeOut(BaseModel):
     email_source: str | None = None
     has_password: bool = False
     yandex_linked: bool = False
+    vk_linked: bool = False
     name: str | None
     first_name: str | None
     birth_date: date | None

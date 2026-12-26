@@ -31,6 +31,7 @@ services:
       AUTH_SECRET: ${LOCAL_AUTH_SECRET:?Run start-local.sh first}
       PUBLIC_BASE_URL: http://localhost:8000
       FRONTEND_PUBLIC_URL: http://localhost:3000
+      VK_ID_CLIENT_ID: ${VK_ID_CLIENT_ID:-}
       MCP_AUTH_DISABLED: 'false'
       INTEGRATIONS_ENABLED: ${INTEGRATIONS_ENABLED:-false}
       PYTHONDONTWRITEBYTECODE: '1'
@@ -61,6 +62,7 @@ services:
         RUN npm ci
     environment:
       NEXTAUTH_URL: http://localhost:3000
+      VK_ID_CLIENT_ID: ${VK_ID_CLIENT_ID:-}
       NEXTAUTH_SECRET: ${LOCAL_NEXTAUTH_SECRET:?Run start-local.sh first}
       NEXT_PUBLIC_BACKEND_URL: http://localhost:8000
       BACKEND_URL: http://backend:8000

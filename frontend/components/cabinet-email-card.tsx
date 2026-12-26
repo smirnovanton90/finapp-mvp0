@@ -42,6 +42,7 @@ export function CabinetEmailCard({
 
   const isYandexEmail = Boolean(profile.yandex_linked || profile.email_source === "YANDEX");
   const isEmailVerified = isYandexEmail || profile.email_verified;
+  const addingVkEmail = Boolean(profile.vk_linked && !profile.email && !profile.has_password);
 
   function resetFlow() {
     setMode("idle");
@@ -62,7 +63,7 @@ export function CabinetEmailCard({
       setError("Введите корректный адрес электронной почты");
       return;
     }
-    if (!currentPassword) {
+    if (!addingVkEmail && !currentPassword) {
       setError("Введите текущий пароль");
       return;
     }
@@ -165,7 +166,7 @@ export function CabinetEmailCard({
               setMode("form");
             }}
           >
-            Изменить почту
+            {addingVkEmail ? "Добавить почту" : "Изменить почту"}
           </Button>
         )}
       </div>
@@ -197,13 +198,13 @@ export function CabinetEmailCard({
             value={newEmail}
             onChange={(event) => setNewEmail(event.target.value)}
           />
-          <TextField
+          {!addingVkEmail && <TextField
             label="Текущий пароль"
             type="password"
             autoComplete="current-password"
             value={currentPassword}
             onChange={(event) => setCurrentPassword(event.target.value)}
-          />
+          />}
           <div className="flex flex-col gap-2 sm:flex-row">
             <Button
               type="submit"

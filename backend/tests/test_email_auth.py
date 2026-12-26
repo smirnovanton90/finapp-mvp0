@@ -170,6 +170,59 @@ class EmailAuthTests(unittest.TestCase):
 
     # --- registration / login -------------------------------------------
 
+    def test_vk_registration_and_repeat_login_without_a_verified_email(self):
+        payload = {"code": "code", "device_id": "device", "state": "state", "code_verifier": "v" * 43}
+        profile = {"user_id": 101, "first_name": "Анна", "email": "new@gmail.com"}
+        with patch.object(auth_router, "_vk_profile", return_value=profile):
+            first = self.client.post("/auth/vk/exchange", json=payload)
+            second = self.client.post("/auth/vk/exchange", json=payload)
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(second.status_code, 200, second.text)
+        self.assertEqual(first.json()["user"]["id"], second.json()["user"]["id"])
+        self.assertIsNone(first.json()["user"]["email"])
+        headers = {"Authorization": f"Bearer {first.json()['access_token']}"}
+        self.assertEqual(self.client.get("/test/me", headers=headers).status_code, 200)
+        rejected = self.client.post("/users/me/vk/unlink", json={"password": PASSWORD}, headers=headers)
+        self.assertEqual(rejected.status_code, 401, rejected.text)
+        requested = self.client.post(
+            "/users/me/email/request-code", json={"new_email": "new@gmail.com"}, headers=headers
+        )
+        self.assertEqual(requested.status_code, 202, requested.text)
+        confirmed = self.client.post(
+            "/users/me/email/confirm", json={"code": self._code_from("email_change_code")}, headers=headers
+        )
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        self.assertEqual(self.client.get("/test/me", headers=headers).json()["email"], "new@gmail.com")
+
+    def test_vk_conflicting_email_requires_explicit_link_and_supports_unlink(self):
+        email = "vk-link@gmail.com"
+        self._register(email)
+        token = self._login(email)
+        headers = {"Authorization": f"Bearer {token}"}
+        user_id = self.client.get("/test/me", headers=headers).json()["id"]
+        payload = {"code": "code", "device_id": "device", "state": "state", "code_verifier": "v" * 43}
+        profile = {"user_id": 202, "email": email}
+        with (
+            patch.object(settings, "vk_id_client_id", "123"),
+            patch.object(auth_router, "_vk_profile", return_value=profile),
+        ):
+            result = self.client.post("/auth/vk/exchange", json=payload)
+            self.assertEqual(result.status_code, 409, result.text)
+            grant = self.client.post("/users/me/vk/prepare", json={"password": PASSWORD}, headers=headers)
+            self.assertEqual(grant.status_code, 200, grant.text)
+            result = self.client.post(
+                "/users/me/vk/link", json={**payload, "grant": grant.json()["grant"]}, headers=headers
+            )
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertEqual(result.json()["user"]["id"], user_id)
+            result = self.client.post("/auth/vk/exchange", json=payload)
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertEqual(result.json()["user"]["id"], user_id)
+            result = self.client.post("/users/me/vk/unlink", json={"password": PASSWORD}, headers=headers)
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertEqual(self.client.post("/auth/vk/exchange", json=payload).status_code, 409)
+        self._login(email)
+
     def test_registration_requires_code_and_then_allows_email_login(self):
         email = "New.User+tag@Example.com"
         res = self.client.post(

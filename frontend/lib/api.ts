@@ -476,6 +476,7 @@ export type UserMeOut = {
   email_source?: string | null;
   has_password?: boolean;
   yandex_linked?: boolean;
+  vk_linked?: boolean;
   name: string | null;
   first_name: string | null;
   birth_date: string | null;

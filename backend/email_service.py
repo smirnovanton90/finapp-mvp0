@@ -18,8 +18,27 @@ from config import settings
 
 logger = logging.getLogger(__name__)
 
-BRAND_LOGO_CID = "finatik-brand@finatik.ru"
-_BRAND_LOGO_PATH = Path(__file__).resolve().parent / "assets" / "email" / "finatik-brand.png"
+BRAND_ICON_CID = "finatik-icon@finatik.ru"
+_BRAND_ICON_PATH = Path(__file__).resolve().parent / "assets" / "email" / "finatik-icon.png"
+
+# Палитра письма. Карточка всегда тёмная, поэтому она одинаково читаема
+# в светлой и тёмной теме почтовых клиентов (Gmail, Thunderbird и др.).
+OUTER_BG = "#FFFFFF"
+CARD_BG = "#17132B"
+CARD_BORDER = "#3D3175"
+HEADING = "#FFFFFF"
+TEXT = "#DAD6EA"
+MUTED = "#A9A3C2"
+FOOTER = "#918AB0"
+LINK = "#C4B5FF"
+BUTTON_BG = "#6C5DD7"
+BUTTON_BORDER = "#8474EE"
+CODE_BG = "#2B2354"
+CODE_BORDER = "#4B3B91"
+CODE_TEXT = "#FFFFFF"
+
+_BRAND_FONT_STACK = "'CodecProVariable', 'Segoe UI', Arial, Helvetica, sans-serif"
+_BODY_FONT_STACK = "Arial, Helvetica, sans-serif"
 
 
 class EmailDeliveryError(Exception):
@@ -41,30 +60,120 @@ def _frontend_url(path: str) -> str:
     return f"{(settings.frontend_public_url or 'http://localhost:3000').rstrip('/')}{path}"
 
 
+def _brand_header_html() -> str:
+    return f"""
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
+      <tr>
+        <td valign="middle" style="padding:0 14px 0 0;">
+          <img src="cid:{BRAND_ICON_CID}" width="42" height="42" alt=""
+               style="display:block;width:42px;height:42px;border:0;outline:none;text-decoration:none;">
+        </td>
+        <td valign="middle" style="font-family:{_BRAND_FONT_STACK};font-size:30px;line-height:34px;font-weight:700;letter-spacing:0.01em;color:{HEADING};mso-line-height-rule:exactly;">
+          ФИНАТИК
+        </td>
+      </tr>
+    </table>
+    """
+
+
+def _button_html(url: str, label: str) -> str:
+    safe_url = html.escape(url, quote=True)
+    return f"""
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;margin:0 0 20px;">
+      <tr>
+        <td align="center" bgcolor="{BUTTON_BG}"
+            style="background-color:{BUTTON_BG};border:1px solid {BUTTON_BORDER};border-radius:10px;mso-padding-alt:14px 22px;">
+          <a href="{safe_url}" target="_blank" rel="noopener"
+             style="display:inline-block;padding:14px 22px;border-radius:10px;background-color:{BUTTON_BG};color:#FFFFFF;font-family:{_BODY_FONT_STACK};font-size:15px;line-height:20px;font-weight:700;text-decoration:none;">
+            {html.escape(label)}
+          </a>
+        </td>
+      </tr>
+    </table>
+    """
+
+
 def _layout(title: str, body_html: str) -> str:
+    font_url = html.escape(
+        _frontend_url("/fonts/3_CodecProVariable-Regular.ttf"), quote=True
+    )
     return f"""<!doctype html>
 <html lang="ru">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{html.escape(title)}</title></head>
-<body style="margin:0;padding:24px;background:#f4f4f7;font-family:Arial,Helvetica,sans-serif;color:#1c1b22;">
-  <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;padding:32px;">
-    <img src="cid:{BRAND_LOGO_CID}" width="250" height="50" alt="ФИНАТИК"
-         style="display:block;width:250px;max-width:100%;height:auto;border:0;outline:none;text-decoration:none;margin:0 0 24px;">
-    {body_html}
-    <p style="margin:28px 0 0;font-size:12px;line-height:1.5;color:#8b8a96;">
-      Это автоматическое письмо. Не отвечайте на него.
-    </p>
-  </div>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="supported-color-schemes" content="light dark">
+  <title>{html.escape(title)}</title>
+  <style>
+    @font-face {{
+      font-family: 'CodecProVariable';
+      src: url('{font_url}') format('truetype');
+      font-weight: 100 900;
+      font-style: normal;
+      font-display: swap;
+    }}
+  </style>
+</head>
+<body style="margin:0;padding:0;background-color:{OUTER_BG};font-family:{_BODY_FONT_STACK};color:{TEXT};" bgcolor="{OUTER_BG}">
+  <center style="width:100%;background-color:{OUTER_BG};" bgcolor="{OUTER_BG}">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+           bgcolor="{OUTER_BG}" style="width:100%;background-color:{OUTER_BG};border-collapse:collapse;">
+      <tr>
+        <td align="center" style="padding:24px 12px;">
+          <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0"
+                 bgcolor="{CARD_BG}"
+                 style="width:100%;max-width:600px;background-color:{CARD_BG};border:1px solid {CARD_BORDER};border-radius:16px;border-collapse:separate;">
+            <tr>
+              <td bgcolor="{CARD_BG}" style="padding:32px 32px 0 32px;background-color:{CARD_BG};">
+                {_brand_header_html()}
+              </td>
+            </tr>
+            <tr>
+              <td bgcolor="{CARD_BG}"
+                  style="padding:24px 32px 0 32px;background-color:{CARD_BG};color:{TEXT};font-family:{_BODY_FONT_STACK};font-size:15px;line-height:1.55;">
+                {body_html}
+              </td>
+            </tr>
+            <tr>
+              <td bgcolor="{CARD_BG}"
+                  style="padding:24px 32px 32px 32px;background-color:{CARD_BG};color:{FOOTER};font-family:{_BODY_FONT_STACK};font-size:12px;line-height:1.5;">
+                Это автоматическое письмо. Не отвечайте на него.
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </center>
 </body>
 </html>"""
 
 
-def _code_html(code: str, ttl_minutes: int) -> str:
+def _code_html(
+    title: str,
+    code: str,
+    ttl_minutes: int,
+    *,
+    intro: str,
+    footnote: str,
+) -> str:
     return f"""
-    <h1 style="margin:0 0 12px;font-size:24px;line-height:1.25;">Подтверждение почты</h1>
-    <p style="margin:0 0 20px;font-size:15px;line-height:1.5;">Введите этот код на странице регистрации:</p>
-    <div style="font-size:34px;letter-spacing:8px;font-weight:700;text-align:center;padding:16px 8px;border-radius:12px;background:#f0edff;color:#241b6b;">{html.escape(code)}</div>
-    <p style="margin:20px 0 0;font-size:14px;line-height:1.5;">Код действует {ttl_minutes} мин. Если вы не регистрировались в ФИНАТИК, просто удалите письмо.</p>
+    <h1 style="margin:0 0 12px;font-family:{_BODY_FONT_STACK};font-size:24px;line-height:1.25;font-weight:700;color:{HEADING};">
+      {html.escape(title)}
+    </h1>
+    <p style="margin:0 0 20px;font-size:15px;line-height:1.55;color:{TEXT};">{html.escape(intro)}</p>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;margin:0 0 20px;">
+      <tr>
+        <td align="center" bgcolor="{CODE_BG}"
+            style="padding:16px 8px;background-color:{CODE_BG};border:1px solid {CODE_BORDER};border-radius:12px;font-family:{_BODY_FONT_STACK};font-size:34px;line-height:40px;font-weight:700;letter-spacing:8px;color:{CODE_TEXT};mso-line-height-rule:exactly;">
+          {html.escape(code)}
+        </td>
+      </tr>
+    </table>
+    <p style="margin:0 0 8px;font-size:14px;line-height:1.55;color:{TEXT};">
+      Код действует {ttl_minutes} мин. {html.escape(footnote)}
+    </p>
     """
 
 
@@ -75,11 +184,18 @@ def build_verification_email(to: str, code: str) -> OutboundEmail:
         f"Код подтверждения: {code}\n\n"
         f"Код действует {ttl_minutes} мин. Если вы не регистрировались, удалите это письмо."
     )
+    body = _code_html(
+        "Подтверждение почты",
+        code,
+        ttl_minutes,
+        intro="Введите этот код на странице регистрации:",
+        footnote="Если вы не регистрировались в ФИНАТИК, просто удалите письмо.",
+    )
     return OutboundEmail(
         to=to,
         subject="Код подтверждения ФИНАТИК",
         text=text,
-        html=_layout("Подтверждение почты", _code_html(code, ttl_minutes)),
+        html=_layout("Подтверждение почты", body),
         template="verify_email",
     )
 
@@ -91,11 +207,18 @@ def build_email_change_code_email(to: str, code: str) -> OutboundEmail:
         f"Код для подтверждения нового адреса: {code}\n\n"
         f"Код действует {ttl_minutes} мин. Если вы не запрашивали смену, удалите это письмо."
     )
+    body = _code_html(
+        "Подтверждение новой почты",
+        code,
+        ttl_minutes,
+        intro="Введите этот код в личном кабинете, чтобы подтвердить новый адрес:",
+        footnote="Если вы не запрашивали смену почты, просто удалите письмо.",
+    )
     return OutboundEmail(
         to=to,
         subject="Подтверждение новой почты ФИНАТИК",
         text=text,
-        html=_layout("Подтверждение новой почты", _code_html(code, ttl_minutes)),
+        html=_layout("Подтверждение новой почты", body),
         template="email_change_code",
     )
 
@@ -106,6 +229,7 @@ def build_password_reset_email(
     ttl_minutes = max(1, settings.password_reset_ttl_seconds // 60)
     # Токен в fragment: не попадает в серверные логи, Referer и аналитику.
     link = _frontend_url(f"/reset-password#token={token}")
+    safe_link = html.escape(link, quote=True)
     text = (
         "Восстановление пароля в ФИНАТИК\n\n"
         f"Установить новый пароль: {link}\n\n"
@@ -113,11 +237,20 @@ def build_password_reset_email(
         "Если вы не запрашивали восстановление, ничего не делайте — пароль останется прежним."
     )
     body = f"""
-    <h1 style="margin:0 0 12px;font-size:24px;line-height:1.25;">Восстановление пароля</h1>
-    <p style="margin:0 0 20px;font-size:15px;line-height:1.5;">Нажмите на кнопку, чтобы задать новый пароль. Ссылка действует {ttl_minutes} мин и сработает один раз.</p>
-    <p style="margin:0 0 20px;"><a href="{html.escape(link)}" style="display:inline-block;padding:14px 22px;border-radius:10px;background:#6c5dd7;color:#ffffff;text-decoration:none;font-weight:700;">Установить новый пароль</a></p>
-    <p style="margin:0;font-size:13px;line-height:1.5;color:#6f6e7a;word-break:break-all;">Если кнопка не открывается, скопируйте ссылку в браузер:<br>{html.escape(link)}</p>
-    <p style="margin:18px 0 0;font-size:14px;line-height:1.5;">Если вы не запрашивали восстановление, ничего не делайте — пароль останется прежним.</p>
+    <h1 style="margin:0 0 12px;font-family:{_BODY_FONT_STACK};font-size:24px;line-height:1.25;font-weight:700;color:{HEADING};">
+      Восстановление пароля
+    </h1>
+    <p style="margin:0 0 20px;font-size:15px;line-height:1.55;color:{TEXT};">
+      Нажмите на кнопку, чтобы задать новый пароль. Ссылка действует {ttl_minutes} мин и сработает один раз.
+    </p>
+    {_button_html(link, "Установить новый пароль")}
+    <p style="margin:0 0 18px;font-size:13px;line-height:1.55;color:{MUTED};word-break:break-all;">
+      Если кнопка не открывается, скопируйте ссылку в браузер:<br>
+      <a href="{safe_link}" target="_blank" rel="noopener" style="color:{LINK};text-decoration:underline;">{html.escape(link)}</a>
+    </p>
+    <p style="margin:0;font-size:14px;line-height:1.55;color:{TEXT};">
+      Если вы не запрашивали восстановление, ничего не делайте — пароль останется прежним.
+    </p>
     """
     return OutboundEmail(
         to=to,
@@ -132,6 +265,7 @@ def build_password_reset_email(
 def build_password_changed_email(to: str) -> OutboundEmail:
     login_url = _frontend_url("/login")
     forgot_url = _frontend_url("/forgot-password")
+    safe_forgot_url = html.escape(forgot_url, quote=True)
     text = (
         "Пароль в ФИНАТИК изменён\n\n"
         "Если это были вы, просто войдите с новым паролем. Все прежние сессии завершены.\n\n"
@@ -140,10 +274,18 @@ def build_password_changed_email(to: str) -> OutboundEmail:
         f"{forgot_url} и обратитесь в поддержку."
     )
     body = f"""
-    <h1 style="margin:0 0 12px;font-size:24px;line-height:1.25;">Пароль изменён</h1>
-    <p style="margin:0 0 16px;font-size:15px;line-height:1.5;">Если это были вы, просто войдите с новым паролем. Все прежние сессии завершены.</p>
-    <p style="margin:0 0 16px;"><a href="{html.escape(login_url)}" style="display:inline-block;padding:14px 22px;border-radius:10px;background:#6c5dd7;color:#ffffff;text-decoration:none;font-weight:700;">Войти в ФИНАТИК</a></p>
-    <p style="margin:0;font-size:14px;line-height:1.5;">Если вы не меняли пароль, срочно запросите восстановление: <a href="{html.escape(forgot_url)}">{html.escape(forgot_url)}</a>, и обратитесь в поддержку.</p>
+    <h1 style="margin:0 0 12px;font-family:{_BODY_FONT_STACK};font-size:24px;line-height:1.25;font-weight:700;color:{HEADING};">
+      Пароль изменён
+    </h1>
+    <p style="margin:0 0 16px;font-size:15px;line-height:1.55;color:{TEXT};">
+      Если это были вы, просто войдите с новым паролем. Все прежние сессии завершены.
+    </p>
+    {_button_html(login_url, "Войти в ФИНАТИК")}
+    <p style="margin:0;font-size:14px;line-height:1.55;color:{TEXT};">
+      Если вы не меняли пароль, срочно запросите восстановление:
+      <a href="{safe_forgot_url}" target="_blank" rel="noopener" style="color:{LINK};text-decoration:underline;">{html.escape(forgot_url)}</a>,
+      и обратитесь в поддержку.
+    </p>
     """
     return OutboundEmail(
         to=to,
@@ -162,11 +304,17 @@ def build_email_changed_email(to: str, new_email: str, *, is_new_address: bool) 
         title = "Почта аккаунта изменена"
         intro = f"Почта вашего аккаунта ФИНАТИК изменена на {new_email}. Если это были не вы, обратитесь в поддержку."
     text = f"{title}\n\n{intro}\n\nЭто автоматическое письмо."
+    body = f"""
+    <h1 style="margin:0 0 12px;font-family:{_BODY_FONT_STACK};font-size:24px;line-height:1.25;font-weight:700;color:{HEADING};">
+      {html.escape(title)}
+    </h1>
+    <p style="margin:0 0 8px;font-size:15px;line-height:1.55;color:{TEXT};">{html.escape(intro)}</p>
+    """
     return OutboundEmail(
         to=to,
         subject=f"{title} — ФИНАТИК",
         text=text,
-        html=_layout(title, f'<h1 style="margin:0 0 12px;font-size:24px;">{html.escape(title)}</h1><p style="margin:0;font-size:15px;line-height:1.5;">{html.escape(intro)}</p>'),
+        html=_layout(title, body),
         template="email_changed_new" if is_new_address else "email_changed_old",
     )
 
@@ -174,6 +322,7 @@ def build_email_changed_email(to: str, new_email: str, *, is_new_address: bool) 
 def build_account_exists_email(to: str) -> OutboundEmail:
     login_url = _frontend_url("/login")
     forgot_url = _frontend_url("/forgot-password")
+    safe_forgot_url = html.escape(forgot_url, quote=True)
     text = (
         "Аккаунт ФИНАТИК уже существует\n\n"
         "Кто-то пытался зарегистрироваться с этим адресом. Если это были вы, войдите или восстановите пароль:\n"
@@ -181,11 +330,20 @@ def build_account_exists_email(to: str) -> OutboundEmail:
         "Если это были не вы, просто удалите письмо."
     )
     body = f"""
-    <h1 style="margin:0 0 12px;font-size:24px;line-height:1.25;">Аккаунт уже существует</h1>
-    <p style="margin:0 0 16px;font-size:15px;line-height:1.5;">Кто-то пытался зарегистрироваться с этим адресом. Если это были вы, войдите или восстановите пароль.</p>
-    <p style="margin:0 0 12px;"><a href="{html.escape(login_url)}" style="display:inline-block;padding:14px 22px;border-radius:10px;background:#6c5dd7;color:#ffffff;text-decoration:none;font-weight:700;">Войти</a></p>
-    <p style="margin:0;font-size:14px;line-height:1.5;">Забыли пароль? <a href="{html.escape(forgot_url)}">Восстановить доступ</a></p>
-    <p style="margin:16px 0 0;font-size:14px;line-height:1.5;">Если это были не вы, просто удалите письмо.</p>
+    <h1 style="margin:0 0 12px;font-family:{_BODY_FONT_STACK};font-size:24px;line-height:1.25;font-weight:700;color:{HEADING};">
+      Аккаунт уже существует
+    </h1>
+    <p style="margin:0 0 16px;font-size:15px;line-height:1.55;color:{TEXT};">
+      Кто-то пытался зарегистрироваться с этим адресом. Если это были вы, войдите или восстановите пароль.
+    </p>
+    {_button_html(login_url, "Войти")}
+    <p style="margin:0;font-size:14px;line-height:1.55;color:{TEXT};">
+      Забыли пароль?
+      <a href="{safe_forgot_url}" target="_blank" rel="noopener" style="color:{LINK};text-decoration:underline;">Восстановить доступ</a>
+    </p>
+    <p style="margin:16px 0 0;font-size:14px;line-height:1.55;color:{TEXT};">
+      Если это были не вы, просто удалите письмо.
+    </p>
     """
     return OutboundEmail(
         to=to,
@@ -214,13 +372,13 @@ def send_email_now(message: OutboundEmail) -> None:
     mime.set_content(message.text)
     mime.add_alternative(message.html, subtype="html")
     html_part = mime.get_body(preferencelist=("html",))
-    if html_part is not None and _BRAND_LOGO_PATH.is_file():
+    if html_part is not None and _BRAND_ICON_PATH.is_file():
         html_part.add_related(
-            _BRAND_LOGO_PATH.read_bytes(),
+            _BRAND_ICON_PATH.read_bytes(),
             maintype="image",
             subtype="png",
-            cid=f"<{BRAND_LOGO_CID}>",
-            filename="finatik-brand.png",
+            cid=f"<{BRAND_ICON_CID}>",
+            filename="finatik-icon.png",
             disposition="inline",
         )
 

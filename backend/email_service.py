@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.message import EmailMessage as MimeMessage
 from email.utils import formataddr, formatdate, make_msgid
-from pathlib import Path
 
 from fastapi import BackgroundTasks
 from sqlalchemy import update
@@ -18,8 +17,9 @@ from config import settings
 
 logger = logging.getLogger(__name__)
 
-BRAND_ICON_CID = "finatik-icon@finatik.ru"
-_BRAND_ICON_PATH = Path(__file__).resolve().parent / "assets" / "email" / "finatik-icon.png"
+# Иконка письма лежит в public-ассетах frontend и подключается по HTTPS.
+# Внешний URL не создаёт MIME-вложение, поэтому Gmail не показывает её как файл.
+_BRAND_ICON_URL_PATH = "/images/email/finatik-icon.png"
 
 # Палитра письма. Внешний фон прозрачный (без заливки), чтобы письмо
 # выглядело как отдельная тёмная карточка на фоне почтового клиента.
@@ -65,11 +65,12 @@ def _frontend_url(path: str) -> str:
 
 
 def _brand_header_html() -> str:
+    icon_url = html.escape(_frontend_url(_BRAND_ICON_URL_PATH), quote=True)
     return f"""
     <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
       <tr>
         <td valign="middle" style="padding:0 14px 0 0;">
-          <img src="cid:{BRAND_ICON_CID}" width="42" height="42" alt=""
+          <img src="{icon_url}" width="42" height="42" alt=""
                style="display:block;width:42px;height:42px;border:0;outline:none;text-decoration:none;">
         </td>
         <td valign="middle" style="font-family:{_BRAND_FONT_STACK};font-size:30px;line-height:34px;font-weight:700;letter-spacing:0.01em;color:{HEADING};mso-line-height-rule:exactly;">
@@ -380,16 +381,6 @@ def send_email_now(message: OutboundEmail) -> None:
         mime["Reply-To"] = settings.smtp_reply_to
     mime.set_content(message.text)
     mime.add_alternative(message.html, subtype="html")
-    html_part = mime.get_body(preferencelist=("html",))
-    if html_part is not None and _BRAND_ICON_PATH.is_file():
-        # Без filename/name: иначе Gmail показывает inline-иконку ещё и как файл вложения.
-        html_part.add_related(
-            _BRAND_ICON_PATH.read_bytes(),
-            maintype="image",
-            subtype="png",
-            cid=f"<{BRAND_ICON_CID}>",
-            disposition="inline",
-        )
 
     try:
         if settings.smtp_ssl:

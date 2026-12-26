@@ -72,6 +72,7 @@ const MARKET_VALUE_TYPE_CODES = new Set([
   "boat",
   "trailer",
   "special_vehicle",
+  "air_transport",
   "jewelry",
   "electronics",
   "art",

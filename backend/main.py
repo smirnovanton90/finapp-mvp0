@@ -719,7 +719,7 @@ def _default_primary_value_kind(type_code: str, kind: str) -> str:
     investment = {"deposit", "securities", "bonds", "etf", "bpif", "pif", "iis", "precious_metals", "crypto"}
     third_party_debt = {"loan_to_third_party", "counterparty_settlements"}
     real_estate = {"real_estate", "townhouse", "land_plot", "garage", "commercial_real_estate", "real_estate_share"}
-    transport = {"car", "motorcycle", "boat", "trailer", "special_vehicle"}
+    transport = {"car", "motorcycle", "boat", "trailer", "special_vehicle", "air_transport"}
     valuables = {"jewelry", "electronics", "art", "collectibles", "other_valuables"}
     pension = {"npf", "investment_life_insurance"}
     other_asset = {"business_share", "sole_proprietor", "other_asset"}

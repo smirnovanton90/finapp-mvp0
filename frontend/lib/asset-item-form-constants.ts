@@ -66,6 +66,7 @@ export const ASSET_TYPES = [
   { code: "boat", label: "Катер / лодка" },
   { code: "trailer", label: "Прицеп" },
   { code: "special_vehicle", label: "Спецтехника" },
+  { code: "air_transport", label: "Воздушный транспорт" },
   { code: "jewelry", label: "Драгоценности" },
   { code: "electronics", label: "Техника и электроника" },
   { code: "art", label: "Ценные предметы искусства" },
@@ -147,7 +148,7 @@ export function counterpartyHasSettlements(
 }
 const THIRD_PARTY_DEBT_TYPES = ["loan_to_third_party", "counterparty_settlements"];
 const REAL_ESTATE_TYPES = ["real_estate", "townhouse", "land_plot", "garage", "commercial_real_estate", "real_estate_share"];
-const TRANSPORT_TYPES = ["car", "motorcycle", "boat", "trailer", "special_vehicle"];
+const TRANSPORT_TYPES = ["car", "motorcycle", "boat", "trailer", "special_vehicle", "air_transport"];
 const VALUABLES_TYPES = ["jewelry", "electronics", "art", "collectibles", "other_valuables"];
 const PENSION_TYPES = ["npf", "investment_life_insurance"];
 const OTHER_ASSET_TYPES = ["business_share", "sole_proprietor", "other_asset"];

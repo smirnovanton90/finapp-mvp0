@@ -879,6 +879,7 @@ def _legacy_openai_tool_definitions(*, include_web: bool = False) -> list[dict[s
             "create_item",
             "Create account/asset/liability. type_code must be a catalog code: "
             "bank_card, bank_account, savings_account, deposit, brokerage, cash, car, "
+            "motorcycle, boat, trailer, special_vehicle, air_transport, "
             "real_estate, consumer_loan, car_loan, mortgage, securities, bonds, etf, bpif, pif, iis, crypto. "
             "MOEX items need instrument_id and position_lots. Crypto needs instrument_id and quantity_units. "
             "If the user only named a total value of stocks or bonds, record it on brokerage. "

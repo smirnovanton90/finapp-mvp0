@@ -261,6 +261,7 @@ const PROPERTY_TYPES = [
   "boat",
   "trailer",
   "special_vehicle",
+  "air_transport",
   "jewelry",
   "electronics",
   "art",

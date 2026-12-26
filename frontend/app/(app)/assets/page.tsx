@@ -19,6 +19,7 @@ import {
   Package,
   Pencil,
   PiggyBank,
+  Plane,
   Plus,
   Receipt,
   Trash2,
@@ -195,6 +196,7 @@ const ASSET_TYPES = [
   { code: "boat", label: "Катер / лодка" },
   { code: "trailer", label: "Прицеп" },
   { code: "special_vehicle", label: "Спецтехника" },
+  { code: "air_transport", label: "Воздушный транспорт" },
   { code: "jewelry", label: "Драгоценности" },
   { code: "electronics", label: "Техника и электроника" },
   { code: "art", label: "Ценные предметы искусства" },
@@ -266,7 +268,7 @@ const REAL_ESTATE_TYPES = [
   "commercial_real_estate",
   "real_estate_share",
 ];
-const TRANSPORT_TYPES = ["car", "motorcycle", "boat", "trailer", "special_vehicle"];
+const TRANSPORT_TYPES = ["car", "motorcycle", "boat", "trailer", "special_vehicle", "air_transport"];
 const VALUABLES_TYPES = ["jewelry", "electronics", "art", "collectibles", "other_valuables"];
 const PENSION_TYPES = ["npf", "investment_life_insurance"];
 const OTHER_ASSET_TYPES = ["business_share", "sole_proprietor", "other_asset"];
@@ -465,6 +467,7 @@ const TYPE_ICON_BY_CODE: Record<
   boat: Car,
   trailer: Car,
   special_vehicle: Car,
+  air_transport: Plane,
   jewelry: Package,
   electronics: Package,
   art: Package,

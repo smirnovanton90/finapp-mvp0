@@ -32,6 +32,7 @@ export const ITEM_TYPE_LABELS: Record<string, string> = {
   boat: "Катер / лодка",
   trailer: "Прицеп",
   special_vehicle: "Спецтехника",
+  air_transport: "Воздушный транспорт",
   jewelry: "Драгоценности",
   electronics: "Техника и электроника",
   art: "Ценные предметы искусства",

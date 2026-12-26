@@ -39,6 +39,7 @@ CAPITAL_POSITION_TYPE_CODES = frozenset(
         "boat",
         "trailer",
         "special_vehicle",
+        "air_transport",
         "jewelry",
         "art",
         "collectibles",

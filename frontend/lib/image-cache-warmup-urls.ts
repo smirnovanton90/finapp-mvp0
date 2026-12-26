@@ -20,6 +20,7 @@ import {
 } from "@/lib/image-paths";
 
 const ASSET_TYPE_CODES = [
+  "air_transport",
   "alimony_debt",
   "art",
   "bank_account",

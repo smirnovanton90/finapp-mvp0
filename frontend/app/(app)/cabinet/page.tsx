@@ -646,6 +646,34 @@ export default function CabinetPage() {
       ? null
       : profile?.photo_url ?? null;
 
+  useEffect(() => {
+    let active = true;
+    const refreshProviderProfile = async () => {
+      try {
+        const updated = await fetchUserMe();
+        if (!active) return;
+        setProfile(updated);
+        setFirstName(updated.first_name ?? "");
+        setBirthDate(updated.birth_date ?? "");
+        if (photoFile) return;
+        if (updated.photo_url && isUserPhotoEndpoint(updated.photo_url)) {
+          const blobUrl = await fetchUserPhotoAsBlob();
+          if (active) setPhotoPreview(blobUrl);
+          else if (blobUrl) URL.revokeObjectURL(blobUrl);
+        } else {
+          setPhotoPreview(updated.photo_url);
+        }
+      } catch {
+        // The cabinet keeps its existing data if refresh is unavailable.
+      }
+    };
+    window.addEventListener("finatic-profile-updated", refreshProviderProfile);
+    return () => {
+      active = false;
+      window.removeEventListener("finatic-profile-updated", refreshProviderProfile);
+    };
+  }, [photoFile]);
+
   const loadProfile = async () => {
     setLoading(true);
     setError(null);

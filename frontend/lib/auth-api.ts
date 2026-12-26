@@ -96,10 +96,39 @@ export function requestEmailChangeCode(newEmail: string, currentPassword: string
   );
 }
 
-export function confirmEmailChange(code: string) {
-  return postJson<AuthMessage>("/users/me/email/confirm", { code }, { authenticated: true });
+export function confirmEmailChange(code: string, expectedEmail?: string) {
+  return postJson<AuthMessage>("/users/me/email/confirm", { code, expected_email: expectedEmail }, { authenticated: true });
 }
 
 export function unlinkVkId(password: string) {
   return postJson<AuthMessage>("/users/me/vk/unlink", { password }, { authenticated: true });
+}
+
+export type ProfileReviewField = "first_name" | "birth_date" | "email" | "photo";
+export type ProfileReview = {
+  provider: "vk" | "yandex";
+  version: string;
+  password_required: boolean;
+  changes: Partial<Record<ProfileReviewField, { before: string | null; after: string }>>;
+};
+
+export async function fetchProfileReview(signal: AbortSignal): Promise<ProfileReview | null> {
+  const res = await authFetch(`${API_BASE}/users/me/provider-profile`, { cache: "no-store", signal });
+  if (!res.ok) throw await readAuthError(res);
+  return res.json();
+}
+
+export async function fetchReviewPortrait(review: ProfileReview, before: boolean, signal: AbortSignal) {
+  const path = before ? "/users/me/photo"
+    : `/users/me/provider-profile/${review.provider}/photo?version=${encodeURIComponent(review.version)}`;
+  const res = await authFetch(`${API_BASE}${path}`, { cache: "no-store", signal });
+  return res.ok ? URL.createObjectURL(await res.blob()) : null;
+}
+
+export function applyProfileReview(review: ProfileReview, fields: ProfileReviewField[], currentPassword?: string) {
+  return postJson<{ pending_email: string | null; retry_after_seconds?: number }>(
+    "/users/me/provider-profile/apply",
+    { provider: review.provider, version: review.version, fields, current_password: currentPassword },
+    { authenticated: true },
+  );
 }

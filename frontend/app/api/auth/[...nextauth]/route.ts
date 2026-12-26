@@ -2,6 +2,7 @@ import NextAuth, { type AuthOptions } from "next-auth";
 import YandexProvider from "next-auth/providers/yandex";
 import CredentialsProvider from "next-auth/providers/credentials";
 import { NextResponse, type NextRequest } from "next/server";
+import { ACCOUNT_LINK_PATH } from "@/lib/account-link-path";
 import {
   BACKEND_BASE, currentFinaticToken, linkCookie, MERGE_COOKIE, oauthError,
   providerCookieOptions, VK_CLIENT_ID, vkProvider, YANDEX_LINK_ENABLED,
@@ -57,7 +58,7 @@ const authOptions: AuthOptions = {
       // Scope: login:birthday — дата рождения (должна быть включена в OAuth-кабинете Яндекса).
       authorization: {
         url: "https://oauth.yandex.ru/authorize",
-        params: { scope: "login:info login:email login:birthday" },
+        params: { scope: "login:info login:email login:birthday login:avatar" },
       },
     }),
     CredentialsProvider({
@@ -141,7 +142,7 @@ async function handler(request: NextRequest, context: { params: Promise<{ nextau
     if (linking) {
       response.cookies.set(linkCookie(providerName), "", { ...linkOptions, maxAge: 0 });
       if (mergeGrant) response.cookies.set(MERGE_COOKIE, mergeGrant, {
-        ...providerCookieOptions("/api/account-link"), maxAge: 600,
+        ...providerCookieOptions(ACCOUNT_LINK_PATH), maxAge: 600,
       });
     }
     response.headers.set("Cache-Control", "no-store");

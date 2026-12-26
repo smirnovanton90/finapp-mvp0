@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hmac
 import secrets
-from datetime import timedelta
+from datetime import date, timedelta
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, Response
 from sqlalchemy import delete, func, select, update
@@ -52,8 +52,10 @@ from models import (
     OnboardingState,
     PasswordResetToken,
     PendingRegistration,
+    ProviderProfileReview,
     User,
 )
+from provider_profile import PHOTO_MIME, profile_birthday, profile_name, profile_values, provider_avatar, stage_profile_review
 from schemas import (
     AuthEmailRequest,
     AuthLogin,
@@ -71,6 +73,7 @@ from schemas import (
     PrepareProviderLinkIn,
     ProviderMergeConfirmIn,
     ProviderMergeIn,
+    ProviderProfileApplyIn,
     YandexExchangeIn,
     YandexLinkIn,
     VkExchangeIn,
@@ -208,32 +211,39 @@ def _provider_conflict(user: User, code: str) -> HTTPException:
 def vk_exchange(payload: VkExchangeIn, db: Session = Depends(get_db)):
     profile = _vk_profile(payload)
     subject = str(profile["user_id"])
+    raw_email = profile.get("email")
+    email = normalize_email(raw_email) if isinstance(raw_email, str) and is_valid_email(raw_email) else None
+    avatar = provider_avatar("vk", profile)
     stmt = select(User).where(User.vk_id == subject)
     user = db.scalar(stmt)
     if user is not None:
+        stage_profile_review(db, user, "vk", profile, email, avatar=avatar)
+        db.commit()
         return _token_response(user)
 
     # VK's email can signal a possible existing account. Finatic verifies
     # mailbox ownership separately before enabling password recovery.
-    email = profile.get("email")
-    if isinstance(email, str) and is_valid_email(email):
-        conflict = _find_user_by_email(db, normalize_email(email))
+    if email:
+        conflict = _find_user_by_email(db, email)
         if conflict is not None:
             raise _provider_conflict(conflict, "VK_EMAIL_CONFLICT")
 
-    first_name = profile.get("first_name")
-    name = first_name.strip()[:100] if isinstance(first_name, str) else None
-    user = User(vk_id=subject, name=name, first_name=name)
+    name = profile_name(profile.get("first_name"))
+    user = User(vk_id=subject, name=name, first_name=name, birth_date=profile_birthday(profile.get("birthday")),
+                photo_data=avatar, photo_mime=PHOTO_MIME if avatar else None)
     db.add(user)
     try:
         db.flush()
         db.add(OnboardingState(user_id=user.id, device_type="WEB", status="PENDING"))
+        stage_profile_review(db, user, "vk", profile, email, new_user=True, avatar=avatar)
         db.commit()
     except IntegrityError:
         db.rollback()
         user = db.scalar(stmt)
         if user is None:
             raise
+        stage_profile_review(db, user, "vk", profile, email, avatar=avatar)
+        db.commit()
     return _token_response(user)
 
 
@@ -869,6 +879,12 @@ def email_change_request_code(
         window_seconds=3600,
         cooldown_seconds=settings.auth_resend_cooldown_seconds,
     )
+    return _queue_email_change(db, user, new_email, background_tasks)
+
+
+def _queue_email_change(
+    db: Session, user: User, new_email: str, background_tasks: BackgroundTasks,
+) -> AuthMessageOut:
     now = utcnow()
     code = generate_otp()
     request_row = db.execute(
@@ -912,12 +928,7 @@ def email_change_confirm(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    if user.email_source == "YANDEX":
-        raise _auth_error(
-            400,
-            "YANDEX_EMAIL_MANAGED",
-            "Почта аккаунта управляется в Яндексе.",
-        )
+    db.refresh(user, with_for_update=True)
     request_row = db.execute(
         select(EmailChangeRequest)
         .where(EmailChangeRequest.user_id == user.id)
@@ -926,6 +937,8 @@ def email_change_confirm(
     now = utcnow()
     if request_row is None:
         raise _auth_error(400, "INVALID_CODE", INVALID_CODE_MESSAGE)
+    if payload.expected_email and normalize_email(payload.expected_email) != request_row.new_email:
+        raise _auth_error(409, "EMAIL_REQUEST_CHANGED", "Запрос смены почты изменился. Запросите новый код.")
     if request_row.attempts >= settings.email_code_max_attempts:
         raise _auth_error(400, "CODE_ATTEMPTS_EXCEEDED", INVALID_CODE_MESSAGE)
     if request_row.code_expires_at <= now:
@@ -956,3 +969,84 @@ def email_change_confirm(
             build_email_changed_email(old_email, new_email, is_new_address=False),
         )
     return AuthMessageOut(message="Почта изменена.")
+
+
+def _review_changes(review: ProviderProfileReview, user: User) -> dict:
+    if getattr(user, _PROVIDER_COLUMNS[review.provider].key) != review.subject or review.expires_at <= utcnow():
+        return {}
+    current = profile_values(user)
+    return {
+        key: {"before": current[key], "after": value}
+        for key, value in review.proposed.items()
+        if review.baseline.get(key) == current[key] and value != current[key]
+    }
+
+
+@router.get("/users/me/provider-profile")
+def get_provider_profile_review(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    reviews = db.scalars(select(ProviderProfileReview).where(
+        ProviderProfileReview.user_id == user.id,
+        ProviderProfileReview.expires_at > utcnow(),
+    ).order_by(ProviderProfileReview.expires_at.desc()))
+    for review in reviews:
+        changes = _review_changes(review, user)
+        if changes:
+            if "photo" in changes:
+                # Only expose availability. The portraits are fetched separately via authenticated routes.
+                changes["photo"] = {"before": "present" if changes["photo"]["before"] else None, "after": "present"}
+            return {"provider": review.provider, "version": review.version, "changes": changes,
+                    "password_required": bool(user.password_hash)}
+    return None
+
+
+@router.get("/users/me/provider-profile/{provider}/photo")
+def get_proposed_photo(
+    provider: str, version: str, user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    review = db.get(ProviderProfileReview, (user.id, provider))
+    if not review or review.version != version or not review.photo_data or "photo" not in _review_changes(review, user):
+        raise HTTPException(status_code=404)
+    return Response(review.photo_data, media_type=PHOTO_MIME, headers={"Cache-Control": "private, no-store"})
+
+
+@router.post("/users/me/provider-profile/apply")
+def apply_provider_profile(
+    payload: ProviderProfileApplyIn, background_tasks: BackgroundTasks,
+    user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    if "email" in payload.fields:
+        _enforce_limit(db, action="email_change", raw_key=str(user.id), limit=5, window_seconds=3600,
+                       cooldown_seconds=settings.auth_resend_cooldown_seconds)
+    db.refresh(user, with_for_update=True)
+    review = db.get(ProviderProfileReview, (user.id, payload.provider))
+    if not review or review.version != payload.version:
+        raise _auth_error(409, "PROFILE_REVIEW_CHANGED", "Предложение изменилось. Откройте его заново.")
+    changes = _review_changes(review, user)
+    if (not changes and payload.fields) or not payload.fields.issubset(changes):
+        raise _auth_error(409, "PROFILE_REVIEW_CHANGED", "Данные профиля изменились. Войдите заново, чтобы сравнить их.")
+    pending_email = changes["email"]["after"] if "email" in payload.fields else None
+    if pending_email:
+        if user.password_hash and not verify_password(payload.current_password or "", user.password_hash):
+            raise _auth_error(400, "INVALID_PASSWORD", "Введите текущий пароль ФИНАТИК.")
+        if _find_user_by_email(db, pending_email) is not None:
+            raise _auth_error(409, "EMAIL_TAKEN", "Этот адрес уже используется другим аккаунтом.")
+
+    if "first_name" in payload.fields:
+        user.first_name = changes["first_name"]["after"]
+    if "birth_date" in payload.fields:
+        user.birth_date = date.fromisoformat(changes["birth_date"]["after"])
+    if "photo" in payload.fields:
+        user.photo_data = review.photo_data
+        user.photo_mime = PHOTO_MIME
+        user.photo_url = None
+    review.ignored = {**review.ignored, **{
+        key: field["after"] for key, field in changes.items() if not (key == "email" and pending_email)
+    }}
+    review.proposed = {"email": pending_email} if pending_email else {}
+    review.baseline = {"email": user.email} if pending_email else {}
+    review.photo_data = None
+    if pending_email:
+        result = _queue_email_change(db, user, pending_email, background_tasks)
+        return {"pending_email": pending_email, "retry_after_seconds": result.retry_after_seconds}
+    db.commit()
+    return {"pending_email": None}

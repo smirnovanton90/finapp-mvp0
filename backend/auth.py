@@ -10,11 +10,12 @@ import re
 import secrets
 import time
 import urllib.request
-from datetime import date as date_type, datetime, timezone
+from datetime import datetime, timezone
 
 from config import settings
 from db import get_db
 from models import OnboardingState, User
+from provider_profile import PHOTO_MIME, profile_birthday, profile_name, provider_avatar, stage_profile_review
 
 AUTH_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 7
 
@@ -135,25 +136,6 @@ class YandexAuthError(Exception):
         self.existing_user = existing_user
 
 
-def _parse_yandex_birthday(value: str | None) -> date_type | None:
-    """Парсит дату рождения из ответа Яндекса (YYYY-MM-DD или null)."""
-    if not value or not isinstance(value, str):
-        return None
-    value = value.strip()
-    if not value or value.startswith("0000"):
-        return None
-    try:
-        parts = value.split("-")
-        if len(parts) != 3:
-            return None
-        y, m, d = int(parts[0]), int(parts[1]), int(parts[2])
-        if y < 1900 or m < 1 or m > 12 or d < 1 or d > 31:
-            return None
-        return date_type(y, m, d)
-    except (ValueError, TypeError):
-        return None
-
-
 def _fetch_yandex_profile(token: str) -> dict | None:
     try:
         req = urllib.request.Request(
@@ -187,15 +169,16 @@ def resolve_yandex_user(token: str, db: Session) -> User:
     raw_email = data.get("default_email")
     email = normalize_email(raw_email) if raw_email else ""
     login = data.get("login")
-    first_name = data.get("first_name")
-    birth_date = _parse_yandex_birthday(data.get("birthday"))
+    first_name = profile_name(data.get("first_name"))
+    birth_date = profile_birthday(data.get("birthday"))
+    avatar = provider_avatar("yandex", data)
     now = utcnow()
 
     user = db.execute(
         select(User).where(User.yandex_id == yandex_id_str)
     ).scalar_one_or_none()
 
-    if email and (user is None or user.email_source == "YANDEX") and not is_valid_email(email):
+    if email and user is None and not is_valid_email(email):
         raise YandexAuthError("email_required", "Яндекс передал некорректный адрес почты.")
 
     if user is None:
@@ -221,6 +204,8 @@ def resolve_yandex_user(token: str, db: Session) -> User:
             name=display_name or login,
             first_name=first_name,
             birth_date=birth_date,
+            photo_data=avatar,
+            photo_mime=PHOTO_MIME if avatar else None,
         )
         db.add(user)
         try:
@@ -242,45 +227,14 @@ def resolve_yandex_user(token: str, db: Session) -> User:
         db.refresh(user)
         return user
 
-    if user.email_source == "YANDEX" and email and email != normalize_email(user.email):
-        conflict = db.execute(
-            select(User).where(
-                func.lower(User.email) == email,
-                User.id != user.id,
-            )
-        ).scalar_one_or_none()
-        if conflict is not None:
-            raise YandexAuthError(
-                "email_conflict",
-                "Почта Яндекса уже используется другим аккаунтом. Измените её в Яндексе или обратитесь в поддержку.",
-            )
-        user.email = email
-        user.email_verified_at = now
-        user.email_source = "YANDEX"
-    elif user.email_source == "YANDEX" and email and user.email_verified_at is None:
-        user.email_verified_at = now
-        user.email_source = "YANDEX"
-
     if not user.email and not user.vk_id:
         raise YandexAuthError(
             "email_required",
             "Яндекс не передал электронную почту. Разрешите доступ к email и попробуйте снова.",
         )
 
-    if not user.first_name and first_name:
-        user.first_name = first_name
-    if not user.name and display_name:
-        user.name = display_name
-    if not user.birth_date and birth_date is not None:
-        user.birth_date = birth_date
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise YandexAuthError(
-            "email_conflict",
-            "Почта Яндекса уже используется другим аккаунтом. Обратитесь в поддержку.",
-        )
+    stage_profile_review(db, user, "yandex", data, email if is_valid_email(email) else None, avatar=avatar)
+    db.commit()
     db.refresh(user)
     return user
 

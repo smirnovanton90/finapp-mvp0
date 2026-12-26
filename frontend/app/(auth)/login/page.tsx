@@ -125,20 +125,20 @@ function LoginForm() {
       </form>
 
       <AuthTextLink href="/register" muted="Нет аккаунта?" label="Зарегистрируйтесь" />
-      <YandexAuthButton
-        onClick={async () => {
-          setError(null);
-          // Prefer same-origin OAuth start; pages.signIn sends users back here on error.
-          const result = await signIn("yandex", {
-            callbackUrl: "/dashboard",
-            redirect: true,
-          });
-          if (result?.error) {
-            setError(YANDEX_LOGIN_ERROR);
-          }
-        }}
-      />
-      <VkAuthButton />
+      <div className="w-full space-y-3">
+        <p className="text-center text-sm text-white/75">Войти с помощью</p>
+        <YandexAuthButton
+          onClick={async () => {
+            setError(null);
+            try {
+              await signIn("yandex", { callbackUrl: "/dashboard" });
+            } catch {
+              setError(YANDEX_LOGIN_ERROR);
+            }
+          }}
+        />
+        <VkAuthButton />
+      </div>
     </AuthShell>
   );
 }

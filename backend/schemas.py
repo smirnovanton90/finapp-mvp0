@@ -130,6 +130,13 @@ class ProviderMergeConfirmIn(ProviderMergeIn):
     confirm_delete: Literal[True]
 
 
+class ProviderProfileApplyIn(BaseModel):
+    provider: Literal["vk", "yandex"]
+    version: str = Field(min_length=1, max_length=40)
+    fields: set[Literal["first_name", "birth_date", "email", "photo"]] = Field(max_length=4)
+    current_password: str | None = Field(default=None, max_length=128)
+
+
 class EmailChangeRequestIn(BaseModel):
     new_email: str = Field(min_length=3, max_length=320)
     current_password: str | None = Field(default=None, max_length=128)
@@ -137,6 +144,7 @@ class EmailChangeRequestIn(BaseModel):
 
 class EmailChangeConfirmIn(BaseModel):
     code: str = Field(min_length=1, max_length=12)
+    expected_email: str | None = Field(default=None, max_length=320)
 
 
 class FeaturesOut(BaseModel):

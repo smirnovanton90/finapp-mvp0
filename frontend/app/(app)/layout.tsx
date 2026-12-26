@@ -8,6 +8,7 @@ import { MobileFiltersDrawer } from "@/components/mobile-filters-drawer";
 import { AmbientGradientBackground } from "@/components/ambient-gradient-background";
 import { cn } from "@/lib/utils";
 import { AccountingStartGate } from "@/components/accounting-start-gate";
+import { ProviderProfileReviewDialog } from "@/components/provider-profile-review";
 import { signOut, useSession } from "next-auth/react";
 import { useRouter, usePathname } from "next/navigation";
 import { Fragment, useEffect, useRef, type CSSProperties } from "react";
@@ -168,6 +169,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
 
   return (
     <AccountingStartGate>
+      {status === "authenticated" && <ProviderProfileReviewDialog key={sessionKey} accountId={sessionKey} />}
       {status === "loading" ? (
         loadingContent
       ) : (

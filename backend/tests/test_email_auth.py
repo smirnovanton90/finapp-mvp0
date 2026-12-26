@@ -33,6 +33,7 @@ from models import (
     OnboardingState,
     PasswordResetToken,
     PendingRegistration,
+    ProviderProfileReview,
     User,
     Currency,
     Item,
@@ -64,6 +65,7 @@ class EmailAuthTests(unittest.TestCase):
                 EmailChangeRequest.__table__,
                 PasswordResetToken.__table__,
                 AuthRateLimitEvent.__table__,
+                ProviderProfileReview.__table__,
             ],
         )
 
@@ -198,6 +200,68 @@ class EmailAuthTests(unittest.TestCase):
         )
         self.assertEqual(confirmed.status_code, 200, confirmed.text)
         self.assertEqual(self.client.get("/test/me", headers=headers).json()["email"], "new@gmail.com")
+
+    def test_existing_vk_profile_can_accept_only_selected_fields_and_confirm_email(self):
+        payload = {"code": "code", "device_id": "device", "state": "state", "code_verifier": "v" * 43}
+        first = {"user_id": 404, "first_name": "Анна", "birthday": "04.05.1990"}
+        new = {**first, "first_name": "Анна-Мария", "birthday": "1991-05-04", "email": "new.profile@gmail.com"}
+        with (
+            patch.object(auth_router, "_vk_profile", return_value=first),
+            patch.object(auth_router, "provider_avatar", return_value=b"portrait-before"),
+        ):
+            registered = self.client.post("/auth/vk/exchange", json=payload)
+        self.assertEqual(registered.status_code, 200, registered.text)
+        user_id = registered.json()["user"]["id"]
+        headers = {"Authorization": f"Bearer {registered.json()['access_token']}"}
+        with self.Session() as db:
+            user = db.get(User, user_id)
+            self.assertEqual(user.first_name, "Анна")
+            self.assertEqual(user.birth_date.isoformat(), "1990-05-04")
+            self.assertEqual(user.photo_data, b"portrait-before")
+        with (
+            patch.object(auth_router, "_vk_profile", return_value=new),
+            patch.object(auth_router, "provider_avatar", return_value=b"portrait-after"),
+        ):
+            self.assertEqual(self.client.post("/auth/vk/exchange", json=payload).status_code, 200)
+            review = self.client.get("/users/me/provider-profile", headers=headers).json()
+            self.assertEqual(set(review["changes"]), {"first_name", "birth_date", "photo", "email"})
+            self.assertEqual(review["changes"]["first_name"], {"before": "Анна", "after": "Анна-Мария"})
+            private_photo = self.client.get(
+                f"/users/me/provider-profile/vk/photo?version={review['version']}", headers=headers,
+            )
+            self.assertEqual(private_photo.content, b"portrait-after")
+            accepted = self.client.post("/users/me/provider-profile/apply", headers=headers, json={
+                "provider": "vk", "version": review["version"], "fields": ["first_name", "email"],
+            })
+            self.assertEqual(accepted.status_code, 200, accepted.text)
+            self.assertIsNone(self.client.get("/test/me", headers=headers).json()["email"])
+            with self.Session() as db:
+                user = db.get(User, user_id)
+                self.assertEqual(user.first_name, "Анна-Мария")
+                self.assertEqual(user.birth_date.isoformat(), "1990-05-04")
+                self.assertEqual(user.photo_data, b"portrait-before")
+            code = self._code_from("email_change_code")
+            confirmed = self.client.post("/users/me/email/confirm", headers=headers, json={
+                "code": code, "expected_email": "new.profile@gmail.com",
+            })
+            self.assertEqual(confirmed.status_code, 200, confirmed.text)
+            self.assertEqual(self.client.post("/auth/vk/exchange", json=payload).status_code, 200)
+            self.assertIsNone(self.client.get("/users/me/provider-profile", headers=headers).json())
+
+    def test_yandex_registration_sets_preferred_name_birthday_and_portrait(self):
+        profile = {"id": 505, "default_email": "yandex@example.com", "first_name": "Иван",
+                   "birthday": "1994-09-06", "default_avatar_id": "1/2"}
+        with (
+            patch("auth._fetch_yandex_profile", return_value=profile),
+            patch("auth.provider_avatar", return_value=b"yandex-portrait"),
+        ):
+            result = self.client.post("/auth/yandex/exchange", json={"access_token": "oauth"})
+        self.assertEqual(result.status_code, 200, result.text)
+        with self.Session() as db:
+            user = db.get(User, result.json()["user"]["id"])
+            self.assertEqual(user.first_name, "Иван")
+            self.assertEqual(user.birth_date.isoformat(), "1994-09-06")
+            self.assertEqual(user.photo_data, b"yandex-portrait")
 
     def test_vk_conflicting_email_requires_explicit_link_and_supports_unlink(self):
         email = "vk-link@gmail.com"
@@ -628,7 +692,7 @@ class EmailAuthTests(unittest.TestCase):
 
     # --- Yandex resolution ----------------------------------------------
 
-    def test_yandex_does_not_auto_link_existing_email_and_updates_own_email(self):
+    def test_yandex_does_not_auto_link_existing_email_and_proposes_own_email(self):
         self._register("taken@example.com")
         with patch(
             "auth._fetch_yandex_profile",
@@ -677,7 +741,22 @@ class EmailAuthTests(unittest.TestCase):
             )
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["user"]["id"], yandex_user_id)
-        self.assertEqual(res.json()["user"]["email"], "second-yandex@example.com")
+        self.assertEqual(res.json()["user"]["email"], "first-yandex@example.com")
+        headers = {"Authorization": f"Bearer {res.json()['access_token']}"}
+        review = self.client.get("/users/me/provider-profile", headers=headers).json()
+        self.assertEqual(review["changes"]["email"], {
+            "before": "first-yandex@example.com", "after": "second-yandex@example.com",
+        })
+        proposed = self.client.post("/users/me/provider-profile/apply", headers=headers, json={
+            "provider": "yandex", "version": review["version"], "fields": ["email"],
+        })
+        self.assertEqual(proposed.status_code, 200, proposed.text)
+        code = self._code_from("email_change_code")
+        confirmed = self.client.post("/users/me/email/confirm", headers=headers, json={
+            "code": code, "expected_email": "second-yandex@example.com",
+        })
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        self.assertEqual(self.client.get("/test/me", headers=headers).json()["email"], "second-yandex@example.com")
 
         with self.assertRaises(YandexAuthError) as ctx:
             with self.Session() as db:

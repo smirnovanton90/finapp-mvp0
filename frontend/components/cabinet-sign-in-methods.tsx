@@ -8,9 +8,11 @@ import { fetchUserMe, type UserMeOut } from "@/lib/api";
 import { unlinkVkId } from "@/lib/auth-api";
 import { CabinetPasswordCard } from "@/components/cabinet-password-card";
 import { CabinetSettingAction, CabinetSettingTile } from "@/components/cabinet-setting-tile";
+import { ACCOUNT_LINK_PATH } from "@/lib/account-link-path";
 
 const LABELS = { vk: "VK ID", yandex: "Яндекс ID" } as const;
 type Provider = keyof typeof LABELS;
+type Operation = Provider | "unlink";
 type ProfileLabel = { id: number; name: string | null; email: string | null };
 type MergePreview = { provider: Provider; keep: ProfileLabel; discard: ProfileLabel };
 
@@ -22,7 +24,7 @@ const MESSAGES: Record<string, string> = {
 };
 
 function accountLink(body: object) {
-  return fetch("/api/account-link", {
+  return fetch(ACCOUNT_LINK_PATH, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -41,7 +43,7 @@ export function CabinetSignInMethods({ profile, onUpdated }: {
   const [password, setPassword] = useState("");
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
-  const [operation, setOperation] = useState<Provider | "unlink" | null>(null);
+  const [operation, setOperation] = useState<Operation | null>(null);
   const [merge, setMerge] = useState<MergePreview | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -72,24 +74,28 @@ export function CabinetSignInMethods({ profile, onUpdated }: {
   const hasPassword = Boolean(profile.has_password);
   const canUnlinkVk = hasPassword && Boolean(profile.email_verified);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!operation || pending) return;
+  async function runOperation(action: Operation, currentPassword: string) {
+    if (pending) return;
     setPending(true);
     setMessage("");
     try {
-      if (operation === "unlink") {
-        await unlinkVkId(password);
+      if (action === "unlink") {
+        await unlinkVkId(currentPassword);
         onUpdated(await fetchUserMe());
         setMessage("VK ID отвязан.");
         setOperation(null);
       } else {
-        const response = await accountLink({ action: "prepare", provider: operation, password });
-        if (response.status === 401) throw new Error("Проверьте текущий пароль и войдите в профиль снова, если сессия истекла.");
+        const response = await accountLink({ action: "prepare", provider: action, password: currentPassword });
+        if (response.status === 401) throw new Error(hasPassword
+          ? "Проверьте текущий пароль и войдите в профиль снова, если сессия истекла."
+          : "Войдите в текущий профиль снова и повторите подключение.");
         if (response.status === 428) throw new Error("Выйдите и снова войдите в текущий профиль перед привязкой.");
         if (response.status === 429) throw new Error("Слишком много попыток. Попробуйте позже.");
-        if (!response.ok) throw new Error("Не удалось начать привязку.");
-        await signIn(`${operation}-link`, { callbackUrl: `/cabinet?link=${operation}-linked` });
+        if (!response.ok) {
+          const error = await response.json().catch(() => null);
+          throw new Error(error?.message ?? "Не удалось начать привязку.");
+        }
+        await signIn(`${action}-link`, { callbackUrl: `/cabinet?link=${action}-linked` });
       }
     } catch (error) {
       setMessage(error instanceof Error ? error.message : MESSAGES.failed);
@@ -97,6 +103,11 @@ export function CabinetSignInMethods({ profile, onUpdated }: {
       setPassword("");
       setPending(false);
     }
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (operation) void runOperation(operation, password);
   }
 
   async function finishMerge(confirmed: boolean) {
@@ -127,6 +138,7 @@ export function CabinetSignInMethods({ profile, onUpdated }: {
   function renderProvider(provider: Provider) {
     const linked = provider === "vk" ? profile.vk_linked : profile.yandex_linked;
     const activeOperation = linked && provider === "vk" ? "unlink" : provider;
+    const directVkLink = provider === "vk" && !linked && !hasPassword;
     const expanded = !merge && operation === activeOperation;
     const toggleOperation = () => {
       setOperation(expanded ? null : activeOperation);
@@ -152,8 +164,11 @@ export function CabinetSignInMethods({ profile, onUpdated }: {
           <CabinetSettingAction
             disabled={pending || (!linked && !available?.[provider])}
             aria-label={`${linked ? "Отвязать" : "Подключить"} ${LABELS[provider]}`}
-            aria-expanded={expanded}
-            onClick={toggleOperation}
+            aria-expanded={directVkLink ? undefined : expanded}
+            onClick={directVkLink ? () => {
+              setOperation(null);
+              void runOperation("vk", "");
+            } : toggleOperation}
           >
             {linked ? "Отвязать" : "Подключить"}
           </CabinetSettingAction>
@@ -161,7 +176,7 @@ export function CabinetSignInMethods({ profile, onUpdated }: {
       >
         {expanded && (
           <form className="flex flex-col gap-3" onSubmit={submit}>
-            {operation !== "unlink" && (
+            {operation === "yandex" && (
               <p className="text-sm">
                 Подтвердите вход через {LABELS[provider]}. Если этот вход уже связан с другим профилем ФИНАТИК, для привязки потребуется удалить его данные.
               </p>

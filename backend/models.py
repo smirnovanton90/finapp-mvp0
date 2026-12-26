@@ -231,6 +231,20 @@ class User(Base):
         return bool(self.vk_id)
 
 
+class ProviderProfileReview(Base):
+    __tablename__ = "provider_profile_reviews"
+
+    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(16), primary_key=True)
+    subject: Mapped[str] = mapped_column(String(64), nullable=False)
+    version: Mapped[str] = mapped_column(String(40), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ignored: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    proposed: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    baseline: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    photo_data: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+
+
 class AiProviderConnection(Base):
     """BYOK LLM provider credentials (DeepSeek, Yandex AI Studio, …)."""
 

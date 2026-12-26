@@ -290,6 +290,7 @@ export function MobileFieldChoiceButton({
   description,
   icon,
   accent,
+  disabled = false,
 }: {
   selected?: boolean;
   onClick: () => void;
@@ -298,6 +299,7 @@ export function MobileFieldChoiceButton({
   icon?: React.ReactNode;
   /** Цвет активной заливки (как у чипов направления на экране транзакций). */
   accent?: string;
+  disabled?: boolean;
 }) {
   const selectedStyle = accent
     ? ({
@@ -312,6 +314,7 @@ export function MobileFieldChoiceButton({
       type="button"
       variant={selected ? "authPrimary" : "glass"}
       aria-pressed={selected}
+      disabled={disabled}
       onClick={onClick}
       className={cn(
         MOBILE_SHEET_BUTTON_CLASS,

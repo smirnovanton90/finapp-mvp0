@@ -1,11 +1,14 @@
 "use client";
 
 import { useToastErrorState } from "@/hooks/use-toast-error-state";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 
-import { AiChatComposerInput } from "@/components/ai-chat-composer-input";
-import { MobileFieldFlowShell } from "@/components/mobile-field-flow-shell";
+import {
+  MobileFieldChoiceButton,
+  MobileFieldFlowShell,
+} from "@/components/mobile-field-flow-shell";
 import {
   PLAN_FIELD_META,
   PlanCommentField,
@@ -15,41 +18,24 @@ import {
 import { PlanCard } from "@/components/plan-card";
 import { MobileTransactionPickerScreen } from "@/components/mobile-transaction-picker-screen";
 import {
-  AI_CHAT_ACCEPT,
-  AI_CHAT_MAX_FILES,
-  isAiChatImageFile,
-  makePendingAiChatFile,
-  revokePendingAiChatFile,
-  revokePendingAiChatFiles,
-  validateAiChatFile,
-  type PendingAiChatFile,
-} from "@/lib/ai-chat-attachments";
-import {
-  availableAiModels,
-  providerForModel,
-} from "@/lib/ai-chat-providers";
-import {
   buildPlanCreatedAssistantPrompt,
   openAssistantWithHandoff,
 } from "@/lib/assistant-prompt";
 import {
   attachTransactionsToPlan,
   createPlan,
-  fetchAiDeepseekConnection,
-  fetchAiYandexConnection,
-  isAiConnectionReady,
-  type AiConnectionOut,
   type PlanDirection,
   type PlanOut,
   type TransactionOut,
 } from "@/lib/api";
-import { ACCENT, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
+import { addIconPath, AI_ASSISTANT_ICON_PATH } from "@/lib/image-paths";
 
 const STEPS = ["direction", "name", "comment", "confirm"] as const;
 
 const CONFIRM_META = {
   title: "Проверьте план платежей",
-  description: "Опишите, какие транзакции нужно добавить в план платежей — или создайте пустой.",
+  description:
+    "Добавьте платежи в чате с Финатиком, прикрепите существующие транзакции — или создайте пустой.",
   editLabel: "Подтверждение",
 } as const;
 
@@ -117,32 +103,8 @@ export function MobileAddPlanWizard({
   const [attachPickerOpen, setAttachPickerOpen] = useState(false);
   const [pendingAttach, setPendingAttach] = useState<TransactionOut[]>([]);
 
-  const [aiDraft, setAiDraft] = useState("");
-  const [pendingFiles, setPendingFiles] = useState<PendingAiChatFile[]>([]);
-  const [connection, setConnection] = useState<AiConnectionOut | null>(null);
-  const [yandexConnection, setYandexConnection] = useState<AiConnectionOut | null>(
-    null
-  );
-  const [model, setModel] = useState("deepseek-chat");
-
   const step = STEPS[Math.min(stepIndex, STEPS.length - 1)] ?? "direction";
   const meta = step === "confirm" ? CONFIRM_META : PLAN_FIELD_META[step];
-
-  const modelOptions = useMemo(
-    () =>
-      availableAiModels({
-        deepseek: isAiConnectionReady(connection),
-        yandex: isAiConnectionReady(yandexConnection),
-      }),
-    [connection, yandexConnection]
-  );
-
-  const selectedProvider = useMemo(() => providerForModel(model), [model]);
-  const selectedProviderReady =
-    selectedProvider === "yandex"
-      ? isAiConnectionReady(yandexConnection)
-      : isAiConnectionReady(connection);
-  const hasAiInput = Boolean(aiDraft.trim() || pendingFiles.length > 0);
 
   useEffect(() => {
     if (!open) return;
@@ -155,84 +117,7 @@ export function MobileAddPlanWizard({
     setSaving(false);
     setAttachPickerOpen(false);
     setPendingAttach([]);
-    setAiDraft("");
-    setPendingFiles((prev) => {
-      revokePendingAiChatFiles(prev);
-      return [];
-    });
   }, [open]);
-
-  useEffect(() => {
-    if (!open || step !== "confirm") return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const [conn, yandex] = await Promise.all([
-          fetchAiDeepseekConnection(),
-          fetchAiYandexConnection().catch(() => null as AiConnectionOut | null),
-        ]);
-        if (cancelled) return;
-        setConnection(conn);
-        setYandexConnection(yandex);
-        setModel((prev) => {
-          if (isAiConnectionReady(conn) && conn.default_model) return conn.default_model;
-          if (isAiConnectionReady(yandex) && yandex.default_model)
-            return yandex.default_model;
-          return prev;
-        });
-      } catch {
-        /* композер останется disabled */
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [open, step]);
-
-  useEffect(() => {
-    if (!modelOptions.length) return;
-    if (!modelOptions.some((m) => m.value === model)) {
-      setModel(modelOptions[0].value);
-    }
-  }, [modelOptions, model]);
-
-  const addPendingFiles = useCallback((files: FileList | File[]) => {
-    const list = Array.from(files);
-    if (!list.length) return;
-    setPendingFiles((prev) => {
-      const next = [...prev];
-      const errors: string[] = [];
-      for (const file of list) {
-        if (next.length >= AI_CHAT_MAX_FILES) {
-          errors.push(`Не больше ${AI_CHAT_MAX_FILES} файлов`);
-          break;
-        }
-        const err = validateAiChatFile(file);
-        if (err) {
-          errors.push(err);
-          continue;
-        }
-        const duplicate = next.some(
-          (p) =>
-            p.file.name === file.name &&
-            p.file.size === file.size &&
-            p.file.lastModified === file.lastModified
-        );
-        if (duplicate) continue;
-        next.push(makePendingAiChatFile(file));
-      }
-      if (errors.length) setError(errors[0]);
-      return next;
-    });
-  }, []);
-
-  const removePendingFile = useCallback((id: string) => {
-    setPendingFiles((prev) => {
-      const target = prev.find((p) => p.id === id);
-      if (target) revokePendingAiChatFile(target);
-      return prev.filter((p) => p.id !== id);
-    });
-  }, []);
 
   const goBack = () => {
     setError(null);
@@ -275,27 +160,16 @@ export function MobileAddPlanWizard({
       setError("Выберите тип плана платежей.");
       return;
     }
-    if (!hasAiInput) {
-      setError("Опишите транзакции или приложите файл.");
-      return;
-    }
-    if (!selectedProviderReady) {
-      setError("AI сейчас недоступен. Свой ключ можно сохранить в личном кабинете.");
-      return;
-    }
+    if (saving) return;
 
     setSaving(true);
     setError(null);
     try {
       const created = await createPlanRecord();
-      const files = pendingFiles.map((p) => p.file);
-      const prompt = buildPlanCreatedAssistantPrompt(created, aiDraft);
+      const prompt = buildPlanCreatedAssistantPrompt(created);
       await onSuccess(created, { openAssistant: true });
-      setPendingFiles([]);
       openAssistantWithHandoff(router, {
         prompt,
-        files,
-        autoSend: true,
       });
       onClose();
     } catch (err: unknown) {
@@ -306,6 +180,7 @@ export function MobileAddPlanWizard({
   };
 
   const goNext = async () => {
+    if (saving) return;
     if (step === "direction" && !direction) {
       setError("Выберите тип плана платежей.");
       return;
@@ -325,12 +200,6 @@ export function MobileAddPlanWizard({
       return;
     }
 
-    // На confirm: если есть запрос к ИИ — создаём и уходим в диалог.
-    if (hasAiInput) {
-      await finishWithAssistant();
-      return;
-    }
-
     setSaving(true);
     try {
       const created = await createPlanRecord();
@@ -345,9 +214,7 @@ export function MobileAddPlanWizard({
 
   const primaryLabel =
     step === "confirm"
-      ? hasAiInput
-        ? "Создать и открыть ИИ"
-        : "Создать план платежей"
+      ? "Создать план платежей"
       : step === "comment" && !comment.trim()
         ? "Пропустить"
         : "Далее";
@@ -394,69 +261,42 @@ export function MobileAddPlanWizard({
       {step === "confirm" && direction ? (
         <div className="flex flex-col gap-4">
           <PlanConfirmPreview name={name} direction={direction} comment={comment} />
-          <button
-            type="button"
-            className="rounded-lg px-4 py-3 text-left text-sm font-medium transition-opacity active:opacity-80"
-            style={{
-              backgroundColor: "rgba(93,95,215,0.18)",
-              color: ACCENT,
-            }}
-            onClick={() => setAttachPickerOpen(true)}
-          >
-            {pendingAttach.length > 0
-              ? `Выбрано транзакций: ${pendingAttach.length} · изменить`
-              : "Прикрепить существующие транзакции"}
-          </button>
           <div className="flex flex-col gap-2">
-            <p
-              className="text-center text-sm leading-5"
-              style={{ color: PLACEHOLDER_COLOR_DARK }}
-            >
-              Опишите, какие транзакции нужно добавить в план платежей
-            </p>
-            <AiChatComposerInput
-              value={aiDraft}
-              onChange={setAiDraft}
-              placeholder="Текст, голос или файл…"
-              disabled={!selectedProviderReady || saving}
-              sending={saving}
-              canSend={hasAiInput && !saving}
-              model={model}
-              models={
-                modelOptions.length
-                  ? modelOptions.map((m) => ({
-                      value: m.value,
-                      label: m.label,
-                      provider: m.provider,
-                    }))
-                  : [{ value: model, label: model }]
+            <MobileFieldChoiceButton
+              disabled={saving}
+              title="Прикрепить существующие транзакции"
+              icon={
+                <Image
+                  src={addIconPath()}
+                  alt=""
+                  width={32}
+                  height={32}
+                  unoptimized
+                  className="size-8 object-contain"
+                />
               }
-              onModelChange={setModel}
-              onAddModel={() => {
-                onClose();
-                router.push("/cabinet#ai-settings");
-              }}
-              pendingFiles={pendingFiles.map((p) => ({
-                id: p.id,
-                name: p.file.name,
-                isImage: isAiChatImageFile(p.file),
-                previewUrl: p.previewUrl,
-              }))}
-              onRemoveFile={removePendingFile}
-              accept={AI_CHAT_ACCEPT}
-              onFilesSelected={addPendingFiles}
-              onSend={() => void finishWithAssistant()}
-              onVoiceError={setError}
+              description={
+                pendingAttach.length > 0
+                  ? `Выбрано транзакций: ${pendingAttach.length} · нажмите, чтобы изменить`
+                  : undefined
+              }
+              onClick={() => setAttachPickerOpen(true)}
             />
-            {!selectedProviderReady ? (
-              <p
-                className="text-center text-xs leading-4"
-                style={{ color: PLACEHOLDER_COLOR_DARK }}
-              >
-                AI сейчас недоступен. Можно создать план платежей без запроса. Свой ключ
-                сохраняется в кабинете.
-              </p>
-            ) : null}
+            <MobileFieldChoiceButton
+              disabled={saving}
+              title="Добавить платежи в чате с Финатиком"
+              icon={
+                <Image
+                  src={AI_ASSISTANT_ICON_PATH}
+                  alt=""
+                  width={32}
+                  height={32}
+                  unoptimized
+                  className="size-8 object-contain"
+                />
+              }
+              onClick={() => void finishWithAssistant()}
+            />
           </div>
         </div>
       ) : null}

@@ -16,11 +16,12 @@ import { Check } from "lucide-react";
 
 import { buildCategoryPaths } from "@/components/category-selector";
 import { MobileAppOverlayFrame } from "@/components/mobile-app-overlay-frame";
+import { MobileSearchField } from "@/components/mobile-search-field";
 import { useMobileWizardOpen } from "@/components/mobile-wizard-open-context";
+import { SearchIcon } from "@/components/search-icon";
 import { useDisplayTimezone } from "@/components/timezone-context";
 import { TransactionMobileCard } from "@/components/transaction-mobile-card";
 import { TransactionsMobileFilterBar } from "@/components/transactions-mobile-filter-bar";
-import { TransactionsMobileHeader } from "@/components/transactions-mobile-header";
 import {
   TransactionsMobileFiltersForm,
   type FilterFacetLoading,
@@ -47,7 +48,9 @@ import {
 import { buildCategoryLookup, makeCategoryPathKey, type CategoryNode } from "@/lib/categories";
 import {
   ACCENT,
+  ACCENT_FILL_LIGHT,
   ACTIVE_TEXT_DARK,
+  MODAL_BG,
   PLACEHOLDER_COLOR_DARK,
 } from "@/lib/colors";
 import { getCounterpartyImageUrlCandidates } from "@/lib/counterparty-utils";
@@ -1047,13 +1050,17 @@ export function MobileTransactionPickerScreen({
   };
 
   const count = selectedById.size;
-  const label =
+  const baseLabel =
     primaryLabel ??
     (mode === "single"
       ? "Выбрать"
       : count > 0
         ? `Прикрепить (${count})`
         : "Прикрепить");
+  const label =
+    primaryLabel && mode === "multi" && count > 0
+      ? `${primaryLabel} (${count})`
+      : baseLabel;
 
   if (!shouldRender || typeof document === "undefined") return null;
 
@@ -1064,19 +1071,37 @@ export function MobileTransactionPickerScreen({
       durationMs={durationMs}
       onBackdropClick={onClose}
     >
-      <div className="relative flex min-h-0 flex-1 flex-col px-4">
-        <TransactionsMobileHeader
-          searchOpen={searchOpen}
-          onToggleSearch={() => {
-            setSearchOpen((prev) => {
-              if (prev) setSearch("");
-              return !prev;
-            });
-          }}
-          searchValue={search}
-          onSearchChange={setSearch}
-          searchAriaLabel="Поиск транзакций"
-          trailing={
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <header className="flex shrink-0 items-start gap-2 px-4 pb-1 pt-4">
+          <div className="min-w-0 flex-1 pt-1">
+            <h2
+              className="text-[22px] font-semibold leading-[26px] tracking-[-0.4px]"
+              style={{ color: ACTIVE_TEXT_DARK }}
+            >
+              {title}
+            </h2>
+            {description ? (
+              <p className="mt-1.5 text-sm leading-5" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                {description}
+              </p>
+            ) : null}
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              aria-label={searchOpen ? "Скрыть поиск" : "Поиск транзакций"}
+              aria-pressed={searchOpen}
+              onClick={() => {
+                setSearchOpen((prev) => {
+                  if (prev) setSearch("");
+                  return !prev;
+                });
+              }}
+              className="inline-flex size-9 shrink-0 items-center justify-center rounded-[9px] text-white/85 transition-colors active:scale-95"
+              style={{ backgroundColor: searchOpen ? ACCENT : ACCENT_FILL_LIGHT }}
+            >
+              <SearchIcon size={20} />
+            </button>
             <IconButton
               type="button"
               aria-label="Закрыть"
@@ -1093,58 +1118,60 @@ export function MobileTransactionPickerScreen({
                 className="size-5 object-contain"
               />
             </IconButton>
-          }
-        />
-
-        <TransactionsMobileFilterBar
-          filtersActive={hasAnyFilter}
-          selectedDirections={selectedDirections}
-          dateFrom={dateFrom}
-          dateTo={dateTo}
-          accountActive={selectedItemIds.size > 0}
-          categoryActive={selectedCategoryFilterKeys.size > 0}
-          onOpenFilters={() => setFiltersOpen(true)}
-          onToggleDirection={toggleDirectionFilter}
-          onChangeDates={(from, to) => {
-            setDateFrom(from);
-            setDateTo(to);
-          }}
-          items={items}
-          selectedItemIds={selectedItemIds}
-          onToggleItemId={(id) => {
-            setSelectedItemIds((prev) => {
-              const next = new Set(prev);
-              if (next.has(id)) next.delete(id);
-              else next.add(id);
-              return next;
-            });
-          }}
-          getCounterpartyForItemId={getItemCounterparty}
-          apiBase={API_BASE}
-          categoryNodes={categories}
-          selectedCategoryFilterKeys={selectedCategoryFilterKeys}
-          onToggleCategoryPath={toggleCategoryFilterSelection}
-          normalizeCategoryValue={normalizeCategoryValue}
-          itemTxCounts={itemTxCounts}
-          categoryTxCounts={categoryTxCounts}
-        />
-
-        {(title || description) && (
-          <div className="pb-3 pt-1">
-            <p className="text-base font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
-              {title}
-            </p>
-            {description ? (
-              <p className="mt-1 text-sm leading-5" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                {description}
-              </p>
-            ) : null}
           </div>
-        )}
+        </header>
+
+        {searchOpen ? (
+          <div className="shrink-0 px-4 pb-1 pt-1">
+            <MobileSearchField
+              value={search}
+              onChange={setSearch}
+              placeholder="Поиск"
+              aria-label="Поиск транзакций"
+              autoFocus
+              className="w-full"
+            />
+          </div>
+        ) : null}
+
+        <div className="shrink-0 px-4">
+          <TransactionsMobileFilterBar
+            filtersActive={hasAnyFilter}
+            selectedDirections={selectedDirections}
+            dateFrom={dateFrom}
+            dateTo={dateTo}
+            accountActive={selectedItemIds.size > 0}
+            categoryActive={selectedCategoryFilterKeys.size > 0}
+            onOpenFilters={() => setFiltersOpen(true)}
+            onToggleDirection={toggleDirectionFilter}
+            onChangeDates={(from, to) => {
+              setDateFrom(from);
+              setDateTo(to);
+            }}
+            items={items}
+            selectedItemIds={selectedItemIds}
+            onToggleItemId={(id) => {
+              setSelectedItemIds((prev) => {
+                const next = new Set(prev);
+                if (next.has(id)) next.delete(id);
+                else next.add(id);
+                return next;
+              });
+            }}
+            getCounterpartyForItemId={getItemCounterparty}
+            apiBase={API_BASE}
+            categoryNodes={categories}
+            selectedCategoryFilterKeys={selectedCategoryFilterKeys}
+            onToggleCategoryPath={toggleCategoryFilterSelection}
+            normalizeCategoryValue={normalizeCategoryValue}
+            itemTxCounts={itemTxCounts}
+            categoryTxCounts={categoryTxCounts}
+          />
+        </div>
 
         <div
           ref={listScrollRef}
-          className="scrollbar-dropdown min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4"
+          className="scrollbar-dropdown min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pb-4 pt-2"
         >
           {loading || refsLoading ? (
             <p className="py-10 text-center text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
@@ -1169,31 +1196,24 @@ export function MobileTransactionPickerScreen({
                       return (
                         <div
                           key={tx.id}
-                          className={cn(
-                            "relative rounded-[12px] border-2 p-px",
-                            selected
-                              ? "border-[rgba(93,95,215,0.85)]"
-                              : "border-transparent"
-                          )}
+                          className="relative rounded-[12px] border-2 p-px transition-colors"
+                          style={{
+                            borderColor: selected ? ACCENT : "transparent",
+                          }}
                         >
-                          {mode === "multi" ? (
+                          {mode === "multi" || selected ? (
                             <span
-                              className="pointer-events-none absolute right-2 top-2 z-10 grid size-6 place-items-center rounded-md"
+                              className="pointer-events-none absolute -right-1.5 -top-2 z-10 grid size-6 place-items-center rounded-full border-2"
                               style={{
-                                backgroundColor: selected ? ACCENT : "rgba(0,0,0,0.45)",
+                                backgroundColor: selected ? ACCENT : MODAL_BG,
+                                borderColor: selected ? ACCENT : "rgba(255,255,255,0.22)",
                                 color: "#fff",
                               }}
                               aria-hidden
                             >
-                              {selected ? <Check className="size-4" strokeWidth={2.5} /> : null}
-                            </span>
-                          ) : selected ? (
-                            <span
-                              className="pointer-events-none absolute right-2 top-2 z-10 grid size-6 place-items-center rounded-md"
-                              style={{ backgroundColor: ACCENT, color: "#fff" }}
-                              aria-hidden
-                            >
-                              <Check className="size-4" strokeWidth={2.5} />
+                              {selected ? (
+                                <Check className="size-3.5" strokeWidth={3} />
+                              ) : null}
                             </span>
                           ) : null}
                           <TransactionMobileCard
@@ -1237,7 +1257,7 @@ export function MobileTransactionPickerScreen({
         </div>
 
         <div
-          className="shrink-0 border-t border-white/10 pt-3"
+          className="shrink-0 border-t border-white/10 px-4 pt-3"
           style={{
             paddingBottom:
               safeAreaBottom == null

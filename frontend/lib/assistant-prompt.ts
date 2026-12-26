@@ -72,32 +72,9 @@ export function consumeAssistantPrompt(queryPrompt?: string | null): string | nu
   return fromQuery || fromStorage;
 }
 
-/** Контекст для ИИ после создания плана + произвольный запрос пользователя. */
+/** Черновик сообщения для чата после создания плана — пользователь дополняет его сам. */
 export function buildPlanCreatedAssistantPrompt(plan: {
-  id: number;
   name: string;
-  direction: string;
-  comment?: string | null;
-}, userText?: string): string {
-  const directionLabel = plan.direction === "INCOME" ? "доход" : "расход";
-  const lines = [
-    `План «${plan.name}» УЖЕ создан (plan_id=${plan.id}, вид=${directionLabel}).`,
-    "Сначала вызови get_plan(plan_id) — не создавай второй план.",
-    "Добавь плановые транзакции через create_transactions: transaction_type=PLANNED и plan_id этого плана.",
-    "Если платёж нужно разбить по категориям, передай parts=[{amount, category_id, comment?}] — части прикрепятся к этой плановой.",
-    "Уточни счета, категории, суммы и даты при необходимости.",
-  ];
-  if (plan.comment?.trim()) {
-    lines.push(`Комментарий к плану: ${plan.comment.trim()}`);
-  }
-  const user = userText?.trim();
-  if (user) {
-    lines.push("", "Запрос пользователя:", user);
-  } else {
-    lines.push(
-      "",
-      "Пользователь приложил файл(ы) или просит разобрать вложение — создай по ним плановые операции."
-    );
-  }
-  return lines.join("\n");
+}): string {
+  return `Добавь в план "${plan.name}" следующие транзакции:`;
 }

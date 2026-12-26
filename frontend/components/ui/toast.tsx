@@ -278,7 +278,8 @@ function ToastCard({
         onClick={onDismiss}
         className={cn(
           // Как у IconButton в модалках приложения: 32×32, скругление 9px.
-          "h-8 w-8 shrink-0 rounded-[9px]",
+          // self-center — кнопка по центру карточки по вертикали.
+          "h-8 w-8 shrink-0 self-center rounded-[9px]",
           "bg-transparent shadow-xs hover:bg-input/20 dark:bg-input/30 dark:hover:bg-input/50",
           "text-[rgba(197,191,241,0.6)]"
         )}

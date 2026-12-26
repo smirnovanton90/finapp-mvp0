@@ -1,24 +1,26 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AUTH_PRIMARY_STYLE } from "@/components/auth-shell";
-import { Button } from "@/components/ui/button";
+import { CabinetSettingAction, CabinetSettingTile } from "@/components/cabinet-setting-tile";
 import { AuthApiError, requestPasswordReset } from "@/lib/auth-api";
 import { formatWaitTime } from "@/lib/wait-time";
-import { ACCENT_FILL_LIGHT_SOLID, ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK, RED } from "@/lib/colors";
+import { ACTIVE_TEXT_DARK, RED } from "@/lib/colors";
 
 export function CabinetPasswordCard({
   email,
   emailVerified,
+  mode = "change",
 }: {
   email: string | null;
   emailVerified?: boolean;
+  mode?: "add" | "change";
 }) {
   const [isSending, setIsSending] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [linkRequested, setLinkRequested] = useState(false);
   const [error, setError] = useState("");
   const canSend = Boolean(email && emailVerified);
+  const adding = mode === "add";
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -48,35 +50,28 @@ export function CabinetPasswordCard({
   }
 
   return (
-    <div className="space-y-3 rounded-[10px] p-4" style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-        <div className="min-w-0 space-y-1">
-          <p className="text-base" style={{ color: ACTIVE_TEXT_DARK }}>
-            Изменение пароля
-          </p>
-          {!canSend && (
-            <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-              Для получения ссылки нужна подтверждённая почта.
-            </p>
-          )}
-        </div>
-        <Button
-          type="button"
-          variant="authPrimary"
-          style={AUTH_PRIMARY_STYLE}
-          className="h-11 w-full shrink-0 rounded-lg border-0 px-5 text-sm sm:w-auto"
-          disabled={!canSend || isSending || cooldown > 0}
-          onClick={sendLink}
-        >
-          {isSending ? "Отправляем…" : cooldown > 0 ? `Повторить через ${formatWaitTime(cooldown)}` : "Изменить пароль"}
-        </Button>
-      </div>
+    <CabinetSettingTile
+      title={adding ? "Электронная почта и пароль" : "Изменение пароля"}
+      status={adding ? (
+        <>
+          <p>Пароль не задан{email ? ` · ${email}` : ""}</p>
+          {!canSend && <p>Добавьте и подтвердите почту, чтобы задать пароль.</p>}
+        </>
+      ) : !canSend ? "Для получения ссылки нужна подтверждённая почта." : undefined}
+      action={(
+        <CabinetSettingAction disabled={!canSend || isSending || cooldown > 0} onClick={sendLink}>
+          {isSending ? "Отправляем…" : cooldown > 0 ? `Повторить через ${formatWaitTime(cooldown)}`
+            : adding ? "Добавить пароль" : "Изменить пароль"}
+        </CabinetSettingAction>
+      )}
+    >
       {linkRequested && (
         <p role="status" className="text-sm" style={{ color: ACTIVE_TEXT_DARK }}>
-          На указанный выше адрес электронной почты направлено письмо с инструкциями по изменению пароля.
+          {adding ? `Отправили на ${email} ссылку для создания пароля.`
+            : "На указанный выше адрес электронной почты направлено письмо с инструкциями по изменению пароля."}
         </p>
       )}
       {error && <p role="alert" className="text-sm" style={{ color: RED }}>{error}</p>}
-    </div>
+    </CabinetSettingTile>
   );
 }

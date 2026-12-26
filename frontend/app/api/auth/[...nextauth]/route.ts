@@ -2,7 +2,10 @@ import NextAuth, { type AuthOptions } from "next-auth";
 import YandexProvider from "next-auth/providers/yandex";
 import CredentialsProvider from "next-auth/providers/credentials";
 import { NextResponse, type NextRequest } from "next/server";
-import { BACKEND_BASE, VK_CLIENT_ID, VK_LINK_COOKIE, VK_LINK_COOKIE_OPTIONS, vkProvider } from "@/lib/vk-id-server";
+import {
+  BACKEND_BASE, currentFinaticToken, linkCookie, MERGE_COOKIE, oauthError,
+  providerCookieOptions, VK_CLIENT_ID, vkProvider, YANDEX_LINK_ENABLED,
+} from "@/lib/vk-id-server";
 
 type AppTokenFields = {
   provider?: string;
@@ -95,23 +98,6 @@ const authOptions: AuthOptions = {
         appToken.idToken = account.access_token;
         return appToken;
       }
-      if (account?.provider === "yandex") {
-        // Меняем Яндекс-токен на собственный access-токен приложения:
-        // только он отзывается при сбросе пароля (token_version).
-        const yandexToken = account.access_token;
-        if (!yandexToken) throw new Error("YandexExchangeFailed");
-        const response = await fetch(`${BACKEND_BASE}/auth/yandex/exchange`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ access_token: yandexToken }),
-        });
-        if (!response.ok) throw new Error("YandexExchangeFailed");
-        const data = await response.json();
-        appToken.provider = "yandex";
-        appToken.idToken = data.access_token;
-        return appToken;
-      }
-
       const appUser = user as (typeof user & AppUserFields) | undefined;
       if (appUser?.idToken) {
         appToken.provider = account?.provider ?? "credentials";
@@ -138,31 +124,82 @@ const authOptions: AuthOptions = {
 
 async function handler(request: NextRequest, context: { params: Promise<{ nextauth: string[] }> }) {
   const [action, provider] = (await context.params).nextauth;
-  const vkCallback = action === "callback" && (provider === "vk" || provider === "vk-link");
-  const linking = provider === "vk-link";
+  const providerName = provider === "vk" || provider === "vk-link" ? "vk" : "yandex";
+  const oauthCallback = action === "callback" && ["vk", "vk-link", "yandex", "yandex-link"].includes(provider);
+  const linking = provider === "vk-link" || provider === "yandex-link";
+  const linkOptions = providerCookieOptions(`/api/auth/callback/${providerName}-link`);
   let reason = "failed";
+  let mergeGrant: string | undefined;
+  const recordError = (value: string, grant?: string) => {
+    reason = value;
+    mergeGrant = grant;
+  };
   const fallback = () => {
     const url = new URL(linking ? "/cabinet" : "/login", NEXTAUTH_URL || request.nextUrl.origin);
-    url.searchParams.set(linking ? "vk" : "error", linking ? reason : `VK-${reason}`);
+    url.searchParams.set(linking ? "link" : "error", `${providerName}-${reason}`);
     const response = NextResponse.redirect(url);
-    if (linking) response.cookies.set(VK_LINK_COOKIE, "", { ...VK_LINK_COOKIE_OPTIONS, maxAge: 0 });
+    if (linking) {
+      response.cookies.set(linkCookie(providerName), "", { ...linkOptions, maxAge: 0 });
+      if (mergeGrant) response.cookies.set(MERGE_COOKIE, mergeGrant, {
+        ...providerCookieOptions("/api/account-link"), maxAge: 600,
+      });
+    }
     response.headers.set("Cache-Control", "no-store");
     response.headers.set("Referrer-Policy", "no-referrer");
     return response;
   };
-  if (vkCallback && (request.nextUrl.searchParams.has("error") || !VK_CLIENT_ID)) {
+  if (oauthCallback && (request.nextUrl.searchParams.has("error") || (providerName === "vk" && !VK_CLIENT_ID))) {
     if (request.nextUrl.searchParams.get("error") === "access_denied") reason = "cancelled";
     return fallback();
   }
   const response: Response = await NextAuth(request, context, {
     ...authOptions,
-    providers: VK_CLIENT_ID
-      ? [...authOptions.providers, vkProvider(request, false, (value) => { reason = value; }),
-        vkProvider(request, true, (value) => { reason = value; })]
-      : authOptions.providers,
-    ...(vkCallback ? { logger: { error: (code: string) => console.error("[vk-id]", code) } } : {}),
+    providers: [
+      ...authOptions.providers,
+      ...(VK_CLIENT_ID ? [vkProvider(request, false, recordError), vkProvider(request, true, recordError)] : []),
+      ...(YANDEX_LINK_ENABLED ? [{
+        ...YandexProvider({
+          clientId: process.env.YANDEX_CLIENT_ID ?? "",
+          clientSecret: process.env.YANDEX_CLIENT_SECRET ?? "",
+          authorization: { url: "https://oauth.yandex.ru/authorize", params: { scope: "login:info login:email", force_confirm: "yes" } },
+          checks: ["state"],
+        }),
+        id: "yandex-link",
+        name: "Привязать Яндекс ID",
+      }] : []),
+    ],
+    callbacks: {
+      ...authOptions.callbacks,
+      async jwt(context) {
+        const { account, token } = context;
+        if (account?.provider !== "yandex" && account?.provider !== "yandex-link") {
+          return authOptions.callbacks!.jwt!(context);
+        }
+        const grant = linking ? request.cookies.get(linkCookie("yandex"))?.value : undefined;
+        const authorization = linking ? await currentFinaticToken(request) : undefined;
+        if (!account.access_token || (linking && (!grant || !authorization))) throw new Error("YandexExchangeFailed");
+        const response = await fetch(`${BACKEND_BASE}${linking ? "/users/me/yandex/link" : "/auth/yandex/exchange"}`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(authorization ? { Authorization: `Bearer ${authorization}` } : {}),
+          },
+          body: JSON.stringify({ access_token: account.access_token, grant }),
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!response.ok) {
+          const error = await oauthError(response, linking);
+          recordError(error.reason, error.grant);
+          throw new Error("YandexExchangeFailed");
+        }
+        const { access_token, user } = await response.json();
+        return { ...token, sub: String(user.id), email: user.email, name: user.name, picture: null,
+          provider: "yandex", idToken: access_token };
+      },
+    },
+    ...(oauthCallback ? { logger: { error: (code: string) => console.error("[oauth]", code) } } : {}),
   });
-  if (!vkCallback) return response;
+  if (!oauthCallback) return response;
   const location = response.headers.get("location");
   if (!location || response.status >= 400) return fallback();
   const destination = new URL(location, NEXTAUTH_URL || request.nextUrl.origin);
@@ -172,7 +209,7 @@ async function handler(request: NextRequest, context: { params: Promise<{ nextau
     (destination.pathname === "/login" && destination.searchParams.has("error"))
   ) return fallback();
   const result = new NextResponse(response.body, response);
-  if (linking) result.cookies.set(VK_LINK_COOKIE, "", { ...VK_LINK_COOKIE_OPTIONS, maxAge: 0 });
+  if (linking) result.cookies.set(linkCookie(providerName), "", { ...linkOptions, maxAge: 0 });
   result.headers.set("Cache-Control", "no-store");
   result.headers.set("Referrer-Policy", "no-referrer");
   return result;

@@ -16,6 +16,7 @@ import auth_router
 import db as db_module
 import email_service
 from auth import (
+    create_access_token,
     YandexAuthError,
     get_current_user,
     hash_auth_secret,
@@ -33,6 +34,8 @@ from models import (
     PasswordResetToken,
     PendingRegistration,
     User,
+    Currency,
+    Item,
 )
 
 PASSWORD = "correct-horse-42"
@@ -99,6 +102,7 @@ class EmailAuthTests(unittest.TestCase):
                 "auth_ip_requests_per_hour",
                 "auth_login_failures_per_window",
                 "email_code_max_attempts",
+                "yandex_client_id",
             )
         }
         settings.auth_resend_cooldown_seconds = 0
@@ -107,6 +111,7 @@ class EmailAuthTests(unittest.TestCase):
         settings.auth_ip_requests_per_hour = 1000
         settings.auth_login_failures_per_window = 100
         settings.email_code_max_attempts = 5
+        settings.yandex_client_id = ""
 
         with self.Session() as db:
             for model in (
@@ -222,6 +227,116 @@ class EmailAuthTests(unittest.TestCase):
             self.assertEqual(result.status_code, 200, result.text)
             self.assertEqual(self.client.post("/auth/vk/exchange", json=payload).status_code, 409)
         self._login(email)
+
+    def test_yandex_merge_requires_confirmation_and_preserves_current_vk_profile(self):
+        Base.metadata.create_all(self.engine)
+        with self.Session() as db:
+            target = User(vk_id="vk-target", name="Оставить")
+            source = User(yandex_id="yandex-source", email="second@example.com",
+                          email_source="YANDEX", email_verified_at=utcnow())
+            db.add_all([target, source])
+            if db.get(Currency, "RUB") is None:
+                db.add(Currency(iso_char_code="RUB", iso_num_code="643", nominal=1, name="Рубль", eng_name="Ruble"))
+            db.flush()
+            keep, discard = target.id, source.id
+            for user in (target, source):
+                db.add(Item(user_id=user.id, name=f"Счёт {user.id}", kind="ASSET", type_code="CASH",
+                            currency_code="RUB", open_date=utcnow().date(), history_status="NEW",
+                            initial_balance_minor=100, current_balance_minor=100, current_value_rub=100))
+            db.commit()
+        headers = {"Authorization": f"Bearer {create_access_token(keep)}"}
+        old_headers = {"Authorization": f"Bearer {create_access_token(discard)}"}
+        yandex = {"id": "yandex-source", "client_id": "expected-app", "default_email": "second@example.com"}
+        try:
+            with patch.object(settings, "yandex_client_id", "expected-app"):
+                with patch("auth.time.time", return_value=utcnow().timestamp() - 601):
+                    older_token = create_access_token(keep)
+                stale = self.client.post(
+                    "/users/me/yandex/prepare", headers={"Authorization": f"Bearer {older_token}"}, json={}
+                )
+                self.assertEqual(stale.status_code, 428, stale.text)
+                prepare = self.client.post("/users/me/yandex/prepare", headers=headers, json={})
+                self.assertEqual(prepare.status_code, 200, prepare.text)
+                payload = {"access_token": "oauth", "grant": prepare.json()["grant"]}
+                with patch.object(auth_router, "_fetch_yandex_profile", return_value={**yandex, "client_id": "other-app"}):
+                    self.assertEqual(self.client.post("/users/me/yandex/link", headers=headers, json=payload).status_code, 401)
+                with patch.object(auth_router, "_fetch_yandex_profile", return_value=yandex):
+                    result = self.client.post("/users/me/yandex/link", headers=headers, json=payload)
+                self.assertEqual(result.status_code, 409, result.text)
+                self.assertEqual(result.json()["detail"]["code"], "PROVIDER_MERGE_REQUIRED")
+                grant = {"grant": result.json()["detail"]["grant"]}
+                preview = self.client.post("/users/me/providers/merge-preview", headers=headers, json=grant)
+                self.assertEqual(preview.json()["keep"]["id"], keep)
+                self.assertEqual(preview.json()["discard"]["id"], discard)
+                self.assertEqual(self.client.post("/users/me/providers/merge", headers=headers, json=grant).status_code, 422)
+                self.assertEqual(self.client.get("/test/me", headers=old_headers).status_code, 200)
+                confirm = {**grant, "confirm_delete": True}
+                self.assertEqual(self.client.post("/users/me/providers/merge", headers=old_headers, json=confirm).status_code, 409)
+                # If an unexpected cross-profile reference prevents deletion,
+                # the operation rolls back and the same confirmation can be retried.
+                with self.Session() as db:
+                    keep_item = db.scalar(select(Item).where(Item.user_id == keep))
+                    discard_item = db.scalar(select(Item).where(Item.user_id == discard))
+                    keep_item.card_account_id = discard_item.id
+                    db.commit()
+                failed = self.client.post("/users/me/providers/merge", headers=headers, json=confirm)
+                self.assertEqual(failed.status_code, 409, failed.text)
+                self.assertEqual(failed.json()["detail"]["code"], "MERGE_FAILED")
+                with self.Session() as db:
+                    self.assertIsNotNone(db.get(User, discard))
+                    self.assertIsNotNone(db.scalar(select(Item).where(Item.user_id == discard)))
+                    keep_item = db.scalar(select(Item).where(Item.user_id == keep))
+                    keep_item.card_account_id = None
+                    db.commit()
+                result = self.client.post("/users/me/providers/merge", headers=headers, json=confirm)
+                self.assertEqual(result.status_code, 200, result.text)
+                self.assertEqual(self.client.get("/test/me", headers=old_headers).status_code, 401)
+                self.assertEqual(self.client.post("/users/me/providers/merge", headers=headers, json=confirm).status_code, 409)
+                with patch("auth._fetch_yandex_profile", return_value=yandex):
+                    login = self.client.post("/auth/yandex/exchange", json={"access_token": "oauth"})
+                self.assertEqual(login.status_code, 200, login.text)
+                self.assertEqual(login.json()["user"]["id"], keep)
+                self.assertIsNone(login.json()["user"]["email"])
+                with self.Session() as db:
+                    self.assertEqual(db.scalars(select(Item.user_id)).all(), [keep])
+                    self.assertIsNone(db.get(User, discard))
+        finally:
+            with self.Session() as db:
+                db.execute(delete(Item).where(Item.user_id.in_([keep, discard])))
+                db.commit()
+
+    def test_vk_duplicate_can_be_removed_from_yandex_profile(self):
+        Base.metadata.create_all(self.engine)
+        with self.Session() as db:
+            target = User(yandex_id="yandex-keep", email="keep@example.com",
+                          email_source="YANDEX", email_verified_at=utcnow())
+            source = User(vk_id="vk-discard")
+            db.add_all([target, source])
+            db.flush()
+            keep, discard = target.id, source.id
+            db.commit()
+        headers = {"Authorization": f"Bearer {create_access_token(keep)}"}
+        with (
+            patch.object(settings, "vk_id_client_id", "123"),
+            patch.object(settings, "yandex_client_id", "expected-app"),
+            patch.object(auth_router, "_vk_profile", return_value={"user_id": "vk-discard"}),
+        ):
+            preparation = self.client.post("/users/me/vk/prepare", headers=headers, json={})
+            self.assertEqual(preparation.status_code, 200, preparation.text)
+            payload = {"code": "code", "device_id": "device", "state": "state", "code_verifier": "v" * 43}
+            result = self.client.post(
+                "/users/me/vk/link", headers=headers, json={**payload, "grant": preparation.json()["grant"]}
+            )
+            self.assertEqual(result.status_code, 409, result.text)
+            grant = result.json()["detail"]["grant"]
+            result = self.client.post("/users/me/providers/merge", headers=headers,
+                                      json={"grant": grant, "confirm_delete": True})
+            self.assertEqual(result.status_code, 200, result.text)
+            result = self.client.post("/auth/vk/exchange", json=payload)
+            self.assertEqual(result.json()["user"]["id"], keep)
+        with self.Session() as db:
+            self.assertIsNone(db.get(User, discard))
+            self.assertEqual(db.get(User, keep).email, "keep@example.com")
 
     def test_registration_requires_code_and_then_allows_email_login(self):
         email = "New.User+tag@Example.com"
@@ -528,6 +643,7 @@ class EmailAuthTests(unittest.TestCase):
             )
         self.assertEqual(res.status_code, 409)
         self.assertEqual(res.json()["detail"]["code"], "EMAIL_CONFLICT")
+        self.assertEqual(res.json()["detail"]["sign_in"], "password")
         with self.Session() as db:
             local_user = db.execute(
                 select(User).where(User.email == "taken@example.com")

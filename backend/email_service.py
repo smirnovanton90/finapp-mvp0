@@ -336,13 +336,23 @@ def build_email_changed_email(to: str, new_email: str, *, is_new_address: bool) 
     )
 
 
-def build_account_exists_email(to: str) -> OutboundEmail:
+def build_account_exists_email(to: str, sign_in: str = "password") -> OutboundEmail:
     login_url = _frontend_url("/login")
     forgot_url = _frontend_url("/forgot-password")
     safe_forgot_url = html.escape(forgot_url, quote=True)
+    method = {
+        "both": "Яндекс ID или VK ID",
+        "yandex": "Яндекс ID",
+        "vk": "VK ID",
+        "password": "почту и пароль",
+    }.get(sign_in, "свой способ входа")
+    instruction = (
+        f"Если это были вы, войдите через {method}. "
+        "Новый способ входа можно привязать в личном кабинете."
+    )
     text = (
         "Аккаунт ФИНАТИК уже существует\n\n"
-        "Кто-то пытался зарегистрироваться с этим адресом. Если это были вы, войдите или восстановите пароль:\n"
+        f"Кто-то пытался зарегистрироваться с этим адресом. {instruction}\n"
         f"Вход: {login_url}\nВосстановление пароля: {forgot_url}\n\n"
         "Если это были не вы, просто удалите письмо."
     )
@@ -351,7 +361,7 @@ def build_account_exists_email(to: str) -> OutboundEmail:
       Аккаунт уже существует
     </h1>
     <p style="margin:0 0 16px;font-size:15px;line-height:1.55;color:{TEXT};">
-      Кто-то пытался зарегистрироваться с этим адресом. Если это были вы, войдите или восстановите пароль.
+      Кто-то пытался зарегистрироваться с этим адресом. {html.escape(instruction)}
     </p>
     {_button_html(login_url, "Войти")}
     <p style="margin:0;font-size:14px;line-height:1.55;color:{TEXT};">

@@ -1,96 +1,218 @@
 "use client";
 
-import { signIn } from "next-auth/react";
+import { getProviders, signIn } from "next-auth/react";
 import { useEffect, useState, type FormEvent } from "react";
-import { useVkIdAvailable } from "@/components/vk-auth-button";
 import { Button } from "@/components/ui/button";
 import { TextField } from "@/components/ui/form-field";
 import { fetchUserMe, type UserMeOut } from "@/lib/api";
 import { unlinkVkId } from "@/lib/auth-api";
+import { CabinetPasswordCard } from "@/components/cabinet-password-card";
+import { CabinetSettingAction, CabinetSettingTile } from "@/components/cabinet-setting-tile";
 
-const VK_MESSAGES: Record<string, string> = {
-  linked: "VK ID привязан.",
-  cancelled: "Привязка VK ID отменена.",
-  conflict: "Этот VK ID уже используется или в профиле уже привязан другой VK ID.",
-  failed: "Не удалось привязать VK ID. Попробуйте ещё раз.",
+const LABELS = { vk: "VK ID", yandex: "Яндекс ID" } as const;
+type Provider = keyof typeof LABELS;
+type ProfileLabel = { id: number; name: string | null; email: string | null };
+type MergePreview = { provider: Provider; keep: ProfileLabel; discard: ProfileLabel };
+
+const MESSAGES: Record<string, string> = {
+  linked: "Способ входа привязан.",
+  cancelled: "Привязка отменена.",
+  conflict: "В вашем профиле уже привязан другой аккаунт этого провайдера.",
+  failed: "Не удалось привязать способ входа. Попробуйте ещё раз.",
 };
+
+function accountLink(body: object) {
+  return fetch("/api/account-link", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+function profileLabel(profile: ProfileLabel) {
+  return [profile.name, profile.email, `№ ${profile.id}`].filter(Boolean).join(" · ");
+}
 
 export function CabinetSignInMethods({ profile, onUpdated }: {
   profile: UserMeOut;
   onUpdated: (profile: UserMeOut) => void;
 }) {
-  const available = useVkIdAvailable();
+  const [available, setAvailable] = useState<Record<Provider, boolean> | null>(null);
   const [password, setPassword] = useState("");
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
+  const [operation, setOperation] = useState<Provider | "unlink" | null>(null);
+  const [merge, setMerge] = useState<MergePreview | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    getProviders().then((providers) => {
+      if (active) setAvailable({ vk: Boolean(providers?.["vk-link"]), yandex: Boolean(providers?.["yandex-link"]) });
+    }).catch(() => { if (active) setAvailable({ vk: false, yandex: false }); });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     const url = new URL(window.location.href);
-    const result = url.searchParams.get("vk");
+    const result = url.searchParams.get("link");
     if (!result) return;
-    setMessage(VK_MESSAGES[result] ?? "");
-    url.searchParams.delete("vk");
+    url.searchParams.delete("link");
     window.history.replaceState(window.history.state, "", url);
+    if (result.endsWith("-merge")) {
+      accountLink({ action: "preview" }).then(async (response) => {
+        if (!response.ok) throw new Error("Подтверждение истекло. Начните привязку ещё раз.");
+        setMerge(await response.json());
+      }).catch((error: Error) => setMessage(error.message));
+    } else {
+      setMessage(MESSAGES[result.split("-").at(-1) ?? ""] ?? "");
+    }
   }, []);
 
-  const hasPassword = Boolean(profile.has_password && profile.email_verified);
-  const canManageVk = hasPassword && (available || profile.vk_linked);
+  const hasPassword = Boolean(profile.has_password);
+  const canUnlinkVk = hasPassword && Boolean(profile.email_verified);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!operation || pending) return;
     setPending(true);
     setMessage("");
     try {
-      if (profile.vk_linked) {
+      if (operation === "unlink") {
         await unlinkVkId(password);
         onUpdated(await fetchUserMe());
         setMessage("VK ID отвязан.");
+        setOperation(null);
       } else {
-        const response = await fetch("/api/vk-link", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ password }),
-        });
+        const response = await accountLink({ action: "prepare", provider: operation, password });
         if (response.status === 401) throw new Error("Проверьте текущий пароль и войдите в профиль снова, если сессия истекла.");
+        if (response.status === 428) throw new Error("Выйдите и снова войдите в текущий профиль перед привязкой.");
         if (response.status === 429) throw new Error("Слишком много попыток. Попробуйте позже.");
-        if (!response.ok) throw new Error("Не удалось начать привязку VK ID.");
-        await signIn("vk-link", { callbackUrl: "/cabinet?vk=linked" });
+        if (!response.ok) throw new Error("Не удалось начать привязку.");
+        await signIn(`${operation}-link`, { callbackUrl: `/cabinet?link=${operation}-linked` });
       }
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : VK_MESSAGES.failed);
+      setMessage(error instanceof Error ? error.message : MESSAGES.failed);
     } finally {
       setPassword("");
       setPending(false);
     }
   }
 
+  async function finishMerge(confirmed: boolean) {
+    if (pending || (confirmed && !confirmDelete)) return;
+    setPending(true);
+    setMessage("");
+    try {
+      const response = await accountLink({ action: confirmed ? "confirm" : "cancel", confirmDelete: confirmed });
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({}));
+        throw new Error(error.message ?? "Не удалось завершить действие. Попробуйте ещё раз.");
+      }
+      setMerge(null);
+      setConfirmDelete(false);
+      if (confirmed) {
+        setMessage("Способ входа привязан. Данные второго профиля удалены.");
+        onUpdated(await fetchUserMe());
+      } else {
+        setMessage("Привязка отменена.");
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : MESSAGES.failed);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  function renderProvider(provider: Provider) {
+    const linked = provider === "vk" ? profile.vk_linked : profile.yandex_linked;
+    const activeOperation = linked && provider === "vk" ? "unlink" : provider;
+    const expanded = !merge && operation === activeOperation;
+    const toggleOperation = () => {
+      setOperation(expanded ? null : activeOperation);
+      setPassword("");
+      setMessage("");
+    };
+
+    return (
+      <CabinetSettingTile
+        key={provider}
+        title={LABELS[provider]}
+        status={(
+          <>
+            <p>{linked ? "Подключён" : "Не подключён"}</p>
+            {!linked && available?.[provider] === false && <p>Подключение пока недоступно.</p>}
+            {linked && provider === "vk" && !canUnlinkVk && (
+              <p>{profile.email_verified ? "Добавьте пароль, чтобы отвязать VK ID."
+                : "Подтвердите почту и добавьте пароль, чтобы отвязать VK ID."}</p>
+            )}
+          </>
+        )}
+        action={!merge && (!linked || (provider === "vk" && canUnlinkVk)) && (
+          <CabinetSettingAction
+            disabled={pending || (!linked && !available?.[provider])}
+            aria-label={`${linked ? "Отвязать" : "Подключить"} ${LABELS[provider]}`}
+            aria-expanded={expanded}
+            onClick={toggleOperation}
+          >
+            {linked ? "Отвязать" : "Подключить"}
+          </CabinetSettingAction>
+        )}
+      >
+        {expanded && (
+          <form className="flex flex-col gap-3" onSubmit={submit}>
+            {operation !== "unlink" && (
+              <p className="text-sm">
+                Подтвердите вход через {LABELS[provider]}. Если этот вход уже связан с другим профилем ФИНАТИК, для привязки потребуется удалить его данные.
+              </p>
+            )}
+            {(hasPassword || operation === "unlink") && (
+              <TextField
+                type="password"
+                autoComplete="current-password"
+                label="Текущий пароль"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+              />
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" disabled={pending || (hasPassword && !password)}>
+                {operation === "unlink" ? "Подтвердить отвязку" : `Продолжить через ${LABELS[provider]}`}
+              </Button>
+              <Button type="button" disabled={pending} onClick={toggleOperation}>Отмена</Button>
+            </div>
+          </form>
+        )}
+      </CabinetSettingTile>
+    );
+  }
+
   return (
     <div className="space-y-3">
-      <ul className="space-y-1 text-sm">
-        <li>Электронная почта и пароль · {hasPassword ? "настроены" : "не настроены"}</li>
-        <li>Яндекс ID · {profile.yandex_linked ? "подключён" : "не подключён"}</li>
-        {(available || profile.vk_linked) && <li>VK ID · {profile.vk_linked ? "подключён" : "не подключён"}</li>}
-      </ul>
-      {(available || profile.vk_linked) && !hasPassword && (
-        <p className="text-sm">
-          {profile.email_verified
-            ? "Задайте пароль через раздел «Пароль», чтобы управлять привязкой VK ID."
-            : "Добавьте и подтвердите почту, затем задайте пароль для резервного входа."}
-        </p>
+      {hasPassword ? (
+        <CabinetSettingTile title="Электронная почта и пароль" status={`Пароль задан${profile.email ? ` · ${profile.email}` : ""}`} />
+      ) : (
+        <CabinetPasswordCard key={profile.email} mode="add" email={profile.email} emailVerified={profile.email_verified} />
       )}
-      {canManageVk && (
-        <form className="flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={submit}>
-          <TextField
-            type="password"
-            autoComplete="current-password"
-            label="Текущий пароль"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-          />
-          <Button type="submit" disabled={!password || pending}>
-            {profile.vk_linked ? "Отвязать VK ID" : "Привязать VK ID"}
-          </Button>
-        </form>
+      {renderProvider("yandex")}
+      {renderProvider("vk")}
+      {merge && (
+        <section className="space-y-3 rounded-lg border border-red-500 p-4" aria-labelledby="provider-merge-heading">
+          <h3 id="provider-merge-heading" className="font-semibold">Привязка {LABELS[merge.provider]} с удалением второго профиля</h3>
+          <p>Останется текущий профиль: {profileLabel(merge.keep)}</p>
+          <p>Будет удалён второй профиль: {profileLabel(merge.discard)}</p>
+          <p>Все данные второго профиля будут удалены без возможности восстановления. В текущем профиле сохранятся его собственные данные.</p>
+          <label className="flex items-start gap-2">
+            <input type="checkbox" checked={confirmDelete} disabled={pending} onChange={(event) => setConfirmDelete(event.target.checked)} />
+            Подтверждаю удаление второго профиля и всех его данных.
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="destructive" disabled={pending || !confirmDelete} onClick={() => void finishMerge(true)}>
+              Удалить второй профиль и привязать вход
+            </Button>
+            <Button type="button" disabled={pending} onClick={() => void finishMerge(false)}>Отмена</Button>
+          </div>
+        </section>
       )}
       {message && <p role="status" className="text-sm">{message}</p>}
     </div>

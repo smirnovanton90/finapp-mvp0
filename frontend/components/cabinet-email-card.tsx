@@ -40,7 +40,7 @@ export function CabinetEmailCard({
     return () => window.clearInterval(timer);
   }, [cooldown]);
 
-  const isYandexEmail = Boolean(profile.yandex_linked || profile.email_source === "YANDEX");
+  const isYandexEmail = profile.email_source === "YANDEX";
   const isEmailVerified = isYandexEmail || profile.email_verified;
   const addingVkEmail = Boolean(profile.vk_linked && !profile.email && !profile.has_password);
 

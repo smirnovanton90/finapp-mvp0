@@ -15,11 +15,18 @@ const YANDEX_LOGIN_ERROR =
   "Не удалось войти через Яндекс. Проверьте доступ к почте в Яндекс ID или войдите по email и паролю.";
 
 function initialLoginError(authError: string | null): string | null {
-  if (authError === "VK-cancelled") return "Вход через VK ID отменён.";
-  if (authError === "VK-email-conflict") {
-    return "Этот email уже используется. Войдите в существующий аккаунт и привяжите VK ID в профиле.";
+  if (authError === "vk-cancelled") return "Вход через VK ID отменён.";
+  if (authError === "yandex-cancelled") return "Вход через Яндекс отменён.";
+  const conflict = authError?.match(/^(vk|yandex)-email-conflict(?:-(both|yandex|vk|password))?$/);
+  if (conflict) {
+    const provider = conflict[1] === "vk" ? "VK ID" : "Яндекс ID";
+    const existing = { both: "Яндекс ID или VK ID", yandex: "Яндекс ID", vk: "VK ID", password: "почту и пароль" };
+    const method = conflict[2] as keyof typeof existing | undefined;
+    return method
+      ? `На эту почту уже зарегистрирован профиль. Войдите через ${existing[method]} и привяжите ${provider} в личном кабинете.`
+      : `На эту почту уже зарегистрирован профиль. Войдите в него и привяжите ${provider} в личном кабинете.`;
   }
-  if (authError === "VK-failed") return "Не удалось войти через VK ID. Попробуйте ещё раз.";
+  if (authError === "vk-failed") return "Не удалось войти через VK ID. Попробуйте ещё раз.";
   if (authError === "SessionExpired") return "Сессия завершена. Войдите снова.";
   if (authError && authError !== "CredentialsSignin") return YANDEX_LOGIN_ERROR;
   return null;

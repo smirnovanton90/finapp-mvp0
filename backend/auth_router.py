@@ -4,13 +4,16 @@ import hmac
 import secrets
 from datetime import timedelta
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, Response
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from account_link import discard_duplicate
 from auth import (
+    AUTH_TOKEN_TTL_SECONDS,
     YandexAuthError,
+    _fetch_yandex_profile,
     create_access_token,
     generate_otp,
     generate_reset_token,
@@ -22,6 +25,7 @@ from auth import (
     resolve_yandex_user,
     utcnow,
     verify_password,
+    verify_access_token,
 )
 from auth_service import (
     RateLimitExceeded,
@@ -64,7 +68,11 @@ from schemas import (
     PasswordResetConfirmIn,
     PasswordResetValidateIn,
     PasswordResetValidateOut,
+    PrepareProviderLinkIn,
+    ProviderMergeConfirmIn,
+    ProviderMergeIn,
     YandexExchangeIn,
+    YandexLinkIn,
     VkExchangeIn,
     VkLinkIn,
 )
@@ -177,6 +185,25 @@ def _vk_profile(payload: VkExchangeIn, *, linking: bool = False) -> dict:
         raise _auth_error(401, "VK_FAILED", "Не удалось подтвердить вход через VK ID.") from None
 
 
+_PROVIDER_COLUMNS = {"vk": User.vk_id, "yandex": User.yandex_id}
+
+
+def _existing_method(user: User) -> str:
+    if user.yandex_id and user.vk_id:
+        return "both"
+    if user.yandex_id:
+        return "yandex"
+    return "vk" if user.vk_id else "password"
+
+
+def _provider_conflict(user: User, code: str) -> HTTPException:
+    return HTTPException(409, detail={
+        "code": code,
+        "sign_in": _existing_method(user),
+        "message": "На эту почту уже зарегистрирован профиль. Войдите в него и привяжите новый способ входа.",
+    })
+
+
 @router.post("/auth/vk/exchange", response_model=AuthResponse)
 def vk_exchange(payload: VkExchangeIn, db: Session = Depends(get_db)):
     profile = _vk_profile(payload)
@@ -189,8 +216,10 @@ def vk_exchange(payload: VkExchangeIn, db: Session = Depends(get_db)):
     # VK's email can signal a possible existing account. Finatic verifies
     # mailbox ownership separately before enabling password recovery.
     email = profile.get("email")
-    if isinstance(email, str) and is_valid_email(email) and _find_user_by_email(db, normalize_email(email)):
-        raise _auth_error(409, "VK_EMAIL_CONFLICT", "Войдите в существующий аккаунт и привяжите VK ID в профиле.")
+    if isinstance(email, str) and is_valid_email(email):
+        conflict = _find_user_by_email(db, normalize_email(email))
+        if conflict is not None:
+            raise _provider_conflict(conflict, "VK_EMAIL_CONFLICT")
 
     first_name = profile.get("first_name")
     name = first_name.strip()[:100] if isinstance(first_name, str) else None
@@ -214,52 +243,153 @@ def _require_current_password(db: Session, user: User, password: str) -> None:
         raise _auth_error(401, "INVALID_PASSWORD", "Неверный текущий пароль.")
 
 
-def _vk_grant_signature(user: User, expires: int) -> str:
-    return hash_auth_secret(f"{user.id}:{user.token_version}:{expires}", "vk-link")
+def _link_signature(user: User, provider: str, expires: int) -> str:
+    return hash_auth_secret(f"{user.id}:{user.token_version}:{provider}:{expires}", "provider-link")
 
 
-@router.post("/users/me/vk/prepare")
-def prepare_vk_link(
-    payload: CurrentPasswordIn,
+@router.post("/users/me/{provider}/prepare")
+def prepare_provider_link(
+    provider: str,
+    payload: PrepareProviderLinkIn,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    authorization: str = Header(),
 ):
-    if not settings.vk_id_client_id:
-        raise _auth_error(503, "VK_DISABLED", "Вход через VK ID недоступен.")
-    _require_current_password(db, user, payload.password)
+    if provider not in _PROVIDER_COLUMNS:
+        raise HTTPException(status_code=404)
+    if not (settings.vk_id_client_id if provider == "vk" else settings.yandex_client_id):
+        raise _auth_error(503, "PROVIDER_DISABLED", "Привязка этого способа входа недоступна.")
+    if user.password_hash:
+        _require_current_password(db, user, payload.password or "")
+    else:
+        if user.yandex_id and not settings.yandex_client_id:
+            raise _auth_error(503, "PROVIDER_DISABLED", "Подтверждение профиля Яндекса недоступно.")
+        token = verify_access_token(authorization.removeprefix("Bearer ").strip())
+        issued_at = token["exp"] - AUTH_TOKEN_TTL_SECONDS
+        if utcnow().timestamp() - issued_at > 600:
+            raise _auth_error(428, "LINK_REAUTH_REQUIRED", "Выйдите и снова войдите в текущий профиль перед привязкой.")
     expires = int(utcnow().timestamp()) + 600
-    return {"grant": f"{expires}.{_vk_grant_signature(user, expires)}"}
+    return {"grant": f"{expires}.{_link_signature(user, provider, expires)}"}
 
 
-@router.post("/users/me/vk/link", response_model=AuthResponse)
-def link_vk(
-    payload: VkLinkIn,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    expiration, _, signature = payload.grant.partition(".")
+def _check_link_grant(grant: str, user: User, provider: str) -> None:
+    expiration, _, signature = grant.partition(".")
     if not expiration.isascii() or not expiration.isdecimal():
-        raise _auth_error(401, "VK_REAUTH", "Подтвердите пароль ещё раз.")
+        raise _auth_error(401, "LINK_EXPIRED", "Начните привязку ещё раз.")
     expires = int(expiration)
     if expires <= utcnow().timestamp() or not hmac.compare_digest(
-        _vk_grant_signature(user, expires).encode(), signature.encode()
+        _link_signature(user, provider, expires).encode(), signature.encode()
     ):
-        raise _auth_error(401, "VK_REAUTH", "Подтвердите пароль ещё раз.")
-    subject = str(_vk_profile(payload, linking=True)["user_id"])
-    # Refresh the row after the external request, under lock, in case a
-    # concurrent password reset or another link changed it.
+        raise _auth_error(401, "LINK_EXPIRED", "Начните привязку ещё раз.")
+
+
+def _merge_signature(target: User, source: User, provider: str, expires: int) -> str:
+    subject = getattr(source, _PROVIDER_COLUMNS[provider].key)
+    return hash_auth_secret(
+        f"{target.id}:{target.token_version}:{source.id}:{source.token_version}:{provider}:{subject}:{expires}",
+        "provider-merge",
+    )
+
+
+def _link_provider(db: Session, user: User, provider: str, subject: str, grant: str) -> AuthResponse:
     db.refresh(user, with_for_update=True)
-    if not hmac.compare_digest(_vk_grant_signature(user, expires).encode(), signature.encode()):
-        raise _auth_error(401, "VK_REAUTH", "Подтвердите пароль ещё раз.")
-    if user.vk_id and user.vk_id != subject:
-        raise _auth_error(409, "VK_ALREADY_LINKED", "Сначала отвяжите текущий VK ID.")
-    user.vk_id = subject
+    _check_link_grant(grant, user, provider)
+    column = _PROVIDER_COLUMNS[provider]
+    current = getattr(user, column.key)
+    if current and current != subject:
+        raise _auth_error(409, "PROVIDER_ALREADY_LINKED", "В профиле уже привязан другой аккаунт этого провайдера.")
+    source = db.scalar(select(User).where(column == subject, User.id != user.id))
+    if source is not None:
+        expires = int(utcnow().timestamp()) + 600
+        signature = _merge_signature(user, source, provider, expires)
+        raise HTTPException(409, detail={
+            "code": "PROVIDER_MERGE_REQUIRED",
+            "grant": f"{provider}.{source.id}.{expires}.{signature}",
+        })
+    setattr(user, column.key, subject)
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
-        raise _auth_error(409, "VK_ALREADY_USED", "Этот VK ID уже привязан к другому профилю.") from None
+        raise _auth_error(409, "PROVIDER_LINK_CHANGED", "Профиль изменился. Начните привязку ещё раз.") from None
     return _token_response(user)
+
+
+@router.post("/users/me/vk/link", response_model=AuthResponse)
+def link_vk(
+    payload: VkLinkIn, user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    _check_link_grant(payload.grant, user, "vk")
+    subject = str(_vk_profile(payload, linking=True)["user_id"])
+    return _link_provider(db, user, "vk", subject, payload.grant)
+
+
+@router.post("/users/me/yandex/link", response_model=AuthResponse)
+def link_yandex(
+    payload: YandexLinkIn, user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    _check_link_grant(payload.grant, user, "yandex")
+    profile = _fetch_yandex_profile(payload.access_token) if settings.yandex_client_id else None
+    if not profile or profile.get("client_id") != settings.yandex_client_id:
+        raise _auth_error(401, "YANDEX_INVALID_TOKEN", "Не удалось подтвердить вход через Яндекс.")
+    subject = str(profile["id"])
+    if not subject or len(subject) > 64:
+        raise _auth_error(401, "YANDEX_INVALID_TOKEN", "Не удалось подтвердить вход через Яндекс.")
+    return _link_provider(db, user, "yandex", subject, payload.grant)
+
+
+def _merge_users(db: Session, target: User, grant: str, *, lock: bool = False) -> tuple[User, User, str]:
+    invalid = _auth_error(409, "MERGE_EXPIRED", "Профили изменились или подтверждение истекло. Начните привязку ещё раз.")
+    parts = grant.split(".")
+    if len(parts) != 4 or parts[0] not in _PROVIDER_COLUMNS:
+        raise invalid
+    provider, raw_source, raw_expiration, signature = parts
+    if not (raw_source.isascii() and raw_source.isdecimal() and len(raw_source) <= 18
+            and raw_expiration.isascii() and raw_expiration.isdecimal() and len(raw_expiration) <= 12):
+        raise invalid
+    source_id, expires = int(raw_source), int(raw_expiration)
+    if source_id == target.id or expires <= utcnow().timestamp():
+        raise invalid
+    stmt = select(User).where(User.id.in_([target.id, source_id])).order_by(User.id)
+    if lock:
+        stmt = stmt.with_for_update()
+    users = {u.id: u for u in db.scalars(stmt.execution_options(populate_existing=True))}
+    source, target = users.get(source_id), users.get(target.id)
+    key = _PROVIDER_COLUMNS[provider].key
+    if not source or not target or not getattr(source, key) or getattr(target, key):
+        raise invalid
+    if not hmac.compare_digest(_merge_signature(target, source, provider, expires).encode(), signature.encode()):
+        raise invalid
+    return target, source, provider
+
+
+@router.post("/users/me/providers/merge-preview")
+def preview_provider_merge(
+    payload: ProviderMergeIn, user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    target, source, provider = _merge_users(db, user, payload.grant)
+    return {
+        "provider": provider,
+        "keep": {"id": target.id, "name": target.name, "email": target.email},
+        "discard": {"id": source.id, "name": source.name, "email": source.email},
+    }
+
+
+@router.post("/users/me/providers/merge", response_model=AuthMessageOut)
+def merge_provider(
+    payload: ProviderMergeConfirmIn, user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    target, source, provider = _merge_users(db, user, payload.grant, lock=True)
+    key = _PROVIDER_COLUMNS[provider].key
+    subject = getattr(source, key)
+    try:
+        discard_duplicate(db, source)
+        setattr(target, key, subject)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise _auth_error(409, "MERGE_FAILED", "Не удалось удалить второй профиль. Данные обоих профилей сохранены.") from None
+    return AuthMessageOut(message="Способ входа привязан. Данные второго профиля удалены.")
 
 
 @router.post("/users/me/vk/unlink", response_model=AuthMessageOut)
@@ -319,7 +449,7 @@ def register_request_code(
 
     existing = _find_user_by_email(db, email)
     if existing is not None:
-        queue_email(background_tasks, build_account_exists_email(email))
+        queue_email(background_tasks, build_account_exists_email(email, _existing_method(existing)))
         return AuthMessageOut(
             message=REGISTER_GENERIC_MESSAGE,
             retry_after_seconds=settings.auth_resend_cooldown_seconds,
@@ -542,6 +672,8 @@ def yandex_exchange(
     try:
         user = resolve_yandex_user(payload.access_token, db)
     except YandexAuthError as exc:
+        if exc.existing_user is not None:
+            raise _provider_conflict(exc.existing_user, "EMAIL_CONFLICT") from None
         status_code = {
             "invalid_token": 401,
             "email_required": 400,
@@ -709,7 +841,7 @@ def email_change_request_code(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    if user.yandex_id:
+    if user.email_source == "YANDEX":
         raise _auth_error(
             400,
             "YANDEX_EMAIL_MANAGED",
@@ -780,7 +912,7 @@ def email_change_confirm(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    if user.yandex_id:
+    if user.email_source == "YANDEX":
         raise _auth_error(
             400,
             "YANDEX_EMAIL_MANAGED",

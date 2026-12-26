@@ -114,6 +114,22 @@ class CurrentPasswordIn(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
+class PrepareProviderLinkIn(BaseModel):
+    password: str | None = Field(default=None, max_length=128)
+
+
+class YandexLinkIn(YandexExchangeIn):
+    grant: str = Field(min_length=1, max_length=128)
+
+
+class ProviderMergeIn(BaseModel):
+    grant: str = Field(min_length=1, max_length=512)
+
+
+class ProviderMergeConfirmIn(ProviderMergeIn):
+    confirm_delete: Literal[True]
+
+
 class EmailChangeRequestIn(BaseModel):
     new_email: str = Field(min_length=3, max_length=320)
     current_password: str | None = Field(default=None, max_length=128)

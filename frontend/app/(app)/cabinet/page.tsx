@@ -987,7 +987,7 @@ export default function CabinetPage() {
           </CabinetCard>
         )}
 
-        {profile && (
+        {profile?.has_password && (
           <CabinetCard
             title={
               <>

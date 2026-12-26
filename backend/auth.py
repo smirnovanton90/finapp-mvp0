@@ -128,10 +128,11 @@ YANDEX_USERINFO_URL = "https://login.yandex.ru/info?format=json"
 
 
 class YandexAuthError(Exception):
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, existing_user: User | None = None):
         super().__init__(message)
         self.code = code
         self.message = message
+        self.existing_user = existing_user
 
 
 def _parse_yandex_birthday(value: str | None) -> date_type | None:
@@ -178,6 +179,8 @@ def resolve_yandex_user(token: str, db: Session) -> User:
     data = _fetch_yandex_profile(token)
     if data is None:
         raise YandexAuthError("invalid_token", "Не удалось подтвердить вход через Яндекс.")
+    if settings.yandex_client_id and data.get("client_id") != settings.yandex_client_id:
+        raise YandexAuthError("invalid_token", "Не удалось подтвердить вход через Яндекс.")
 
     yandex_id_str = str(data.get("id"))
     display_name = data.get("display_name") or data.get("real_name")
@@ -192,7 +195,7 @@ def resolve_yandex_user(token: str, db: Session) -> User:
         select(User).where(User.yandex_id == yandex_id_str)
     ).scalar_one_or_none()
 
-    if email and not is_valid_email(email):
+    if email and (user is None or user.email_source == "YANDEX") and not is_valid_email(email):
         raise YandexAuthError("email_required", "Яндекс передал некорректный адрес почты.")
 
     if user is None:
@@ -208,6 +211,7 @@ def resolve_yandex_user(token: str, db: Session) -> User:
             raise YandexAuthError(
                 "email_conflict",
                 "Этот адрес уже используется другим аккаунтом. Войдите по email и паролю или обратитесь в поддержку.",
+                conflict,
             )
         user = User(
             yandex_id=yandex_id_str,
@@ -238,7 +242,7 @@ def resolve_yandex_user(token: str, db: Session) -> User:
         db.refresh(user)
         return user
 
-    if email and email != normalize_email(user.email):
+    if user.email_source == "YANDEX" and email and email != normalize_email(user.email):
         conflict = db.execute(
             select(User).where(
                 func.lower(User.email) == email,
@@ -253,11 +257,11 @@ def resolve_yandex_user(token: str, db: Session) -> User:
         user.email = email
         user.email_verified_at = now
         user.email_source = "YANDEX"
-    elif email and user.email_verified_at is None:
+    elif user.email_source == "YANDEX" and email and user.email_verified_at is None:
         user.email_verified_at = now
         user.email_source = "YANDEX"
 
-    if not user.email:
+    if not user.email and not user.vk_id:
         raise YandexAuthError(
             "email_required",
             "Яндекс не передал электронную почту. Разрешите доступ к email и попробуйте снова.",

@@ -213,6 +213,9 @@ export default function RegisterPage() {
             <br />
             <span className="font-medium text-white/90">{email}</span>
           </p>
+          <p className="text-center text-sm text-white/70">
+            Если у вас уже есть профиль, войдите привычным способом и привяжите новый вход в личном кабинете.
+          </p>
           <form className="flex w-full flex-col gap-[18px] md:gap-4" onSubmit={handleVerifyCode}>
             {error && (
               <div className="w-full rounded-lg px-4 py-3 text-center" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>

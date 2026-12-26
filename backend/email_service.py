@@ -130,41 +130,6 @@ def _layout(title: str, body_html: str) -> str:
       font-style: normal;
       font-display: swap;
     }}
-    /* Клиенты с поддержкой prefers-color-scheme (Apple Mail, Thunderbird):
-       в тёмной теме заливаем внешний фон системным тёмным цветом, чтобы
-       он сливался с фоном клиента и вокруг оставалась только карточка. */
-    @media (prefers-color-scheme: dark) {{
-      html.email-root,
-      body.email-body,
-      center.email-outer,
-      table.email-outer-table,
-      td.email-outer-cell {{
-        background-color: #1C1C1E !important;
-      }}
-    }}
-    /* Gmail iOS/Android удаляет prefers-color-scheme и при meta "light only"
-       рисует белый холст. На мобильной ширине заливаем внешний фон цветом
-       тёмного интерфейса Gmail — на тёмной теме он сливается с ним. */
-    @media (max-width: 600px) {{
-      html.email-root,
-      body.email-body,
-      center.email-outer,
-      table.email-outer-table,
-      td.email-outer-cell {{
-        background-color: #1C1C1E !important;
-      }}
-    }}
-    /* В мобильной светлой теме клиентов, поддерживающих color-scheme,
-       оставляем фон прозрачным (Gmail эти media-запросы не применяет). */
-    @media (max-width: 600px) and (prefers-color-scheme: light) {{
-      html.email-root,
-      body.email-body,
-      center.email-outer,
-      table.email-outer-table,
-      td.email-outer-cell {{
-        background-color: transparent !important;
-      }}
-    }}
   </style>
 </head>
 <body class="email-body" style="margin:0;padding:0;background-color:transparent;font-family:{_BODY_FONT_STACK};color:{TEXT};">

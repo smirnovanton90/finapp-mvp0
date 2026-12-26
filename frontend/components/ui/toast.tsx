@@ -6,6 +6,7 @@ import Image from "next/image";
 import { AlertCircle, AlertTriangle, CheckCircle2, Info } from "lucide-react";
 
 import { useTheme } from "@/components/theme-provider";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 export type ToastVariant = "error" | "success" | "info" | "warning";
@@ -269,25 +270,28 @@ function ToastCard({
         {toast.action ? <div className="mt-2">{toast.action}</div> : null}
       </div>
 
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="icon"
         aria-label="Закрыть уведомление"
         onClick={onDismiss}
         className={cn(
-          "grid size-10 shrink-0 place-items-center rounded-full transition-[background-color,transform] duration-150 active:scale-90",
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7F5CFF]",
-          isDark ? "hover:bg-white/10" : "hover:bg-black/[0.06]"
+          // Как у IconButton в модалках приложения: 32×32, скругление 9px.
+          "h-8 w-8 shrink-0 rounded-[9px]",
+          "bg-transparent shadow-xs hover:bg-input/20 dark:bg-input/30 dark:hover:bg-input/50",
+          "text-[rgba(197,191,241,0.6)]"
         )}
       >
         <Image
           src="/images/chat-controls/close.png"
           alt=""
-          width={22}
-          height={22}
+          width={20}
+          height={20}
           unoptimized
-          className="size-[22px] object-contain"
+          className="size-5 object-contain"
         />
-      </button>
+      </Button>
     </div>
   );
 }

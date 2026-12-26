@@ -89,6 +89,10 @@ class Settings(BaseSettings):
     smtp_from_email: str | None = None
     smtp_from_name: str = "ФИНАТИК"
     smtp_reply_to: str | None = None
+    # Необязательный публичный URL иконки в шапке письма. Если не задан,
+    # используется {FRONTEND_PUBLIC_URL}/images/email/finatik-icon.png.
+    # Удобно для локальной отправки писем на реальные ящики.
+    email_icon_url: str | None = None
     moex_base_url: str = "https://iss.moex.com/iss"
     moex_timeout_seconds: int = 20
 

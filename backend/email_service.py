@@ -64,8 +64,14 @@ def _frontend_url(path: str) -> str:
     return f"{(settings.frontend_public_url or 'http://localhost:3000').rstrip('/')}{path}"
 
 
+def _email_icon_url() -> str:
+    # Для локальной отправки писем на реальные ящики можно задать публичный
+    # URL иконки через EMAIL_ICON_URL, иначе берём её с frontend.
+    return (settings.email_icon_url or _frontend_url(_BRAND_ICON_URL_PATH)).strip()
+
+
 def _brand_header_html() -> str:
-    icon_url = html.escape(_frontend_url(_BRAND_ICON_URL_PATH), quote=True)
+    icon_url = html.escape(_email_icon_url(), quote=True)
     return f"""
     <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
       <tr>
@@ -108,8 +114,9 @@ def _layout(title: str, body_html: str) -> str:
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <!-- Gmail iOS/Android не должен принудительно инвертировать письмо:
-       meta "light only" отключает инверсию, а CSS ниже сообщает Apple Mail
-       и другим клиентам, что письмо поддерживает собственную тёмную тему. -->
+       meta "light only" отключает инверсию; CSS color-scheme сообщает
+       Apple Mail и другим клиентам, что можно использовать их тёмную тему.
+       Внешний фон не задаём — остаётся только карточка на фоне клиента. -->
   <meta name="color-scheme" content="light only">
   <title>{html.escape(title)}</title>
   <style>
@@ -122,14 +129,6 @@ def _layout(title: str, body_html: str) -> str:
       font-weight: 100 900;
       font-style: normal;
       font-display: swap;
-    }}
-    @media (prefers-color-scheme: dark) {{
-      html.email-root,
-      body.email-body,
-      center.email-outer,
-      table.email-outer-table {{
-        background-color: #0B0914 !important;
-      }}
     }}
   </style>
 </head>

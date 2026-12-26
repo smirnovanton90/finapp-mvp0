@@ -41,6 +41,12 @@ TRUST_PROXY_HEADERS=true
 
 Ссылки в письмах строятся от `FRONTEND_PUBLIC_URL`. В письмах нет паролей; OTP и токены хранятся в БД только как HMAC-хеши. Токен ссылки передаётся во fragment (`/reset-password#token=...`), поэтому не попадает в логи и Referer.
 
+Иконка в шапке письма берётся с frontend по адресу `{FRONTEND_PUBLIC_URL}/images/email/finatik-icon.png` (файл `frontend/public/images/email/finatik-icon.png`). После деплоя frontend убедитесь, что URL открывается. Если backend запущен локально и отправляет письма на реальные ящики, а `FRONTEND_PUBLIC_URL` указывает на `localhost`, задайте публичный URL иконки отдельно:
+
+```env
+EMAIL_ICON_URL=https://finatik.ru/images/email/finatik-icon.png
+```
+
 ## Проверка
 
 ### Локальный тест без реальной почты

@@ -602,29 +602,47 @@ export function AssetCard({
         </TableCell>
         <TableCell className="min-w-0 py-2 pl-2 pr-2 align-top">
           <div className="flex flex-col gap-1">
-            <div className="flex items-stretch gap-2">
-              <div className="flex min-h-12 min-w-0 flex-1 flex-col justify-center gap-0.5">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <span
-                    className="text-[24px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
-                    style={{ color: amountColor }}
-                  >
-                    {isAsset
-                      ? hasNegativeBalance
-                        ? `-${formatAmount(Math.abs(displayBalanceCents))}`
-                        : formatAmount(displayBalanceCents)
-                      : `-${formatAmount(Math.abs(displayBalanceCents))}`}
-                  </span>
-                  <CurrencyChip code={currencyCode || "RUB"} className="w-11 shrink-0 px-0" />
-                </div>
+            <div className="flex min-w-0 flex-nowrap items-center gap-2">
+              <span
+                className="text-[24px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
+                style={{ color: amountColor }}
+              >
+                {isAsset
+                  ? hasNegativeBalance
+                    ? `-${formatAmount(Math.abs(displayBalanceCents))}`
+                    : formatAmount(displayBalanceCents)
+                  : `-${formatAmount(Math.abs(displayBalanceCents))}`}
+              </span>
+              <CurrencyChip code={currencyCode || "RUB"} className="w-11 shrink-0 px-0" />
+              {showRubEquivalent && currencyCode && currencyCode !== baseCurrency ? (
                 <span
-                  className="text-base font-normal break-words whitespace-normal line-clamp-2"
-                  style={{ color: PLACEHOLDER_COLOR_DARK }}
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[7px] px-2.5 py-1 text-[20px] font-medium leading-6 tabular-nums"
+                  style={{
+                    backgroundColor: "rgba(255,255,255,0.06)",
+                    color: PLACEHOLDER_COLOR_DARK,
+                  }}
                 >
-                  {item.name}
+                  <span style={{ opacity: 0.65 }}>
+                    {rubEquivalent != null
+                      ? isAsset
+                        ? hasNegativeBalance
+                          ? `-${formatAmount(Math.abs(rubEquivalent))}`
+                          : formatAmount(rubEquivalent)
+                        : `-${formatAmount(Math.abs(rubEquivalent))}`
+                      : "—"}
+                  </span>
+                  <CurrencyChip code={baseCurrency} className="w-11 shrink-0 px-0" />
                 </span>
-              </div>
+              ) : null}
               {isFinatikSource(item.source) ? <FinatikMark size={28} /> : null}
+            </div>
+            <div className="flex min-w-0 items-start gap-2">
+              <span
+                className="min-w-0 flex-1 text-base font-normal break-words whitespace-normal line-clamp-2"
+                style={{ color: PLACEHOLDER_COLOR_DARK }}
+              >
+                {item.name}
+              </span>
               {dailyPrimaryValueRubCents != null &&
               dailyPrimaryValueRubCents.length > 1 ? (
                 <div className="flex w-[72px] shrink-0 items-center justify-end">
@@ -635,37 +653,12 @@ export function AssetCard({
                   />
                 </div>
               ) : null}
-              {(showRubEquivalent && currencyCode && currencyCode !== baseCurrency) ||
-              latestCheckpoint ? (
-                <div className="flex shrink-0 flex-col items-end gap-1 self-start">
-                  {showRubEquivalent && currencyCode && currencyCode !== baseCurrency ? (
-                    <span
-                      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[7px] px-2.5 py-1 text-[20px] font-medium leading-6 tabular-nums"
-                      style={{
-                        backgroundColor: "rgba(255,255,255,0.06)",
-                        color: PLACEHOLDER_COLOR_DARK,
-                      }}
-                    >
-                      <span style={{ opacity: 0.65 }}>
-                        {rubEquivalent != null
-                          ? isAsset
-                            ? hasNegativeBalance
-                              ? `-${formatAmount(Math.abs(rubEquivalent))}`
-                              : formatAmount(rubEquivalent)
-                            : `-${formatAmount(Math.abs(rubEquivalent))}`
-                          : "—"}
-                      </span>
-                      <CurrencyChip code={baseCurrency} className="w-11 shrink-0 px-0" />
-                    </span>
-                  ) : null}
-                  {latestCheckpoint ? (
-                    <div onClick={(e) => e.stopPropagation()}>
-                      <CheckpointDaysBadge checkpoint={latestCheckpoint} />
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
             </div>
+            {latestCheckpoint ? (
+              <div className="flex" onClick={(e) => e.stopPropagation()}>
+                <CheckpointDaysBadge checkpoint={latestCheckpoint} />
+              </div>
+            ) : null}
             {item.synonyms && item.synonyms.length > 0 ? (
               <SynonymChipsRow
                 synonyms={item.synonyms}
@@ -801,7 +794,7 @@ export function AssetCard({
           </div>
           {/* Стоимость: основная сумма в валюте актива слева, пересчёт в базовую — справа в плашке. */}
           <div className="flex flex-col items-end shrink-0 text-right min-w-0 gap-0.5">
-            <div className="flex items-center justify-end gap-2 flex-wrap">
+            <div className="flex items-center justify-end gap-2 flex-nowrap whitespace-nowrap">
               <span className="inline-flex items-center gap-1.5">
                 {hasNegativeBalance && (
                   <AlertCircle className="h-5 w-5 shrink-0" style={{ color: RED }} aria-label="Отрицательное сальдо" />

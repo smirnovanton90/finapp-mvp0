@@ -4,6 +4,7 @@ import React, { useRef, useCallback } from "react";
 import { ArrowLeftRight, GraduationCap, Coins, Receipt } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ACTIVE_TEXT_DARK } from "@/lib/colors";
+import { useSidebar } from "@/components/ui/sidebar-context";
 
 /**
  * Высота нижней панели + отступ как у .bottom-nav в ПОРАКУПИТЬ.
@@ -33,6 +34,7 @@ export function MobileAddTransactionSheet({
   onReceipt,
   receiptRecognizing,
 }: MobileAddTransactionSheetProps) {
+  const { isDesktop } = useSidebar();
   const touchStartY = useRef<number>(0);
   const dragOffset = useRef<number>(0);
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -70,6 +72,8 @@ export function MobileAddTransactionSheet({
     dragOffset.current = 0;
   }, [open, onOpenChange]);
 
+  if (isDesktop) return null;
+
   return (
     <>
       <div
@@ -92,7 +96,8 @@ export function MobileAddTransactionSheet({
         <div
           ref={sheetRef}
           className={cn(
-            "overflow-hidden rounded-t-2xl border-t border-white/10 shadow-[0_-12px_32px_rgba(0,0,0,0.35)]",
+            "overflow-hidden rounded-t-2xl",
+            open && "border-t border-white/10 shadow-[0_-12px_32px_rgba(0,0,0,0.35)]",
             "transition-[max-height] duration-300 ease-out pointer-events-auto"
           )}
           style={{ maxHeight: open ? SHEET_MAX_HEIGHT_PX : 0, backgroundColor: SHEET_BG }}

@@ -107,10 +107,15 @@ def _layout(title: str, body_html: str) -> str:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="color-scheme" content="light dark">
-  <meta name="supported-color-schemes" content="light dark">
+  <!-- Письмо свёрстано как тёмная карточка на белом фоне и не должно
+       инвертироваться принудительной тёмной темой Gmail на iOS/Android. -->
+  <meta name="color-scheme" content="light only">
+  <meta name="supported-color-schemes" content="light only">
   <title>{html.escape(title)}</title>
   <style>
+    :root {{
+      color-scheme: light only;
+    }}
     @font-face {{
       font-family: 'CodecProVariable';
       src: url('{font_url}') format('truetype');

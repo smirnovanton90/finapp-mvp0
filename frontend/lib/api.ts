@@ -84,6 +84,8 @@ export type ItemOut = {
   balance_currency_cents?: number | null;
   /** Текущее сальдо в рублях (копейки). Заполняется в list/get. */
   balance_rub_cents?: number | null;
+  /** Базовая валюта пользователя, в которой API вернул агрегаты. */
+  base_currency?: string;
   start_date: string;
   history_status: ItemHistoryStatus;
   created_at: string;
@@ -102,6 +104,8 @@ export type ItemOut = {
   latest_market_value_currency_cents?: number | null;
   /** Стоимость приобретения в валюте актива (копейки для RUB, центы для иностранной валюты). Заполняется при маппинге из API (acquisition_rub). */
   acquisitionCents?: number | null;
+  /** Сохранённая стоимость приобретения исторического актива (копейки), для экспорта/восстановления. */
+  initial_acquisition_rub?: number | null;
   /** Стоимость вложенных средств в валюте актива (копейки для RUB, центы для иностранной валюты). Заполняется при маппинге из API (invested_rub). */
   investedCents?: number | null;
   /** Сделки при открытии (MOEX), для отображения при редактировании. */
@@ -253,6 +257,8 @@ export type ItemCreate = {
   /** Стоимость приобретения для исторического актива с primary_value_kind=MARKET (копейки). */
   acquisition_value_rub?: number | null;
   actualization_frequency?: ActualizationFrequency | null;
+  /** Происхождение записи при восстановлении из бэкапа. */
+  source?: EntitySource | null;
 };
 
 export type BankOut = {
@@ -281,6 +287,8 @@ export type CounterpartyOut = {
   synonyms: string[];
   /** Personal synonyms only (editable for default counterparties). */
   user_synonyms?: string[];
+  /** Есть ли персональный override синонимов системного контрагента (в т.ч. пустой список). */
+  has_user_synonyms_override?: boolean;
   logo_url: string | null;
   photo_url: string | null;
   owner_user_id: number | null;
@@ -313,6 +321,7 @@ export type CounterpartyCreate = {
   last_name?: string | null;
   is_bank?: boolean;
   synonyms?: string[];
+  source?: EntitySource | null;
 };
 
 export type CounterpartyUpdate = CounterpartyCreate;
@@ -394,6 +403,8 @@ export type CategoryNode = {
   name: string;
   scope: CategoryScope;
   icon_name?: string | null;
+  /** Персональный override иконки для системной категории. */
+  icon_override?: string | null;
   parent_id?: number | null;
   owner_user_id?: number | null;
   enabled?: boolean;
@@ -412,6 +423,7 @@ export type CategoryCreate = {
   scope: CategoryScope;
   icon_name?: string | null;
   synonyms?: string[];
+  source?: EntitySource | null;
 };
 
 export type TransactionDirection = "INCOME" | "EXPENSE" | "TRANSFER";
@@ -454,6 +466,7 @@ export type TransactionOut = {
   direction: TransactionDirection;
   transaction_type: TransactionType;
   status: TransactionStatus;
+  balance_applied?: boolean;
 
   category_id: number | null;
 
@@ -485,6 +498,7 @@ export type UserMeOut = {
   timezone?: string;
   timezone_auto?: boolean;
   timezone_detected?: string | null;
+  base_currency?: string;
 };
 
 export type UserProfileUpdate = {
@@ -493,6 +507,7 @@ export type UserProfileUpdate = {
   timezone?: string | null;
   timezone_auto?: boolean | null;
   timezone_detected?: string | null;
+  base_currency?: string | null;
 };
 
 export type AccountingStartDateUpdate = {
@@ -598,6 +613,8 @@ export type PlanOut = {
   realized_amount_minor: number;
   /** Сумма плановых, закрытых без факта (SKIPPED). */
   skipped_amount_minor?: number;
+  /** Базовая валюта пользователя, в которой отданы суммы плана. */
+  currency_code?: string;
   /** ISO date (YYYY-MM-DD) самой ранней транзакции плана. */
   first_transaction_date: string | null;
   /** ISO date (YYYY-MM-DD) самой поздней транзакции плана. */
@@ -625,8 +642,14 @@ export type BudgetOut = {
   custom_start_date: string | null;
   custom_end_date: string | null;
   category_id: number;
-  /** Сумма бюджета: рубли в копейках или иностранная валюта в центах. */
+  /** Сумма бюджета в базовой валюте пользователя (минорные единицы). */
   amount: number;
+  /** Исходная сумма бюджета в его валюте (минорные единицы), как хранится на бэкенде. */
+  amount_rub?: number;
+  /** Валюта, в которой сумма бюджета хранится на бэкенде. */
+  currency_code?: string;
+  /** Базовая валюта отображения. */
+  base_currency?: string;
   created_at: string;
   deleted_at: string | null;
   /** MANUAL | AI | IMPORTED — происхождение записи. */
@@ -642,8 +665,10 @@ export type BudgetCreate = {
   custom_start_date?: string | null;
   custom_end_date?: string | null;
   category_id: number;
-  /** Сумма бюджета: рубли в копейках или иностранная валюта в центах. */
+  /** Сумма бюджета в валюте currency_code (минорные единицы). */
   amount: number;
+  currency_code?: string;
+  source?: EntitySource;
 };
 /** @deprecated используйте BudgetCreate */
 export type GoalCreate = BudgetCreate;
@@ -675,6 +700,7 @@ export type TransactionCreate = {
   is_split_parent?: boolean;
   plan_id?: number | null;
   realizes_planned_id?: number | null;
+  source?: TransactionSource | null;
 };
 
 export type TransactionSplitPartCreate = {
@@ -1106,39 +1132,13 @@ export async function fetchNotificationSettings(): Promise<NotificationSettingsO
   return res.json();
 }
 
-export async function updateNotificationSettings(payload: {
-  actualization_reminders_enabled?: boolean;
-  planned_payment_reminders_enabled?: boolean;
-  budget_reminders_enabled?: boolean;
-  upcoming_payment_reminders_enabled?: boolean;
-  deposit_reminders_enabled?: boolean;
-  period_summary_reminders_enabled?: boolean;
-  actualization_reminder_hour?: number;
-  actualization_reminder_repeat?: string;
-  planned_payment_reminder_hour?: number;
-  planned_payment_reminder_repeat?: string;
-  upcoming_payment_reminder_hour?: number;
-  upcoming_payment_horizon_days?: number;
-  budget_reminder_mode?: string;
-  budget_reminder_hour?: number;
-  deposit_reminder_hour?: number;
-  deposit_reminder_advance_days?: number;
-  period_summary_hour?: number;
-  period_summary_frequency?: string;
-  period_summary_weekday?: number;
-  actualization_reminder_time?: string;
-  actualization_reminder_timezone?: string;
-  planned_payment_reminder_time?: string;
-  planned_payment_reminder_timezone?: string;
-  upcoming_payment_reminder_time?: string;
-  upcoming_payment_reminder_timezone?: string;
-  budget_reminder_time?: string;
-  budget_reminder_timezone?: string;
-  deposit_reminder_time?: string;
-  deposit_reminder_timezone?: string;
-  period_summary_time?: string;
-  period_summary_timezone?: string;
-}): Promise<NotificationSettingsOut> {
+export type NotificationSettingsUpdate = Partial<
+  Omit<NotificationSettingsOut, "push_subscribed" | "vapid_configured">
+>;
+
+export async function updateNotificationSettings(
+  payload: NotificationSettingsUpdate
+): Promise<NotificationSettingsOut> {
   const res = await authFetch(`${API_BASE}/users/me/notifications`, {
     method: "PATCH",
     body: JSON.stringify(payload),
@@ -1993,7 +1993,10 @@ function mapReceiptRecognizeFromApi(raw: unknown): ReceiptRecognizeOut {
 
 function mapBudgetFromApi(raw: unknown): BudgetOut {
   const r = raw as Record<string, unknown>;
-  return { ...r, amount: (r.amount ?? r.amount_rub) as number } as BudgetOut;
+  return {
+    ...r,
+    amount: (r.amount_base ?? r.amount ?? r.amount_rub) as number,
+  } as BudgetOut;
 }
 /** @deprecated используйте mapBudgetFromApi */
 const mapGoalFromApi = mapBudgetFromApi;
@@ -2276,6 +2279,7 @@ export type DashboardCashflowDirection = {
 };
 
 export type DashboardCashflowOut = {
+  base_currency?: string;
   income: DashboardCashflowDirection;
   expense: DashboardCashflowDirection;
   /** Открытые PLANNED в прогнозе периода: в периоде и просроченные (FIN-242). */
@@ -2796,6 +2800,18 @@ export async function unlinkActualFromPlanned(
   throw new Error(await readError(res));
 }
 
+export async function updatePlanClosedAt(
+  id: number,
+  closing_date: string
+): Promise<PlanOut> {
+  const res = await authFetch(`${API_BASE}/plans/${id}/closed_at`, {
+    method: "PATCH",
+    body: JSON.stringify({ closing_date }),
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json() as Promise<PlanOut>;
+}
+
 export async function closePlan(id: number): Promise<PlanOut> {
   const res = await authFetch(`${API_BASE}/plans/${id}/close`, {
     method: "PATCH",
@@ -2929,9 +2945,25 @@ export async function fetchBudgetProgress(options?: {
 /** @deprecated используйте fetchBudgetProgress */
 export const fetchGoalProgress = fetchBudgetProgress;
 
+function currentBaseCurrencyCode(): string {
+  if (typeof window === "undefined") return "RUB";
+  try {
+    const raw = window.localStorage.getItem("finapp-base-currency") || "RUB";
+    const code = raw.trim().toUpperCase();
+    return code.length === 3 ? code : "RUB";
+  } catch {
+    return "RUB";
+  }
+}
+
 export async function createBudget(payload: BudgetCreate): Promise<BudgetOut> {
   const { amount, ...rest } = payload;
-  const body = { ...rest, amount_rub: amount };
+  const body = {
+    ...rest,
+    currency_code: payload.currency_code ?? currentBaseCurrencyCode(),
+    amount_rub: amount,
+    ...(payload.source ? { source: payload.source } : {}),
+  };
   const res = await authFetch(`${API_BASE}/budgets`, {
     method: "POST",
     body: JSON.stringify(body),
@@ -2948,7 +2980,12 @@ export async function updateBudget(
   payload: BudgetCreate
 ): Promise<BudgetOut> {
   const { amount, ...rest } = payload;
-  const body = { ...rest, amount_rub: amount };
+  const body = {
+    ...rest,
+    currency_code: payload.currency_code ?? currentBaseCurrencyCode(),
+    amount_rub: amount,
+    ...(payload.source ? { source: payload.source } : {}),
+  };
   const res = await authFetch(`${API_BASE}/budgets/${id}`, {
     method: "PATCH",
     body: JSON.stringify(body),
@@ -3398,6 +3435,8 @@ export type PlanSnapshotOut = PlanSnapshotListItem & {
         plan_id: number | null;
         date: string;
         amount_minor: number;
+        /** Сумма в базовой валюте пользователя (заполняется API при отдаче среза). */
+        amount_base_minor?: number | null;
         currency: string;
         category_id: number | null;
         direction: string;
@@ -3412,10 +3451,14 @@ export type PlanSnapshotOut = PlanSnapshotListItem & {
         period: string;
         category_id: number;
         amount_rub: number;
+        /** Сумма бюджета в базовой валюте пользователя (заполняется API при отдаче среза). */
+        amount_base?: number | null;
+        currency_code?: string;
         custom_start_date: string | null;
         custom_end_date: string | null;
       }>;
     };
+    base_currency?: string;
     summary: PlanSnapshotSummary;
   };
 };
@@ -3467,6 +3510,7 @@ export async function fetchPlanSnapshots(params?: {
   period_key?: string;
   ensure_baselines?: boolean;
   limit?: number;
+  offset?: number;
 }): Promise<PlanSnapshotListItem[]> {
   const qs = new URLSearchParams();
   if (params?.reason) qs.set("reason", params.reason);
@@ -3474,6 +3518,7 @@ export async function fetchPlanSnapshots(params?: {
   if (params?.period_key) qs.set("period_key", params.period_key);
   if (params?.ensure_baselines === false) qs.set("ensure_baselines", "false");
   if (params?.limit != null) qs.set("limit", String(params.limit));
+  if (params?.offset != null) qs.set("offset", String(params.offset));
   const res = await authFetch(
     `${API_BASE}/plan-snapshots${qs.toString() ? `?${qs}` : ""}`
   );
@@ -3492,6 +3537,28 @@ export async function fetchPlanSnapshot(
   );
   if (!res.ok) throw new Error(await readError(res));
   return res.json() as Promise<PlanSnapshotOut>;
+}
+
+export type PlanSnapshotImportItem = {
+  as_of: string;
+  reason: PlanSnapshotReason;
+  period_type?: PlanSnapshotPeriodType | null;
+  period_key?: string | null;
+  label?: string | null;
+  comment?: string | null;
+  payload: Record<string, unknown>;
+};
+
+export async function importPlanSnapshots(snapshots: PlanSnapshotImportItem[]): Promise<{
+  imported: number;
+  skipped: number;
+}> {
+  const res = await authFetch(`${API_BASE}/plan-snapshots/import`, {
+    method: "POST",
+    body: JSON.stringify({ snapshots }),
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json() as Promise<{ imported: number; skipped: number }>;
 }
 
 export async function createPlanSnapshot(options?: {
@@ -3749,6 +3816,7 @@ export type CapitalStructureOut = {
   assets: CapitalStructureSideOut;
   liabilities: CapitalStructureSideOut;
   net_rub_cents: number;
+  base_currency?: string;
   unvalued_items: CapitalStructureItemOut[];
 };
 
@@ -3804,6 +3872,7 @@ export type CapitalChangeUnvaluedOut = {
 };
 
 export type CapitalChangeFactorsOut = {
+  base_currency?: string;
   date_from: string;
   date_to: string;
   opening_rub_cents: number;

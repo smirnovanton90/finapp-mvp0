@@ -8,6 +8,7 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ACCENT, ACTIVE_TEXT_DARK, GREEN, MODAL_BG, PLACEHOLDER_COLOR_DARK, RED } from "@/lib/colors";
 import { CurrencyChip, getCurrencyChartColor } from "@/components/currency-chip";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { formatAmount } from "@/lib/item-utils";
 
 function AmountWithCurrency({
@@ -81,6 +82,7 @@ export const AssetCostChartCanvas = React.memo(function AssetCostChartCanvas({
   getRateForDateKey,
   timeLabel,
 }: Props) {
+  const { baseCurrency } = useBaseCurrency();
   const reactId = useId();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -394,12 +396,12 @@ export const AssetCostChartCanvas = React.memo(function AssetCostChartCanvas({
       : ACCENT;
   const areaId = `asset-cost-chart-area-${reactId}`;
   const areaNegId = `asset-cost-chart-area-negative-${reactId}`;
-  const displayCurrency = currencyMode === "RUB" ? "RUB" : currencyCode;
+  const displayCurrency = currencyMode === "RUB" ? baseCurrency : currencyCode;
   const plotHeight = isMobileOverlay ? 248 : rowKey === "balance" ? 372 : 292;
 
   const marketReadout = (() => {
     if (rowKey !== "market" || !selectedSource || !selectedDisplay) return null;
-    const isCurrencyAsset = currencyCode !== "RUB";
+    const isCurrencyAsset = currencyCode.toUpperCase() !== baseCurrency;
     const valueCurrencyCents = Math.round(selectedSource.valueRub * 100);
     const rate = isCurrencyAsset
       ? getRateForDateKey?.(selectedSource.date) ?? null
@@ -440,7 +442,7 @@ export const AssetCostChartCanvas = React.memo(function AssetCostChartCanvas({
             <div className="flex flex-col items-end gap-0.5">
               <AmountWithCurrency
                 valueCents={marketReadout.valueRubCents}
-                currencyCode="RUB"
+                currencyCode={baseCurrency}
                 className="justify-end"
               />
               {marketReadout.isCurrencyAsset ? (

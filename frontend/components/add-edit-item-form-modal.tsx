@@ -16,8 +16,10 @@ import { CounterpartySelector } from "@/components/counterparty-selector";
 import { ChipsInput } from "@/components/ui/chips-input";
 import { SegmentedSelector } from "@/components/ui/segmented-selector";
 import { CurrencyChip } from "@/components/currency-chip";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { IconButton } from "@/components/ui/icon-button";
 import { useAccountingStart } from "@/components/accounting-start-context";
+import { getCurrencyRateForDate } from "@/lib/currency";
 import { ACCENT, ACCENT2, ACTIVE_TEXT_DARK, BACKGROUND_DT, DROPDOWN_BG, GREEN, MODAL_BG, PLACEHOLDER_COLOR_DARK, RED, SIDEBAR_TEXT_ACTIVE, SIDEBAR_TEXT_INACTIVE } from "@/lib/colors";
 import { cn } from "@/lib/utils";
 import {
@@ -117,6 +119,7 @@ export function AddEditItemFormModal({
   mobileCreateWizard = false,
 }: AddEditItemFormModalProps) {
   const { accountingStartDate } = useAccountingStart();
+  const { baseCurrency } = useBaseCurrency();
   const [items, setItems] = useState<ItemOut[]>(itemsProp ?? []);
   const [formError, setFormError] = useToastErrorState();
   const [loading, setLoading] = useState(false);
@@ -178,6 +181,31 @@ export function AddEditItemFormModal({
   /** Цена крипты на дату появления (для подстановки в поле «Цена» по умолчанию). */
   const [cryptoPriceOnOpenDate, setCryptoPriceOnOpenDate] = useState<MarketPriceOut | null>(null);
   const [fxRatesByDate, setFxRatesByDate] = useState<Record<string, FxRateOut[]>>({});
+  /** Курс валюты к базовой валюте пользователя (базовых единиц за 1 единицу валюты). */
+  const getFxRateToBaseOnDate = useCallback(
+    (dateKey: string, code: string): number | null => {
+      const from = (code || "RUB").toUpperCase();
+      if (from === baseCurrency) return 1;
+      const fromRate =
+        from === "RUB"
+          ? 1
+          : getCurrencyRateForDate(fxRatesByDate, dateKey, from);
+      const baseRate =
+        baseCurrency === "RUB"
+          ? 1
+          : getCurrencyRateForDate(fxRatesByDate, dateKey, baseCurrency);
+      if (
+        fromRate == null ||
+        baseRate == null ||
+        fromRate <= 0 ||
+        baseRate <= 0
+      ) {
+        return null;
+      }
+      return fromRate / baseRate;
+    },
+    [fxRatesByDate, baseCurrency]
+  );
   const [accountLast7, setAccountLast7] = useState("");
   const [contractNumber, setContractNumber] = useState("");
   const [cardAccountId, setCardAccountId] = useState("");
@@ -608,43 +636,56 @@ export function AddEditItemFormModal({
         ? Math.round((currentPrice + accintOnDate(marketPrice)) * moexLots * lotSize)
         : null;
     const todayKey = getTodayDateKey();
-    const openRateFromFx =
-      openDate && currencyCode !== "RUB"
-        ? (fxRatesByDate[openDate]?.find((r) => r.char_code === currencyCode)?.rate ?? null)
-        : null;
-    const currentRateFromFx =
-      currencyCode !== "RUB"
-        ? (fxRatesByDate[todayKey]?.find((r) => r.char_code === currencyCode)?.rate ?? null)
-        : null;
-    const openValueCentsRub =
-      currencyCode !== "RUB" && openValueInCurrencyCents != null && openRateFromFx != null
-        ? Math.round(openValueInCurrencyCents * openRateFromFx)
-        : openValueCents;
-    const currentValueCentsRub =
-      currencyCode !== "RUB" && currentValueInCurrencyCents != null && currentRateFromFx != null
-        ? Math.round(currentValueInCurrencyCents * currentRateFromFx)
-        : currencyCode === "RUB" && currentPrice != null && hasLots
-          ? Math.round((currentPrice + accintOnDate(marketPrice)) * moexLots * lotSize)
+    const normCurrencyCode = (currencyCode || "RUB").toUpperCase();
+    const openRateToBase =
+      openDate && normCurrencyCode !== baseCurrency
+        ? getFxRateToBaseOnDate(openDate, normCurrencyCode)
+        : normCurrencyCode === baseCurrency
+          ? 1
           : null;
-    const currentValueCents =
-      currentValueCentsRub ?? (currentPrice != null && hasLots ? Math.round((currentPrice + accintOnDate(marketPrice)) * moexLots * lotSize) : null);
+    const currentRateToBase =
+      normCurrencyCode !== baseCurrency
+        ? getFxRateToBaseOnDate(todayKey, normCurrencyCode)
+        : 1;
+    const openValueCentsBase =
+      openValueCents == null
+        ? null
+        : normCurrencyCode === baseCurrency
+          ? openValueCents
+          : openRateToBase != null
+            ? Math.round(openValueCents * openRateToBase)
+            : null;
+    const currentValueInCurrencyBase =
+      currentPrice != null && hasLots
+        ? Math.round((currentPrice + accintOnDate(marketPrice)) * moexLots * lotSize)
+        : currentValueInCurrencyCents;
+    const currentValueCentsBase =
+      currentValueInCurrencyBase == null
+        ? null
+        : normCurrencyCode === baseCurrency
+          ? currentValueInCurrencyBase
+          : currentRateToBase != null
+            ? Math.round(currentValueInCurrencyBase * currentRateToBase)
+            : null;
     const openRateRubPerCurrency =
-      openRateFromFx ?? (openValueInCurrencyCents != null && openValueInCurrencyCents !== 0 && openValueCentsRub != null ? openValueCentsRub / openValueInCurrencyCents : null);
+      openRateToBase ?? (openValueInCurrencyCents != null && openValueInCurrencyCents !== 0 && openValueCentsBase != null ? openValueCentsBase / openValueInCurrencyCents : null);
     const currentRateRubPerCurrency =
-      currentRateFromFx ?? (currentValueInCurrencyCents != null && currentValueInCurrencyCents !== 0 && currentValueCents != null ? currentValueCents / currentValueInCurrencyCents : null);
+      currentRateToBase ?? (currentValueInCurrencyCents != null && currentValueInCurrencyCents !== 0 && currentValueCentsBase != null ? currentValueCentsBase / currentValueInCurrencyCents : null);
     const profitCents =
-      currentValueCents != null && openValueCentsRub != null ? currentValueCents - openValueCentsRub : null;
+      currentValueCentsBase != null && openValueCentsBase != null
+        ? currentValueCentsBase - openValueCentsBase
+        : null;
     const profitPercent =
-      profitCents != null && openValueCentsRub != null && openValueCentsRub !== 0
-        ? (profitCents / openValueCentsRub) * 100
+      profitCents != null && openValueCentsBase != null && openValueCentsBase !== 0
+        ? (profitCents / openValueCentsBase) * 100
         : null;
     return {
       userSpecifiedOpenPrice: useUserPrice,
       openPriceCents: openPriceCents != null && Number.isFinite(openPriceCents) ? openPriceCents : null,
-      openValueCents: openValueCentsRub,
+      openValueCents: openValueCentsBase,
       openValueInCurrencyCents,
       currentPriceCents: currentPrice,
-      currentValueCents,
+      currentValueCents: currentValueCentsBase,
       currentValueInCurrencyCents,
       openRateRubPerCurrency,
       currentRateRubPerCurrency,
@@ -664,7 +705,8 @@ export function AddEditItemFormModal({
     marketPrice,
     commissionAmountCents,
     currencyCode,
-    fxRatesByDate,
+    baseCurrency,
+    getFxRateToBaseOnDate,
   ]);
 
   const cryptoQuantityUnits = useMemo(() => {
@@ -674,17 +716,6 @@ export function AddEditItemFormModal({
     const value = Number(raw);
     return Number.isFinite(value) && value > 0 ? value : null;
   }, [isCryptoType, quantityUnitsStr]);
-
-  /** Курс валюты к рублю на дату из загруженных FX (RUB за 1 ед. валюты). */
-  const getFxRateForDate = useCallback(
-    (dateKey: string, code: string): number | null => {
-      const rates = fxRatesByDate[dateKey];
-      if (!rates?.length) return null;
-      const r = rates.find((x) => x.char_code === code);
-      return r && r.rate > 0 ? r.rate : null;
-    },
-    [fxRatesByDate]
-  );
 
   /** Форматирование курса: все знаки после запятой (до 6), запятая как разделитель. */
   const formatRate = useCallback((rate: number): string => {
@@ -710,40 +741,46 @@ export function AddEditItemFormModal({
       openPriceUsdCents != null && quantity > 0 ? Math.round(openPriceUsdCents * quantity) : null;
     const currentValueUsdCents =
       currentPriceUsdCents != null && quantity > 0 ? Math.round(currentPriceUsdCents * quantity) : null;
-    const openRateFromFx = openDate ? getFxRateForDate(openDate, "USD") : null;
-    const currentRateFromFx = getFxRateForDate(todayKey, "USD");
-    const openValueRubCents =
-      openValueUsdCents != null && openRateFromFx != null
-        ? Math.round((openValueUsdCents / 100) * openRateFromFx * 100)
-        : openValueUsdCents != null && currentPriceUsdCents != null && currentPriceUsdCents !== 0 && currentPriceRubCents != null
+    const openRateToBase = openDate
+      ? getFxRateToBaseOnDate(openDate, "USD")
+      : null;
+    const currentRateToBase = getFxRateToBaseOnDate(todayKey, "USD");
+    const openValueBaseCents =
+      openValueUsdCents != null && openRateToBase != null
+        ? Math.round((openValueUsdCents / 100) * openRateToBase * 100)
+        : openValueUsdCents != null &&
+            baseCurrency === "RUB" &&
+            currentPriceUsdCents != null &&
+            currentPriceUsdCents !== 0 &&
+            currentPriceRubCents != null
           ? Math.round(openValueUsdCents * (currentPriceRubCents / currentPriceUsdCents))
           : null;
-    const currentValueRubCents =
-      currentValueUsdCents != null && currentRateFromFx != null
-        ? Math.round((currentValueUsdCents / 100) * currentRateFromFx * 100)
-        : currentPriceRubCents != null && quantity > 0
+    const currentValueBaseCents =
+      currentValueUsdCents != null && currentRateToBase != null
+        ? Math.round((currentValueUsdCents / 100) * currentRateToBase * 100)
+        : baseCurrency === "RUB" && currentPriceRubCents != null && quantity > 0
           ? Math.round(currentPriceRubCents * quantity)
           : null;
     const profitCents =
-      currentValueRubCents != null && openValueRubCents != null ? currentValueRubCents - openValueRubCents : null;
+      currentValueBaseCents != null && openValueBaseCents != null ? currentValueBaseCents - openValueBaseCents : null;
     const profitPercent =
-      profitCents != null && openValueRubCents != null && openValueRubCents !== 0
-        ? (profitCents / openValueRubCents) * 100
+      profitCents != null && openValueBaseCents != null && openValueBaseCents !== 0
+        ? (profitCents / openValueBaseCents) * 100
         : null;
-    const openRateRubPerCurrency =
-      openRateFromFx != null ? openRateFromFx : openValueUsdCents != null && openValueUsdCents !== 0 && openValueRubCents != null ? openValueRubCents / openValueUsdCents : null;
-    const currentRateRubPerCurrency =
-      currentRateFromFx != null ? currentRateFromFx : currentValueUsdCents != null && currentValueUsdCents !== 0 && currentValueRubCents != null ? currentValueRubCents / currentValueUsdCents : null;
+    const openRateBasePerCurrency =
+      openRateToBase != null ? openRateToBase : openValueUsdCents != null && openValueUsdCents !== 0 && openValueBaseCents != null ? openValueBaseCents / openValueUsdCents : null;
+    const currentRateBasePerCurrency =
+      currentRateToBase != null ? currentRateToBase : currentValueUsdCents != null && currentValueUsdCents !== 0 && currentValueBaseCents != null ? currentValueBaseCents / currentValueUsdCents : null;
     return {
       userSpecifiedOpenPrice: useUserPrice,
       openPriceCents: openPriceUsdCents != null && Number.isFinite(openPriceUsdCents) ? openPriceUsdCents : null,
-      openValueCents: openValueRubCents,
+      openValueCents: openValueBaseCents,
       openValueInCurrencyCents: openValueUsdCents,
       currentPriceCents: currentPriceUsdCents,
-      currentValueCents: currentValueRubCents,
+      currentValueCents: currentValueBaseCents,
       currentValueInCurrencyCents: currentValueUsdCents,
-      openRateRubPerCurrency,
-      currentRateRubPerCurrency,
+      openRateRubPerCurrency: openRateBasePerCurrency,
+      currentRateRubPerCurrency: currentRateBasePerCurrency,
       profitCents,
       profitPercent,
     };
@@ -756,7 +793,8 @@ export function AddEditItemFormModal({
     marketPrice?.price_usd_cents,
     marketPrice?.price_cents,
     openDate,
-    getFxRateForDate,
+    baseCurrency,
+    getFxRateToBaseOnDate,
   ]);
 
   const normalizedAmountValue = hideInitialAmountField
@@ -1187,9 +1225,14 @@ export function AddEditItemFormModal({
   }, [isCryptoType, cryptoPriceOnOpenDate]);
 
   useEffect(() => {
+    const instrumentCurrency = (isCryptoType ? "USD" : currencyCode || "RUB").toUpperCase();
     const needFxForInstrument =
-      showInstrumentBlock && (isCryptoType || (isMoexType && currencyCode !== "RUB")) && openDate;
-    const needFxForInitialBalance = currencyCode !== "RUB" && openDate;
+      showInstrumentBlock &&
+      (isCryptoType || isMoexType) &&
+      instrumentCurrency !== baseCurrency &&
+      openDate;
+    const needFxForInitialBalance =
+      (currencyCode || "RUB").toUpperCase() !== baseCurrency && openDate;
     const needFx = needFxForInstrument || needFxForInitialBalance;
     if (!needFx) {
       setFxRatesByDate({});
@@ -1206,7 +1249,7 @@ export function AddEditItemFormModal({
         if (!cancelled) setFxRatesByDate({});
       });
     return () => { cancelled = true; };
-  }, [showInstrumentBlock, isCryptoType, isMoexType, currencyCode, openDate]);
+  }, [showInstrumentBlock, isCryptoType, isMoexType, currencyCode, openDate, baseCurrency]);
 
   // При открытии формы редактирования для валютного актива показываем начальный остаток в валюте актива (без перевода в рубли).
   useEffect(() => {
@@ -2324,13 +2367,14 @@ export function AddEditItemFormModal({
                                     </tr>
                                   </>
                                 )}
+                                {(currencyCode.toUpperCase() !== baseCurrency || currencyCode.toUpperCase() === "RUB") && (
                                 <tr className="border-t border-white/10" style={{ backgroundColor: MODAL_BG }}>
-                                  <td className="pl-6 pr-4 py-2 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>Стоимость в рублях</td>
+                                  <td className="pl-6 pr-4 py-2 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>Стоимость в {baseCurrency}</td>
                                   <td className="px-4 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
                                     {moexPriceTable.userSpecifiedOpenPrice && moexPriceTable.openValueCents != null ? (
                                       <span className="flex items-center gap-2 justify-end">
                                         {formatAmount(moexPriceTable.openValueCents)}
-                                        <CurrencyChip code="RUB" className="shrink-0" />
+                                        <CurrencyChip code={baseCurrency} className="shrink-0" />
                                       </span>
                                     ) : "—"}
                                   </td>
@@ -2349,11 +2393,12 @@ export function AddEditItemFormModal({
                                     {moexPriceTable.currentValueCents != null ? (
                                       <span className="flex items-center gap-2 justify-end">
                                         {formatAmount(moexPriceTable.currentValueCents)}
-                                        <CurrencyChip code="RUB" className="shrink-0" />
+                                        <CurrencyChip code={baseCurrency} className="shrink-0" />
                                       </span>
                                     ) : "—"}
                                   </td>
                                 </tr>
+                                )}
                               </tbody>
                             </table>
                           </div>
@@ -2463,6 +2508,7 @@ export function AddEditItemFormModal({
                                     ) : "—"}
                                   </td>
                                 </tr>
+                                {baseCurrency !== "USD" && (
                                 <tr className="border-t border-white/10" style={{ backgroundColor: MODAL_BG }}>
                                   <td className="pl-6 pr-4 py-2 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>Курс</td>
                                   <td className="px-4 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
@@ -2485,13 +2531,15 @@ export function AddEditItemFormModal({
                                     {cryptoPriceTable.currentRateRubPerCurrency != null ? formatRate(cryptoPriceTable.currentRateRubPerCurrency) : "—"}
                                   </td>
                                 </tr>
+                                )}
+                                {baseCurrency !== "USD" && (
                                 <tr className="border-t border-white/10" style={{ backgroundColor: MODAL_BG }}>
-                                  <td className="pl-6 pr-4 py-2 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>Стоимость в рублях</td>
+                                  <td className="pl-6 pr-4 py-2 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>Стоимость в {baseCurrency}</td>
                                   <td className="px-4 py-2 text-sm text-right tabular-nums" style={{ color: ACTIVE_TEXT_DARK }}>
                                     {cryptoPriceTable.userSpecifiedOpenPrice && cryptoPriceTable.openValueCents != null ? (
                                       <span className="flex items-center gap-2 justify-end">
                                         {formatAmount(cryptoPriceTable.openValueCents)}
-                                        <CurrencyChip code="RUB" className="shrink-0" />
+                                        <CurrencyChip code={baseCurrency} className="shrink-0" />
                                       </span>
                                     ) : "—"}
                                   </td>
@@ -2510,11 +2558,12 @@ export function AddEditItemFormModal({
                                     {cryptoPriceTable.currentValueCents != null ? (
                                       <span className="flex items-center gap-2 justify-end">
                                         {formatAmount(cryptoPriceTable.currentValueCents)}
-                                        <CurrencyChip code="RUB" className="shrink-0" />
+                                        <CurrencyChip code={baseCurrency} className="shrink-0" />
                                       </span>
                                     ) : "—"}
                                   </td>
                                 </tr>
+                                )}
                               </tbody>
                             </table>
                           </div>

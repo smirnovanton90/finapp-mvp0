@@ -41,7 +41,8 @@ import {
   buildCategoryLookup,
   type CategoryNode,
 } from "@/lib/categories";
-import { minorToRubCents } from "@/lib/amount-rub";
+import { convertMinorBetweenCurrencies } from "@/lib/currency";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { FilterSectionTitle } from "@/components/filter-section-title";
 import { MobileFilterSearchOverlay } from "@/components/mobile-filter-search-overlay";
 import { MobileAssetSearchOption } from "@/components/mobile-search-option-card";
@@ -497,7 +498,13 @@ function getRateForDate(
     const match = fallbackRates?.find((r) => r.char_code === currencyCode && r.rate > 0);
     if (match) return match.rate;
   }
-  return null;
+  // Если курса до даты нет — ближайшая доступная дата после.
+  for (let i = lo; i < sortedRateDateKeys.length; i++) {
+    const fallbackRates = ratesByDate[sortedRateDateKeys[i]];
+    const match = fallbackRates?.find((r) => r.char_code === currencyCode && r.rate > 0);
+    if (match) return match.rate;
+  }
+  return latestRatesByCurrency.get(currencyCode)?.rate ?? null;
 }
 
 function buildDeltasByDate(
@@ -883,6 +890,7 @@ export default function AssetsDynamicsPage() {
   const { data: session } = useSession();
   const { openFilters } = useSidebar();
   const { accountingStartDate } = useAccountingStart();
+  const { baseCurrency } = useBaseCurrency();
   const [items, setItems] = useState<ItemOut[]>([]);
   const [categories, setCategories] = useState<CategoryNode[]>([]);
   const [counterparties, setCounterparties] = useState<CounterpartyOut[]>([]);
@@ -1155,7 +1163,7 @@ export default function AssetsDynamicsPage() {
   const singleCurrencyCode =
     selectedCurrencyCodes.length === 1 ? selectedCurrencyCodes[0] : null;
   const showCurrencyColumns = Boolean(
-    singleCurrencyCode && singleCurrencyCode !== "RUB"
+    singleCurrencyCode && singleCurrencyCode !== baseCurrency
   );
 
   const todayKey = todayDateKey();
@@ -1341,8 +1349,12 @@ export default function AssetsDynamicsPage() {
   }, [rangeEndKey, rangeStartKey]);
 
   const needsRates = useMemo(
-    () => effectiveSelectedItems.some((item) => item.currency_code !== "RUB"),
-    [effectiveSelectedItems]
+    () =>
+      effectiveSelectedItems.some(
+        (item) =>
+          (item.currency_code || "RUB").toUpperCase() !== baseCurrency
+      ),
+    [effectiveSelectedItems, baseCurrency]
   );
 
   const rateFetchKeys = useMemo(() => {
@@ -1378,17 +1390,21 @@ export default function AssetsDynamicsPage() {
       const code = (
         itemsById.get(tx.primary_item_id)?.currency_code ?? "RUB"
       ).toUpperCase();
-      if (code === "RUB") return Math.abs(tx.amount);
-      const rate = getRateForDate(
-        fxRatesByDate,
-        dateKey,
+      const converted = convertMinorBetweenCurrencies(
+        tx.amount,
         code,
-        latestRatesByCurrency,
-        todayKey,
-        sortedFxRateDateKeys
+        baseCurrency,
+        (entryCode) =>
+          getRateForDate(
+            fxRatesByDate,
+            dateKey,
+            entryCode,
+            latestRatesByCurrency,
+            todayKey,
+            sortedFxRateDateKeys
+          )
       );
-      const rub = minorToRubCents(tx.amount, code, rate);
-      return rub == null ? 0 : Math.abs(rub);
+      return converted == null ? 0 : Math.abs(converted);
     },
     [
       itemsById,
@@ -1396,6 +1412,7 @@ export default function AssetsDynamicsPage() {
       latestRatesByCurrency,
       todayKey,
       sortedFxRateDateKeys,
+      baseCurrency,
     ]
   );
 
@@ -1772,7 +1789,6 @@ export default function AssetsDynamicsPage() {
           // p.market — в валюте актива (копейки/центы)
           const marketCents = point?.market ?? null;
           const currencyCode = (item.currency_code ?? "RUB").toUpperCase();
-          const rate = currencyCode !== "RUB" ? getRateForDate(fxRatesByDate, dateKey, currencyCode, latestRatesByCurrency, todayKey, sortedFxRateDateKeys) : null;
           if (marketCents != null && qty != null && qty > 0) {
             // Цена за единицу: для отображения (кол-во · цена). Для крипты — market_price_rub, для MOEX — market/qty.
             const unitPrice =
@@ -1784,13 +1800,20 @@ export default function AssetsDynamicsPage() {
             // Стоимость на начало дня = количество на начало × цена на дату (для строки таблицы).
             const valueAtStartCents = unitPrice * qtyAtStart;
             itemValuesAtStart[item.id] = valueAtStartCents;
-            if (currencyCode === "RUB") {
-              itemRubValuesAtStart[item.id] = valueAtStartCents;
-            } else if (rate != null) {
-              itemRubValuesAtStart[item.id] = Math.round((valueAtStartCents / 100) * rate * 100);
-            } else {
-              itemRubValuesAtStart[item.id] = null;
-            }
+            itemRubValuesAtStart[item.id] = convertMinorBetweenCurrencies(
+              valueAtStartCents,
+              currencyCode,
+              baseCurrency,
+              (entryCode) =>
+                getRateForDate(
+                  fxRatesByDate,
+                  dateKey,
+                  entryCode,
+                  latestRatesByCurrency,
+                  todayKey,
+                  sortedFxRateDateKeys
+                )
+            );
           } else {
             itemUnitPriceCents[item.id] = null;
             itemValuesAtStart[item.id] = null;
@@ -1807,22 +1830,31 @@ export default function AssetsDynamicsPage() {
           const qty = itemQuantities[item.id] ?? null;
           const unitPrice = itemUnitPriceCents[item.id] ?? null;
           const currencyCode = (item.currency_code ?? "RUB").toUpperCase();
-          // Как на странице актива: valueFromPoint(point) = market. Рубли: при RUB — как есть, иначе (valCur/100)*rate*100.
+          // Как на странице актива: valueFromPoint(point) = market.
+          // Пересчитываем стоимость из валюты актива в базовую валюту по курсу на дату.
           const valueCents = marketCents ?? (qty != null && unitPrice != null ? unitPrice * qty : null);
-          const rate = currencyCode !== "RUB" ? getRateForDate(fxRatesByDate, dateKey, currencyCode, latestRatesByCurrency, todayKey, sortedFxRateDateKeys) : null;
           itemValues[item.id] = valueCents;
           if (valueCents == null) {
             itemRubValues[item.id] = null;
             missing = true;
             return;
           }
-          if (currencyCode === "RUB") {
-            itemRubValues[item.id] = valueCents;
-          } else if (rate != null) {
-            itemRubValues[item.id] = Math.round((valueCents / 100) * rate * 100);
-          } else {
-            // Не показываем RUB, если нет курса — иначе в RUB попадут "центы валюты".
-            itemRubValues[item.id] = null;
+          const converted = convertMinorBetweenCurrencies(
+            valueCents,
+            currencyCode,
+            baseCurrency,
+            (entryCode) =>
+              getRateForDate(
+                fxRatesByDate,
+                dateKey,
+                entryCode,
+                latestRatesByCurrency,
+                todayKey,
+                sortedFxRateDateKeys
+              )
+          );
+          itemRubValues[item.id] = converted;
+          if (converted == null) {
             missing = true;
           }
           if (itemRubValues[item.id] != null) {
@@ -2207,20 +2239,29 @@ export default function AssetsDynamicsPage() {
           return;
         }
 
-        const rate = getRate(valueCurrency);
-        if (rate === null) {
+        const converted = convertMinorBetweenCurrencies(
+          valueCents,
+          valueCurrency,
+          baseCurrency,
+          getRate
+        );
+        if (converted === null) {
           itemRubValues[item.id] = null;
-          if (valueCurrency !== "RUB") missingRubValue = true;
-          itemRubValuesAtStart[item.id] = itemValuesAtStart[item.id] != null && valueCurrency === "RUB" ? itemValuesAtStart[item.id] : null;
+          missingRubValue = true;
+          itemRubValuesAtStart[item.id] = null;
         } else {
-          const rubValueCents = Math.round((valueCents / 100) * rate * 100);
-          itemRubValues[item.id] = rubValueCents;
+          itemRubValues[item.id] = converted;
           const effectiveKind = resolveItemEffectiveKind(item, valueCents);
           const signedRub =
-            effectiveKind === "LIABILITY" ? -rubValueCents : rubValueCents;
+            effectiveKind === "LIABILITY" ? -converted : converted;
           if (totalRubCents !== null) totalRubCents += signedRub;
           if (itemValuesAtStart[item.id] != null) {
-            itemRubValuesAtStart[item.id] = Math.round((itemValuesAtStart[item.id]! / 100) * rate * 100);
+            itemRubValuesAtStart[item.id] = convertMinorBetweenCurrencies(
+              itemValuesAtStart[item.id]!,
+              valueCurrency,
+              baseCurrency,
+              getRate
+            );
           } else {
             itemRubValuesAtStart[item.id] = null;
           }
@@ -2284,6 +2325,7 @@ export default function AssetsDynamicsPage() {
     allSelectedAreMarketItems,
     costHistoryByItemId,
     sortedFxRateDateKeys,
+    baseCurrency,
   ]);
 
   const chartData = useMemo(() => {
@@ -3595,9 +3637,9 @@ export default function AssetsDynamicsPage() {
                               >
                                 {renderAmountFlow(itemValues, plate.positiveIsGood)}
                               </div>
-                              {currencyCode ? (
+                              {baseCurrency ? (
                                 <CurrencyChip
-                                  code={currencyCode}
+                                  code={baseCurrency}
                                   className="shrink-0"
                                 />
                               ) : null}

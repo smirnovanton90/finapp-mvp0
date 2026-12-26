@@ -29,15 +29,21 @@ from models import (
     Counterparty,
     Category,
     UserCategoryState,
+    UserCounterpartyState,
     Transaction,
     Plan,
+    PlanSnapshot,
     Goal,
+    BudgetReminderSend,
+    DepositReminderSend,
+    NetWorthSnapshot,
     MarketPrice,
     UserIntegration,
     BrokerImportedOperation,
     BrokerAccountLink,
     BrokerPositionLink,
     AiChatThread,
+    AiChatMessage,
     AiChatAction,
     AiUserMemory,
 )
@@ -446,13 +452,19 @@ def _get_fx_rates(date_req: str | None, db: Session) -> list[FxRateOut]:
             return cached[1]
         if stored:
             return stored
-        # Fallback: most recent rates in DB before requested_date
+        # Fallback: ближайшая доступная дата в БД — сначала на/до запрошенной,
+        # затем ближайшая после (например, если курс появился позже).
         if requested_date:
             try:
                 fallback_date = db.execute(
                     select(func.max(FxRate.rate_date))
                     .where(FxRate.rate_date < requested_date)
                 ).scalar()
+                if fallback_date is None:
+                    fallback_date = db.execute(
+                        select(func.min(FxRate.rate_date))
+                        .where(FxRate.rate_date > requested_date)
+                    ).scalar()
                 if fallback_date:
                     fallback_rates = _load_fx_rates(fallback_date, db)
                     if fallback_rates:
@@ -473,12 +485,30 @@ def _get_fx_rates(date_req: str | None, db: Session) -> list[FxRateOut]:
     return rates
 
 
+def _normalize_currency_code(value: str | None, default: str = "RUB") -> str:
+    code = (value or default).strip().upper()
+    return code if len(code) == 3 else default
+
+
+def _user_base_currency(user: object | None) -> str:
+    """Базовая валюта пользователя (по умолчанию RUB)."""
+    return _normalize_currency_code(getattr(user, "base_currency", None), "RUB")
+
+
 def _get_fx_rate_for_date(
     rate_date: date_type,
     currency_code: str,
     db: Session,
 ) -> float | None:
-    if currency_code == "RUB":
+    """Курс валюты к рублю (RUB за 1 единицу) на дату или ближайшую доступную дату.
+
+    Если точного курса на дату нет (выходной, праздник, старые данные), берётся
+    ближайший доступный курс: сначала последний на/до даты, затем ближайший после,
+    затем последний известный курс из ЦБ. Это позволяет не терять суммы и не
+    считать валюту 1:1 при отсутствии курса на конкретный день.
+    """
+    code = _normalize_currency_code(currency_code)
+    if code == "RUB":
         return 1.0
     date_req = rate_date.strftime("%d/%m/%Y")
     try:
@@ -486,20 +516,100 @@ def _get_fx_rate_for_date(
     except Exception:
         rates = []
     for rate in rates:
-        if rate.char_code == currency_code and rate.rate > 0:
+        if rate.char_code == code and rate.rate > 0:
             return rate.rate
-    # Fallback: most recent valid rate on or before this date
+    # Fallback 1: most recent valid rate on or before this date
     row = db.execute(
         select(FxRate.rate)
         .where(
-            FxRate.char_code == currency_code,
+            FxRate.char_code == code,
             FxRate.rate_date <= rate_date,
             FxRate.rate > 0,
         )
         .order_by(FxRate.rate_date.desc())
         .limit(1)
     ).scalar()
-    return row
+    if row is not None:
+        return float(row) if row > 0 else None
+    # Fallback 2: nearest valid rate after this date
+    row = db.execute(
+        select(FxRate.rate)
+        .where(
+            FxRate.char_code == code,
+            FxRate.rate_date > rate_date,
+            FxRate.rate > 0,
+        )
+        .order_by(FxRate.rate_date.asc())
+        .limit(1)
+    ).scalar()
+    if row is not None:
+        return float(row)
+    # Fallback 3: latest known CBR rate for historical dates before first stored rate
+    try:
+        latest_rates = _get_fx_rates(None, db)
+        for rate in latest_rates:
+            if rate.char_code == code and rate.rate > 0:
+                return rate.rate
+    except Exception:
+        pass
+    return None
+
+
+def _get_fx_rate_to_currency_for_date(
+    rate_date: date_type,
+    currency_code: str | None,
+    target_currency: str | None,
+    db: Session,
+) -> float | None:
+    """Курс пересчёта из currency_code в target_currency (target за 1 единицу source)."""
+    from_code = _normalize_currency_code(currency_code)
+    target_code = _normalize_currency_code(target_currency)
+    if from_code == target_code:
+        return 1.0
+    rate_from = _get_fx_rate_for_date(rate_date, from_code, db)
+    if rate_from is None or rate_from <= 0:
+        return None
+    if target_code == "RUB":
+        return float(rate_from)
+    rate_target = _get_fx_rate_for_date(rate_date, target_code, db)
+    if rate_target is None or rate_target <= 0:
+        return None
+    return float(rate_from) / float(rate_target)
+
+
+def _convert_amount_strict(
+    amount_minor: int,
+    from_currency: str | None,
+    to_currency: str | None,
+    rate_date: date_type,
+    db: Session,
+) -> int | None:
+    """Convert amount between currencies; None if no rate for either currency."""
+    from_code = _normalize_currency_code(from_currency)
+    to_code = _normalize_currency_code(to_currency)
+    if amount_minor == 0 or from_code == to_code:
+        return int(amount_minor)
+    rate = _get_fx_rate_to_currency_for_date(rate_date, from_code, to_code, db)
+    if rate is None or rate <= 0:
+        return None
+    return int(round(amount_minor * rate))
+
+
+def _convert_amount_to_base(
+    amount_minor: int,
+    from_currency: str | None,
+    rate_date: date_type,
+    user_or_base: object | str | None,
+    db: Session,
+) -> int | None:
+    base = (
+        user_or_base
+        if isinstance(user_or_base, str)
+        else _user_base_currency(user_or_base)
+    )
+    return _convert_amount_strict(
+        amount_minor, from_currency, base, rate_date, db
+    )
 
 
 def _convert_amount_between_currencies(
@@ -511,21 +621,13 @@ def _convert_amount_between_currencies(
 ) -> int:
     """Convert amount between currencies via FX rates (both in minor units).
 
-    from_currency/to_currency are ISO codes like 'RUB', 'USD'. If rates are missing,
-    falls back to the original amount.
+    from_currency/to_currency are ISO codes like 'RUB', 'USD'. Если курса нет,
+    используется ближайшая доступная дата; в крайнем случае — исходная сумма.
     """
-    from_code = (from_currency or "RUB").upper()
-    to_code = (to_currency or "RUB").upper()
-    if amount_minor == 0 or from_code == to_code:
-        return amount_minor
-
-    rate_from = _get_fx_rate_for_date(rate_date, from_code, db)
-    rate_to = _get_fx_rate_for_date(rate_date, to_code, db)
-    if not rate_from or not rate_to or rate_from <= 0 or rate_to <= 0:
-        return amount_minor
-
-    # amount is in minor units of from_currency; convert via RUB pivot into to_currency
-    return int(round(amount_minor * rate_from / rate_to))
+    converted = _convert_amount_strict(
+        amount_minor, from_currency, to_currency, rate_date, db
+    )
+    return amount_minor if converted is None else converted
 
 
 def _get_latest_market_price(
@@ -573,10 +675,14 @@ def _get_market_price_on_or_before(
     )
 
 
-def _get_latest_item_market_value_rub(
-    db: Session, item_id: int, user_id: int, item: "Item | None" = None
-) -> int | None:
-    """Последняя рыночная стоимость по item_market_values в рублях. Для не-MOEX активов."""
+def _get_latest_item_market_value_values(
+    db: Session,
+    item_id: int,
+    user_id: int,
+    item: "Item | None" = None,
+    target_currency: str = "RUB",
+) -> tuple[int | None, int | None]:
+    """Последняя ручная оценка: (в валюте актива, в target_currency)."""
     row = (
         db.query(ItemMarketValue)
         .filter(
@@ -589,19 +695,36 @@ def _get_latest_item_market_value_rub(
         .first()
     )
     if not row:
-        return None
-    if getattr(row, "value_currency_cents", None) is not None:
-        it = item or db.get(Item, item_id)
-        if not it:
-            return None
-        currency = (it.currency_code or "RUB").upper()
-        if currency == "RUB":
-            return row.value_currency_cents
-        rate = _get_fx_rate_for_date(row.value_date, currency, db)
-        if rate is None:
-            return None
-        return int(round((row.value_currency_cents / 100) * rate * 100))
-    return row.value_rub
+        return None, None
+    it = item or db.get(Item, item_id)
+    if not it:
+        return getattr(row, "value_currency_cents", None), None
+    currency = (it.currency_code or "RUB").upper()
+    target = _normalize_currency_code(target_currency)
+    vc = getattr(row, "value_currency_cents", None)
+    if vc is not None:
+        converted = _convert_amount_strict(
+            vc, currency, target, row.value_date, db
+        )
+        return vc, converted
+    # Legacy: value_rub хранится в рублях. Возвращаем стоимость в валюте актива и в target.
+    base_converted = _convert_amount_strict(
+        row.value_rub, "RUB", target, row.value_date, db
+    )
+    if currency == "RUB":
+        return int(row.value_rub), base_converted
+    asset_converted = _convert_amount_strict(
+        row.value_rub, "RUB", currency, row.value_date, db
+    )
+    return asset_converted, base_converted
+
+
+def _get_latest_item_market_value_rub(
+    db: Session, item_id: int, user_id: int, item: "Item | None" = None
+) -> int | None:
+    """Последняя рыночная стоимость по item_market_values в рублях. Для не-MOEX активов."""
+    _, value = _get_latest_item_market_value_values(db, item_id, user_id, item, "RUB")
+    return value
 
 
 def _item_market_value_storage_from_payload(
@@ -1092,8 +1215,8 @@ def update_user_profile(
     # Валидация обязательного first_name для всех способов входа
     if payload.first_name is not None:
         user.first_name = payload.first_name.strip() if payload.first_name else None
-    if payload.birth_date is not None:
-        if payload.birth_date > date_type.today():
+    if "birth_date" in payload.model_fields_set:
+        if payload.birth_date is not None and payload.birth_date > date_type.today():
             raise HTTPException(
                 status_code=400,
                 detail="Дата рождения не может быть в будущем.",
@@ -1106,11 +1229,27 @@ def update_user_profile(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
     if payload.timezone_auto is not None:
         user.timezone_auto = payload.timezone_auto
-    if payload.timezone_detected is not None:
-        try:
-            user.timezone_detected = validate_timezone(payload.timezone_detected)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if "timezone_detected" in payload.model_fields_set:
+        if payload.timezone_detected is None:
+            user.timezone_detected = None
+        else:
+            try:
+                user.timezone_detected = validate_timezone(payload.timezone_detected)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if payload.base_currency is not None:
+        code = _normalize_currency_code(payload.base_currency, "")
+        if len(code) != 3:
+            raise HTTPException(status_code=400, detail="Некорректный код базовой валюты.")
+        currency_exists = db.execute(
+            select(Currency.iso_char_code).where(Currency.iso_char_code == code)
+        ).scalar_one_or_none()
+        if currency_exists is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Выбранная валюта недоступна.",
+            )
+        user.base_currency = code
 
     # Проверка обязательности first_name
     if not user.first_name:
@@ -1191,16 +1330,28 @@ def reset_all_user_data(
         db.query(BrokerImportedOperation).filter(
             BrokerImportedOperation.integration_id.in_(integration_ids)
         ).delete(synchronize_session=False)
-    # broker_account_links / broker_position_links и др. дочерние сущности удалятся каскадом вместе с UserIntegration
+        db.query(BrokerAccountLink).filter(
+            BrokerAccountLink.integration_id.in_(integration_ids)
+        ).delete(synchronize_session=False)
+        db.query(BrokerPositionLink).filter(
+            BrokerPositionLink.integration_id.in_(integration_ids)
+        ).delete(synchronize_session=False)
     db.query(UserIntegration).filter(UserIntegration.user_id == user.id).delete(synchronize_session=False)
+    # 1c. Срезы планов, снимки капитала и напоминания (ссылаются на планы/бюджеты/активы/транзакции).
+    db.query(PlanSnapshot).filter(PlanSnapshot.user_id == user.id).delete(synchronize_session=False)
+    db.query(NetWorthSnapshot).filter(NetWorthSnapshot.user_id == user.id).delete(synchronize_session=False)
+    db.query(BudgetReminderSend).filter(BudgetReminderSend.user_id == user.id).delete(synchronize_session=False)
+    db.query(DepositReminderSend).filter(DepositReminderSend.user_id == user.id).delete(synchronize_session=False)
     # 2. Plans
     db.query(Plan).filter(Plan.user_id == user.id).delete(synchronize_session=False)
     # 3. Goals (limits)
     db.query(Goal).filter(Goal.user_id == user.id).delete(synchronize_session=False)
-    # 4. User category state
+    # 4. User category / counterparty state
     db.query(UserCategoryState).filter(UserCategoryState.user_id == user.id).delete(synchronize_session=False)
-    # 5. Item market values
+    db.query(UserCounterpartyState).filter(UserCounterpartyState.user_id == user.id).delete(synchronize_session=False)
+    # 5. Item market values and balance checkpoints
     db.query(ItemMarketValue).filter(ItemMarketValue.user_id == user.id).delete(synchronize_session=False)
+    db.query(ItemBalanceCheckpoint).filter(ItemBalanceCheckpoint.user_id == user.id).delete(synchronize_session=False)
     # 6. Items
     db.query(Item).filter(Item.user_id == user.id).delete(synchronize_session=False)
     # 8. User's counterparties (owner_user_id = user.id)
@@ -1216,16 +1367,18 @@ def reset_all_user_data(
         ).update({Category.parent_id: None}, synchronize_session=False)
     db.query(Category).filter(Category.owner_user_id == user.id).delete(synchronize_session=False)
     invalidate_category_cache(user.id)
-    # 9b. Очистить синонимы у категорий и контрагентов по умолчанию (owner_user_id IS NULL)
-    db.query(Category).filter(Category.owner_user_id.is_(None)).update(
-        {Category.synonyms: []}, synchronize_session=False
-    )
-    db.query(Counterparty).filter(Counterparty.owner_user_id.is_(None)).update(
-        {Counterparty.synonyms: []}, synchronize_session=False
-    )
+    # 9b. Персональные надстройки над справочниками по умолчанию уже удалены выше
+    # (UserCategoryState / UserCounterpartyState) — глобальные справочники не трогаем.
     # 10b. AI chat: после «Начать сначала» диалог тоже начинается заново.
     db.query(AiChatAction).filter(AiChatAction.user_id == user.id).delete(synchronize_session=False)
     db.query(AiUserMemory).filter(AiUserMemory.user_id == user.id).delete(synchronize_session=False)
+    ai_thread_ids = [
+        r[0] for r in db.query(AiChatThread.id).filter(AiChatThread.user_id == user.id).all()
+    ]
+    if ai_thread_ids:
+        db.query(AiChatMessage).filter(
+            AiChatMessage.thread_id.in_(ai_thread_ids)
+        ).delete(synchronize_session=False)
     db.query(AiChatThread).filter(AiChatThread.user_id == user.id).delete(synchronize_session=False)
     # 11. Onboarding: set to PENDING so onboarding shows again
     stmt = select(OnboardingState).where(
@@ -1250,6 +1403,88 @@ def reset_all_user_data(
     return user
 
 
+def _populate_latest_market_value(
+    db: Session,
+    item: Item,
+    user,
+    base_currency: str,
+    today: date_type,
+) -> None:
+    """Заполняет latest_market_value_currency_cents (валюта актива) и latest_market_value_rub (база)."""
+    setattr(item, "latest_market_value_currency_cents", None)
+    setattr(item, "latest_market_value_rub", None)
+    if is_moex_item(item) or is_crypto_item(item):
+        try:
+            price = _get_latest_market_price(db, item.instrument_id, item.instrument_board_id)
+            value = _compute_market_value_rub(item, price, db)
+            if value is not None:
+                if is_crypto_item(item) and (item.currency_code or "RUB").upper() != "RUB":
+                    usd_cents = _get_market_price_usd_cents(db, price) if price else None
+                    if usd_cents is not None:
+                        setattr(item, "latest_market_value_currency_cents", value)
+                        converted = _convert_amount_strict(
+                            value,
+                            (item.currency_code or "USD").upper(),
+                            base_currency,
+                            today,
+                            db,
+                        )
+                        setattr(item, "latest_market_value_rub", converted)
+                    else:
+                        # value в рублях (legacy-ветка)
+                        converted = _convert_amount_strict(
+                            value, "RUB", base_currency, today, db
+                        )
+                        setattr(item, "latest_market_value_rub", converted)
+                        rate = _get_fx_rate_for_date(today, (item.currency_code or "USD").upper(), db)
+                        if rate is not None and rate > 0:
+                            setattr(item, "latest_market_value_currency_cents", int(round(value / rate)))
+                else:
+                    # _compute_market_value_rub для MOEX возвращает рубли (валюта актива RUB)
+                    setattr(item, "latest_market_value_currency_cents", value)
+                    converted = _convert_amount_strict(
+                        value, "RUB", base_currency, today, db
+                    )
+                    setattr(item, "latest_market_value_rub", converted)
+        except Exception:
+            pass
+        return
+    if getattr(item, "primary_value_kind", None) == "MARKET":
+        vc, base_value = _get_latest_item_market_value_values(
+            db, item.id, user.id, item, base_currency
+        )
+        setattr(item, "latest_market_value_currency_cents", vc)
+        setattr(item, "latest_market_value_rub", base_value)
+
+
+def _finalize_item_out(item: Item, base_currency: str, balance_base: int) -> ItemOut:
+    """Сериализует Item в ItemOut, не меняя ORM-колонки (current_value_rub в БД остаётся RUB-кэшем)."""
+    out = ItemOut.model_validate(item)
+    out.base_currency = base_currency
+    out.current_value_rub = int(balance_base)
+    out.balance_rub_cents = int(balance_base)
+    return out
+
+
+def _item_out_for_user(
+    db: Session,
+    user: User,
+    item: Item,
+    *,
+    base_currency: str | None = None,
+    today: date_type | None = None,
+) -> ItemOut:
+    """Единый ответ ItemOut для всех эндпоинтов: агрегаты пересчитаны в базовую валюту."""
+    base = base_currency or _user_base_currency(user)
+    today = today or date_type.today()
+    _populate_latest_market_value(db, item, user, base, today)
+    bc, br = _item_balance_currency_and_rub_consistent(db, user.id, item, today, base)
+    setattr(item, "balance_currency_cents", bc)
+    setattr(item, "balance_rub_cents", br)
+    _apply_item_photo_url(item)
+    return _finalize_item_out(item, base, br)
+
+
 @app.get("/items", response_model=list[ItemOut])
 def list_items(
     include_archived: bool = False,
@@ -1259,6 +1494,7 @@ def list_items(
 ):
     apply_due_transaction_balances(db, user)
     ensure_user_balances_reconciled(db, user.id)
+    base_currency = _user_base_currency(user)
     stmt = select(Item).where(Item.user_id == user.id)
 
     if not include_archived:
@@ -1268,45 +1504,9 @@ def list_items(
 
     stmt = stmt.order_by(Item.created_at.desc())
     items = list(db.execute(stmt).scalars())
+    today = date_type.today()
     for item in items:
-        if not (is_moex_item(item) or is_crypto_item(item)):
-            continue
-        try:
-            price = _get_latest_market_price(db, item.instrument_id, item.instrument_board_id)
-            value = _compute_market_value_rub(item, price, db)
-            if value is not None:
-                if is_crypto_item(item) and (item.currency_code or "RUB").upper() != "RUB":
-                    usd_cents = _get_market_price_usd_cents(db, price) if price else None
-                    if usd_cents is not None:
-                        setattr(item, "latest_market_value_currency_cents", value)
-                        rate = _get_fx_rate_for_date(date_type.today(), (item.currency_code or "USD").upper(), db)
-                        if rate is not None:
-                            setattr(item, "latest_market_value_rub", int(round((value / 100) * rate * 100)))
-                        else:
-                            setattr(item, "latest_market_value_rub", None)
-                    else:
-                        setattr(item, "latest_market_value_rub", value)
-                        rate = _get_fx_rate_for_date(date_type.today(), (item.currency_code or "USD").upper(), db)
-                        if rate is not None and rate > 0:
-                            setattr(item, "latest_market_value_currency_cents", int(round(value / rate)))
-                        else:
-                            setattr(item, "latest_market_value_currency_cents", None)
-                else:
-                    setattr(item, "latest_market_value_rub", value)
-        except Exception:
-            pass
-    for item in items:
-        if not is_moex_item(item) and not is_crypto_item(item):
-            setattr(item, "latest_market_value_rub", None)
-    for item in items:
-        if (
-            getattr(item, "primary_value_kind", None) == "MARKET"
-            and not is_moex_item(item)
-            and not is_crypto_item(item)
-        ):
-            latest = _get_latest_item_market_value_rub(db, item.id, user.id, item)
-            if latest is not None:
-                setattr(item, "latest_market_value_rub", latest)
+        _populate_latest_market_value(db, item, user, base_currency, today)
     # Стоимость приобретения и вложений нужна только если она и есть основная стоимость.
     # Для обычного сальдо эти суммы на списке не показываются, а их расчёт читает
     # все связанные сделки по каждому активу и задерживает весь ответ.
@@ -1354,11 +1554,14 @@ def list_items(
                     )
         setattr(item, "acquisition_rub", acq)
         setattr(item, "invested_rub", acq + inv_sum)
-    today = date_type.today()
+    balances_base: dict[int, int] = {}
     for item in items:
-        bc, br = _item_balance_currency_and_rub_consistent(db, user.id, item, today)
+        bc, br = _item_balance_currency_and_rub_consistent(
+            db, user.id, item, today, base_currency
+        )
         setattr(item, "balance_currency_cents", bc)
         setattr(item, "balance_rub_cents", br)
+        balances_base[item.id] = br
     # Снять ошибочную пометку «закрыт» у взаиморасчётов в валюте с ненулевым сальдо
     # (ранее закрытие определялось по current_value_rub, который для не-RUB не обновлялся)
     needs_commit = False
@@ -1375,7 +1578,10 @@ def list_items(
     for item in items:
         _apply_item_photo_url(item)
     _enrich_items_linked_brokerage_accounts(db, user.id, items)
-    return items
+    return [
+        _finalize_item_out(item, base_currency, balances_base.get(item.id, 0))
+        for item in items
+    ]
 
 
 @app.get("/items/transaction-counts")
@@ -1419,35 +1625,9 @@ def get_item(
     item = db.execute(stmt).scalar_one_or_none()
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")
-    if is_moex_item(item) or is_crypto_item(item):
-        try:
-            price = _get_latest_market_price(db, item.instrument_id, item.instrument_board_id)
-            value = _compute_market_value_rub(item, price, db)
-            if value is not None:
-                if is_crypto_item(item) and (item.currency_code or "RUB").upper() != "RUB":
-                    usd_cents = _get_market_price_usd_cents(db, price) if price else None
-                    if usd_cents is not None:
-                        setattr(item, "latest_market_value_currency_cents", value)
-                        rate = _get_fx_rate_for_date(date_type.today(), (item.currency_code or "USD").upper(), db)
-                        if rate is not None:
-                            setattr(item, "latest_market_value_rub", int(round((value / 100) * rate * 100)))
-                        else:
-                            setattr(item, "latest_market_value_rub", None)
-                    else:
-                        setattr(item, "latest_market_value_rub", value)
-                        rate = _get_fx_rate_for_date(date_type.today(), (item.currency_code or "USD").upper(), db)
-                        if rate is not None and rate > 0:
-                            setattr(item, "latest_market_value_currency_cents", int(round(value / rate)))
-                        else:
-                            setattr(item, "latest_market_value_currency_cents", None)
-                else:
-                    setattr(item, "latest_market_value_rub", value)
-        except Exception:
-            pass
-    elif getattr(item, "primary_value_kind", None) == "MARKET":
-        latest = _get_latest_item_market_value_rub(db, item.id, user.id, item)
-        if latest is not None:
-            setattr(item, "latest_market_value_rub", latest)
+    base_currency = _user_base_currency(user)
+    today = date_type.today()
+    _populate_latest_market_value(db, item, user, base_currency, today)
     acq = _compute_acquisition_cost_basis(db, user.id, item_id, item)
     inv_sum = (
         db.query(func.coalesce(func.sum(Transaction.amount_primary_minor), 0))
@@ -1464,12 +1644,14 @@ def get_item(
     )
     setattr(item, "acquisition_rub", int(acq))
     setattr(item, "invested_rub", int(acq) + int(inv_sum))
-    bc, br = _item_balance_currency_and_rub_consistent(db, user.id, item, date_type.today())
+    bc, br = _item_balance_currency_and_rub_consistent(
+        db, user.id, item, today, base_currency
+    )
     setattr(item, "balance_currency_cents", bc)
     setattr(item, "balance_rub_cents", br)
     _apply_item_photo_url(item)
     _enrich_items_linked_brokerage_accounts(db, user.id, [item])
-    return item
+    return _finalize_item_out(item, base_currency, br)
 
 
 @app.get("/currencies", response_model=list[CurrencyOut])
@@ -1664,11 +1846,14 @@ def dashboard_cashflow(
             if plan_bucket is not None:
                 planned_entries.append((row, local_day, plan_bucket))
 
+    base_currency = _user_base_currency(user)
     currencies = {
-        (row.currency_code or "RUB").upper()
+        _normalize_currency_code(row.currency_code)
         for row in (*tx_rows, *(entry[0] for entry in planned_entries))
-        if (row.currency_code or "RUB").upper() != "RUB"
+        if _normalize_currency_code(row.currency_code) != base_currency
     }
+    if base_currency != "RUB":
+        currencies.add(base_currency)
     # Просроченный план может быть очень старым: курс на его день должен
     # попасть в окно выборки, иначе строка молча выпадет из прогноза.
     rate_start = date_from - timedelta(days=60)
@@ -1677,11 +1862,12 @@ def dashboard_cashflow(
         rate_start = min(rate_start, earliest_plan_day - timedelta(days=60))
     rate_series: dict[str, list[tuple[date_type, float]]] = {}
     if currencies:
+        rate_end = max(date_to, today)
         rate_rows = (
             db.query(FxRate.rate_date, FxRate.char_code, FxRate.rate)
             .filter(
                 FxRate.char_code.in_(currencies),
-                FxRate.rate_date <= date_to,
+                FxRate.rate_date <= rate_end,
                 FxRate.rate_date >= rate_start,
                 FxRate.rate > 0,
             )
@@ -1690,6 +1876,42 @@ def dashboard_cashflow(
         )
         for rate_date, code, rate in rate_rows:
             rate_series.setdefault(code, []).append((rate_date, float(rate)))
+    rate_cache: dict[tuple[date_type, str], float | None] = {}
+
+    def rate_from_series(series: list[tuple[date_type, float]], day: date_type) -> float | None:
+        best: float | None = None
+        for rate_date, rate in series:
+            if rate_date <= day:
+                best = rate
+            else:
+                break
+        if best is not None:
+            return best
+        return series[0][1] if series else None
+
+    def rate_on(day: date_type, code: str) -> float | None:
+        norm = _normalize_currency_code(code)
+        if norm == "RUB":
+            return 1.0
+        key = (day, norm)
+        if key not in rate_cache:
+            series = rate_series.get(norm) or []
+            rate = rate_from_series(series, day)
+            if rate is None:
+                rate = _get_fx_rate_for_date(day, norm, db)
+            rate_cache[key] = rate
+        return rate_cache[key]
+
+    def to_base_cents(amount_minor: int, code: str, day: date_type) -> int | None:
+        norm = _normalize_currency_code(code)
+        if norm == base_currency:
+            return int(amount_minor)
+        rate_from = rate_on(day, norm)
+        rate_base = 1.0 if base_currency == "RUB" else rate_on(day, base_currency)
+        if rate_from is None or rate_base is None or rate_from <= 0 or rate_base <= 0:
+            return None
+        return int(round(amount_minor * rate_from / rate_base))
+
     roots = _category_roots(db)
     totals: dict[tuple[str, int | None], dict] = {}
     for row in tx_rows:
@@ -1699,14 +1921,8 @@ def dashboard_cashflow(
             continue
         code = (row.currency_code or "RUB").upper()
         amount = row.amount_primary_minor or 0
-        if code == "RUB":
-            rub = amount
-        else:
-            rate = _fx_rate_on_or_before(rate_series.get(code, []), local_day)
-            if rate is None:
-                continue
-            rub = int(round((amount / 100) * rate * 100))
-        if rub == 0:
+        rub = to_base_cents(amount, code, local_day)
+        if rub is None or rub == 0:
             continue
         if row.category_id and row.category_id in roots:
             top_id, top_name = roots[row.category_id]
@@ -1730,14 +1946,8 @@ def dashboard_cashflow(
     for row, local_day, plan_bucket in planned_entries:
         code = (row.currency_code or "RUB").upper()
         amount = row.amount_primary_minor or 0
-        if code == "RUB":
-            rub = amount
-        else:
-            rate = _fx_rate_on_or_before(rate_series.get(code, []), local_day)
-            if rate is None:
-                continue
-            rub = int(round((amount / 100) * rate * 100))
-        if rub == 0:
+        rub = to_base_cents(amount, code, local_day)
+        if rub is None or rub == 0:
             continue
         if row.category_id and row.category_id in roots:
             top_id, top_name = roots[row.category_id]
@@ -1813,6 +2023,7 @@ def dashboard_cashflow(
     expense = direction_out("EXPENSE")
 
     return DashboardCashflowOut(
+        base_currency=base_currency,
         income=income,
         expense=expense,
         planned_income_rub_cents=planned_income,
@@ -1866,7 +2077,7 @@ def create_item(
         db.commit()
         db.refresh(item)
         _apply_item_photo_url(item)
-        return item
+        return _item_out_for_user(db, user, item)
 
     accounting_start_date = _ensure_accounting_start_date(user)
     is_moex = is_moex_type(payload.type_code)
@@ -2140,6 +2351,7 @@ def create_item(
         currency_code=currency_code,
         counterparty_id=counterparty_id,
         open_date=payload.open_date,
+        source=getattr(payload, "source", None) or "MANUAL",
         account_last7=payload.account_last7,
         contract_number=payload.contract_number,
         card_last4=payload.card_last4,
@@ -2255,7 +2467,7 @@ def create_item(
     db.commit()
     db.refresh(item)
     _apply_item_photo_url(item)
-    return item
+    return _item_out_for_user(db, user, item)
 
 @app.patch("/items/{item_id}/actualization", response_model=ItemOut)
 def update_item_actualization(
@@ -2276,7 +2488,7 @@ def update_item_actualization(
     db.commit()
     db.refresh(item)
     _apply_item_photo_url(item)
-    return item
+    return _item_out_for_user(db, user, item)
 
 
 @app.patch("/items/{item_id}", response_model=ItemOut)
@@ -2661,6 +2873,8 @@ def update_item(
         opening_counterparty.id if opening_counterparty else None
     )
     item.synonyms = getattr(payload, "synonyms", None) or []
+    if getattr(payload, "source", None):
+        item.source = payload.source
     if getattr(payload, "primary_value_kind", None) is not None:
         item.primary_value_kind = payload.primary_value_kind
     if getattr(payload, "actualization_frequency", None) in ("DAILY", "WEEKLY", "MONTHLY", "SEMIANNUAL", "YEARLY", "NEVER"):
@@ -2748,7 +2962,7 @@ def update_item(
     db.commit()
     db.refresh(item)
     _apply_item_photo_url(item)
-    return item
+    return _item_out_for_user(db, user, item)
 
 
 @app.post("/items/{item_id}/synonyms", response_model=ItemOut)
@@ -2785,7 +2999,7 @@ def add_item_synonyms(
         db.commit()
         db.refresh(item)
     _apply_item_photo_url(item)
-    return item
+    return _item_out_for_user(db, user, item)
 
 
 @app.patch("/items/{item_id}/archive", response_model=ItemOut)
@@ -2809,7 +3023,7 @@ def archive_item(
     db.commit()
     db.refresh(item)
     _apply_item_photo_url(item)
-    return item
+    return _item_out_for_user(db, user, item)
 
 
 @app.patch("/items/{item_id}/archived_at", response_model=ItemOut)
@@ -2833,7 +3047,7 @@ def update_item_archived_at(
     db.commit()
     db.refresh(item)
     _apply_item_photo_url(item)
-    return item
+    return _item_out_for_user(db, user, item)
 
 
 @app.patch("/items/{item_id}/close", response_model=ItemOut)
@@ -3017,7 +3231,7 @@ def close_item(
     db.commit()
     db.refresh(item)
     _apply_item_photo_url(item)
-    return item
+    return _item_out_for_user(db, user, item)
 
 
 @app.patch("/items/{item_id}/closed_at", response_model=ItemOut)
@@ -3040,7 +3254,7 @@ def update_item_closed_at(
     db.commit()
     db.refresh(item)
     _apply_item_photo_url(item)
-    return item
+    return _item_out_for_user(db, user, item)
 
 
 def _compute_acquisition_cost_basis(
@@ -3205,11 +3419,18 @@ def _compute_acquisition_cost_basis(
     return max(0, cost_basis)
 
 
-def _compute_item_costs_out(db: Session, user_id: int, item: Item) -> ItemCostsOut:
+def _compute_item_costs_out(
+    db: Session,
+    user_id: int,
+    item: Item,
+    base_currency: str = "RUB",
+) -> ItemCostsOut:
     """Costs for one item. Caller must already reconcile balances if needed."""
     item_id = item.id
+    base_currency = _normalize_currency_code(base_currency)
+    today = date_type.today()
     balance_currency_cents, balance_rub_cents = _item_balance_currency_and_rub_consistent(
-        db, user_id, item, date_type.today()
+        db, user_id, item, today, base_currency
     )
     acquisition_rub = _compute_acquisition_cost_basis(db, user_id, item_id, item)
     inv_q = (
@@ -3304,14 +3525,13 @@ def _compute_item_costs_out(db: Session, user_id: int, item: Item) -> ItemCostsO
     market_value_rub: int | None = None
     if market_rub is not None:
         item_currency = (item.currency_code or "RUB").upper()
-        if item_currency == "RUB":
-            market_value_rub = market_rub
-        else:
-            rate = _get_fx_rate_for_date(date_type.today(), item_currency, db)
-            if rate is not None:
-                market_value_rub = int(round((market_rub / 100) * rate * 100))
-            else:
-                market_value_rub = market_rub
+        market_value_rub = _convert_amount_strict(
+            market_rub, item_currency, base_currency, today, db
+        )
+        if market_value_rub is None:
+            market_value_rub = _convert_amount_between_currencies(
+                market_rub, item_currency, base_currency, today, db
+            )
 
     def _sum_asset_link(asset_link_type: str) -> int:
         q = (
@@ -3344,7 +3564,7 @@ def _compute_item_costs_out(db: Session, user_id: int, item: Item) -> ItemCostsO
             total += _convert_amount_between_currencies(
                 tx.amount_primary_minor or 0,
                 from_currency,
-                "RUB",
+                base_currency,
                 rate_date,
                 db,
             )
@@ -3356,6 +3576,7 @@ def _compute_item_costs_out(db: Session, user_id: int, item: Item) -> ItemCostsO
         balance_currency_cents=balance_currency_cents,
         balance_rub_cents=balance_rub_cents,
         balance_rub=balance_rub_cents,
+        base_currency=base_currency,
         acquisition_rub=acquisition_rub,
         invested_rub=invested_rub,
         market_rub=market_rub,
@@ -3383,8 +3604,11 @@ def get_items_costs_batch(
         .all()
     )
     out: dict[str, ItemCostsOut] = {}
+    base_currency = _user_base_currency(user)
     for item in rows:
-        out[str(item.id)] = _compute_item_costs_out(db, user.id, item)
+        out[str(item.id)] = _compute_item_costs_out(
+            db, user.id, item, base_currency
+        )
     return ItemCostsBatchOut(items=out)
 
 
@@ -3399,25 +3623,34 @@ def get_item_costs(
     item = db.get(Item, item_id)
     if not item or item.user_id != user.id:
         raise HTTPException(status_code=404, detail="Item not found")
-    return _compute_item_costs_out(db, user.id, item)
+    return _compute_item_costs_out(
+        db, user.id, item, _user_base_currency(user)
+    )
 
 
 def _item_balance_currency_and_rub(
     db: Session,
     item: Item,
     as_of_date: date_type,
+    base_currency: str = "RUB",
 ) -> tuple[int, int]:
-    """Текущее сальдо в валюте актива и в рублях (минорные единицы). Единый источник для API."""
+    """Текущее сальдо в валюте актива и в базовой валюте (минорные единицы). Единый источник для API."""
     balance_currency = getattr(item, "current_balance_minor", None)
     if balance_currency is None:
         balance_currency = item.current_value_rub  # fallback до миграции
-    item_currency = (item.currency_code or "RUB").upper()
-    if item_currency == "RUB":
+    item_currency = _normalize_currency_code(getattr(item, "currency_code", None))
+    target = _normalize_currency_code(base_currency)
+    if item_currency == target:
         return balance_currency, balance_currency
-    balance_rub = _convert_amount_between_currencies(
-        balance_currency, item_currency, "RUB", as_of_date, db
+    balance_base = _convert_amount_strict(
+        balance_currency, item_currency, target, as_of_date, db
     )
-    return balance_currency, balance_rub
+    if balance_base is None:
+        # Последний резерв: историческое значение в RUB, пересчитанное в базовую валюту.
+        balance_base = _convert_amount_between_currencies(
+            balance_currency, item_currency, target, as_of_date, db
+        )
+    return balance_currency, balance_base
 
 
 # Все даты/время транзакций и контрольных точек считаются в поясе Москвы.
@@ -3515,14 +3748,15 @@ def _item_balance_currency_and_rub_consistent(
     _user_id: int,
     item: Item,
     as_of_date: date_type,
+    base_currency: str = "RUB",
 ) -> tuple[int, int]:
-    """Текущее сальдо для API: сохранённое current_balance_minor и курс на as_of_date.
+    """Текущее сальдо для API: сохранённое current_balance_minor и пересчёт в базовую валюту.
 
     Цепочка транзакций здесь не проигрывается. Перед чтением счетов кэш один раз
     сверяется с проигрышем (ensure_user_balances_reconciled). Сальдо на прошлую
     дату по-прежнему считает _compute_balance_cents_at.
     """
-    return _item_balance_currency_and_rub(db, item, as_of_date)
+    return _item_balance_currency_and_rub(db, item, as_of_date, base_currency)
 
 
 def _checkpoint_zone_and_instant(value: datetime, timezone_name: str | None, user: User) -> tuple[str, datetime]:
@@ -4051,6 +4285,7 @@ def build_capital_structure(
     zone_name = effective_timezone(user)
     today = today_in_timezone(zone_name).date()
     accounting_start = getattr(user, "accounting_start_date", None)
+    base_currency = _user_base_currency(user)
 
     def empty() -> CapitalStructureOut:
         return CapitalStructureOut(
@@ -4058,6 +4293,7 @@ def build_capital_structure(
             assets=CapitalStructureSideOut(total_rub_cents=0),
             liabilities=CapitalStructureSideOut(total_rub_cents=0),
             net_rub_cents=0,
+            base_currency=base_currency,
             unvalued_items=[],
         )
 
@@ -4114,11 +4350,13 @@ def build_capital_structure(
         if value_currency_cents == 0:
             continue
 
-        if currency_code == "RUB":
+        if currency_code == base_currency:
             rate: float | None = 1.0
         else:
             try:
-                rate = _get_fx_rate_for_date(valuation_date, currency_code, db)
+                rate = _get_fx_rate_to_currency_for_date(
+                    valuation_date, currency_code, base_currency, db
+                )
             except Exception as exc:
                 logging.warning(
                     "capital structure fx rate failed item=%s currency=%s: %s",
@@ -4195,6 +4433,7 @@ def build_capital_structure(
         assets=assets,
         liabilities=liabilities,
         net_rub_cents=assets.total_rub_cents - liabilities.total_rub_cents,
+        base_currency=base_currency,
         unvalued_items=unvalued,
     )
 
@@ -4225,13 +4464,20 @@ def build_capital_change_factors(
         )
     zone_name = effective_timezone(user)
     today = today_in_timezone(zone_name).date()
+    base_currency = _user_base_currency(user)
+
+    def base_rate_fn(rate_date: date_type, currency_code: str, session: Session) -> float | None:
+        return _get_fx_rate_to_currency_for_date(
+            rate_date, currency_code, base_currency, session
+        )
+
     return build_capital_change_factors_impl(
         db,
         user,
         date_from,
         date_to,
         cost_history_fn=_build_item_cost_history,
-        fx_rate_fn=_get_fx_rate_for_date,
+        fx_rate_fn=base_rate_fn,
         today=today,
         selected_item_ids=selected_item_ids,
     )
@@ -4630,7 +4876,7 @@ async def upload_item_photo(
     db.commit()
     db.refresh(item)
     _apply_item_photo_url(item)
-    return item
+    return _item_out_for_user(db, user, item)
 
 
 @app.get("/items/archived", response_model=list[ItemOut])

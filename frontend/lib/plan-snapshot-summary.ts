@@ -162,7 +162,7 @@ export function isDateInPeriod(
  * `null` — бюджет не применяется к этой нарезке (например годовой при просмотре недели).
  */
 export function budgetAmountForViewPeriod(
-  budget: { period: string; amount_rub: number },
+  budget: { period: string; amount_rub: number; amount_base?: number | null },
   periodType: PlanSnapshotPeriodType,
   periodKey: string
 ): number | null {
@@ -171,7 +171,9 @@ export function budgetAmountForViewPeriod(
   const { start, end } = periodBoundsFromKey(periodType, periodKey);
   const mult = budgetMultiplier(period, periodType, start, end);
   if (mult <= 0) return null;
-  return Math.max(0, Number(budget.amount_rub) || 0) * mult;
+  const baseAmount =
+    budget.amount_base != null ? Number(budget.amount_base) : Number(budget.amount_rub);
+  return Math.max(0, baseAmount || 0) * mult;
 }
 
 export type SnapshotPeriodSummary = {
@@ -218,6 +220,7 @@ export function computeSnapshotPeriodSummary(
     (snapshot.payload?.sections?.plans ?? []).map((plan) => [plan.id, plan])
   );
 
+  const baseCurrency = (snapshot.payload?.base_currency || "RUB").toUpperCase();
   const plannedIncomeByCurrency: Record<string, number> = {};
   const plannedExpenseByCurrency: Record<string, number> = {};
   const orphanIncomeByCurrency: Record<string, number> = {};
@@ -230,8 +233,14 @@ export function computeSnapshotPeriodSummary(
     if (!Number.isFinite(day)) continue;
     const utc = toDateOnly(new Date(day));
     if (utc < startUtc || utc > endUtc) continue;
-    const currency = (tx.currency || "RUB").toUpperCase();
-    const amount = Math.max(0, Number(tx.amount_minor) || 0);
+    const hasBase = tx.amount_base_minor != null;
+    const currency = hasBase
+      ? baseCurrency
+      : (tx.currency || "RUB").toUpperCase();
+    const amount = Math.max(
+      0,
+      Number(hasBase ? tx.amount_base_minor : tx.amount_minor) || 0
+    );
 
     if (tx.plan_id == null) {
       if (tx.direction === "INCOME") {
@@ -260,7 +269,13 @@ export function computeSnapshotPeriodSummary(
     if (!(period in PERIOD_RANK)) continue;
     const mult = budgetMultiplier(period, periodType, start, end);
     if (mult <= 0) continue;
-    const amount = Math.max(0, Number(budget.amount_rub) || 0) * mult;
+    const amount =
+      Math.max(
+        0,
+        Number(
+          budget.amount_base != null ? budget.amount_base : budget.amount_rub
+        ) || 0
+      ) * mult;
     const scope = scopeById?.get(budget.category_id);
     if (scope === "INCOME") {
       budgetsIncomeRub += amount;

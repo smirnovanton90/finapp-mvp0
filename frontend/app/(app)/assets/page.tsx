@@ -40,6 +40,8 @@ import { EmptyState } from "@/components/empty-state";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { CurrencyChip } from "@/components/currency-chip";
+import { useBaseCurrency } from "@/components/base-currency-context";
+import { convertMinorBetweenCurrencies } from "@/lib/currency";
 import { ItemSelector } from "@/components/item-selector";
 import { CreateCounterpartyModal } from "@/components/create-counterparty-modal";
 import { useAccountingStart } from "@/components/accounting-start-context";
@@ -593,6 +595,7 @@ export default function Page() {
   const { accountingStartDate } = useAccountingStart();
   const { activeStep, isWizardOpen } = useOnboarding();
   const { timezone: displayTimezone } = useDisplayTimezone();
+  const { baseCurrency } = useBaseCurrency();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -873,6 +876,27 @@ export default function Page() {
     return map;
   }, [fxRates]);
 
+  const getRateToBase = useCallback(
+    (code: string | null | undefined): number | null => {
+      const from = (code ?? "RUB").toUpperCase();
+      if (!from || from === "-") return null;
+      if (from === baseCurrency) return 1;
+      const fromRate = from === "RUB" ? 1 : rateByCode[from];
+      const baseRate =
+        baseCurrency === "RUB" ? 1 : rateByCode[baseCurrency];
+      if (
+        fromRate == null ||
+        baseRate == null ||
+        fromRate <= 0 ||
+        baseRate <= 0
+      ) {
+        return null;
+      }
+      return fromRate / baseRate;
+    },
+    [rateByCode, baseCurrency]
+  );
+
   const itemsById = useMemo(
     () => new Map(items.map((item) => [item.id, item])),
     [items]
@@ -886,7 +910,7 @@ export default function Page() {
       }
       return getItemPrimaryValueCents(item, rateByCode[item.currency_code ?? "RUB"]);
     },
-    [itemsById, rateByCode]
+    [itemsById, rateByCode, baseCurrency]
   );
 
   const resolveItemEffectiveKind = useCallback(
@@ -915,6 +939,18 @@ export default function Page() {
     return null;
   }
 
+  function convertToBaseCents(
+    amountMinor: number,
+    fromCurrency: string | null | undefined
+  ): number | null {
+    return convertMinorBetweenCurrencies(
+      amountMinor,
+      fromCurrency,
+      baseCurrency,
+      (code) => rateByCode[code]
+    );
+  }
+
   function getRubEquivalentCents(item: ItemOut): number | null {
     if (item.primary_value_kind === "MARKET" && item.latest_market_value_rub != null) {
       return item.latest_market_value_rub;
@@ -930,41 +966,39 @@ export default function Page() {
           const lotSize = item.lot_size ?? 1;
           const valueCents = unitPriceCents * positionLots * lotSize;
           const valueCurrency = marketPrice.currency_code ?? item.currency_code;
-          const rate = valueCurrency === "RUB" ? 1.0 : rateByCode[valueCurrency];
-          if (rate == null) return null;
-          return Math.round((valueCents / 100) * rate * 100);
+          return convertToBaseCents(valueCents, valueCurrency);
         }
       }
       // Если рыночная цена не загружена, возвращаем null
       return null;
     }
-    // Для валютных с BALANCE используем balance_rub_cents (рублёвый эквивалент из API)
+    // Для валютных с BALANCE используем balance_rub_cents (эквивалент в базовой валюте из API)
     const currency = (item.currency_code ?? "RUB").toUpperCase();
     if (currency !== "RUB" && (item.primary_value_kind ?? "BALANCE") === "BALANCE") {
       if (item.balance_rub_cents != null) return item.balance_rub_cents;
       return item.current_value_rub;
     }
-    // Для обычных (RUB) или иных видов стоимости — переводим из валюты в рубли по курсу
-    const rate = rateByCode[item.currency_code];
-    if (!rate) return null;
-    const amount = Math.abs(getItemPrimaryValueCents(item, rate)) / 100;
-    return Math.round(amount * rate * 100);
+    // Для обычных (RUB) или иных видов стоимости — переводим из валюты в базовую по курсу
+    return convertToBaseCents(
+      Math.abs(getItemPrimaryValueCents(item)),
+      item.currency_code
+    );
   }
 
-  /** Основная стоимость в рублях (копейках) для отображения на карточке по primary_value_kind. */
+  /** Основная стоимость в базовой валюте (минорные единицы) для отображения на карточке. */
   function getPrimaryValueRubCents(item: ItemOut): number | null {
     const kind = item.primary_value_kind ?? "BALANCE";
     if (kind === "MARKET") return getRubEquivalentCents(item);
-    // Для валютных с BALANCE используем balance_rub_cents (рублёвый эквивалент из API)
+    // Для валютных с BALANCE используем balance_rub_cents (эквивалент в базовой валюте из API)
     const currency = (item.currency_code ?? "RUB").toUpperCase();
     if (currency !== "RUB") {
       if (item.balance_rub_cents != null) return item.balance_rub_cents;
       return item.current_value_rub;
     }
-    const rate = rateByCode[item.currency_code];
-    if (!rate) return null;
-    const amount = Math.abs(getItemPrimaryValueCents(item, rate)) / 100;
-    return Math.round(amount * rate * 100);
+    return convertToBaseCents(
+      Math.abs(getItemPrimaryValueCents(item)),
+      item.currency_code
+    );
   }
 
   const sectionOptions = useMemo(
@@ -1550,6 +1584,7 @@ export default function Page() {
     getRubEquivalentCents,
     getPrimaryValueRubCents,
     itemsById,
+    baseCurrency,
   ]);
 
   // Мобильная версия: фильтрация по поиску (название, контрагент, валюта, привязанные карты)
@@ -1579,6 +1614,7 @@ export default function Page() {
     mobileAssetsSearch,
     getPrimaryValueRubCents,
     linkedCardsByAccountId,
+    baseCurrency,
   ]);
 
   const activeAssetItems = useMemo(
@@ -1827,7 +1863,7 @@ export default function Page() {
             CASH_TYPES.includes(x.type_code)
         )
         .reduce((sum, x) => sum + (getRubEquivalentCents(x) ?? 0), 0),
-    [activeItemsForTotals, rateByCode]
+    [activeItemsForTotals, rateByCode, baseCurrency]
   );
 
   const investmentTotal = useMemo(
@@ -1839,7 +1875,7 @@ export default function Page() {
             INVESTMENT_TYPES.includes(x.type_code)
         )
         .reduce((sum, x) => sum + (getRubEquivalentCents(x) ?? 0), 0),
-    [activeItemsForTotals, rateByCode]
+    [activeItemsForTotals, rateByCode, baseCurrency]
   );
 
   const thirdPartyDebtTotal = useMemo(
@@ -1851,7 +1887,7 @@ export default function Page() {
             THIRD_PARTY_DEBT_TYPES.includes(x.type_code)
         )
         .reduce((sum, x) => sum + (getRubEquivalentCents(x) ?? 0), 0),
-    [activeItemsForTotals, rateByCode]
+    [activeItemsForTotals, rateByCode, baseCurrency]
   );
 
   const realEstateTotal = useMemo(
@@ -1863,7 +1899,7 @@ export default function Page() {
             REAL_ESTATE_TYPES.includes(x.type_code)
         )
         .reduce((sum, x) => sum + (getRubEquivalentCents(x) ?? 0), 0),
-    [activeItemsForTotals, rateByCode]
+    [activeItemsForTotals, rateByCode, baseCurrency]
   );
 
   const transportTotal = useMemo(
@@ -1875,7 +1911,7 @@ export default function Page() {
             TRANSPORT_TYPES.includes(x.type_code)
         )
         .reduce((sum, x) => sum + (getRubEquivalentCents(x) ?? 0), 0),
-    [activeItemsForTotals, rateByCode]
+    [activeItemsForTotals, rateByCode, baseCurrency]
   );
 
   const valuablesTotal = useMemo(
@@ -1887,7 +1923,7 @@ export default function Page() {
             VALUABLES_TYPES.includes(x.type_code)
         )
         .reduce((sum, x) => sum + (getRubEquivalentCents(x) ?? 0), 0),
-    [activeItemsForTotals, rateByCode]
+    [activeItemsForTotals, rateByCode, baseCurrency]
   );
 
   const pensionTotal = useMemo(
@@ -1899,7 +1935,7 @@ export default function Page() {
             PENSION_TYPES.includes(x.type_code)
         )
         .reduce((sum, x) => sum + (getRubEquivalentCents(x) ?? 0), 0),
-    [activeItemsForTotals, rateByCode]
+    [activeItemsForTotals, rateByCode, baseCurrency]
   );
 
   const otherAssetTotal = useMemo(
@@ -1911,7 +1947,7 @@ export default function Page() {
             OTHER_ASSET_TYPES.includes(x.type_code)
         )
         .reduce((sum, x) => sum + (getRubEquivalentCents(x) ?? 0), 0),
-    [activeItemsForTotals, rateByCode]
+    [activeItemsForTotals, rateByCode, baseCurrency]
   );
 
   const creditLiabilityTotal = useMemo(
@@ -1923,7 +1959,7 @@ export default function Page() {
             (CREDIT_LIABILITY_TYPES.includes(x.type_code) || x.type_code === "bank_card" || x.type_code === "bank_card_credit")
         )
         .reduce((sum, x) => sum + (getRubEquivalentCents(x) ?? 0), 0),
-    [activeItemsForTotals, rateByCode]
+    [activeItemsForTotals, rateByCode, baseCurrency]
   );
 
   const thirdPartyLoanTotal = useMemo(
@@ -1935,7 +1971,7 @@ export default function Page() {
             THIRD_PARTY_LOAN_TYPES.includes(x.type_code)
         )
         .reduce((sum, x) => sum + (getRubEquivalentCents(x) ?? 0), 0),
-    [activeItemsForTotals, rateByCode]
+    [activeItemsForTotals, rateByCode, baseCurrency]
   );
 
   const taxLiabilityTotal = useMemo(
@@ -1947,7 +1983,7 @@ export default function Page() {
             TAX_LIABILITY_TYPES.includes(x.type_code)
         )
         .reduce((sum, x) => sum + (getRubEquivalentCents(x) ?? 0), 0),
-    [activeItemsForTotals, rateByCode]
+    [activeItemsForTotals, rateByCode, baseCurrency]
   );
 
   const utilityLiabilityTotal = useMemo(
@@ -1959,7 +1995,7 @@ export default function Page() {
             UTILITY_LIABILITY_TYPES.includes(x.type_code)
         )
         .reduce((sum, x) => sum + (getRubEquivalentCents(x) ?? 0), 0),
-    [activeItemsForTotals, rateByCode]
+    [activeItemsForTotals, rateByCode, baseCurrency]
   );
 
   const legalLiabilityTotal = useMemo(
@@ -1971,7 +2007,7 @@ export default function Page() {
             LEGAL_LIABILITY_TYPES.includes(x.type_code)
         )
         .reduce((sum, x) => sum + (getRubEquivalentCents(x) ?? 0), 0),
-    [activeItemsForTotals, rateByCode]
+    [activeItemsForTotals, rateByCode, baseCurrency]
   );
 
   const otherLiabilityTotal = useMemo(
@@ -1983,7 +2019,7 @@ export default function Page() {
             OTHER_LIABILITY_TYPES.includes(x.type_code)
         )
         .reduce((sum, x) => sum + (getRubEquivalentCents(x) ?? 0), 0),
-    [activeItemsForTotals, rateByCode]
+    [activeItemsForTotals, rateByCode, baseCurrency]
   );
 
   useEffect(() => {
@@ -2856,7 +2892,7 @@ export default function Page() {
                         : "Актуальный курс валюты"}
                     </TableHead>
                     <TableHead className="text-right font-medium text-muted-foreground whitespace-normal">
-                      Текущая сумма в руб. экв.
+                      {`Текущая сумма в ${baseCurrency} экв.`}
                     </TableHead>
                     <TableHead className="pr-[2.5rem] sm:pr-[3rem]" />
                   </TableRow>
@@ -2866,7 +2902,7 @@ export default function Page() {
                 {orderedItems.map((it) => {
                   const typeLabel = getItemTypeLabel(it);
                   const typeMeta = typeLabel;
-                  const rate = rateByCode[it.currency_code];
+                  const rate = getRateToBase(it.currency_code);
                   const rubEquivalent = getPrimaryValueRubCents(it);
                   const displayBalanceCents = getItemDisplayBalanceCents(it);
                   const currencyCode = it.currency_code || "";
@@ -3305,16 +3341,25 @@ export default function Page() {
     itemCostsByItemId.forEach((costs, itemId) => {
       const item = itemsById.get(itemId);
       if (!item) return;
-      const currency = item.currency_code ?? "RUB";
-      const rate = currency === "RUB" ? 1 : rateByCode[currency] ?? 1;
+      const currency = (item.currency_code ?? "RUB").toUpperCase();
       const incomeCents =
-        currency === "RUB" ? costs.income_rub : Math.round(costs.income_rub / rate);
+        convertMinorBetweenCurrencies(
+          costs.income_rub,
+          baseCurrency,
+          currency,
+          (code) => rateByCode[code]
+        ) ?? 0;
       const expenseCents =
-        currency === "RUB" ? costs.expense_rub : Math.round(costs.expense_rub / rate);
+        convertMinorBetweenCurrencies(
+          costs.expense_rub,
+          baseCurrency,
+          currency,
+          (code) => rateByCode[code]
+        ) ?? 0;
       map.set(itemId, { incomeCents, expenseCents });
     });
     return map;
-  }, [isDesktop, itemCostsByItemId, itemsById, rateByCode]);
+  }, [isDesktop, itemCostsByItemId, itemsById, rateByCode, baseCurrency]);
 
   const latestCheckpointByItemId = useMemo(() => {
     const newest = new Map<number, BalanceCheckpointWithItemOut>();
@@ -3661,7 +3706,7 @@ export default function Page() {
                                   : `-${formatRub(totalRubCents)}`
                                 : formatRub(totalRubCents)}
                             </span>
-                            <CurrencyChip code="RUB" />
+                            <CurrencyChip code={baseCurrency} />
                           </>
                         }
                       >
@@ -3669,7 +3714,7 @@ export default function Page() {
                           {items.map((item) => {
                             const linkedCards = linkedCardsByAccountId.get(item.id) ?? [];
                             const renderMobileAssetCard = (asset: ItemOut) => {
-                              const assetRate = rateByCode[asset.currency_code];
+                              const assetRate = getRateToBase(asset.currency_code);
                               const assetRub = getPrimaryValueRubCents(asset);
                               const assetCp =
                                 asset.counterparty_id != null
@@ -3685,7 +3730,9 @@ export default function Page() {
                                       rate={assetRate}
                                       rubEquivalent={assetRub}
                                       showRubEquivalent={
-                                        isDesktop || asset.currency_code !== "RUB"
+                                        isDesktop ||
+                                        (asset.currency_code ?? "RUB").toUpperCase() !==
+                                          baseCurrency
                                       }
                                       primaryValueLabel={getPrimaryValueLabel(
                                         asset.primary_value_kind

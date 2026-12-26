@@ -10,6 +10,7 @@ import { BudgetHistoryCard } from "@/components/budget-history-card";
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { DetailActionsBar } from "@/components/detail-actions-bar";
 import { CurrencyChip } from "@/components/currency-chip";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { GoalProgressBar } from "@/components/goal-progress-bar";
 import { MobileGoalEditScreen } from "@/components/mobile-goal-edit-screen";
 import { MobileGoalFieldEditor } from "@/components/mobile-goal-field-editor";
@@ -105,6 +106,7 @@ export default function BudgetDetailPage() {
   /** Карточка бюджета: на desktop тот же UI, что на mobile. */
   const isDesktop = false;
   const { accountingStartDate } = useAccountingStart();
+  const { baseCurrency } = useBaseCurrency();
   const goalId = Number(params?.id);
 
   const [goal, setGoal] = useState<BudgetOut | null>(null);
@@ -531,7 +533,7 @@ export default function BudgetDetailPage() {
                     >
                       {formatAmount(goal.amount)}
                     </span>
-                    <CurrencyChip code="RUB" tone={amountTone} />
+                    <CurrencyChip code={baseCurrency} tone={amountTone} />
                   </TappableField>
                 </div>
                 {heroProgressBar}

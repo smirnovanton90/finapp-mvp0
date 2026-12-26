@@ -15,6 +15,7 @@ import { CategoryIconImage } from "@/components/category-icon-image";
 import { FinatikMark } from "@/components/finatik-mark";
 import { isFinatikSource } from "@/lib/entity-source";
 import { CurrencyChip } from "@/components/currency-chip";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { GoalProgressBar } from "@/components/goal-progress-bar";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { GoalOut, TransactionOut } from "@/lib/api";
@@ -243,6 +244,7 @@ export function GoalCard({
   description,
   variant = "desktop",
 }: GoalCardProps) {
+  const { baseCurrency } = useBaseCurrency();
   const [expanded, setExpanded] = useState(false);
   const isDeleted = Boolean(goal.deleted_at);
   const periodLabel = GOAL_PERIOD_LABELS[goal.period];
@@ -446,7 +448,7 @@ export function GoalCard({
                 >
                   {formatAmount(goal.amount)}
                 </span>
-                <CurrencyChip code="RUB" tone={amountTone} />
+                <CurrencyChip code={baseCurrency} tone={amountTone} />
               </div>
               <GoalProgressBar
                 progress={currentProgress}

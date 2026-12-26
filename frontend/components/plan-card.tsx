@@ -8,6 +8,7 @@ import { FinatikMark } from "@/components/finatik-mark";
 import { isFinatikSource } from "@/lib/entity-source";
 import { CommentChip } from "@/components/comment-chip";
 import { CurrencyChip } from "@/components/currency-chip";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { GoalProgressBar } from "@/components/goal-progress-bar";
 import { CHIP_SHELL_CLASS } from "@/components/selection-chip";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -373,7 +374,8 @@ export function PlanCard({
   onOpen,
   onMetricClick,
 }: PlanCardProps) {
-  const currency = "RUB";
+  const { baseCurrency } = useBaseCurrency();
+  const currency = baseCurrency;
   const isDeleted = Boolean(plan.deleted_at);
   const isClosed = Boolean(plan.closed_at);
   const isIncome = plan.direction === "INCOME";

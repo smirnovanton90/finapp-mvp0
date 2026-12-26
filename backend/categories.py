@@ -152,6 +152,11 @@ def build_category_out(category: Category, state: UserCategoryState | None) -> C
         name=category.name,
         scope=category.scope,
         icon_name=icon_name,
+        icon_override=(
+            state.icon_override
+            if category.owner_user_id is None and state is not None
+            else None
+        ),
         parent_id=category.parent_id,
         owner_user_id=category.owner_user_id,
         enabled=enabled,
@@ -293,6 +298,7 @@ def create_category(
         owner_user_id=user.id,
         icon_name=icon_name,
         synonyms=synonyms_list,
+        source=getattr(payload, "source", None) or "MANUAL",
     )
     db.add(category)
     db.commit()

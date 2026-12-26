@@ -1,4 +1,7 @@
-import { minorToRubCents } from "@/lib/amount-rub";
+import {
+  convertMinorBetweenCurrencies,
+  getCurrencyRateForDate,
+} from "@/lib/currency";
 import type { CategoryNode } from "@/lib/categories";
 import type { FxRateOut, ItemOut, TransactionOut } from "@/lib/api";
 import { transactionDateKey } from "@/lib/timezone";
@@ -117,21 +120,20 @@ export function buildCategoryTrailResolver(
 export function getOperationRubCents(
   tx: TransactionOut,
   itemsById: Map<number, ItemOut>,
-  ratesByDate: Record<string, FxRateOut[]>
+  ratesByDate: Record<string, FxRateOut[]>,
+  baseCurrency = "RUB"
 ): number | null {
   const dateKey = transactionDateKey(tx.transaction_date, tx.timezone);
   if (!dateKey) return null;
   const currencyCode = (
     itemsById.get(tx.primary_item_id)?.currency_code ?? "RUB"
   ).toUpperCase();
-  if (currencyCode === "RUB") {
-    return minorToRubCents(tx.amount, currencyCode, 1);
-  }
-  const rate =
-    ratesByDate[dateKey]?.find(
-      (entry) => entry.char_code === currencyCode && entry.rate > 0
-    )?.rate ?? null;
-  return minorToRubCents(tx.amount, currencyCode, rate);
+  return convertMinorBetweenCurrencies(
+    tx.amount,
+    currencyCode,
+    baseCurrency,
+    (code) => getCurrencyRateForDate(ratesByDate, dateKey, code)
+  );
 }
 
 type MutableSubcategory = StructureSubcategory & {
@@ -176,7 +178,8 @@ function buildSide(
   itemsById: Map<number, ItemOut>,
   ratesByDate: Record<string, FxRateOut[]>,
   resolveTrail: (categoryId: number) => CategoryNode[],
-  onMissingRate: () => void
+  onMissingRate: () => void,
+  baseCurrency: string
 ): IncomeExpenseSideStructure {
   type MutableSector = {
     key: string;
@@ -230,7 +233,12 @@ function buildSide(
     if (tx.transaction_type !== "ACTUAL") return;
     const dateKey = transactionDateKey(tx.transaction_date, tx.timezone);
     if (!dateKey || dateKey < rangeStartKey || dateKey > rangeEndKey) return;
-    const rubCents = getOperationRubCents(tx, itemsById, ratesByDate);
+    const rubCents = getOperationRubCents(
+      tx,
+      itemsById,
+      ratesByDate,
+      baseCurrency
+    );
     if (rubCents === null) {
       onMissingRate();
       return;
@@ -304,6 +312,7 @@ export function buildIncomeExpenseStructure(params: {
   itemsById: Map<number, ItemOut>;
   categoryById: Map<number, CategoryNode>;
   ratesByDate: Record<string, FxRateOut[]>;
+  baseCurrency?: string;
 }): IncomeExpenseStructure {
   const {
     transactions,
@@ -312,6 +321,7 @@ export function buildIncomeExpenseStructure(params: {
     itemsById,
     categoryById,
     ratesByDate,
+    baseCurrency = "RUB",
   } = params;
   const resolveTrail = buildCategoryTrailResolver(categoryById);
   let missingRateCount = 0;
@@ -326,7 +336,8 @@ export function buildIncomeExpenseStructure(params: {
     itemsById,
     ratesByDate,
     resolveTrail,
-    onMissingRate
+    onMissingRate,
+    baseCurrency
   );
   const expense = buildSide(
     "EXPENSE",
@@ -336,7 +347,8 @@ export function buildIncomeExpenseStructure(params: {
     itemsById,
     ratesByDate,
     resolveTrail,
-    onMissingRate
+    onMissingRate,
+    baseCurrency
   );
   return { income, expense, missingRateCount };
 }

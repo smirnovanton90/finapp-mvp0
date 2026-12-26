@@ -333,10 +333,10 @@ def build_capital_change_factors(
     # --- Курсы валют с кэшем ---------------------------------------------
     fx_cache: dict[tuple[date_type, str], float | None] = {}
 
+    base_currency = (getattr(user, "base_currency", None) or "RUB").strip().upper() or "RUB"
+
     def get_rate(rate_date: date_type, currency_code: str | None) -> float | None:
         code = (currency_code or "RUB").upper()
-        if code == "RUB":
-            return 1.0
         key = (rate_date, code)
         if key not in fx_cache:
             try:
@@ -1090,7 +1090,7 @@ def build_capital_change_factors(
                 )
             if unexplained_cents:
                 description = "Расхождение между изменением остатка и операциями"
-                if currency == "RUB":
+                if currency == base_currency:
                     description = "Изменение стоимости объекта без операции"
                 add_factor_op(
                     "unexplained",
@@ -1241,6 +1241,7 @@ def build_capital_change_factors(
         closing_liabilities_rub_cents=closing_liabilities,
         factors=factors_out,
         unvalued_items=unvalued_items,
+        base_currency=(getattr(user, "base_currency", None) or "RUB").upper(),
         has_data=has_data,
         reconciled=reconciled,
     )

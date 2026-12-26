@@ -97,7 +97,13 @@ export function getRateForDate(
     const match = fallbackRates?.find((r) => r.char_code === currencyCode && r.rate > 0);
     if (match) return match.rate;
   }
-  return null;
+  // Если курса на/до даты нет — берём ближайшую доступную дату после.
+  for (let i = lo; i < sortedRateDateKeys.length; i++) {
+    const fallbackRates = ratesByDate[sortedRateDateKeys[i]];
+    const match = fallbackRates?.find((r) => r.char_code === currencyCode && r.rate > 0);
+    if (match) return match.rate;
+  }
+  return latestRatesByCurrency.get(currencyCode)?.rate ?? null;
 }
 
 /** Формат суммы в рублях: без лишних нулей после запятой (как в остальном UI). */

@@ -162,6 +162,11 @@ class User(Base):
         Boolean, nullable=False, server_default="true", default=True
     )
     timezone_detected: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Базовая валюта пользователя: в неё пересчитываются остатки, капитал,
+    # отчёты, планы и бюджеты. Исходные операции и счета хранятся в своей валюте.
+    base_currency: Mapped[str] = mapped_column(
+        String(3), nullable=False, server_default="RUB", default="RUB"
+    )
 
     created_at: Mapped[DateTime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -1458,6 +1463,9 @@ class Goal(Base):
     category: Mapped[Optional["Category"]] = relationship()
 
     amount_rub: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    currency_code: Mapped[str] = mapped_column(
+        String(3), nullable=False, server_default="RUB", default="RUB"
+    )
     status_reminders_enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default="true", default=True
     )

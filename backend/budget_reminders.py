@@ -8,7 +8,13 @@ from sqlalchemy.orm import Session
 from zoneinfo import ZoneInfo
 
 from actualization import _format_amount
-from goals import _category_descendants, _current_goal_range, _load_rub_buckets
+from goals import (
+    _category_descendants,
+    _current_goal_range,
+    _goal_amount_base,
+    _goal_currency,
+    _load_rub_buckets,
+)
 from models import BudgetReminderSend, Category, Goal, User
 from reminder_delivery import deliver_user_reminder
 from timezones import effective_timezone
@@ -46,6 +52,7 @@ def _alert_line(
     limit: int,
     period_end: date,
     today: date,
+    currency_code: str = "RUB",
 ) -> str:
     if threshold == THRESHOLD_FULL:
         if income:
@@ -53,7 +60,7 @@ def _alert_line(
         return f"Привет! Бюджет {name} полностью выбран!"
     remaining = max(0, limit - used)
     until = _period_end_label(period_end, today)
-    amount = f"RUB {_format_amount(remaining)}"
+    amount = f"{currency_code} {_format_amount(remaining)}"
     if income:
         return (
             f"Привет! Доходы по бюджету {name} уже достигли 80%. "
@@ -130,7 +137,9 @@ def send_due_budget_reminders(db: Session, user: User, now_local: datetime) -> b
     }
     alerts: list[tuple[Goal, int, int, int, bool, date]] = []
     for goal in tracked_goals:
-        limit = int(goal.amount_rub or 0)
+        limit = _goal_amount_base(
+            db, user, int(goal.amount_rub or 0), _goal_currency(goal), today
+        )
         if limit <= 0:
             continue
         current = _current_goal_range(goal, today)
@@ -165,11 +174,25 @@ def send_due_budget_reminders(db: Session, user: User, now_local: datetime) -> b
         for goal, threshold, _used, _limit, _income, _period_end in alerts
         if threshold == THRESHOLD_FULL
     }
+    from main import _user_base_currency
+
+    base_currency = _user_base_currency(user)
     lines = []
     for goal, threshold, used, limit, income, period_end in alerts:
         if threshold == THRESHOLD_WARN and goal.id in reached_full:
             continue
-        lines.append(_alert_line(goal.name, income, threshold, used, limit, period_end, today))
+        lines.append(
+            _alert_line(
+                goal.name,
+                income,
+                threshold,
+                used,
+                limit,
+                period_end,
+                today,
+                base_currency,
+            )
+        )
     if not lines:
         return False
     text = "\n\n".join(lines)

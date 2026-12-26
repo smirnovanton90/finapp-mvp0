@@ -75,7 +75,8 @@ import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { useToast } from "@/components/ui/toast";
 import { ITEM_TYPE_LABELS } from "@/lib/item-types";
-import { minorToRubCents } from "@/lib/amount-rub";
+import { convertMinorBetweenCurrencies } from "@/lib/currency";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { getEffectiveItemKind, formatAmount, getItemPrimaryValueCents } from "@/lib/item-utils";
 import { getGoalProgressColor } from "@/lib/goal-progress-color";
 import {
@@ -1176,14 +1177,32 @@ function getRateForDate(
   latestRatesByCurrency: Map<string, { dateKey: string; rate: number }>,
   todayKey: string
 ) {
-  if (currencyCode === "RUB") return 1;
+  const code = (currencyCode || "RUB").toUpperCase();
+  if (code === "RUB") return 1;
   if (dateKey > todayKey) {
-    return latestRatesByCurrency.get(currencyCode)?.rate ?? null;
+    return latestRatesByCurrency.get(code)?.rate ?? null;
   }
-  const rates = ratesByDate[dateKey];
-  if (!rates) return null;
-  const match = rates.find((rate) => rate.char_code === currencyCode);
-  return match?.rate ?? null;
+  const exact = ratesByDate[dateKey]?.find(
+    (rate) => rate.char_code === code && rate.rate > 0
+  );
+  if (exact) return exact.rate;
+  const sortedKeys = Object.keys(ratesByDate).sort();
+  for (let i = sortedKeys.length - 1; i >= 0; i -= 1) {
+    const key = sortedKeys[i]!;
+    if (key >= dateKey) continue;
+    const match = ratesByDate[key]?.find(
+      (rate) => rate.char_code === code && rate.rate > 0
+    );
+    if (match) return match.rate;
+  }
+  for (const key of sortedKeys) {
+    if (key <= dateKey) continue;
+    const match = ratesByDate[key]?.find(
+      (rate) => rate.char_code === code && rate.rate > 0
+    );
+    if (match) return match.rate;
+  }
+  return latestRatesByCurrency.get(code)?.rate ?? null;
 }
 
 function buildDeltasByDate(
@@ -1568,6 +1587,7 @@ export default function DashboardPage() {
   const toast = useToast();
   const { isDesktop } = useSidebar();
   const { timezone: displayTimezone } = useDisplayTimezone();
+  const { baseCurrency } = useBaseCurrency();
   const { data: session } = useSession();
   const { accountingStartDate } = useAccountingStart();
   const [items, setItems] = useState<ItemOut[]>([]);
@@ -1992,12 +2012,14 @@ export default function DashboardPage() {
     });
   }, [fxRates, todayKey]);
 
-  /** Основная стоимость в рублях (копейках) для итогов по primary_value_kind. */
+  /** Основная стоимость в базовой валюте (минорные единицы) для итогов по primary_value_kind. */
   function getPrimaryValueRubCents(item: ItemOut): number | null {
-    const rate = rateByCode[item.currency_code];
-    if (!rate) return null;
-    const amount = Math.abs(getItemPrimaryValueCents(item)) / 100;
-    return Math.round(amount * rate * 100);
+    return convertMinorBetweenCurrencies(
+      Math.abs(getItemPrimaryValueCents(item)),
+      item.currency_code,
+      baseCurrency,
+      (code) => rateByCode[code]
+    );
   }
 
   const activeItems = useMemo(
@@ -2060,7 +2082,7 @@ export default function DashboardPage() {
 
   const cashTotal = useMemo(
     () => cashItems.reduce((sum, x) => sum + (getPrimaryValueRubCents(x) ?? 0), 0),
-    [cashItems, rateByCode]
+    [cashItems, rateByCode, baseCurrency]
   );
 
   const financialInstrumentsTotal = useMemo(
@@ -2069,17 +2091,17 @@ export default function DashboardPage() {
         (sum, x) => sum + (getPrimaryValueRubCents(x) ?? 0),
         0
       ),
-    [financialInstrumentsItems, rateByCode]
+    [financialInstrumentsItems, rateByCode, baseCurrency]
   );
 
   const propertyTotal = useMemo(
     () => propertyItems.reduce((sum, x) => sum + (getPrimaryValueRubCents(x) ?? 0), 0),
-    [propertyItems, rateByCode]
+    [propertyItems, rateByCode, baseCurrency]
   );
 
   const otherAssetTotal = useMemo(
     () => otherAssetItems.reduce((sum, x) => sum + (getPrimaryValueRubCents(x) ?? 0), 0),
-    [otherAssetItems, rateByCode]
+    [otherAssetItems, rateByCode, baseCurrency]
   );
 
   const incomePlannedMaps = useMemo(
@@ -2448,8 +2470,12 @@ export default function DashboardPage() {
   );
 
   const needsRates = useMemo(
-    () => chartItems.some((item) => (item.currency_code || "RUB").toUpperCase() !== "RUB"),
-    [chartItems]
+    () =>
+      chartItems.some(
+        (item) =>
+          (item.currency_code || "RUB").toUpperCase() !== baseCurrency
+      ),
+    [chartItems, baseCurrency]
   );
 
   const rateFetchKeys = useMemo(() => {
@@ -2506,17 +2532,19 @@ export default function DashboardPage() {
         const code = (
           itemsById.get(tx.primary_item_id)?.currency_code ?? "RUB"
         ).toUpperCase();
-        const rate =
-          code === "RUB"
-            ? 1
-            : getRateForDate(
-                fxRatesByDate,
-                dateKey,
-                code,
-                latestRatesByCurrency,
-                todayKey
-              );
-        const rub = minorToRubCents(tx.amount, code, rate);
+        const rub = convertMinorBetweenCurrencies(
+          tx.amount,
+          code,
+          baseCurrency,
+          (entryCode) =>
+            getRateForDate(
+              fxRatesByDate,
+              dateKey,
+              entryCode,
+              latestRatesByCurrency,
+              todayKey
+            )
+        );
         if (rub == null || rub <= 0) return;
         const rec = exact.get(tx.category_id) ?? {
           actual: 0,
@@ -2604,6 +2632,7 @@ export default function DashboardPage() {
     latestRatesByCurrency,
     categoryNodes,
     cashflowLayers,
+    baseCurrency,
   ]);
 
   useEffect(() => {
@@ -2705,11 +2734,16 @@ export default function DashboardPage() {
           : valueCents;
         balances.set(item.id, withPlan);
         const currency = (item.currency_code ?? "RUB").toUpperCase();
-        const rate = getRate(item.currency_code);
-        if (rate === null) {
-          if (currency !== "RUB") missingRate = true;
+        const converted = convertMinorBetweenCurrencies(
+          withPlan,
+          currency,
+          baseCurrency,
+          getRate
+        );
+        if (converted === null) {
+          if (currency !== baseCurrency) missingRate = true;
         } else {
-          const rubValueCents = Math.round((withPlan / 100) * rate * 100);
+          const rubValueCents = converted;
           const effectiveKind = resolveItemEffectiveKind(item, withPlan);
           if (effectiveKind === "LIABILITY") {
             if (liabilitiesRubCents !== null) liabilitiesRubCents += rubValueCents;
@@ -2753,6 +2787,7 @@ export default function DashboardPage() {
     todayKey,
     txs,
     txsLoaded,
+    baseCurrency,
   ]);
 
   const itemRubCentsById = useMemo(() => {
@@ -2762,7 +2797,7 @@ export default function DashboardPage() {
       if (value != null) map.set(item.id, value);
     });
     return map;
-  }, [activeItems, rateByCode]);
+  }, [activeItems, rateByCode, baseCurrency]);
 
   const { totalAssets, totalLiabilities, netTotal } = useMemo(() => {
     let assets = 0;
@@ -2826,11 +2861,6 @@ export default function DashboardPage() {
         const startKey = getItemStartKey(item, accountingStartDate);
         if (startKey && baselineKey < startKey) return;
         const currency = (item.currency_code ?? "RUB").toUpperCase();
-        const rate = getRateForBaseline(baselineKey, currency);
-        if (rate === null) {
-          missingRate = true;
-          return;
-        }
         const currentCurrencyCents = getItemPrimaryValueCents(item);
         const deltaSinceBaseline = sumDeltaRange(
           actualDeltas,
@@ -2840,9 +2870,16 @@ export default function DashboardPage() {
         );
         const baselineCurrencyCents =
           currentCurrencyCents - deltaSinceBaseline;
-        const rubCents = Math.round(
-          (Math.abs(baselineCurrencyCents) / 100) * rate * 100
+        const rubCents = convertMinorBetweenCurrencies(
+          Math.abs(baselineCurrencyCents),
+          currency,
+          baseCurrency,
+          (entryCode) => getRateForBaseline(baselineKey, entryCode)
         );
+        if (rubCents === null) {
+          missingRate = true;
+          return;
+        }
         const kind = resolveItemEffectiveKind(item, baselineCurrencyCents);
         if (kind === "LIABILITY") net -= rubCents;
         else net += rubCents;
@@ -2884,6 +2921,7 @@ export default function DashboardPage() {
     resolveItemEffectiveKind,
     todayKey,
     txsLoaded,
+    baseCurrency,
   ]);
 
   const assetSegments = useMemo((): AssetStructureSegment[] => {

@@ -27,6 +27,7 @@ import { CardIcon } from "@/components/card-icon";
 import { FinatikMark } from "@/components/finatik-mark";
 import { isFinatikSource } from "@/lib/entity-source";
 import { CurrencyChip, type CurrencyChipTone } from "@/components/currency-chip";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CommentChip } from "@/components/comment-chip";
 import {
@@ -626,10 +627,15 @@ export function TransactionMobileCard({
   const signedAmount = `${isIncome ? "+" : "-"}${formatAmount(Math.abs(tx.amount))}`;
   const destinationAmount = `+${formatAmount(Math.abs(tx.amount_counterparty ?? tx.amount))}`;
   const title = isTransfer ? "Перевод" : categoryLabel;
+  const { baseCurrency } = useBaseCurrency();
   const rubCents =
-    !isTransfer && primaryCode !== "RUB" ? getRubEquivalentCents?.(tx, primaryCode) ?? null : null;
+    !isTransfer && primaryCode !== baseCurrency
+      ? getRubEquivalentCents?.(tx, primaryCode) ?? null
+      : null;
   const rubLine =
-    rubCents == null ? "" : `${isIncome ? "+" : "-"}${formatAmount(Math.abs(rubCents))} RUB`;
+    rubCents == null
+      ? ""
+      : `${isIncome ? "+" : "-"}${formatAmount(Math.abs(rubCents))} ${baseCurrency}`;
 
   const openDetails = () => {
     router.push(`/transactions/${tx.id}`);

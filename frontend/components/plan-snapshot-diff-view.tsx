@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { PlanSnapshotBudgetCard } from "@/components/plan-snapshot-budget-card";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { PlanSnapshotCollapsibleSection } from "@/components/plan-snapshot-collapsible-section";
 import {
   PlanSnapshotPlanCard,
@@ -56,6 +57,10 @@ function toPlanTx(entity: Record<string, unknown>): SnapshotPlanTx {
     plan_id: entity.plan_id == null ? null : Number(entity.plan_id),
     date: String(entity.date || ""),
     amount_minor: entityAmountMinor(entity),
+    amount_base_minor:
+      entity.amount_base_minor != null
+        ? Number(entity.amount_base_minor)
+        : undefined,
     currency: String(entity.currency || "RUB"),
     category_id: entity.category_id == null ? null : Number(entity.category_id),
     direction: String(entity.direction || ""),
@@ -72,6 +77,12 @@ function toBudget(entity: Record<string, unknown>) {
     period: String(entity.period || "MONTHLY"),
     category_id: Number(entity.category_id || 0),
     amount_rub: Number(entity.amount_rub || 0),
+    amount_base:
+      entity.amount_base != null ? Number(entity.amount_base) : undefined,
+    currency_code:
+      typeof entity.currency_code === "string"
+        ? entity.currency_code
+        : undefined,
     custom_start_date: (entity.custom_start_date as string | null) ?? null,
     custom_end_date: (entity.custom_end_date as string | null) ?? null,
   };
@@ -91,14 +102,28 @@ function addCurrency(
   bag[currency] = (bag[currency] ?? 0) + amount;
 }
 
-function txSignedDelta(item: PlanSnapshotDiffItem): {
+function txSignedDelta(
+  item: PlanSnapshotDiffItem,
+  baseCurrency: string
+): {
   direction: string;
   currency: string;
   delta: number;
 } {
   const from = asEntity(item.from_entity);
   const to = asEntity(item.to_entity);
+  const fromBase =
+    from.amount_base_minor != null ? Number(from.amount_base_minor) : null;
+  const toBase =
+    to.amount_base_minor != null ? Number(to.amount_base_minor) : null;
   if (item.kind === "added") {
+    if (toBase != null) {
+      return {
+        direction: String(to.direction || ""),
+        currency: baseCurrency,
+        delta: toBase,
+      };
+    }
     return {
       direction: String(to.direction || ""),
       currency: String(to.currency || "RUB").toUpperCase(),
@@ -106,10 +131,24 @@ function txSignedDelta(item: PlanSnapshotDiffItem): {
     };
   }
   if (item.kind === "removed") {
+    if (fromBase != null) {
+      return {
+        direction: String(from.direction || ""),
+        currency: baseCurrency,
+        delta: -fromBase,
+      };
+    }
     return {
       direction: String(from.direction || ""),
       currency: String(from.currency || "RUB").toUpperCase(),
       delta: -entityAmountMinor(from),
+    };
+  }
+  if (fromBase != null && toBase != null) {
+    return {
+      direction: String(to.direction || from.direction || ""),
+      currency: baseCurrency,
+      delta: toBase - fromBase,
     };
   }
   const currency = String(
@@ -135,6 +174,10 @@ function budgetSignedDelta(
           {
             period: String(fromEntity.period || "MONTHLY"),
             amount_rub: Number(fromEntity.amount_rub || 0),
+            amount_base:
+              fromEntity.amount_base != null
+                ? Number(fromEntity.amount_base)
+                : undefined,
           },
           periodType,
           periodKey
@@ -146,6 +189,10 @@ function budgetSignedDelta(
           {
             period: String(toEntity.period || "MONTHLY"),
             amount_rub: Number(toEntity.amount_rub || 0),
+            amount_base:
+              toEntity.amount_base != null
+                ? Number(toEntity.amount_base)
+                : undefined,
           },
           periodType,
           periodKey
@@ -169,6 +216,10 @@ function budgetAppliesToPeriod(
         {
           period: String(entity.period || "MONTHLY"),
           amount_rub: Number(entity.amount_rub || 0),
+          amount_base:
+            entity.amount_base != null
+              ? Number(entity.amount_base)
+              : undefined,
         },
         periodType,
         periodKey
@@ -231,6 +282,7 @@ export function PlanSnapshotDiffView({
   periodKey,
 }: PlanSnapshotDiffViewProps) {
   const router = useRouter();
+  const { baseCurrency } = useBaseCurrency();
   const [plansExpanded, setPlansExpanded] = useState(true);
   const [orphansExpanded, setOrphansExpanded] = useState(true);
   const [budgetsExpanded, setBudgetsExpanded] = useState(true);
@@ -307,10 +359,11 @@ export function PlanSnapshotDiffView({
 
   const noteContext = useMemo(
     () => ({
+      currency: baseCurrency,
       planNameById: planLabelById,
       categoryNameById,
     }),
-    [planLabelById, categoryNameById]
+    [baseCurrency, planLabelById, categoryNameById]
   );
 
   const grouped = useMemo(() => {
@@ -362,9 +415,9 @@ export function PlanSnapshotDiffView({
       tx: SnapshotPlanTx,
       planDirection: string
     ) => {
-      const signed = txSignedDelta(item);
+      const signed = txSignedDelta(item, baseCurrency);
       if (!signed.delta) return;
-      const currency = (tx.currency || signed.currency || "RUB").toUpperCase();
+      const currency = (signed.currency || tx.currency || "RUB").toUpperCase();
       const isIncome =
         planDirection === "INCOME" ||
         tx.direction === "INCOME" ||
@@ -373,9 +426,9 @@ export function PlanSnapshotDiffView({
     };
 
     const accountOrphanTx = (item: PlanSnapshotDiffItem, tx: SnapshotPlanTx) => {
-      const signed = txSignedDelta(item);
+      const signed = txSignedDelta(item, baseCurrency);
       if (!signed.delta) return;
-      const currency = (tx.currency || signed.currency || "RUB").toUpperCase();
+      const currency = (signed.currency || tx.currency || "RUB").toUpperCase();
       if (tx.direction === "INCOME" || signed.direction === "INCOME") {
         addCurrency(orphanIncomeTotals, currency, signed.delta);
       } else {
@@ -436,7 +489,7 @@ export function PlanSnapshotDiffView({
       orphanIncomeTotals,
       orphanExpenseTotals,
     };
-  }, [planDiffById, planNameById, txItems]);
+  }, [planDiffById, planNameById, txItems, baseCurrency]);
 
   const planSectionTotals = {
     income: grouped.planIncome,
@@ -456,10 +509,10 @@ export function PlanSnapshotDiffView({
       const scope = categoryLookup.idToScope.get(Number(entity.category_id || 0));
       const delta = budgetSignedDelta(item, periodType, periodKey);
       if (!delta) continue;
-      addCurrency(scope === "INCOME" ? income : expense, "RUB", delta);
+      addCurrency(scope === "INCOME" ? income : expense, baseCurrency, delta);
     }
     return { income, expense };
-  }, [budgetItems, categoryLookup, periodType, periodKey]);
+  }, [budgetItems, categoryLookup, periodType, periodKey, baseCurrency]);
 
   if (diff.identical) {
     return (
@@ -617,6 +670,7 @@ export function PlanSnapshotDiffView({
                 key={item.id}
                 budget={{
                   ...budget,
+                  amount_base: periodAmount ?? budget.amount_base ?? budget.amount_rub,
                   amount_rub: periodAmount ?? budget.amount_rub,
                 }}
                 categoryLookup={categoryLookup}

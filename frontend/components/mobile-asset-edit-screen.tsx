@@ -301,12 +301,13 @@ export function MobileAssetEditScreen({
         ? String(item.interest_rate).replace(".", ",")
         : ""
     );
+    const itemCurrency = (item.currency_code ?? "RUB").toUpperCase();
+    const itemBaseCurrency = ((item as { base_currency?: string }).base_currency ?? "RUB").toUpperCase();
     const marketCents =
       item.latest_market_value_currency_cents ??
       latestMarket?.value_currency_cents ??
-      item.latest_market_value_rub ??
-      latestMarket?.value_rub ??
-      null;
+      (itemCurrency === itemBaseCurrency ? item.latest_market_value_rub ?? null : null) ??
+      (itemCurrency === "RUB" ? latestMarket?.value_rub ?? null : null);
     setMarketValueStr(marketCents != null ? formatCentsForInput(marketCents) : "");
     setAcquisitionStr(
       item.acquisitionCents != null && item.acquisitionCents !== 0

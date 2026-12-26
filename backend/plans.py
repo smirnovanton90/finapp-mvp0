@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, time, timezone
 from io import BytesIO
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
@@ -14,10 +14,11 @@ from sqlalchemy.orm import Session, selectinload
 from auth import get_current_user
 from config import settings
 from db import get_db
-from models import Plan, Transaction, User
+from models import Item, Plan, Transaction, User
 from schemas import (
     PlanAttachTransactions,
     PlanAttachTransactionsOut,
+    PlanClosedAtUpdate,
     PlanCreate,
     PlanOut,
     PlanUpdate,
@@ -48,8 +49,46 @@ def apply_plan_photo_url(plan: Plan) -> str | None:
     return build_plan_photo_url(plan.id) if plan.photo_data else None
 
 
-def _plan_metrics(txs: list[Transaction]) -> dict:
+def _plan_tx_amount_base(
+    db: Session,
+    user: User,
+    tx: Transaction,
+    tx_date,
+    currency_by_item_id: dict[int, str],
+    base_currency: str,
+) -> int:
+    from main import _convert_amount_strict, _convert_amount_between_currencies
+
+    item_id = getattr(tx, "primary_item_id", None)
+    currency = currency_by_item_id.get(item_id) if item_id is not None else None
+    if not currency:
+        primary_item = getattr(tx, "primary_item", None)
+        currency = getattr(primary_item, "currency_code", None) or "RUB"
+    amount = int(getattr(tx, "amount_primary_minor", 0) or 0)
+    converted = _convert_amount_strict(amount, currency, base_currency, tx_date, db)
+    if converted is None:
+        converted = _convert_amount_between_currencies(
+            amount, currency, base_currency, tx_date, db
+        )
+    return int(converted or 0)
+
+
+def _plan_metrics(db: Session, user: User, txs: list[Transaction]) -> dict:
+    from main import _user_base_currency
+
     today = today_in_timezone(DEFAULT_TIMEZONE).date()
+    base_currency = _user_base_currency(user)
+    currency_by_item_id: dict[int, str] = {}
+    item_ids = {
+        int(getattr(tx, "primary_item_id"))
+        for tx in txs
+        if getattr(tx, "primary_item_id", None) is not None
+    }
+    if item_ids:
+        rows = db.query(Item.id, Item.currency_code).filter(Item.id.in_(item_ids)).all()
+        currency_by_item_id = {
+            int(row.id): (row.currency_code or "RUB").upper() for row in rows
+        }
     total = 0
     realized = 0
     skipped = 0
@@ -65,6 +104,11 @@ def _plan_metrics(txs: list[Transaction]) -> dict:
     first_date = None
     last_date = None
 
+    def amount_in_base(tx: Transaction, tx_date) -> int:
+        return _plan_tx_amount_base(
+            db, user, tx, tx_date, currency_by_item_id, base_currency
+        )
+
     for tx in txs:
         if tx.deleted_at is not None:
             continue
@@ -79,7 +123,7 @@ def _plan_metrics(txs: list[Transaction]) -> dict:
             if last_date is None or tx_date > last_date:
                 last_date = tx_date
             total += 1
-            amount = tx.amount_primary_minor or 0
+            amount = amount_in_base(tx, tx_date)
             planned_amount += amount
             if tx.status == "REALIZED":
                 realized += 1
@@ -97,9 +141,11 @@ def _plan_metrics(txs: list[Transaction]) -> dict:
                     upcoming_amount += amount
         elif tx.transaction_type == "ACTUAL":
             if tx.realizes_planned_id is not None:
-                realized_via_actual += tx.amount_primary_minor or 0
+                tx_date_actual = as_wall_clock(tx.transaction_date).date()
+                realized_via_actual += amount_in_base(tx, tx_date_actual)
             else:
-                realized_amount += tx.amount_primary_minor or 0
+                tx_date_actual = as_wall_clock(tx.transaction_date).date()
+                realized_amount += amount_in_base(tx, tx_date_actual)
 
     if realized_via_actual > 0:
         realized_amount = realized_via_actual
@@ -110,7 +156,8 @@ def _plan_metrics(txs: list[Transaction]) -> dict:
                 and tx.transaction_type == "PLANNED"
                 and tx.status == "REALIZED"
             ):
-                realized_amount += tx.amount_primary_minor or 0
+                tx_date = as_wall_clock(tx.transaction_date).date()
+                realized_amount += amount_in_base(tx, tx_date)
 
     return {
         "total_count": total,
@@ -124,13 +171,42 @@ def _plan_metrics(txs: list[Transaction]) -> dict:
         "upcoming_amount_minor": upcoming_amount,
         "realized_amount_minor": realized_amount,
         "skipped_amount_minor": skipped_amount,
+        "currency_code": base_currency,
         "first_transaction_date": first_date,
         "last_transaction_date": last_date,
     }
 
 
-def _to_plan_out(plan: Plan, txs: list[Transaction] | None = None) -> PlanOut:
-    metrics = _plan_metrics(txs or list(plan.transactions or []))
+def _to_plan_out(
+    plan: Plan,
+    txs: list[Transaction] | None = None,
+    db: Session | None = None,
+    user: User | None = None,
+) -> PlanOut:
+    if db is None or user is None:
+        from sqlalchemy.orm import object_session
+
+        db = db or object_session(plan)
+        if user is None and db is not None:
+            user = db.get(User, plan.user_id)
+    tx_list = list(txs if txs is not None else (plan.transactions or []))
+    if db is not None and user is not None:
+        metrics = _plan_metrics(db, user, tx_list)
+    else:
+        metrics = {
+            "total_count": 0,
+            "realized_count": 0,
+            "skipped_count": 0,
+            "overdue_count": 0,
+            "upcoming_count": 0,
+            "planned_amount_minor": 0,
+            "due_amount_minor": 0,
+            "overdue_amount_minor": 0,
+            "upcoming_amount_minor": 0,
+            "realized_amount_minor": 0,
+            "skipped_amount_minor": 0,
+            "currency_code": "RUB",
+        }
     return PlanOut(
         id=plan.id,
         name=plan.name,
@@ -177,7 +253,7 @@ def list_plans(
     if not include_closed:
         q = q.filter(Plan.closed_at.is_(None))
     plans = q.order_by(Plan.created_at.desc()).all()
-    return [_to_plan_out(p) for p in plans]
+    return [_to_plan_out(p, None, db, user) for p in plans]
 
 
 @router.get("/{plan_id}", response_model=PlanOut)
@@ -186,7 +262,7 @@ def get_plan(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    return _to_plan_out(get_plan_or_404(db, user, plan_id))
+    return _to_plan_out(get_plan_or_404(db, user, plan_id), None, db, user)
 
 
 @router.post("", response_model=PlanOut, status_code=201)
@@ -205,7 +281,7 @@ def create_plan(
     db.add(plan)
     db.commit()
     db.refresh(plan)
-    return _to_plan_out(plan, [])
+    return _to_plan_out(plan, [], db, user)
 
 
 @router.post("/with-transactions", response_model=PlanWithTransactionsOut, status_code=201)
@@ -236,7 +312,7 @@ def create_plan_with_transactions(
     for tx in created:
         db.refresh(tx)
     return PlanWithTransactionsOut(
-        plan=_to_plan_out(plan),
+        plan=_to_plan_out(plan, None, db, user),
         transactions=[TransactionOut.model_validate(tx) for tx in created],
     )
 
@@ -257,7 +333,22 @@ def update_plan(
         plan.direction = data.direction
     db.commit()
     db.refresh(plan)
-    return _to_plan_out(get_plan_or_404(db, user, plan.id))
+    return _to_plan_out(get_plan_or_404(db, user, plan.id), None, db, user)
+
+
+@router.patch("/{plan_id}/closed_at", response_model=PlanOut)
+def update_plan_closed_at(
+    plan_id: int,
+    payload: PlanClosedAtUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Установить/обновить дату закрытия плана (для восстановления из резервной копии)."""
+    plan = get_plan_or_404(db, user, plan_id)
+    plan.closed_at = datetime.combine(payload.closing_date, time.min, tzinfo=timezone.utc)
+    db.commit()
+    db.refresh(plan)
+    return _to_plan_out(get_plan_or_404(db, user, plan.id), None, db, user)
 
 
 @router.patch("/{plan_id}/close", response_model=PlanOut)
@@ -271,7 +362,7 @@ def close_plan(
         plan.closed_at = datetime.now(timezone.utc)
         db.commit()
         db.refresh(plan)
-    return _to_plan_out(get_plan_or_404(db, user, plan.id))
+    return _to_plan_out(get_plan_or_404(db, user, plan.id), None, db, user)
 
 
 @router.patch("/{plan_id}/reopen", response_model=PlanOut)
@@ -285,7 +376,7 @@ def reopen_plan(
         plan.closed_at = None
         db.commit()
         db.refresh(plan)
-    return _to_plan_out(get_plan_or_404(db, user, plan.id))
+    return _to_plan_out(get_plan_or_404(db, user, plan.id), None, db, user)
 
 
 @router.delete("/{plan_id}", status_code=204)
@@ -322,7 +413,7 @@ def plan_summary(
     user: User = Depends(get_current_user),
 ):
     """Сводка план vs факт по плану (те же метрики, что в списке)."""
-    return _to_plan_out(get_plan_or_404(db, user, plan_id))
+    return _to_plan_out(get_plan_or_404(db, user, plan_id), None, db, user)
 
 
 @router.post("/{plan_id}/attach-transactions", response_model=PlanAttachTransactionsOut)
@@ -392,7 +483,7 @@ def attach_transactions_to_plan(
     db.commit()
     plan = get_plan_or_404(db, user, plan.id)
     return PlanAttachTransactionsOut(
-        plan=_to_plan_out(plan),
+        plan=_to_plan_out(plan, None, db, user),
         attached=len(attached_ids),
         transaction_ids=attached_ids,
     )
@@ -455,4 +546,4 @@ async def upload_plan_photo(
     plan.photo_updated_at = func.now()
     db.commit()
     db.refresh(plan)
-    return _to_plan_out(get_plan_or_404(db, user, plan.id))
+    return _to_plan_out(get_plan_or_404(db, user, plan.id), None, db, user)

@@ -6,6 +6,8 @@ import Link from "next/link";
 import { useSession } from "next-auth/react";
 
 import { CategoryIconImage } from "@/components/category-icon-image";
+import { CurrencyChip } from "@/components/currency-chip";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { GoalProgressBar } from "@/components/goal-progress-bar";
 import { MobileCardPress } from "@/components/mobile-card-press";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
@@ -298,6 +300,7 @@ function CategorySection({
   rangeStartKey: string;
   rangeEndKey: string;
 }) {
+  const { baseCurrency } = useBaseCurrency();
   const [expanded, setExpanded] = useState(true);
   const [expandedCategoryIds, setExpandedCategoryIds] = useState<Set<number>>(
     () => new Set()
@@ -557,6 +560,7 @@ function CategorySection({
                     </span>
                   </>
                 ) : null}
+                <CurrencyChip code={baseCurrency} className="shrink-0" />
               </span>
               <span
                 className={cn(

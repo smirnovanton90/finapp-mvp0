@@ -10,11 +10,15 @@ import {
   fetchItems,
   fetchCategories,
   fetchAllTransactionsPaged,
+  fetchFxRatesBatch,
   API_BASE,
   CounterpartyOut,
+  FxRateOut,
   ItemOut,
   TransactionOut,
 } from "@/lib/api";
+import { convertMinorBetweenCurrencies, getCurrencyRateForDate } from "@/lib/currency";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { buildCategoryLookup } from "@/lib/categories";
 import { TransactionMobileCard } from "@/components/transaction-mobile-card";
 import {
@@ -175,7 +179,9 @@ function transactionDeltaForSide(
 ): number {
   const item = itemsById.get(itemId);
   if (!item) return 0;
-  const amount = tx.amount ?? 0;
+  const amount = isPrimary
+    ? tx.amount ?? 0
+    : tx.amount_counterparty ?? tx.amount ?? 0;
   // ASSET: приход = +; LIABILITY: приход = рост долга = − в «вашу пользу»
   const kindSign = item.kind === "LIABILITY" ? -1 : 1;
   let rawDelta: number;
@@ -205,9 +211,25 @@ function buildReportData(
   rangeStartKey: string,
   rangeEndKey: string,
   transactions: TransactionOut[],
-  items: ItemOut[]
+  items: ItemOut[],
+  ratesByDate: Record<string, FxRateOut[]>,
+  baseCurrency: string
 ): ReportData {
   const itemsById = new Map(items.map((i) => [i.id, i]));
+  const toBaseDelta = (tx: TransactionOut, itemId: number, delta: number): number => {
+    const item = itemsById.get(itemId);
+    const currency = (item?.currency_code ?? "RUB").toUpperCase();
+    const dateKey = toDateKey(tx.transaction_date, tx.timezone);
+    if (currency === baseCurrency || !dateKey) return delta;
+    const converted = convertMinorBetweenCurrencies(
+      Math.abs(delta),
+      currency,
+      baseCurrency,
+      (code) => getCurrencyRateForDate(ratesByDate, dateKey, code)
+    );
+    if (converted == null) return 0;
+    return delta < 0 ? -converted : converted;
+  };
   const settlementItems = items.filter(
     (i) =>
       i.counterparty_id === counterpartyId &&
@@ -247,9 +269,9 @@ function buildReportData(
     const pid = tx.primary_item_id ?? tx.primary_card_item_id;
     const cid = tx.counterparty_item_id ?? tx.counterparty_card_item_id;
     if (pid != null && allItemIds.has(pid))
-      delta += transactionDeltaForSide(tx, pid, itemsById, true);
+      delta += toBaseDelta(tx, pid, transactionDeltaForSide(tx, pid, itemsById, true));
     if (cid != null && allItemIds.has(cid))
-      delta += transactionDeltaForSide(tx, cid, itemsById, false);
+      delta += toBaseDelta(tx, cid, transactionDeltaForSide(tx, cid, itemsById, false));
     return delta;
   };
 
@@ -260,13 +282,13 @@ function buildReportData(
     const pid = tx.primary_item_id ?? tx.primary_card_item_id;
     const cid = tx.counterparty_item_id ?? tx.counterparty_card_item_id;
     if (pid != null && allItemIds.has(pid)) {
-      const d = transactionDeltaForSide(tx, pid, itemsById, true);
+      const d = toBaseDelta(tx, pid, transactionDeltaForSide(tx, pid, itemsById, true));
       if (settlementIds.has(pid)) settlements += d;
       else if (loanGivenIds.has(pid)) loanGiven += d;
       else if (loanReceivedIds.has(pid)) loanReceived += d;
     }
     if (cid != null && allItemIds.has(cid)) {
-      const d = transactionDeltaForSide(tx, cid, itemsById, false);
+      const d = toBaseDelta(tx, cid, transactionDeltaForSide(tx, cid, itemsById, false));
       if (settlementIds.has(cid)) settlements += d;
       else if (loanGivenIds.has(cid)) loanGiven += d;
       else if (loanReceivedIds.has(cid)) loanReceived += d;
@@ -437,6 +459,7 @@ function BalanceSummaryBlock({
   loanGiven?: number;
   loanReceived?: number;
 }) {
+  const { baseCurrency } = useBaseCurrency();
   const color = amount > 0 ? GREEN : amount < 0 ? RED : ACTIVE_TEXT_DARK;
   const headerGradient =
     amount > 0
@@ -471,7 +494,7 @@ function BalanceSummaryBlock({
           style={{ color }}
         >
           {formatBalanceValue(amount)}
-          <CurrencyChip code="RUB" className="shrink-0" />
+          <CurrencyChip code={baseCurrency} className="shrink-0" />
         </span>
       </div>
       <div
@@ -500,7 +523,7 @@ function BalanceSummaryBlock({
                   }}
                 >
                   {formatBalanceValue(item.value)}
-                  <CurrencyChip code="RUB" className="shrink-0" />
+                  <CurrencyChip code={baseCurrency} className="shrink-0" />
                 </span>
               </div>
             ))}
@@ -547,6 +570,8 @@ export default function CounterpartySettlementsPage() {
   const toast = useToast();
   const { data: session } = useSession();
   const { openFilters } = useSidebar();
+  const { baseCurrency } = useBaseCurrency();
+  const [fxRatesByDate, setFxRatesByDate] = useState<Record<string, FxRateOut[]>>({});
   const [periodSheetOpen, setPeriodSheetOpen] = useState(false);
   const [counterpartySelectorOpen, setCounterpartySelectorOpen] = useState(false);
   const [counterparties, setCounterparties] = useState<CounterpartyOut[]>([]);
@@ -609,7 +634,47 @@ export default function CounterpartySettlementsPage() {
     return () => {
       active = false;
     };
-  }, [session, rangeStartKey, rangeEndResolved, toast]);
+  }, [session, rangeStartKey, rangeEndResolved, toast, baseCurrency]);
+
+  useEffect(() => {
+    if (transactions.length === 0) {
+      setFxRatesByDate({});
+      return;
+    }
+    const itemMap = new Map(items.map((item) => [item.id, item]));
+    const dates = new Set<string>();
+    transactions.forEach((tx) => {
+      const itemIds = [
+        tx.primary_item_id,
+        tx.primary_card_item_id,
+        tx.counterparty_item_id,
+        tx.counterparty_card_item_id,
+      ];
+      const hasForeignCurrency = itemIds.some((itemId) => {
+        if (itemId == null) return false;
+        const code = (itemMap.get(itemId)?.currency_code ?? "RUB").toUpperCase();
+        return code !== baseCurrency;
+      });
+      if (!hasForeignCurrency) return;
+      const dateKey = toDateKey(tx.transaction_date, tx.timezone);
+      if (dateKey) dates.add(dateKey);
+    });
+    if (dates.size === 0) {
+      setFxRatesByDate({});
+      return;
+    }
+    let cancelled = false;
+    fetchFxRatesBatch(Array.from(dates).sort())
+      .then((rates) => {
+        if (!cancelled) setFxRatesByDate(rates ?? {});
+      })
+      .catch(() => {
+        if (!cancelled) setFxRatesByDate({});
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [transactions, items, baseCurrency]);
 
   usePullToRefresh(async () => {
     try {
@@ -728,9 +793,19 @@ export default function CounterpartySettlementsPage() {
       rangeStartKey,
       rangeEndResolved,
       transactions,
-      items
+      items,
+      fxRatesByDate,
+      baseCurrency
     );
-  }, [selectedId, rangeStartKey, rangeEndResolved, transactions, items]);
+  }, [
+    selectedId,
+    rangeStartKey,
+    rangeEndResolved,
+    transactions,
+    items,
+    fxRatesByDate,
+    baseCurrency,
+  ]);
 
   const hasReport = reportData != null;
   const hasNoDebtItems = selectedId != null && debtItemsForSelected.length === 0 && !loading;
@@ -986,7 +1061,7 @@ export default function CounterpartySettlementsPage() {
                           style={{ color: group.tone }}
                         >
                           {group.totalLabel}
-                          <CurrencyChip code="RUB" className="shrink-0" />
+                          <CurrencyChip code={baseCurrency} className="shrink-0" />
                         </span>
                         <Image
                           src="/images/navigation/expand.png"

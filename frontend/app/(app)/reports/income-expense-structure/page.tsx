@@ -10,6 +10,7 @@ import { AssetItemIcon } from "@/components/asset-item-icon";
 import { useSortedItemsByTransactionCount } from "@/hooks/use-item-transaction-counts";
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { CurrencyChip } from "@/components/currency-chip";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { FilterSectionTitle } from "@/components/filter-section-title";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { MobileAssetSearchOption } from "@/components/mobile-search-option-card";
@@ -259,6 +260,7 @@ function StructureDonut({
   onSelectSector: (key: string) => void;
   onHoverSector: (key: string | null) => void;
 }) {
+  const { baseCurrency } = useBaseCurrency();
   const slices = useMemo(
     () => buildDonutSlices(sectors, totalRubCents),
     [sectors, totalRubCents]
@@ -307,7 +309,7 @@ function StructureDonut({
                 tabIndex={0}
                 role="button"
                 aria-pressed={selected}
-                aria-label={`${sector.name}: ${formatAmount(sector.totalRubCents)} ₽, ${shareLabel} от ${genitiveLabel}`}
+                aria-label={`${sector.name}: ${formatAmount(sector.totalRubCents)} ${baseCurrency}, ${shareLabel} от ${genitiveLabel}`}
                 onClick={() => onSelectSector(sector.key)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" || event.key === " ") {
@@ -320,7 +322,7 @@ function StructureDonut({
                 onFocus={() => onHoverSector(sector.key)}
                 onBlur={() => onHoverSector(null)}
               >
-                <title>{`${sector.name}: ${formatAmount(sector.totalRubCents)} ₽ (${shareLabel})`}</title>
+                <title>{`${sector.name}: ${formatAmount(sector.totalRubCents)} ${baseCurrency} (${shareLabel})`}</title>
               </path>
             );
           })
@@ -369,6 +371,7 @@ function SubcategoryTree({
   rangeStartKey: string;
   rangeEndKey: string;
 }) {
+  const { baseCurrency } = useBaseCurrency();
   if (nodes.length === 0) return null;
   const headerBg =
     direction === "INCOME" ? TX_HEADER_INCOME_BG : TX_HEADER_EXPENSE_BG;
@@ -435,7 +438,7 @@ function SubcategoryTree({
                   >
                     {formatCategoryValue(node.totalRubCents)}
                   </span>
-                  <CurrencyChip code="RUB" className="shrink-0" />
+                  <CurrencyChip code={baseCurrency} className="shrink-0" />
                   <span
                     className={cn(CHIP_SHELL_CLASS, "tabular-nums")}
                     style={{
@@ -543,6 +546,7 @@ function SectorPlate({
   rangeStartKey: string;
   rangeEndKey: string;
 }) {
+  const { baseCurrency } = useBaseCurrency();
   const [expandedSubcategoryIds, setExpandedSubcategoryIds] = useState<
     Set<number>
   >(() => new Set());
@@ -627,7 +631,7 @@ function SectorPlate({
             >
               {formatAmount(sector.totalRubCents)}
             </span>
-            <CurrencyChip code="RUB" className="shrink-0" />
+            <CurrencyChip code={baseCurrency} className="shrink-0" />
             <span
               className={cn(CHIP_SHELL_CLASS, "tabular-nums")}
               style={{
@@ -845,6 +849,7 @@ export default function IncomeExpenseStructurePage() {
   const toast = useToast();
   const { data: session } = useSession();
   const { openFilters, isDesktop } = useSidebar();
+  const { baseCurrency } = useBaseCurrency();
   const todayKey = todayDateKey();
   const lastMonthRange = useMemo(
     () => getLastFullCalendarMonthRange(todayKey),
@@ -944,7 +949,7 @@ export default function IncomeExpenseStructurePage() {
     return { itemFilterIds: itemIds.sort((a, b) => a - b), cardItemFilterIds: cardIds.sort((a, b) => a - b) };
   }, [selectedItemIds, itemsById]);
 
-  const queryKey = `${rangeStartKey}|${rangeEndKey}|${itemFilterIds.join(",")}|${cardItemFilterIds.join(",")}`;
+  const queryKey = `${rangeStartKey}|${rangeEndKey}|${itemFilterIds.join(",")}|${cardItemFilterIds.join(",")}|${baseCurrency}`;
 
   const fetchTransactionsData = useCallback(
     async (itemsList: ItemOut[]) => {
@@ -975,7 +980,7 @@ export default function IncomeExpenseStructurePage() {
         const code = (
           itemMap.get(tx.primary_item_id)?.currency_code ?? "RUB"
         ).toUpperCase();
-        if (code === "RUB") return;
+        if (code === baseCurrency) return;
         const dateKey = transactionDateKey(tx.transaction_date, tx.timezone);
         if (dateKey) foreignDates.add(dateKey);
       });
@@ -994,6 +999,7 @@ export default function IncomeExpenseStructurePage() {
       rangeEndKey,
       itemFilterIds,
       cardItemFilterIds,
+      baseCurrency,
     ]
   );
 
@@ -1114,6 +1120,7 @@ export default function IncomeExpenseStructurePage() {
       itemsById,
       categoryById,
       ratesByDate: txResult.ratesByDate,
+      baseCurrency,
     });
   }, [
     meta,
@@ -1123,6 +1130,7 @@ export default function IncomeExpenseStructurePage() {
     rangeEndKey,
     itemsById,
     categoryById,
+    baseCurrency,
   ]);
 
   const missingRatesWarningKey =
@@ -1134,9 +1142,9 @@ export default function IncomeExpenseStructurePage() {
     const count = structure.missingRateCount;
     toast.warning({
       title: "Часть операций не учтена",
-      text: `Не удалось пересчитать в рубли ${count} ${pluralOperations(count)} — нет курса валюты на дату операции. Эти операции не учтены в кругах.`,
+      text: `Не удалось пересчитать в ${baseCurrency} ${count} ${pluralOperations(count)} — нет курса валюты на дату операции. Эти операции не учтены в кругах.`,
     });
-  }, [missingRatesWarningKey, structure, toast]);
+  }, [missingRatesWarningKey, structure, toast, baseCurrency]);
 
   const isDefaultPeriod =
     periodMode === "last_month" &&

@@ -3131,12 +3131,13 @@ def _category_brief(out: Any) -> dict[str, Any]:
 
 
 def _goal_brief(goal: Any) -> dict[str, Any]:
-    return {
+    out = {
         "id": goal.id,
         "name": goal.name,
         "period": goal.period,
         "category_id": goal.category_id,
         "amount_rub": goal.amount_rub,
+        "currency_code": getattr(goal, "currency_code", None) or "RUB",
         "custom_start_date": goal.custom_start_date.isoformat()
         if goal.custom_start_date
         else None,
@@ -3144,6 +3145,10 @@ def _goal_brief(goal: Any) -> dict[str, Any]:
         "deleted_at": goal.deleted_at.isoformat() if getattr(goal, "deleted_at", None) else None,
         "source": getattr(goal, "source", None) or "MANUAL",
     }
+    if getattr(goal, "amount_base", None) is not None:
+        out["amount_base"] = goal.amount_base
+        out["base_currency"] = getattr(goal, "base_currency", None) or "RUB"
+    return out
 
 
 def _mark_row_ai_source(db: Session, row: Any) -> Any:
@@ -3200,14 +3205,14 @@ def get_plans(
     if not include_deleted:
         q = q.filter(Plan.deleted_at.is_(None))
     plans = q.order_by(Plan.created_at.desc()).all()
-    return [_to_plan_out(plan).model_dump(mode="json") for plan in plans]
+    return [_to_plan_out(plan, None, db, user).model_dump(mode="json") for plan in plans]
 
 
 def get_plan(db: Session, user: User, plan_id: int) -> dict[str, Any]:
     from plans import get_plan_or_404, _to_plan_out
 
     plan = get_plan_or_404(db, user, plan_id)
-    return _to_plan_out(plan).model_dump(mode="json")
+    return _to_plan_out(plan, None, db, user).model_dump(mode="json")
 
 
 def create_plan_mcp(db: Session, user: User, payload: dict[str, Any]) -> dict[str, Any]:
@@ -3313,7 +3318,7 @@ def set_plan_photo_mcp(
     plan.photo_updated_at = func.now()
     db.commit()
     db.refresh(plan)
-    out = _to_plan_out(get_plan_or_404(db, user, plan.id))
+    out = _to_plan_out(get_plan_or_404(db, user, plan.id), None, db, user)
     brief = out.model_dump(mode="json")
     brief["photo_url"] = apply_plan_photo_url(plan)
     return {"ok": True, "plan": brief}
@@ -3464,9 +3469,11 @@ def create_goal_mcp(db: Session, user: User, payload: dict[str, Any]) -> dict[st
     from goals import create_goal
 
     data = GoalCreate.model_validate(payload)
-    goal = create_goal(data, db, user)
-    goal = _mark_row_ai_source(db, goal)
-    return {"ok": True, **_goal_brief(goal)}
+    out = create_goal(data, db, user)
+    row = db.get(Goal, out.id)
+    if row is not None:
+        _mark_row_ai_source(db, row)
+    return {"ok": True, **_goal_brief(out)}
 
 
 def update_goal_mcp(

@@ -3,6 +3,7 @@
 import { SessionProvider } from "next-auth/react";
 import { AccountingStartProvider } from "@/components/accounting-start-context";
 import { TimezoneProvider } from "@/components/timezone-context";
+import { BaseCurrencyProvider } from "@/components/base-currency-context";
 import { OnboardingProvider } from "@/components/onboarding-context";
 import { SidebarProvider } from "@/components/ui/sidebar-context";
 import { ThemeProvider } from "@/components/theme-provider";
@@ -19,6 +20,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
           <SidebarProvider>
             <AccountingStartProvider>
               <TimezoneProvider>
+                <BaseCurrencyProvider>
                 <OnboardingProvider>
                   <ChatUnreadProvider>
                     {children}
@@ -26,6 +28,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
                     <PageTransitionVeil />
                   </ChatUnreadProvider>
                 </OnboardingProvider>
+                </BaseCurrencyProvider>
               </TimezoneProvider>
             </AccountingStartProvider>
           </SidebarProvider>

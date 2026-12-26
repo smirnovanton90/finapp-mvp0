@@ -11,6 +11,7 @@ import { GoalCard } from "@/components/goal-card";
 import { PlanCard } from "@/components/plan-card";
 import { TransactionMobileCard } from "@/components/transaction-mobile-card";
 import { useDisplayTimezone } from "@/components/timezone-context";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { Table, TableBody } from "@/components/ui/table";
 import {
   API_BASE,
@@ -81,20 +82,26 @@ function isBankCardItem(item: { type_code?: string | null }): boolean {
   return item.type_code === "bank_card" || BANK_CARD_TYPE_CODES.includes(item.type_code ?? "");
 }
 
-function primaryValueRubCents(item: ItemOut, rateByCode: Record<string, number>): number | null {
+function primaryValueRubCents(
+  item: ItemOut,
+  rateByCode: Record<string, number>,
+  baseCurrency: string
+): number | null {
   const kind = item.primary_value_kind ?? "BALANCE";
   if (kind === "MARKET" && item.latest_market_value_rub != null) {
     return item.latest_market_value_rub;
   }
   const currency = (item.currency_code ?? "RUB").toUpperCase();
-  if (currency !== "RUB" && kind === "BALANCE") {
+  if (currency !== baseCurrency && kind === "BALANCE") {
     if (item.balance_rub_cents != null) return item.balance_rub_cents;
     return item.current_value_rub;
   }
-  const rate = rateByCode[item.currency_code ?? "RUB"];
-  if (!rate) return null;
-  const amount = Math.abs(getItemPrimaryValueCents(item, rate)) / 100;
-  return Math.round(amount * rate * 100);
+  const amount = Math.abs(getItemPrimaryValueCents(item));
+  if (currency === baseCurrency) return amount;
+  const fromRate = currency === "RUB" ? 1 : rateByCode[currency];
+  const baseRate = baseCurrency === "RUB" ? 1 : rateByCode[baseCurrency];
+  if (!fromRate || !baseRate || fromRate <= 0 || baseRate <= 0) return null;
+  return Math.round((amount * fromRate) / baseRate);
 }
 
 function categoryPathLabel(lookup: ReturnType<typeof buildCategoryLookup>, categoryId: number | null) {
@@ -207,6 +214,7 @@ export function AiChatCreatedCards({ cards }: { cards: AiEntityCard[] | undefine
   const router = useRouter();
   const { accountingStartDate } = useAccountingStart();
   const { timezone } = useDisplayTimezone();
+  const { baseCurrency } = useBaseCurrency();
   const refsKey = createdCardsKey(refs);
   const [loaded, setLoaded] = useState<(LoadedCards & { key: string }) | null>(
     () => {
@@ -263,6 +271,22 @@ export function AiChatCreatedCards({ cards }: { cards: AiEntityCard[] | undefine
       parts[2] || CATEGORY_PLACEHOLDER,
     ];
   };
+  const getRateToBase = (code: string | null | undefined): number | null => {
+    const from = (code ?? "RUB").toUpperCase();
+    if (from === baseCurrency) return 1;
+    const fromRate = from === "RUB" ? 1 : loaded.rateByCode[from];
+    const baseRate =
+      baseCurrency === "RUB" ? 1 : loaded.rateByCode[baseCurrency];
+    if (
+      fromRate == null ||
+      baseRate == null ||
+      fromRate <= 0 ||
+      baseRate <= 0
+    ) {
+      return null;
+    }
+    return fromRate / baseRate;
+  };
   const getItemDisplayBalanceCents = (item: ItemOut) => {
     if (isBankCardItem(item) && item.card_account_id) {
       const linked = loaded.itemsById.get(item.card_account_id);
@@ -307,9 +331,9 @@ export function AiChatCreatedCards({ cards }: { cards: AiEntityCard[] | undefine
                     item={item}
                     layout="tableRow"
                     accountingStartDate={accountingStartDate}
-                    rate={loaded.rateByCode[item.currency_code ?? "RUB"]}
-                    rubEquivalent={primaryValueRubCents(item, loaded.rateByCode)}
-                    showRubEquivalent={item.currency_code !== "RUB"}
+                    rate={getRateToBase(item.currency_code)}
+                    rubEquivalent={primaryValueRubCents(item, loaded.rateByCode, baseCurrency)}
+                    showRubEquivalent={(item.currency_code ?? "RUB").toUpperCase() !== baseCurrency}
                     primaryValueLabel={getPrimaryValueLabel(item.primary_value_kind)}
                     counterparty={counterparty}
                     counterpartiesById={loaded.counterpartiesById}

@@ -30,6 +30,14 @@ OnboardingStatus = Literal["PENDING", "POSTPONED", "IN_PROGRESS", "COMPLETED", "
 CheckpointSource = Literal["MANUAL", "IMPORTED", "AI"]
 # MANUAL — UI; AI — ассистент/MCP; IMPORTED — импорт.
 EntitySource = Literal["MANUAL", "AI", "IMPORTED"]
+TransactionSource = Literal[
+    "AUTO_ITEM_OPENING",
+    "AUTO_ITEM_CLOSING",
+    "AUTO_ITEM_COMMISSION",
+    "MANUAL",
+    "TBANK_IMPORT",
+    "AI_MCP_IMPORT",
+]
 
 
 class AuthRegisterRequestCode(BaseModel):
@@ -168,6 +176,7 @@ class UserMeOut(BaseModel):
     timezone: str = "Europe/Moscow"
     timezone_auto: bool = True
     timezone_detected: str | None = None
+    base_currency: str = "RUB"
     actualization_reminders_enabled: bool = True
 
     class Config:
@@ -273,6 +282,7 @@ class UserProfileUpdate(BaseModel):
     timezone: str | None = Field(default=None, max_length=64)
     timezone_auto: bool | None = None
     timezone_detected: str | None = Field(default=None, max_length=64)
+    base_currency: str | None = Field(default=None, min_length=3, max_length=3)
 
 class AccountingStartDateUpdate(BaseModel):
     accounting_start_date: date
@@ -379,6 +389,7 @@ class ItemCreate(BaseModel):
     """Стоимость приобретения для исторического актива с primary_value_kind=MARKET (копейки)."""
     actualization_frequency: ActualizationFrequency | None = None
     """Как часто актуализировать: DAILY, WEEKLY, MONTHLY, SEMIANNUAL, YEARLY или NEVER. Если не задано, MONTHLY."""
+    source: EntitySource | None = None
 
     @field_validator("account_last7", "contract_number", "card_last4", mode="before")
     @classmethod
@@ -547,7 +558,9 @@ class ItemOut(BaseModel):
     balance_currency_cents: int | None = None
     """Текущее сальдо в валюте актива (минорные единицы). Заполняется в list/get."""
     balance_rub_cents: int | None = None
-    """Текущее сальдо в рублях (копейки). Заполняется в list/get."""
+    """Текущее сальдо в базовой валюте пользователя (минорные единицы, legacy-имя поля)."""
+    base_currency: str = "RUB"
+    """Базовая валюта пользователя, в которой отданы агрегаты (balance_rub_cents, current_value_rub, latest_market_value_rub)."""
     start_date: date
     history_status: ItemHistoryStatus
     created_at: datetime
@@ -563,6 +576,8 @@ class ItemOut(BaseModel):
     """Рыночная стоимость в валюте актива (центы), когда валюта не RUB. Слева на карточке."""
     acquisition_rub: int | None = None
     """Стоимость приобретения (копейки), из транзакций ASSET_PURCHASE. Заполняется в list/get."""
+    initial_acquisition_rub: int | None = None
+    """Сохранённая стоимость приобретения исторического актива (копейки). Для экспорта/восстановления."""
     invested_rub: int | None = None
     """Стоимость вложенных средств (копейки), acquisition + ASSET_INVESTMENT. Заполняется в list/get."""
     opening_deals: list[OpeningDealOut] | None = None
@@ -644,21 +659,23 @@ class ItemMarketValueOut(BaseModel):
 
 
 class ItemCostsOut(BaseModel):
-    """Cost types for an item. Баланс в валюте актива и в рублях."""
+    """Cost types for an item. Баланс в валюте актива и в базовой валюте пользователя."""
 
     balance_currency_cents: int
     """Баланс в валюте актива (минорные единицы)."""
     balance_rub_cents: int
-    """Баланс в рублях (копейки)."""
+    """Баланс в базовой валюте пользователя (минорные единицы, legacy-имя поля)."""
     balance_rub: int
     """Алиас balance_rub_cents для обратной совместимости."""
+    base_currency: str = "RUB"
+    """Базовая валюта пользователя, в которой отданы агрегаты."""
     acquisition_rub: int
     invested_rub: int
     market_rub: int | None
     """Рыночная стоимость в валюте актива (центы/копейки). Для RUB — копейки, для USD — центы."""
     market_value_rub: int | None = None
-    """Эквивалент рыночной стоимости в рублях (копейки)."""
-    # Суммы фактических транзакций по типу связи с активом (копейки)
+    """Эквивалент рыночной стоимости в базовой валюте пользователя (минорные единицы)."""
+    # Суммы фактических транзакций по типу связи с активом (в базовой валюте)
     income_rub: int = 0   # ASSET_INCOME
     expense_rub: int = 0  # ASSET_EXPENSE
 
@@ -728,6 +745,8 @@ class CapitalStructureOut(BaseModel):
     assets: CapitalStructureSideOut
     liabilities: CapitalStructureSideOut
     net_rub_cents: int
+    """Чистый капитал в базовой валюте пользователя (legacy-имя поля)."""
+    base_currency: str = "RUB"
     unvalued_items: list[CapitalStructureItemOut] = Field(default_factory=list)
 
 
@@ -794,6 +813,7 @@ class CapitalChangeFactorsOut(BaseModel):
     closing_liabilities_rub_cents: int
     factors: list[CapitalChangeFactorOut] = Field(default_factory=list)
     unvalued_items: list[CapitalChangeUnvaluedOut] = Field(default_factory=list)
+    base_currency: str = "RUB"
     has_data: bool
     reconciled: bool
 
@@ -883,6 +903,7 @@ class TransactionCreate(TransactionBase):
     is_split_parent: bool = False
     plan_id: int | None = None
     realizes_planned_id: int | None = None
+    source: TransactionSource | None = None
 
     @model_validator(mode="after")
     def validate_direction_and_asset_link(self) -> "TransactionCreate":
@@ -971,6 +992,7 @@ class TransactionTheyPaidForMeCreate(BaseModel):
 class TransactionOut(TransactionBase):
     id: int
     status: TransactionStatus
+    balance_applied: bool = True
     created_at: datetime
     plan_id: int | None = None
     plan_name: str | None = None
@@ -1082,6 +1104,10 @@ class PlanUpdate(BaseModel):
     direction: PlanDirection | None = None
 
 
+class PlanClosedAtUpdate(BaseModel):
+    closing_date: date
+
+
 class PlanOut(BaseModel):
     id: int
     name: str
@@ -1105,6 +1131,8 @@ class PlanOut(BaseModel):
     upcoming_amount_minor: int = 0
     realized_amount_minor: int = 0
     skipped_amount_minor: int = 0
+    currency_code: str = "RUB"
+    """Базовая валюта пользователя, в которой отданы суммы плана (legacy-имена *_amount_minor)."""
     first_transaction_date: date | None = None
     last_transaction_date: date | None = None
 
@@ -1144,8 +1172,16 @@ class LimitBase(BaseModel):
     period: LimitPeriod
     category_id: int
     amount_rub: int = Field(ge=0)
+    currency_code: str = Field(default="RUB", min_length=3, max_length=3)
     custom_start_date: date | None = None
     custom_end_date: date | None = None
+
+    @field_validator("currency_code", mode="before")
+    @classmethod
+    def normalize_currency_code(cls, value: object) -> str:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return "RUB"
+        return str(value).strip().upper()
 
     @model_validator(mode="after")
     def validate_custom_period(self) -> "LimitBase":
@@ -1165,7 +1201,7 @@ class LimitBase(BaseModel):
 
 
 class LimitCreate(LimitBase):
-    pass
+    source: EntitySource = "MANUAL"
 
 
 class LimitOut(LimitBase):
@@ -1174,6 +1210,9 @@ class LimitOut(LimitBase):
     deleted_at: datetime | None
     source: EntitySource = "MANUAL"
     status_reminders_enabled: bool = True
+    # Сумма цели/бюджета в базовой валюте пользователя (amount_rub — в currency_code).
+    amount_base: int | None = None
+    base_currency: str = "RUB"
 
 
 class GoalRemindersUpdate(BaseModel):
@@ -1195,6 +1234,7 @@ class CategoryCreate(BaseModel):
     scope: CategoryScope
     icon_name: str | None = Field(default=None, max_length=50)
     synonyms: list[str] | None = None
+    source: EntitySource | None = None
 
     @field_validator("synonyms", mode="before")
     @classmethod
@@ -1279,6 +1319,7 @@ class CategoryOut(BaseModel):
     name: str
     scope: CategoryScope
     icon_name: str | None
+    icon_override: str | None = None
     parent_id: int | None
     owner_user_id: int | None
     enabled: bool
@@ -1450,7 +1491,7 @@ class CounterpartyBase(BaseModel):
 
 
 class CounterpartyCreate(CounterpartyBase):
-    pass
+    source: EntitySource | None = None
 
 
 class CounterpartyUpdate(CounterpartyBase):
@@ -1469,6 +1510,7 @@ class CounterpartyOut(CounterpartyBase):
     # For default CPs with a per-user override, synonyms == user_synonyms (full list).
     # Without override, synonyms are base catalog values and user_synonyms is empty.
     user_synonyms: list[str] = Field(default_factory=list)
+    has_user_synonyms_override: bool = False
 
     @field_validator("synonyms", "user_synonyms", mode="before")
     @classmethod
@@ -1567,8 +1609,9 @@ class DashboardCashflowDirectionOut(BaseModel):
 
 
 class DashboardCashflowOut(BaseModel):
-    """Доходы и расходы за период уже в рублях, по верхним категориям."""
+    """Доходы и расходы за период в базовой валюте пользователя, по верхним категориям."""
 
+    base_currency: str = "RUB"
     income: DashboardCashflowDirectionOut
     expense: DashboardCashflowDirectionOut
     """Факт за период: только ACTUAL (реализованные PLANNED не входят)."""
@@ -1675,6 +1718,38 @@ class PlanSnapshotUpdate(BaseModel):
     comment: str | None = None
 
 
+class PlanSnapshotImportItem(BaseModel):
+    as_of: datetime
+    reason: PlanSnapshotReason
+    period_type: PlanSnapshotPeriodType | None = None
+    period_key: str | None = None
+    label: str | None = Field(default=None, max_length=200)
+    comment: str | None = None
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_period_fields(self) -> "PlanSnapshotImportItem":
+        if self.reason == "period_start":
+            if self.period_type is None or self.period_key is None:
+                raise ValueError(
+                    "period_type and period_key are required for period_start snapshots"
+                )
+        elif self.period_type is not None or self.period_key is not None:
+            raise ValueError(
+                "period_type and period_key are only allowed for period_start snapshots"
+            )
+        return self
+
+
+class PlanSnapshotImportIn(BaseModel):
+    snapshots: list[PlanSnapshotImportItem] = Field(default_factory=list, max_length=5000)
+
+
+class PlanSnapshotImportOut(BaseModel):
+    imported: int = 0
+    skipped: int = 0
+
+
 class PlanSnapshotCompareCurrencyAmount(BaseModel):
     currency: str
     planned_minor: int = 0
@@ -1708,6 +1783,7 @@ class PlanSnapshotCompareOut(BaseModel):
     period_key: str
     start_date: date
     end_date: date
+    base_currency: str = "RUB"
     sections: dict[str, Any]
 
 
@@ -1806,6 +1882,7 @@ class PlanFactLiveCompareOut(BaseModel):
     granularity: PlanSnapshotPeriodType
     start_date: date
     end_date: date
+    base_currency: str = "RUB"
     snapshot_id: int | None = None
     snapshot_as_of: datetime | None = None
     snapshot_label: str | None = None
@@ -1833,6 +1910,7 @@ class PlanFactTableOut(BaseModel):
     period_key: str
     start_date: date
     end_date: date
+    base_currency: str = "RUB"
     snapshot_id: int | None = None
     snapshot_as_of: datetime | None = None
     snapshot_label: str | None = None

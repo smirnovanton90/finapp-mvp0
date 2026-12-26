@@ -24,6 +24,7 @@ export type RestoreFromBackupModalProps = {
 };
 
 const RESTORE_ENTITY_ORDER: { key: string; label: string }[] = [
+  { key: "profile", label: "Настройки профиля" },
   { key: "date", label: "Дата начала учёта" },
   { key: "counterparties", label: "Контрагенты" },
   { key: "categories", label: "Категории" },
@@ -33,9 +34,12 @@ const RESTORE_ENTITY_ORDER: { key: string; label: string }[] = [
   { key: "transactions", label: "Транзакции" },
   { key: "goals", label: "Бюджеты" },
   { key: "checkpoints", label: "Контрольные точки" },
+  { key: "snapshots", label: "Срезы планов" },
 ];
 
 const STAGE_TO_KEY: Record<string, string> = {
+  "Настройки профиля": "profile",
+  "Настройки уведомлений": "profile",
   "Установка даты начала учёта": "date",
   "Контрагенты": "counterparties",
   "Категории": "categories",
@@ -47,11 +51,14 @@ const STAGE_TO_KEY: Record<string, string> = {
   "Бюджеты": "goals",
   "Цели": "goals",
   "Контрольные точки": "checkpoints",
+  "Срезы планов": "snapshots",
   "Готово": "done",
 };
 
 function getEntityCount(data: ParsedExport, key: string): number {
   switch (key) {
+    case "profile":
+      return Object.values(data.profile ?? {}).some((v) => String(v ?? "").trim() !== "") ? 1 : 0;
     case "date":
       return data.accounting_start_date?.trim() ? 1 : 0;
     case "counterparties":
@@ -70,6 +77,8 @@ function getEntityCount(data: ParsedExport, key: string): number {
       return data.goals.length;
     case "checkpoints":
       return data.balanceCheckpoints?.length ?? 0;
+    case "snapshots":
+      return data.planSnapshots?.length ?? 0;
     default:
       return 0;
   }
@@ -77,6 +86,7 @@ function getEntityCount(data: ParsedExport, key: string): number {
 
 function hasExportData(data: ParsedExport): boolean {
   return (
+    Object.values(data.profile ?? {}).some((v) => String(v ?? "").trim() !== "") ||
     data.transactions.length > 0 ||
     data.items.length > 0 ||
     data.counterparties.length > 0 ||
@@ -85,6 +95,7 @@ function hasExportData(data: ParsedExport): boolean {
     (data.balanceCheckpoints?.length ?? 0) > 0 ||
     data.plans.length > 0 ||
     (data.itemMarketValues?.length ?? 0) > 0 ||
+    (data.planSnapshots?.length ?? 0) > 0 ||
     !!(data.accounting_start_date?.trim())
   );
 }
@@ -94,6 +105,7 @@ function formatCounts(data: ParsedExport): string {
     const n = getEntityCount(data, entity.key);
     if (n === 0) return null;
     const labels: Record<string, string> = {
+      profile: "настройки профиля",
       date: "дата начала учёта",
       counterparties: "контрагентов",
       categories: "категорий",
@@ -103,6 +115,7 @@ function formatCounts(data: ParsedExport): string {
       transactions: "транзакций",
       goals: "бюджетов",
       checkpoints: "контрольных точек",
+      snapshots: "срезов планов",
     };
     return `${labels[entity.key] ?? entity.key}: ${n}`;
   }).filter(Boolean);
@@ -308,8 +321,8 @@ export function RestoreFromBackupModal({
             <>
               <p className="text-sm">
                 Все текущие данные будут безвозвратно удалены: активы и обязательства, транзакции
-                и планы, контрагенты и категории, бюджеты, контрольные точки, дата начала учёта.
-                Данные из выбранного файла будут импортированы.
+                и планы, контрагенты и категории, бюджеты, контрольные точки, срезы планов,
+                настройки профиля и дата начала учёта. Данные из выбранного файла будут импортированы.
               </p>
               <p className="text-sm font-medium" style={{ color: "#FB4C4F" }}>
                 Продолжить?

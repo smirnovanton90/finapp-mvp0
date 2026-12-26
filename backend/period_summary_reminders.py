@@ -11,8 +11,7 @@ from zoneinfo import ZoneInfo
 
 from actualization import _format_amount
 from budget_reminders import _spent_by_goal
-from goals import _rate_on_or_before
-from models import FxRate, Goal, Item, NetWorthSnapshot, Transaction, User
+from models import Goal, Item, NetWorthSnapshot, Transaction, User
 from reminder_delivery import deliver_user_reminder
 from timezones import effective_timezone, transaction_instant
 
@@ -78,7 +77,14 @@ def _snapshot_on_or_before(db: Session, user: User, day: date) -> NetWorthSnapsh
 
 
 def _cashflow(db: Session, user: User, start: date, end: date) -> tuple[int, int]:
+    from main import (
+        _convert_amount_between_currencies,
+        _convert_amount_strict,
+        _user_base_currency,
+    )
+
     zone = ZoneInfo(effective_timezone(user))
+    base_currency = _user_base_currency(user)
     rows = (
         db.query(
             Transaction.direction,
@@ -99,26 +105,6 @@ def _cashflow(db: Session, user: User, start: date, end: date) -> tuple[int, int
         )
         .all()
     )
-    currencies = {
-        (row.currency_code or "RUB").upper()
-        for row in rows
-        if (row.currency_code or "RUB").upper() != "RUB"
-    }
-    rate_series: dict[str, list[tuple[date, float]]] = {}
-    if currencies:
-        rate_rows = (
-            db.query(FxRate.rate_date, FxRate.char_code, FxRate.rate)
-            .filter(
-                FxRate.char_code.in_(currencies),
-                FxRate.rate_date <= end,
-                FxRate.rate_date >= start - timedelta(days=60),
-                FxRate.rate > 0,
-            )
-            .order_by(FxRate.rate_date.asc())
-            .all()
-        )
-        for rate_date, code, rate in rate_rows:
-            rate_series.setdefault(code, []).append((rate_date, float(rate)))
     income = 0
     expense = 0
     for row in rows:
@@ -127,17 +113,17 @@ def _cashflow(db: Session, user: User, start: date, end: date) -> tuple[int, int
             continue
         code = (row.currency_code or "RUB").upper()
         amount = row.amount_primary_minor or 0
-        if code == "RUB":
-            rub = amount
-        else:
-            rate = _rate_on_or_before(rate_series.get(code, []), local_day)
-            if rate is None:
-                continue
-            rub = int(round((amount / 100) * rate * 100))
+        converted = _convert_amount_strict(
+            amount, code, base_currency, local_day, db
+        )
+        if converted is None:
+            converted = _convert_amount_between_currencies(
+                amount, code, base_currency, local_day, db
+            )
         if row.direction == "INCOME":
-            income += rub
+            income += converted
         else:
-            expense += rub
+            expense += converted
     return income, expense
 
 
@@ -154,22 +140,44 @@ def _build_summary(
     end: date,
     today: date,
 ) -> str:
-    net = current_net_worth_rub(db, user)
+    from main import (
+        _convert_amount_between_currencies,
+        _convert_amount_strict,
+        _user_base_currency,
+    )
+    from goals import _goal_amount_base, _goal_currency
+
+    base_currency = _user_base_currency(user)
+    net_rub = current_net_worth_rub(db, user)
+    net = _convert_amount_strict(net_rub, "RUB", base_currency, today, db)
+    if net is None:
+        net = _convert_amount_between_currencies(
+            net_rub, "RUB", base_currency, today, db
+        )
     previous = _snapshot_on_or_before(db, user, start - timedelta(days=1))
     income, expense = _cashflow(db, user, start, end)
     lines = [
         title,
         f"Период: {_day_label(start)} — {_day_label(end)}.",
-        f"Чистые активы: RUB {_format_amount(net)}.",
+        f"Чистые активы: {base_currency} {_format_amount(net)}.",
     ]
     if previous is not None:
-        delta = net - int(previous.net_worth_rub)
+        delta_rub = net_rub - int(previous.net_worth_rub)
+        delta = _convert_amount_strict(
+            delta_rub, "RUB", base_currency, today, db
+        )
+        if delta is None:
+            delta = _convert_amount_between_currencies(
+                delta_rub, "RUB", base_currency, today, db
+            )
         sign = "+" if delta > 0 else "−" if delta < 0 else ""
-        lines.append(f"Изменение чистых активов: {sign}RUB {_format_amount(abs(delta))}.")
+        lines.append(
+            f"Изменение чистых активов: {sign}{base_currency} {_format_amount(abs(delta))}."
+        )
     else:
         lines.append("Изменение чистых активов появится в следующем итоге.")
-    lines.append(f"Доходы: RUB {_format_amount(income)}.")
-    lines.append(f"Расходы: RUB {_format_amount(expense)}.")
+    lines.append(f"Доходы: {base_currency} {_format_amount(income)}.")
+    lines.append(f"Расходы: {base_currency} {_format_amount(expense)}.")
     goals = (
         db.query(Goal)
         .filter(Goal.user_id == user.id, Goal.deleted_at.is_(None))
@@ -180,10 +188,17 @@ def _build_summary(
         spent = _spent_by_goal(db, user, goals, today)
         lines.append("Бюджеты:")
         for goal in goals:
-            lines.append(
-                f"- {goal.name}: RUB {_format_amount(spent.get(goal.id, 0))} из {_format_amount(int(goal.amount_rub or 0))}"
+            goal_amount = _goal_amount_base(
+                db,
+                user,
+                int(goal.amount_rub or 0),
+                _goal_currency(goal),
+                today,
             )
-    _save_snapshot(db, user, today, net)
+            lines.append(
+                f"- {goal.name}: {base_currency} {_format_amount(spent.get(goal.id, 0))} из {_format_amount(goal_amount)}"
+            )
+    _save_snapshot(db, user, today, net_rub)
     db.commit()
     return "\n".join(lines)
 

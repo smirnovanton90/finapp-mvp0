@@ -61,7 +61,8 @@ import {
   type ItemOut,
   type MarketInstrumentOut,
 } from "@/lib/api";
-import { minorToRubCents } from "@/lib/amount-rub";
+import { convertMinorBetweenCurrencies } from "@/lib/currency";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { parseRubToCents } from "@/lib/format-rub";
 import { useWizardSelectionPause } from "@/hooks/use-wizard-selection-pause";
 
@@ -194,6 +195,7 @@ export function MobileAddAssetWizard({
   } | null;
 }) {
   const { accountingStartDate } = useAccountingStart();
+  const { baseCurrency } = useBaseCurrency();
   const todayKey = getTodayDateKey();
   const [stepIndex, setStepIndex] = useState(0);
   const [stepMotion, setStepMotion] = useState<"forward" | "back">("forward");
@@ -389,11 +391,27 @@ export function MobileAddAssetWizard({
     });
     return map;
   }, [fxRates]);
-  const openingFxRate = currencyCode === "RUB" ? 1 : fxRateByCode[currencyCode] ?? null;
-  const openingRubCents = minorToRubCents(
+  const openingRateToBase = (() => {
+    if (currencyCode.toUpperCase() === baseCurrency) return 1;
+    const fromRate =
+      currencyCode.toUpperCase() === "RUB" ? 1 : fxRateByCode[currencyCode.toUpperCase()];
+    const baseRate =
+      baseCurrency === "RUB" ? 1 : fxRateByCode[baseCurrency];
+    if (
+      fromRate == null ||
+      baseRate == null ||
+      fromRate <= 0 ||
+      baseRate <= 0
+    ) {
+      return null;
+    }
+    return fromRate / baseRate;
+  })();
+  const openingRubCents = convertMinorBetweenCurrencies(
     Number.isFinite(openingAmountCents) ? openingAmountCents : 0,
     currencyCode,
-    openingFxRate
+    baseCurrency,
+    (code) => fxRateByCode[code]
   );
 
   const filteredCounterparties = useMemo(() => {
@@ -1321,7 +1339,7 @@ export function MobileAddAssetWizard({
           openingTx={openingTx}
           openingTxNote={openingTxNote}
           itemsById={new Map(items.map((it) => [it.id, it]))}
-          rate={openingFxRate}
+          rate={openingRateToBase}
           rubEquivalent={openingRubCents}
         />
       )}

@@ -5,6 +5,7 @@ import { MobileCategorySearchField } from "@/components/mobile-category-search-f
 import { MobileSearchField } from "@/components/mobile-search-field";
 import { GoalCard } from "@/components/goal-card";
 import { CurrencyChip } from "@/components/currency-chip";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { DateInput } from "@/components/ui/date-input";
 import { API_BASE, type GoalOut, type GoalPeriod } from "@/lib/api";
 import type { CategoryLookup, CategoryNode } from "@/lib/categories";
@@ -215,13 +216,14 @@ export function GoalAmountField({
   onSubmit?: () => void;
   autoFocus?: boolean;
 }) {
+  const { baseCurrency } = useBaseCurrency();
   return (
     <MobileSearchField
       value={value}
       onChange={(next) => onChange(formatRubInput(next))}
       autoFocus={autoFocus}
       showSearchIcon={false}
-      leading={<CurrencyChip code="RUB" />}
+      leading={<CurrencyChip code={baseCurrency} />}
       inputMode="decimal"
       placeholder="0"
       aria-label="Сумма бюджета"

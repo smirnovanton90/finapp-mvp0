@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CurrencyChip } from "@/components/currency-chip";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import type {
   CapitalChangeFactorOut,
   CapitalChangeFactorsOut,
@@ -46,6 +47,11 @@ function factorColorGradient(color: string) {
 
 function objectColorGradient(color: string) {
   return `linear-gradient(90deg, ${color}59 0%, ${color}80 55%, ${color}99 100%)`;
+}
+
+function BaseCurrencyChip({ className }: { className?: string }) {
+  const { baseCurrency } = useBaseCurrency();
+  return <CurrencyChip code={baseCurrency} className={className} />;
 }
 
 function addDaysKey(dateKey: string, days: number) {
@@ -208,7 +214,7 @@ function ObjectPlate({
         >
           {formatSignedRubCents(object.amount_rub_cents, formatAmount)}
         </span>
-        <CurrencyChip code="RUB" className="shrink-0" />
+        <BaseCurrencyChip className="shrink-0" />
       </span>
     </>
   );
@@ -310,7 +316,7 @@ function FactorCard({
         >
           {formatSignedRubCents(factor.amount_rub_cents, formatAmount)}
         </span>
-        <CurrencyChip code="RUB" className="shrink-0" />
+        <BaseCurrencyChip className="shrink-0" />
       </span>
     </>
   );

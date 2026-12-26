@@ -27,6 +27,7 @@ const FIELD_LABELS: Record<string, string> = {
   is_split_parent: "Сплит",
   period: "Период",
   amount_rub: "Сумма",
+  currency_code: "Валюта",
   custom_start_date: "Начало",
   custom_end_date: "Конец",
 };
@@ -76,10 +77,7 @@ export function formatDiffScalar(
   }
   if (field === "amount_minor" || field === "amount_rub") {
     const amount = Number(value) || 0;
-    const currency =
-      field === "amount_rub"
-        ? "RUB"
-        : (context?.currency || "RUB").toUpperCase();
+    const currency = (context?.currency || "RUB").toUpperCase();
     return `${formatAmount(amount)} ${currency}`;
   }
   if (field === "is_split_parent") {
@@ -203,10 +201,7 @@ function formatChangePair(
   }
   if (field === "amount_minor" || field === "amount_rub") {
     // "724 RUB → 798 RUB" → "724 → 798 RUB"
-    const currency =
-      field === "amount_rub"
-        ? "RUB"
-        : (context?.currency || "RUB").toUpperCase();
+    const currency = (context?.currency || "RUB").toUpperCase();
     const fromAmount = formatDiffScalar(field, fromValue, {
       ...context,
       currency,

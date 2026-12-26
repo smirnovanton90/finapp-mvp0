@@ -8,6 +8,7 @@ import { createPortal } from "react-dom";
 import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAccountingStart } from "@/components/accounting-start-context";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { Gauge } from "lucide-react";
 
 import { ConfirmModal } from "@/components/confirm-modal";
@@ -178,6 +179,7 @@ export default function BudgetsPage() {
   const { accountingStartDate } = useAccountingStart();
   const { activeStep, isWizardOpen } = useOnboarding();
   const { isCollapsed, filtersSlotId, isDesktop, openFilters } = useSidebar();
+  const { baseCurrency } = useBaseCurrency();
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -782,7 +784,7 @@ export default function BudgetsPage() {
 
         <TextField
           label="Сумма бюджета"
-          currencyCode="RUB"
+          currencyCode={baseCurrency}
           value={amountStr}
           onChange={(e) => setAmountStr(formatRubInput(e.target.value))}
           onBlur={() => setAmountStr((prev) => normalizeRubOnBlur(prev))}

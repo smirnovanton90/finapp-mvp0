@@ -36,6 +36,7 @@ import { CardIcon } from "@/components/card-icon";
 import { FinatikMark } from "@/components/finatik-mark";
 import { isFinatikSource } from "@/lib/entity-source";
 import { CurrencyChip } from "@/components/currency-chip";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { CHIP_SHELL_CLASS } from "@/components/selection-chip";
 import { SynonymChipsRow } from "@/components/synonym-chip";
 import { TableRow, TableCell } from "@/components/ui/table";
@@ -368,6 +369,7 @@ export function AssetCard({
   linkedCards = [],
   latestCheckpoint = null,
 }: AssetCardProps) {
+  const { baseCurrency } = useBaseCurrency();
   const isArchived = Boolean(item.archived_at);
   const isClosed = Boolean(item.closed_at);
   const isDeleted = isArchived;
@@ -389,7 +391,7 @@ export function AssetCard({
   const displayBalanceCents = getItemDisplayBalanceCents(item);
   const hasNegativeBalance = isAsset && displayBalanceCents < 0;
   const showBalanceAndRate =
-    ((currencyCode && currencyCode !== "RUB") || isMoexItem) && !isDeleted;
+    ((currencyCode && currencyCode !== baseCurrency) || isMoexItem) && !isDeleted;
   const isMarketOrCryptoCard = (isMoexItem || isCryptoItem(item)) && Boolean(item.instrument_id) && !isDeleted;
   const moexUnitPriceCents = isMoexItem
     ? getMoexUnitPriceCents(item, moexMarketPrice ?? null)
@@ -616,7 +618,7 @@ export function AssetCard({
                     </span>
                     <CurrencyChip code={currencyCode || "RUB"} />
                   </span>
-                  {showRubEquivalent && currencyCode && currencyCode !== "RUB" ? (
+                  {showRubEquivalent && currencyCode && currencyCode !== baseCurrency ? (
                     <span className="inline-flex items-center gap-1.5">
                       <span
                         className="text-sm font-medium tabular-nums"
@@ -630,7 +632,7 @@ export function AssetCard({
                             : `-${formatAmount(Math.abs(rubEquivalent))}`
                           : "—"}
                       </span>
-                      <CurrencyChip code="RUB" />
+                      <CurrencyChip code={baseCurrency} />
                     </span>
                   ) : null}
                 </div>
@@ -799,7 +801,7 @@ export function AssetCard({
             {showRubEquivalent ? (
               <>
                 <div className="flex items-center justify-end gap-1.5 flex-wrap">
-                  {hasNegativeBalance && !(currencyCode && currencyCode !== "RUB") && (
+                  {hasNegativeBalance && !(currencyCode && currencyCode !== baseCurrency) && (
                     <AlertCircle className="h-5 w-5 shrink-0" style={{ color: RED }} aria-label="Отрицательное сальдо" />
                   )}
                   <span
@@ -814,9 +816,9 @@ export function AssetCard({
                         : `-${formatAmount(Math.abs(rubEquivalent))}`
                       : "-"}
                   </span>
-                  <CurrencyChip code="RUB" />
+                  <CurrencyChip code={baseCurrency} />
                 </div>
-                {currencyCode && currencyCode !== "RUB" && (
+                {currencyCode && currencyCode !== baseCurrency && (
                   <div className="flex items-center justify-end gap-1.5 flex-wrap">
                     {hasNegativeBalance && (
                       <AlertCircle className="h-5 w-5 shrink-0" style={{ color: RED }} aria-label="Отрицательное сальдо" />
@@ -1230,7 +1232,7 @@ export function AssetCard({
                 >
                   {rubEquivalent ? formatAmount(rubEquivalent) : "-"}
                 </span>
-                {rubEquivalent ? <CurrencyChip code="RUB" /> : null}
+                {rubEquivalent ? <CurrencyChip code={baseCurrency} /> : null}
               </div>
             </>
           ) : (

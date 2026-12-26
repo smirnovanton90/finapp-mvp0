@@ -1,6 +1,7 @@
 "use client";
 
 import { CurrencyChip } from "@/components/currency-chip";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { GoalProgressBar } from "@/components/goal-progress-bar";
 import type { BudgetHistoryPeriod, BudgetPeriod } from "@/lib/api";
 import {
@@ -31,6 +32,7 @@ export function BudgetHistoryCard({
   isIncome,
   unavailable = false,
 }: BudgetHistoryCardProps) {
+  const { baseCurrency } = useBaseCurrency();
   const tone = isIncome ? "income" : "expense";
 
   return (
@@ -90,7 +92,7 @@ export function BudgetHistoryCard({
                     ) : null}
                   </span>
                   <span className="inline-flex shrink-0 items-center gap-1.5">
-                    <CurrencyChip code="RUB" tone={tone} />
+                    <CurrencyChip code={baseCurrency} tone={tone} />
                     <span
                       className="text-base font-medium leading-5 tabular-nums"
                       style={{ color: barColor }}

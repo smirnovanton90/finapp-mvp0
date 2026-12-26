@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { CurrencyChip } from "@/components/currency-chip";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import {
   formatPlanDateRange,
   PlanMetricsList,
@@ -38,6 +39,7 @@ export type SnapshotPlanTx = {
   plan_id: number | null;
   date: string;
   amount_minor: number;
+  amount_base_minor?: number | null;
   currency: string;
   category_id: number | null;
   direction: string;
@@ -83,7 +85,10 @@ function buildMetrics(txs: SnapshotPlanTx[], asOfDateKey: string) {
   };
 
   for (const tx of txs) {
-    const amount = Math.max(0, tx.amount_minor || 0);
+    const amount = Math.max(
+      0,
+      tx.amount_base_minor != null ? tx.amount_base_minor : tx.amount_minor || 0
+    );
     const status = classifyOp(tx, asOfDateKey);
     const dateKey = (tx.date || "").slice(0, 10) || null;
     if (dateKey) {
@@ -154,9 +159,10 @@ export function PlanSnapshotPlanCard({
   highlightNotes?: string[] | null;
 }) {
   const [expanded, setExpanded] = useState<PlanMetricFilter | null>(null);
+  const { baseCurrency } = useBaseCurrency();
   const isIncome = plan.direction === "INCOME";
   const headerBg = isIncome ? TX_HEADER_INCOME_BG : TX_HEADER_EXPENSE_BG;
-  const currency = "RUB";
+  const currency = baseCurrency;
   const canOpenPlan = Boolean(onOpenPlan) && plan.id > 0;
 
   const { metrics, byStatus, firstDate, lastDate } = useMemo(
@@ -358,9 +364,20 @@ export function PlanSnapshotPlanCard({
                                   : ACTIVE_TEXT_DARK),
                           }}
                         >
-                          {formatAmount(tx.amount_minor)}
+                          {formatAmount(
+                            tx.amount_base_minor != null
+                              ? tx.amount_base_minor
+                              : tx.amount_minor
+                          )}
                         </span>
-                        <CurrencyChip code={tx.currency || "RUB"} className="shrink-0" />
+                        <CurrencyChip
+                          code={
+                            tx.amount_base_minor != null
+                              ? baseCurrency
+                              : tx.currency || "RUB"
+                          }
+                          className="shrink-0"
+                        />
                       </span>
                     </div>
                   );

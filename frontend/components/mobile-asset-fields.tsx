@@ -11,6 +11,7 @@ import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { ChipsInput } from "@/components/ui/chips-input";
 import { TransactionMobileCard } from "@/components/transaction-mobile-card";
 import { CurrencyChip } from "@/components/currency-chip";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { DateInput } from "@/components/ui/date-input";
 import { Table, TableBody } from "@/components/ui/table";
 import {
@@ -546,6 +547,7 @@ export function AssetConfirmPreview({
   rate?: number | null;
   rubEquivalent?: number | null;
 }) {
+  const { baseCurrency } = useBaseCurrency();
   const emptyLookup = useMemo(() => buildCategoryLookup([]), []);
   const map = useMemo(() => {
     const next = new Map(itemsById ?? []);
@@ -577,7 +579,9 @@ export function AssetConfirmPreview({
               getItemDisplayBalanceCents={(it) =>
                 it.balance_currency_cents ?? it.initial_balance_minor ?? 0
               }
-              showRubEquivalent={item.currency_code !== "RUB"}
+              showRubEquivalent={
+                (item.currency_code ?? "RUB").toUpperCase() !== baseCurrency
+              }
               rate={rate}
               rubEquivalent={resolvedRub}
             />

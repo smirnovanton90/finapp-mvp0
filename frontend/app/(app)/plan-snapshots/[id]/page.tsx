@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppLoadingScreen } from "@/components/app-loading-screen";
 import { CalendarIcon } from "@/components/calendar-icon";
 import { DetailActionsBar } from "@/components/detail-actions-bar";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { MobilePlanSnapshotEditScreen } from "@/components/mobile-plan-snapshot-edit-screen";
 import {
   MobilePlanSnapshotFieldEditor,
@@ -70,6 +71,7 @@ export default function PlanSnapshotDetailPage() {
   const router = useRouter();
   const toast = useToast();
   const { isDesktop: viewportIsDesktop } = useSidebar();
+  const { baseCurrency } = useBaseCurrency();
   const isDesktop = false;
   const snapshotId = Number(params?.id);
 
@@ -240,9 +242,9 @@ export default function PlanSnapshotDetailPage() {
   const asOfDateKey = snapshot.as_of.slice(0, 10);
   const budgets = (sections.budgets ?? [])
     .map((budget) => {
-      const amountRub = budgetAmountForViewPeriod(budget, periodType, periodKey);
-      if (amountRub == null) return null;
-      return { ...budget, amount_rub: amountRub };
+      const amountBase = budgetAmountForViewPeriod(budget, periodType, periodKey);
+      if (amountBase == null) return null;
+      return { ...budget, amount_base: amountBase, amount_rub: amountBase };
     })
     .filter((budget): budget is NonNullable<typeof budget> => budget != null);
 
@@ -371,8 +373,8 @@ export default function PlanSnapshotDetailPage() {
   const budgetsSection = (
     <PlanSnapshotCollapsibleSection
       title="Бюджеты"
-      incomeByCurrency={{ RUB: periodSummary.budgetsIncomeRub }}
-      expenseByCurrency={{ RUB: periodSummary.budgetsExpenseRub }}
+      incomeByCurrency={{ [baseCurrency]: periodSummary.budgetsIncomeRub }}
+      expenseByCurrency={{ [baseCurrency]: periodSummary.budgetsExpenseRub }}
       expanded={budgetsExpanded}
       onExpandedChange={setBudgetsExpanded}
     >

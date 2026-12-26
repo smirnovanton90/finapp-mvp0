@@ -1691,6 +1691,7 @@ def _create_transaction_impl(
         is_split_parent=data.is_split_parent,
         plan_id=plan_id,
         realizes_planned_id=data.realizes_planned_id,
+        source=data.source,
     )
 
     if due and not data.is_split_parent:

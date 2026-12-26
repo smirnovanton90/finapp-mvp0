@@ -136,6 +136,8 @@ import { ItemSelector } from "@/components/item-selector";
 import { CounterpartySelector } from "@/components/counterparty-selector";
 import { CategorySelector } from "@/components/category-selector";
 import { CurrencyChip } from "@/components/currency-chip";
+import { useBaseCurrency } from "@/components/base-currency-context";
+import { convertMinorBetweenCurrencies, getCurrencyRateForDate } from "@/lib/currency";
 import { SegmentedSelector } from "@/components/ui/segmented-selector";
 import { FormModal } from "@/components/form-modal";
 import {
@@ -1115,6 +1117,7 @@ function TransactionCardRow({
   /** Дочерняя строка внутри блока разбиения: MODAL_BG как у родителя, без полосы подсветки и без левой 7px */
   isSplitGroupChildRow?: boolean;
 }) {
+  const { baseCurrency } = useBaseCurrency();
   const router = useRouter();
   const isTransfer = tx.direction === "TRANSFER";
   const isExpense = tx.direction === "EXPENSE";
@@ -1168,7 +1171,10 @@ function TransactionCardRow({
   const currencyCode = primaryCurrency;
   const rubEquivalent = getRubEquivalentCents(tx, currencyCode);
   const showRubEquivalent =
-    !isTransfer && currencyCode && currencyCode !== "RUB" && rubEquivalent !== null;
+    !isTransfer &&
+    currencyCode &&
+    currencyCode.toUpperCase() !== baseCurrency &&
+    rubEquivalent !== null;
   const {
     currentSrc: primaryBankLogo,
     onError: primaryBankLogoOnError,
@@ -2062,6 +2068,7 @@ function TransactionsView({
 }) {
   const toast = useToast();
   const { data: session } = useSession();
+  const { baseCurrency } = useBaseCurrency();
   const [createCategoryOpen, setCreateCategoryOpen] = useState(false);
   const [createCounterpartyOpen, setCreateCounterpartyOpen] = useState(false);
   const [createCounterpartyDraftName, setCreateCounterpartyDraftName] = useState("");
@@ -2852,21 +2859,15 @@ function TransactionsView({
     ? itemsById.get(counterpartyItemId) ?? null
     : null;
 
-  const getFxRateForDate = (date: string, currencyCode: string) => {
-    if (!currencyCode || currencyCode === "RUB") return 1;
-    const dateKey = getDateKey(date);
-    if (!dateKey) return null;
-    const rates = fxRatesByDate[dateKey];
-    if (!rates) return null;
-    return rates.find((rate) => rate.char_code === currencyCode)?.rate ?? null;
-  };
-
   const getRubEquivalentCents = (tx: TransactionCard, currencyCode: string) => {
-    const rate =
-      !currencyCode || currencyCode.toUpperCase() === "RUB"
-        ? 1
-        : getFxRateForDate(tx.transaction_date, currencyCode);
-    return minorToRubCents(tx.amount, currencyCode, rate);
+    const dateKey = getDateKey(tx.transaction_date, tx.timezone);
+    if (!dateKey) return null;
+    return convertMinorBetweenCurrencies(
+      tx.amount,
+      currencyCode,
+      baseCurrency,
+      (code) => getCurrencyRateForDate(fxRatesByDate, dateKey, code)
+    );
   };
 
   const isTransfer = direction === "TRANSFER";
@@ -3034,22 +3035,10 @@ function TransactionsView({
     const item = itemsById.get(primaryItemId);
     if (!item) return null;
 
-    // Для обычных активов получаем текущую сумму
-    let balanceCents = getItemDisplayBalanceCents(item);
-    
-    // Если валюта не RUB, конвертируем в валюту актива
-    const currencyCode = primaryCurrencyCode;
-    if (currencyCode && currencyCode !== "RUB") {
-      const rate = getFxRateForDate(date, currencyCode);
-      if (!rate) return null;
-      // Конвертируем из рублей в валюту: рубли / курс
-      const amountInCurrency = balanceCents / 100 / rate;
-      return formatCentsForInput(Math.round(amountInCurrency * 100));
-    }
-
-    // Для RUB просто форматируем
+    // Сумма уже в валюте выбранного счёта.
+    const balanceCents = getItemDisplayBalanceCents(item);
     return formatCentsForInput(balanceCents);
-  }, [primaryItemId, isTransfer, itemsById, primaryCurrencyCode, date, getItemDisplayBalanceCents, getFxRateForDate]);
+  }, [primaryItemId, isTransfer, itemsById, getItemDisplayBalanceCents]);
 
   const handleFullAmountClick = useCallback(() => {
     if (!primaryItemId || !isTransfer) return;

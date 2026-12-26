@@ -53,7 +53,11 @@ import {
   ItemOut,
   TransactionOut,
 } from "@/lib/api";
-import { minorToRubCents } from "@/lib/amount-rub";
+import {
+  convertMinorBetweenCurrencies,
+  getCurrencyRateForDate,
+} from "@/lib/currency";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { useAccountingStart } from "@/components/accounting-start-context";
 import { FilterSectionTitle } from "@/components/filter-section-title";
 import { MobileCardPress } from "@/components/mobile-card-press";
@@ -418,7 +422,8 @@ function buildCategoryBreakdownByPeriod(
   ratesByDate: Record<string, FxRateOut[]>,
   categoryById: Map<number, CategoryNode>,
   todayKey?: string,
-  budgetGapEntries: CurrentBudgetGapEntry[] = []
+  budgetGapEntries: CurrentBudgetGapEntry[] = [],
+  baseCurrency = "RUB"
 ): { rows: CategoryRow[]; totals: Map<number, Record<string, number>> } {
   const filteredTxs = txs.filter(
     (tx) => tx.direction === direction && tx.is_split_parent !== true
@@ -465,7 +470,12 @@ function buildCategoryBreakdownByPeriod(
     const [l1, l2, l3] = trail;
     if (!l1) return;
     const currencyCode = itemsById.get(tx.primary_item_id)?.currency_code ?? "RUB";
-    const rubCents = getRubEquivalentCents(tx, currencyCode, ratesByDate);
+    const rubCents = getBaseEquivalentCents(
+      tx,
+      currencyCode,
+      ratesByDate,
+      baseCurrency
+    );
     if (rubCents === null) return;
     const sign = direction === "EXPENSE" ? -1 : 1;
     const value = Math.abs(rubCents) * sign;
@@ -865,18 +875,24 @@ function buildCategoryRows(
   return rows;
 }
 
-/** Возвращает эквивалент суммы транзакции в рублях (копейки). tx.amount — в валюте primary-счёта (копейки/центы). */
-function getRubEquivalentCents(
+/** Возвращает эквивалент суммы транзакции в базовой валюте (минорные единицы). */
+function getBaseEquivalentCents(
   tx: TransactionOut,
   currencyCode: string,
-  ratesByDate: Record<string, FxRateOut[]>
+  ratesByDate: Record<string, FxRateOut[]>,
+  baseCurrency = "RUB"
 ) {
   const code = (currencyCode || "RUB").toUpperCase();
-  if (code === "RUB") return minorToRubCents(tx.amount, code, 1);
   const dateKey = toTxDateKey(tx.transaction_date, tx.timezone);
   if (!dateKey) return null;
-  const rate = ratesByDate[dateKey]?.find((rate) => rate.char_code === code)?.rate ?? null;
-  return minorToRubCents(tx.amount, code, rate);
+  if (code === baseCurrency) return tx.amount;
+  return convertMinorBetweenCurrencies(
+    tx.amount,
+    code,
+    baseCurrency,
+    (entryCode) =>
+      getCurrencyRateForDate(ratesByDate, dateKey, entryCode)
+  );
 }
 
 function buildCategoryMatrix(
@@ -884,7 +900,8 @@ function buildCategoryMatrix(
   itemsById: Map<number, ItemOut>,
   ratesByDate: Record<string, FxRateOut[]>,
   categoryById: Map<number, CategoryNode>,
-  monthKeysOverride?: string[]
+  monthKeysOverride?: string[],
+  baseCurrency = "RUB"
 ): CategoryMatrix {
   const rows = buildCategoryRows(txs, categoryById);
   const totals = new Map<number, Record<string, number>>();
@@ -914,7 +931,12 @@ function buildCategoryMatrix(
     monthSet.add(monthKey);
 
     const currencyCode = itemsById.get(tx.primary_item_id)?.currency_code ?? "RUB";
-    const rubCents = getRubEquivalentCents(tx, currencyCode, ratesByDate);
+    const rubCents = getBaseEquivalentCents(
+      tx,
+      currencyCode,
+      ratesByDate,
+      baseCurrency
+    );
     if (rubCents === null) {
       hasMissingRates = true;
       return;
@@ -1299,6 +1321,7 @@ function CategoryBreakdownTable({
   onClose: () => void;
   formatPeriodLabel: (periodKey: string) => string;
 }) {
+  const { baseCurrency } = useBaseCurrency();
   const sections: { direction: "INCOME" | "EXPENSE"; label: string; rows: CategoryRow[]; totals: Map<number, Record<string, number>> }[] = [];
   if (reportKind === "BOTH" || reportKind === "INCOME") {
     if (categoryBreakdownIncome.rows.length > 0) {
@@ -1315,14 +1338,16 @@ function CategoryBreakdownTable({
       const dateKey = toTxDateKey(tx.transaction_date, tx.timezone);
       if (!dateKey) return 0;
       const code = itemsById.get(tx.primary_item_id)?.currency_code ?? "RUB";
-      const rate =
-        code.toUpperCase() === "RUB"
-          ? 1
-          : chartRatesByDate[dateKey]?.find((r) => r.char_code === code.toUpperCase())?.rate ?? null;
-      const rubCents = minorToRubCents(tx.amount, code, rate);
-      return rubCents == null ? 0 : Math.abs(rubCents);
+      const converted = convertMinorBetweenCurrencies(
+        tx.amount,
+        code,
+        baseCurrency,
+        (entryCode) =>
+          getCurrencyRateForDate(chartRatesByDate, dateKey, entryCode)
+      );
+      return converted == null ? 0 : Math.abs(converted);
     },
-    [itemsById, chartRatesByDate]
+    [itemsById, chartRatesByDate, baseCurrency]
   );
   return (
     <>
@@ -1696,6 +1721,7 @@ export default function IncomeExpenseDynamicsPage() {
   const [chartTxList, setChartTxList] = useState<TransactionOut[]>([]);
   const [chartRatesByDate, setChartRatesByDate] = useState<Record<string, FxRateOut[]>>({});
   const [chartMissingRates, setChartMissingRates] = useState(false);
+  const { baseCurrency } = useBaseCurrency();
 
   useEffect(() => {
     if (!chartMissingRates) return;
@@ -2256,8 +2282,10 @@ export default function IncomeExpenseDynamicsPage() {
     }
     const missingDates = new Set<string>();
     visibleChartTxList.forEach((tx) => {
-      const code = itemsById.get(tx.primary_item_id)?.currency_code ?? "RUB";
-      if (code === "RUB") return;
+      const code = (
+        itemsById.get(tx.primary_item_id)?.currency_code ?? "RUB"
+      ).toUpperCase();
+      if (code === baseCurrency) return;
       const dateKey = toTxDateKey(tx.transaction_date, tx.timezone);
       if (dateKey && !chartRatesByDate[dateKey]) missingDates.add(dateKey);
     });
@@ -2290,7 +2318,7 @@ export default function IncomeExpenseDynamicsPage() {
     return () => {
       cancelled = true;
     };
-  }, [visibleChartTxList, itemsById]);
+  }, [visibleChartTxList, itemsById, baseCurrency]);
 
   const chartPeriodPoints = useMemo(() => {
     if (!rangeStartKey || !rangeEndKey) return [];
@@ -2302,14 +2330,16 @@ export default function IncomeExpenseDynamicsPage() {
       const dateKey = toTxDateKey(tx.transaction_date, tx.timezone);
       if (!dateKey) return 0;
       const code = itemsById.get(tx.primary_item_id)?.currency_code ?? "RUB";
-      const rate =
-        code.toUpperCase() === "RUB"
-          ? 1
-          : chartRatesByDate[dateKey]?.find((r) => r.char_code === code.toUpperCase())?.rate ?? null;
-      const rubCents = minorToRubCents(tx.amount, code, rate);
-      return rubCents == null ? 0 : Math.abs(rubCents);
+      const converted = convertMinorBetweenCurrencies(
+        tx.amount,
+        code,
+        baseCurrency,
+        (entryCode) =>
+          getCurrencyRateForDate(chartRatesByDate, dateKey, entryCode)
+      );
+      return converted == null ? 0 : Math.abs(converted);
     },
-    [itemsById, chartRatesByDate]
+    [itemsById, chartRatesByDate, baseCurrency]
   );
 
   /**
@@ -3042,7 +3072,9 @@ export default function IncomeExpenseDynamicsPage() {
       itemsById,
       chartRatesByDate,
       categoryById,
-      todayKey
+      todayKey,
+      [],
+      baseCurrency
     );
   }, [
     clickedChartPeriodKeys,
@@ -3052,6 +3084,7 @@ export default function IncomeExpenseDynamicsPage() {
     chartRatesByDate,
     categoryById,
     todayKey,
+    baseCurrency,
   ]);
   const categoryBreakdownExpense = useMemo(() => {
     if (clickedChartPeriodKeys.length === 0) return { rows: [] as CategoryRow[], totals: new Map<number, Record<string, number>>() };
@@ -3063,7 +3096,9 @@ export default function IncomeExpenseDynamicsPage() {
       itemsById,
       chartRatesByDate,
       categoryById,
-      todayKey
+      todayKey,
+      [],
+      baseCurrency
     );
   }, [
     clickedChartPeriodKeys,
@@ -3073,6 +3108,7 @@ export default function IncomeExpenseDynamicsPage() {
     chartRatesByDate,
     categoryById,
     todayKey,
+    baseCurrency,
   ]);
 
   function formatChartRub(valueInCents: number) {
@@ -3733,7 +3769,14 @@ export default function IncomeExpenseDynamicsPage() {
       if (!periodKey || !periodKeySet.has(periodKey)) return;
       const currencyCode =
         itemsById.get(tx.primary_item_id)?.currency_code ?? "RUB";
-      if (getRubEquivalentCents(tx, currencyCode, chartRatesByDate) === null) {
+      if (
+        getBaseEquivalentCents(
+          tx,
+          currencyCode,
+          chartRatesByDate,
+          baseCurrency
+        ) === null
+      ) {
         return;
       }
       ids.add(tx.category_id);
@@ -3763,7 +3806,8 @@ export default function IncomeExpenseDynamicsPage() {
       chartRatesByDate,
       categoryById,
       todayKey,
-      budgetGapEntries
+      budgetGapEntries,
+      baseCurrency
     );
   }, [
     platePeriodKeys,
@@ -3774,6 +3818,7 @@ export default function IncomeExpenseDynamicsPage() {
     categoryById,
     todayKey,
     budgetGapEntries,
+    baseCurrency,
   ]);
   const plateCategoryBreakdownExpense = useMemo(() => {
     if (platePeriodKeys.length === 0) {
@@ -3791,7 +3836,8 @@ export default function IncomeExpenseDynamicsPage() {
       chartRatesByDate,
       categoryById,
       todayKey,
-      budgetGapEntries
+      budgetGapEntries,
+      baseCurrency
     );
   }, [
     platePeriodKeys,
@@ -3802,6 +3848,7 @@ export default function IncomeExpenseDynamicsPage() {
     categoryById,
     todayKey,
     budgetGapEntries,
+    baseCurrency,
   ]);
   const incomeCategoryTree = filterCategoryNodesByActiveIds(
     categoryNodes,

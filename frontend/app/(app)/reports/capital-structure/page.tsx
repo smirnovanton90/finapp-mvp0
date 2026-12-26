@@ -7,6 +7,7 @@ import { useSession } from "next-auth/react";
 import { useAccountingStart } from "@/components/accounting-start-context";
 import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CurrencyChip } from "@/components/currency-chip";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { FilterSectionTitle } from "@/components/filter-section-title";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { PeriodRangeSheet } from "@/components/period-range-sheet";
@@ -277,6 +278,7 @@ function GroupPlate({
   itemsById: Map<number, ItemOut>;
   counterpartiesById: Map<number, CounterpartyOut>;
 }) {
+  const { baseCurrency } = useBaseCurrency();
   const label = getTypeLabel(group.type_code);
   const share = formatSharePercent(group.total_rub_cents, totalRubCents);
   const gradient =
@@ -287,7 +289,7 @@ function GroupPlate({
         role="button"
         tabIndex={0}
         aria-expanded={selected}
-        aria-label={`${label}: ${formatAmount(group.total_rub_cents)} ₽, ${share} от ${kindGenitiveLabel}`}
+        aria-label={`${label}: ${formatAmount(group.total_rub_cents)} ${baseCurrency}, ${share} от ${kindGenitiveLabel}`}
         onClick={onToggle}
         onKeyDown={(event) => {
           if (event.key === "Enter" || event.key === " ") {
@@ -332,7 +334,7 @@ function GroupPlate({
             >
               {formatAmount(group.total_rub_cents)}
             </span>
-            <CurrencyChip code="RUB" className="shrink-0" />
+            <CurrencyChip code={baseCurrency} className="shrink-0" />
             <span
               className={cn(CHIP_SHELL_CLASS, "tabular-nums")}
               style={{
@@ -421,6 +423,7 @@ function CapitalDonut({
   onSelectGroup: (typeCode: string) => void;
   onHoverGroup: (typeCode: string | null) => void;
 }) {
+  const { baseCurrency } = useBaseCurrency();
   const slices = useMemo(
     () => buildDonutSlices(groups, totalRubCents),
     [groups, totalRubCents]
@@ -470,7 +473,7 @@ function CapitalDonut({
                 tabIndex={0}
                 role="button"
                 aria-pressed={selected}
-                aria-label={`${label}: ${formatAmount(group.total_rub_cents)} ₽, ${shareLabel} от ${kindGenitiveLabel}`}
+                aria-label={`${label}: ${formatAmount(group.total_rub_cents)} ${baseCurrency}, ${shareLabel} от ${kindGenitiveLabel}`}
                 onClick={() => onSelectGroup(group.type_code)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" || event.key === " ") {
@@ -483,7 +486,7 @@ function CapitalDonut({
                 onFocus={() => onHoverGroup(group.type_code)}
                 onBlur={() => onHoverGroup(null)}
               >
-                <title>{`${label}: ${formatAmount(group.total_rub_cents)} ₽ (${shareLabel})`}</title>
+                <title>{`${label}: ${formatAmount(group.total_rub_cents)} ${baseCurrency} (${shareLabel})`}</title>
               </path>
             );
           })

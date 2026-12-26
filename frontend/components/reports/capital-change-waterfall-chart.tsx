@@ -8,6 +8,7 @@ import {
   getNonZeroFactors,
 } from "@/lib/capital-change-factors";
 import { formatAmount } from "@/lib/item-utils";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import {
   ACCENT_FILL_LIGHT_SOLID,
   PLACEHOLDER_COLOR_DARK,
@@ -138,6 +139,7 @@ export function CapitalChangeWaterfallChart({
   activeFactorKey: string | null;
   onSelectFactor: (factorKey: string | null) => void;
 }) {
+  const { baseCurrency } = useBaseCurrency();
   const uid = useId().replace(/:/g, "");
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
 
@@ -360,7 +362,7 @@ export function CapitalChangeWaterfallChart({
                 key={`mobile-${node.key}`}
                 role={isFactor ? "button" : undefined}
                 tabIndex={isFactor ? 0 : undefined}
-                aria-label={`${node.label}: ${valueLabel} ₽`}
+                aria-label={`${node.label}: ${valueLabel} ${baseCurrency}`}
                 className={
                   isFactor
                     ? "cursor-pointer outline-none focus-visible:opacity-90"
@@ -562,7 +564,7 @@ export function CapitalChangeWaterfallChart({
                     key={node.key}
                     role={isFactor ? "button" : undefined}
                     tabIndex={isFactor ? 0 : undefined}
-                    aria-label={`${node.label}: ${valueLabel} ₽`}
+                    aria-label={`${node.label}: ${valueLabel} ${baseCurrency}`}
                     className={
                       isFactor
                         ? "cursor-pointer outline-none focus-visible:opacity-90"

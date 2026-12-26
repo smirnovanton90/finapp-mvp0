@@ -5,6 +5,7 @@ import Link from "next/link";
 import { CircleHelp } from "lucide-react";
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { CurrencyChip } from "@/components/currency-chip";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { CHIP_SHELL_CLASS } from "@/components/selection-chip";
 import {
   formatSankeyShare,
@@ -28,6 +29,11 @@ import {
 } from "@/lib/gradients";
 import { formatAmount } from "@/lib/item-utils";
 import { cn } from "@/lib/utils";
+
+function BaseCurrencyChip({ className }: { className?: string }) {
+  const { baseCurrency } = useBaseCurrency();
+  return <CurrencyChip code={baseCurrency} className={className} />;
+}
 
 type BreakdownNode = {
   key: string;
@@ -64,6 +70,7 @@ function BreakdownTree({
   rangeStartKey: string;
   rangeEndKey: string;
 }) {
+  const { baseCurrency } = useBaseCurrency();
   if (nodes.length === 0) return null;
   const headerBg =
     direction === "INCOME" ? TX_HEADER_INCOME_BG : TX_HEADER_EXPENSE_BG;
@@ -99,7 +106,7 @@ function BreakdownTree({
               <Link
                 href={href}
                 className="flex min-w-0 flex-1 items-center gap-2 rounded-[6px] text-left transition-transform active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7F5CFF] sm:gap-3"
-                aria-label={`${node.name}: ${formatCategoryValue(node.totalRubCents)} рублей, ${share} от ${genitiveLabel}`}
+                aria-label={`${node.name}: ${formatCategoryValue(node.totalRubCents)} ${baseCurrency}, ${share} от ${genitiveLabel}`}
               >
                 {node.categoryId != null ? (
                   <CategoryIconImage
@@ -142,7 +149,7 @@ function BreakdownTree({
                   >
                     {formatCategoryValue(node.totalRubCents)}
                   </span>
-                  <CurrencyChip code="RUB" className="shrink-0" />
+                  <BaseCurrencyChip className="shrink-0" />
                   <span
                     className={cn(CHIP_SHELL_CLASS, "tabular-nums")}
                     style={{
@@ -269,7 +276,7 @@ export function CashflowSankeyDetails({
           >
             {formatAmount(node.totalRubCents)}
           </span>
-          <CurrencyChip code="RUB" className="shrink-0" />
+          <BaseCurrencyChip className="shrink-0" />
           <span
             className={cn(CHIP_SHELL_CLASS, "tabular-nums")}
             style={{

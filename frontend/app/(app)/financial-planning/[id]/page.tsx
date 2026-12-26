@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 
 import { CalendarIcon } from "@/components/calendar-icon";
 import { CurrencyChip } from "@/components/currency-chip";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { DetailActionsBar } from "@/components/detail-actions-bar";
 import { FormModal } from "@/components/form-modal";
 import { GoalProgressBar } from "@/components/goal-progress-bar";
@@ -35,15 +36,20 @@ import {
   closePlan,
   deletePlan,
   fetchAllTransactionsPaged,
+  fetchFxRatesBatch,
+  fetchItems,
   fetchPlan,
   reopenPlan,
   updatePlan,
   uploadPlanPhoto,
+  type FxRateOut,
+  type ItemOut,
   type PlanDirection,
   type PlanOut,
   type PlanSource,
   type TransactionOut,
 } from "@/lib/api";
+import { convertMinorBetweenCurrencies, getCurrencyRateForDate } from "@/lib/currency";
 import {
   ALLOWED_PHOTO_TYPES,
   MAX_PHOTO_BYTES,
@@ -87,7 +93,7 @@ import {
   refreshIconPath,
 } from "@/lib/image-paths";
 import { formatAmount, getPlanPhotoUrl } from "@/lib/item-utils";
-import { todayDateKey } from "@/lib/timezone";
+import { todayDateKey, transactionDateKey } from "@/lib/timezone";
 import { cn } from "@/lib/utils";
 
 function formatPhotoSize(bytes: number) {
@@ -161,6 +167,8 @@ export default function PlanDetailPage() {
   const [actualByPlannedId, setActualByPlannedId] = useState<
     Record<number, TransactionOut>
   >({});
+  const [items, setItems] = useState<ItemOut[]>([]);
+  const [fxRatesByDate, setFxRatesByDate] = useState<Record<string, FxRateOut[]>>({});
   const [expandedMetric, setExpandedMetric] = useState<PlanMetricFilter | null>(
     null
   );
@@ -180,13 +188,16 @@ export default function PlanDetailPage() {
       if (!silent) setLoading(true);
       setLoadFailed(false);
       try {
-        const [planData, planned] = await Promise.all([
+        const [planData, planned, itemsData] = await Promise.all([
           fetchPlan(planId),
           fetchAllTransactionsPaged({
             plan_ids: [planId],
             transaction_type: ["PLANNED"],
             include_deleted: false,
           }),
+          fetchItems({ includeClosed: true, includeArchived: true }).catch(
+            () => [] as ItemOut[]
+          ),
         ]);
         const activePlanned = planned
           .filter((tx) => !tx.deleted_at && tx.parent_transaction_id == null)
@@ -195,6 +206,7 @@ export default function PlanDetailPage() {
           );
         setPlan(planData);
         setPlannedOps(activePlanned);
+        setItems(itemsData);
 
         const realizedIds = activePlanned
           .filter((tx) => tx.status === "REALIZED" || tx.realizing_actual_id != null)
@@ -236,7 +248,63 @@ export default function PlanDetailPage() {
 
   usePullToRefresh(() => load(true));
 
-  const currency = "RUB";
+  const { baseCurrency } = useBaseCurrency();
+  const currency = baseCurrency;
+  const itemsById = useMemo(() => {
+    const map = new Map<number, ItemOut>();
+    items.forEach((item) => map.set(item.id, item));
+    return map;
+  }, [items]);
+
+  useEffect(() => {
+    const dates = new Set<string>();
+    const collect = (tx: TransactionOut | undefined) => {
+      if (!tx) return;
+      const code = (
+        itemsById.get(tx.primary_item_id)?.currency_code ?? "RUB"
+      ).toUpperCase();
+      if (code === baseCurrency) return;
+      const dateKey = transactionDateKey(tx.transaction_date, tx.timezone);
+      if (dateKey) dates.add(dateKey);
+    };
+    plannedOps.forEach(collect);
+    Object.values(actualByPlannedId).forEach(collect);
+    if (dates.size === 0) {
+      setFxRatesByDate({});
+      return;
+    }
+    let cancelled = false;
+    fetchFxRatesBatch(Array.from(dates).sort())
+      .then((rates) => {
+        if (!cancelled) setFxRatesByDate(rates ?? {});
+      })
+      .catch(() => {
+        if (!cancelled) setFxRatesByDate({});
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [plannedOps, actualByPlannedId, itemsById, baseCurrency]);
+
+  const amountInBase = (tx: TransactionOut): { amount: number; currency: string } => {
+    const code = (
+      itemsById.get(tx.primary_item_id)?.currency_code ?? "RUB"
+    ).toUpperCase();
+    if (code === baseCurrency) return { amount: tx.amount, currency: baseCurrency };
+    const dateKey = transactionDateKey(tx.transaction_date, tx.timezone);
+    const converted = dateKey
+      ? convertMinorBetweenCurrencies(
+          tx.amount,
+          code,
+          baseCurrency,
+          (entryCode) =>
+            getCurrencyRateForDate(fxRatesByDate, dateKey, entryCode)
+        )
+      : null;
+    if (converted == null) return { amount: tx.amount, currency: code };
+    return { amount: converted, currency: baseCurrency };
+  };
+
   const isDeleted = Boolean(plan?.deleted_at);
   const isClosed = Boolean(plan?.closed_at);
   const photoUrl = getPlanPhotoUrl(plan, API_BASE);
@@ -655,8 +723,13 @@ export default function PlanDetailPage() {
         {items.map((tx) => {
           const status = classifyPlanOp(tx, todayKey);
           const dateLabel = formatGoalDateDayMonth(txDateKey(tx.transaction_date));
-          const plannedAmount = tx.amount;
-          const actualAmount = actualByPlannedId[tx.id]?.amount;
+          const planned = amountInBase(tx);
+          const actualTx = actualByPlannedId[tx.id];
+          const actual = actualTx ? amountInBase(actualTx) : null;
+          const plannedAmount = planned.amount;
+          const actualAmount = actual?.amount;
+          const plannedCurrency = planned.currency;
+          const actualCurrency = actual?.currency ?? plannedCurrency;
           const showFact = status === "realized";
           const showSkipped = status === "skipped";
           return (
@@ -685,7 +758,7 @@ export default function PlanDetailPage() {
                   >
                     {formatAmount(actualAmount ?? plannedAmount)}
                   </span>
-                  <CurrencyChip code={currency} className="shrink-0" />
+                  <CurrencyChip code={actualCurrency} className="shrink-0" />
                   <span
                     className="text-sm font-medium leading-4"
                     style={{ color: MUTED }}
@@ -698,7 +771,7 @@ export default function PlanDetailPage() {
                   >
                     {formatAmount(plannedAmount)}
                   </span>
-                  <CurrencyChip code={currency} className="shrink-0" />
+                  <CurrencyChip code={plannedCurrency} className="shrink-0" />
                 </span>
               ) : showSkipped ? (
                 <span className="flex shrink-0 items-center gap-1.5">
@@ -708,7 +781,7 @@ export default function PlanDetailPage() {
                   >
                     {formatAmount(0)}
                   </span>
-                  <CurrencyChip code={currency} className="shrink-0" />
+                  <CurrencyChip code={plannedCurrency} className="shrink-0" />
                   <span
                     className="text-sm font-medium leading-4"
                     style={{ color: MUTED }}
@@ -721,7 +794,7 @@ export default function PlanDetailPage() {
                   >
                     {formatAmount(plannedAmount)}
                   </span>
-                  <CurrencyChip code={currency} className="shrink-0" />
+                  <CurrencyChip code={plannedCurrency} className="shrink-0" />
                 </span>
               ) : (
                 <span className="flex shrink-0 items-center gap-1.5">
@@ -733,7 +806,7 @@ export default function PlanDetailPage() {
                   >
                     {formatAmount(plannedAmount)}
                   </span>
-                  <CurrencyChip code={currency} className="shrink-0" />
+                  <CurrencyChip code={plannedCurrency} className="shrink-0" />
                 </span>
               )}
             </button>

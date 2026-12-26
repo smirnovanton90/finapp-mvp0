@@ -121,6 +121,7 @@ def counterparty_to_out(
             is_bank=is_bank,
             synonyms=base_synonyms,
             user_synonyms=[],
+            has_user_synonyms_override=False,
             logo_url=cp.logo_url,
             photo_url=cp.photo_url,
             owner_user_id=cp.owner_user_id,
@@ -140,6 +141,7 @@ def counterparty_to_out(
             is_bank=is_bank,
             synonyms=override,
             user_synonyms=override,
+            has_user_synonyms_override=True,
             logo_url=cp.logo_url,
             photo_url=cp.photo_url,
             owner_user_id=cp.owner_user_id,
@@ -156,6 +158,7 @@ def counterparty_to_out(
         is_bank=is_bank,
         synonyms=base_synonyms,
         user_synonyms=[],
+        has_user_synonyms_override=False,
         logo_url=cp.logo_url,
         photo_url=cp.photo_url,
         owner_user_id=cp.owner_user_id,
@@ -449,6 +452,7 @@ def create_counterparty(
         owner_user_id=user.id,
         logo_url=None,
         photo_url=None,
+        source=getattr(data, "source", None) or "MANUAL",
         **normalized,
     )
     db.add(counterparty)

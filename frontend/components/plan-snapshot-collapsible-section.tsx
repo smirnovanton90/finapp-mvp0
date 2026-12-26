@@ -4,6 +4,7 @@ import type { CSSProperties, ReactNode } from "react";
 import Image from "next/image";
 
 import { CurrencyChip } from "@/components/currency-chip";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { Button } from "@/components/ui/button";
 import {
   ACCENT_FILL_LIGHT_SOLID,
@@ -40,8 +41,10 @@ function AmountRow({
   tone: "income" | "expense";
   signed?: boolean;
 }) {
+  const { baseCurrency } = useBaseCurrency();
   const entries = Object.entries(byCurrency).sort(([a], [b]) => a.localeCompare(b));
-  const list = entries.length > 0 ? entries : ([["RUB", 0]] as [string, number][]);
+  const list =
+    entries.length > 0 ? entries : ([[baseCurrency, 0]] as [string, number][]);
   const toneColor = tone === "income" ? GREEN_TRANSACTION : RED;
 
   return (

@@ -2,6 +2,7 @@
 
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { CurrencyChip } from "@/components/currency-chip";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import {
   DIFF_STATUS_STYLE,
   PlanSnapshotDiffStatusChip,
@@ -29,6 +30,8 @@ export type SnapshotBudgetInfo = {
   period: string;
   category_id: number;
   amount_rub: number;
+  amount_base?: number | null;
+  currency_code?: string;
   custom_start_date: string | null;
   custom_end_date: string | null;
 };
@@ -52,6 +55,7 @@ export function PlanSnapshotBudgetCard({
   highlight = null,
   highlightNotes = null,
 }: PlanSnapshotBudgetCardProps) {
+  const { baseCurrency } = useBaseCurrency();
   const path = categoryLookup.idToPath.get(budget.category_id) ?? [];
   const leaf = path.filter(Boolean).at(-1) ?? "";
   const scope = categoryLookup.idToScope.get(budget.category_id);
@@ -129,9 +133,9 @@ export function PlanSnapshotBudgetCard({
             className="text-[24px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
             style={{ color: highlightStyle?.color ?? ACTIVE_TEXT_DARK }}
           >
-            {formatAmount(budget.amount_rub)}
+            {formatAmount(budget.amount_base ?? budget.amount_rub)}
           </span>
-          <CurrencyChip code="RUB" tone={amountTone} />
+          <CurrencyChip code={baseCurrency} tone={amountTone} />
         </div>
         {highlightNotes && highlightNotes.length > 0 ? (
           <ul className="flex flex-col gap-1">

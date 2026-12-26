@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CurrencyChip } from "@/components/currency-chip";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { useSortedItemsByTransactionCount } from "@/hooks/use-item-transaction-counts";
 import { FilterSectionTitle } from "@/components/filter-section-title";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
@@ -94,6 +95,7 @@ function CashflowMetricCard({
   valueColor?: string;
   className?: string;
 }) {
+  const { baseCurrency } = useBaseCurrency();
   return (
     <div
       className={cn(
@@ -125,7 +127,7 @@ function CashflowMetricCard({
         >
           {formatAmount(amountRubCents)}
         </span>
-        <CurrencyChip code="RUB" className="shrink-0" />
+        <CurrencyChip code={baseCurrency} className="shrink-0" />
       </span>
     </div>
   );
@@ -149,6 +151,7 @@ export default function CashflowSankeyPage() {
   const toast = useToast();
   const { data: session } = useSession();
   const { openFilters, isDesktop } = useSidebar();
+  const { baseCurrency } = useBaseCurrency();
   const todayKey = todayDateKey();
   const lastMonthRange = useMemo(
     () => getLastFullCalendarMonthRange(todayKey),
@@ -250,7 +253,7 @@ export default function CashflowSankeyPage() {
     };
   }, [selectedItemIds, itemsById]);
 
-  const queryKey = `${rangeStartKey}|${rangeEndKey}|${itemFilterIds.join(",")}|${cardItemFilterIds.join(",")}`;
+  const queryKey = `${rangeStartKey}|${rangeEndKey}|${itemFilterIds.join(",")}|${cardItemFilterIds.join(",")}|${baseCurrency}`;
 
   const fetchTransactionsData = useCallback(
     async (itemsList: ItemOut[]) => {
@@ -281,7 +284,7 @@ export default function CashflowSankeyPage() {
         const code = (
           itemMap.get(tx.primary_item_id)?.currency_code ?? "RUB"
         ).toUpperCase();
-        if (code === "RUB") return;
+        if (code === baseCurrency) return;
         const dateKey = transactionDateKey(tx.transaction_date, tx.timezone);
         if (dateKey) foreignDates.add(dateKey);
       });
@@ -295,7 +298,7 @@ export default function CashflowSankeyPage() {
       }
       return { transactions: all, ratesByDate };
     },
-    [rangeStartKey, rangeEndKey, itemFilterIds, cardItemFilterIds]
+    [rangeStartKey, rangeEndKey, itemFilterIds, cardItemFilterIds, baseCurrency]
   );
 
   useEffect(() => {
@@ -414,6 +417,7 @@ export default function CashflowSankeyPage() {
       itemsById,
       categoryById,
       ratesByDate: txResult.ratesByDate,
+      baseCurrency,
     });
   }, [
     meta,
@@ -423,6 +427,7 @@ export default function CashflowSankeyPage() {
     rangeEndKey,
     itemsById,
     categoryById,
+    baseCurrency,
   ]);
 
   const sankey = useMemo(
@@ -439,9 +444,9 @@ export default function CashflowSankeyPage() {
     const count = sankey.missingRateCount;
     toast.warning({
       title: "Часть операций не учтена",
-      text: `Не удалось пересчитать в рубли ${count} ${pluralOperations(count)} — нет курса валюты на дату операции. Эти операции не учтены в диаграмме.`,
+      text: `Не удалось пересчитать в ${baseCurrency} ${count} ${pluralOperations(count)} — нет курса валюты на дату операции. Эти операции не учтены в диаграмме.`,
     });
-  }, [missingRatesWarningKey, sankey, toast]);
+  }, [missingRatesWarningKey, sankey, toast, baseCurrency]);
 
   const selectedNode = useMemo(() => {
     if (!sankey || !selectedNodeId) return null;

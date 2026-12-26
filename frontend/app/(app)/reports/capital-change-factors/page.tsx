@@ -6,6 +6,7 @@ import { useAccountingStart } from "@/components/accounting-start-context";
 import { useSortedItemsByTransactionCount } from "@/hooks/use-item-transaction-counts";
 import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CurrencyChip } from "@/components/currency-chip";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { FilterSectionTitle } from "@/components/filter-section-title";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { MobileFilterSearchOverlay } from "@/components/mobile-filter-search-overlay";
@@ -148,6 +149,7 @@ function MetricCard({
   background: string;
   className?: string;
 }) {
+  const { baseCurrency } = useBaseCurrency();
   const valueText = signed
     ? formatSignedRubCents(valueRubCents, formatAmount)
     : formatAmount(valueRubCents);
@@ -178,7 +180,7 @@ function MetricCard({
         >
           {valueText}
         </span>
-        <CurrencyChip code="RUB" className="shrink-0" />
+        <CurrencyChip code={baseCurrency} className="shrink-0" />
       </span>
     </div>
   );
@@ -208,6 +210,7 @@ export default function CapitalChangeFactorsPage() {
   const { data: session } = useSession();
   const { openFilters } = useSidebar();
   const { accountingStartDate } = useAccountingStart();
+  const { baseCurrency } = useBaseCurrency();
   const todayKey = todayDateKey();
 
   const [preset, setPreset] = useState<PeriodPreset>("last_month");
@@ -553,9 +556,9 @@ export default function CapitalChangeFactorsPage() {
     if (!unexplainedWarningKey) return;
     toast.warning({
       title: "Необъяснённая разница",
-      text: `Необъяснённая разница: ${formatSignedRubCents(unexplainedAmount, formatAmount)} ₽. Данных недостаточно, чтобы разложить её по факторам — подробности ниже.`,
+      text: `Необъяснённая разница: ${formatSignedRubCents(unexplainedAmount, formatAmount)} ${baseCurrency}. Данных недостаточно, чтобы разложить её по факторам — подробности ниже.`,
     });
-  }, [unexplainedWarningKey, unexplainedAmount, toast]);
+  }, [unexplainedWarningKey, unexplainedAmount, toast, baseCurrency]);
 
   return (
     <>

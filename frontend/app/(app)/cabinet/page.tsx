@@ -11,6 +11,8 @@ import { IconButton } from "@/components/ui/icon-button";
 import { TextField, DateField, SelectField, FormField } from "@/components/ui/form-field";
 import { TimeInput } from "@/components/ui/time-input";
 import { NotificationsBell3D } from "@/components/notifications-bell-3d";
+import { CurrencyChip } from "@/components/currency-chip";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { Clock3D } from "@/components/clock-3d";
 import { useToast } from "@/components/ui/toast";
 import { TxTimezoneField } from "@/components/mobile-transaction-fields";
@@ -32,6 +34,8 @@ import {
   fetchUserPhotoAsBlob,
   isUserPhotoEndpoint,
   resetAllUserData,
+  fetchCurrencies,
+  type CurrencyOut,
   UserProfileUpdate,
   UserMeOut,
   fetchIntegrations,
@@ -251,6 +255,9 @@ export default function CabinetPage() {
   const [timezoneAuto, setTimezoneAuto] = useState(true);
   const deviceTimezone = useMemo(() => detectDeviceTimezone(), []);
   const { refresh: refreshTimezone } = useDisplayTimezone();
+  const { refresh: refreshBaseCurrency } = useBaseCurrency();
+  const [baseCurrency, setBaseCurrency] = useState("RUB");
+  const [currencies, setCurrencies] = useState<CurrencyOut[]>([]);
 
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
@@ -335,6 +342,26 @@ export default function CabinetPage() {
 
   useEffect(() => {
     loadProfile();
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetchCurrencies()
+      .then((list) => {
+        if (!active) return;
+        const sorted = [...list].sort((a, b) => {
+          if (a.iso_char_code === "RUB") return -1;
+          if (b.iso_char_code === "RUB") return 1;
+          return a.iso_char_code.localeCompare(b.iso_char_code);
+        });
+        setCurrencies(sorted);
+      })
+      .catch(() => {
+        if (active) setCurrencies([]);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -718,6 +745,7 @@ export default function CabinetPage() {
       setBirthDate(me.birth_date || "");
       setTimezone(me.timezone || DEFAULT_TIMEZONE);
       setTimezoneAuto(Boolean(me.timezone_auto));
+      setBaseCurrency((me.base_currency || "RUB").toUpperCase());
       if (!photoPreview?.startsWith("blob:")) {
         if (me.photo_url && isUserPhotoEndpoint(me.photo_url)) {
           const blobUrl = await fetchUserPhotoAsBlob();
@@ -830,11 +858,13 @@ export default function CabinetPage() {
     const fn = firstName.trim() || null;
     const bd = birthDate || null;
     const tz = timezoneAuto ? profile.timezone ?? DEFAULT_TIMEZONE : timezone;
+    const currency = (baseCurrency || "RUB").toUpperCase();
     if (
       fn === (profile.first_name ?? null) &&
       bd === (profile.birth_date ?? null) &&
       timezoneAuto === Boolean(profile.timezone_auto) &&
-      tz === (profile.timezone ?? DEFAULT_TIMEZONE)
+      tz === (profile.timezone ?? DEFAULT_TIMEZONE) &&
+      currency === (profile.base_currency ?? "RUB").toUpperCase()
     ) {
       return;
     }
@@ -849,6 +879,7 @@ export default function CabinetPage() {
         birth_date: bd || null,
         timezone: tz,
         timezone_auto: timezoneAuto,
+        base_currency: currency,
       };
       updateUserProfile(payload)
         .then(async (updated) => {
@@ -857,7 +888,8 @@ export default function CabinetPage() {
           setBirthDate(updated.birth_date ?? "");
           setTimezone(updated.timezone || DEFAULT_TIMEZONE);
           setTimezoneAuto(Boolean(updated.timezone_auto));
-          await refreshTimezone();
+          setBaseCurrency((updated.base_currency || currency).toUpperCase());
+          await Promise.all([refreshTimezone(), refreshBaseCurrency()]);
         })
         .catch((err) => {
           toast.error({
@@ -874,7 +906,16 @@ export default function CabinetPage() {
         saveProfileRef.current = null;
       }
     };
-  }, [firstName, birthDate, timezone, timezoneAuto, profile, refreshTimezone]);
+  }, [
+    firstName,
+    birthDate,
+    timezone,
+    timezoneAuto,
+    baseCurrency,
+    profile,
+    refreshTimezone,
+    refreshBaseCurrency,
+  ]);
 
   const photoUrl = photoPreview;
 
@@ -1045,6 +1086,57 @@ export default function CabinetPage() {
                     placeholder="Выбрать"
                   />
                 )}
+              </div>
+            </div>
+          </div>
+        </CabinetCard>
+
+        <CabinetCard
+          title={
+            <>
+              <span className="flex size-7 shrink-0 items-center justify-center">
+                <CurrencyChip code={baseCurrency} />
+              </span>
+              Базовая валюта
+            </>
+          }
+        >
+          <div className="rounded-[10px] p-4" style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
+            <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between md:gap-4">
+              <div className="min-w-0">
+                <span className="block text-base" style={{ color: ACTIVE_TEXT_DARK }}>
+                  Валюта отображения итогов
+                </span>
+                <span className="mt-1 block text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                  Остатки, капитал, отчёты, планы и бюджеты пересчитываются в неё.
+                  Операции и счета остаются в своих валютах.
+                </span>
+              </div>
+              <div className="min-w-0 md:w-64 md:shrink-0">
+                <SelectField
+                  label=""
+                  value={baseCurrency}
+                  disabled={saving || currencies.length === 0}
+                  onValueChange={(value) => {
+                    setBaseCurrency(value);
+                  }}
+                  options={
+                    currencies.length > 0
+                      ? currencies.map((currency) => ({
+                          value: currency.iso_char_code,
+                          label: (
+                            <span className="flex min-w-0 items-center gap-2">
+                              <CurrencyChip
+                                code={currency.iso_char_code}
+                                className="shrink-0"
+                              />
+                              <span className="truncate">{currency.name}</span>
+                            </span>
+                          ),
+                        }))
+                      : [{ value: baseCurrency, label: baseCurrency }]
+                  }
+                />
               </div>
             </div>
           </div>
@@ -2169,7 +2261,11 @@ export default function CabinetPage() {
           onOpenChange={setRestoreModalOpen}
           onSuccess={async () => {
             setDateSetupComplete(true);
-            await refreshAccountingStart();
+            await Promise.all([
+              refreshAccountingStart(),
+              refreshTimezone(),
+              refreshBaseCurrency(),
+            ]);
             setProfile(null);
             loadProfile();
           }}

@@ -8,7 +8,7 @@ import { joinApiBasePath } from "@/lib/api-image-url";
 export function getItemPrimaryValueCents(item: ItemOut, _fxRateForCurrency?: number): number {
   const kind = item.primary_value_kind ?? "BALANCE";
   if (kind === "MARKET") {
-    if (item.currency_code && item.currency_code !== "RUB" && item.latest_market_value_currency_cents != null) {
+    if (item.latest_market_value_currency_cents != null) {
       return item.latest_market_value_currency_cents;
     }
     if (item.latest_market_value_rub != null) return item.latest_market_value_rub;

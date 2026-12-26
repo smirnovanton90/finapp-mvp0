@@ -8,6 +8,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { useCategoryImage } from "@/hooks/use-category-icon";
 import {
   CASHFLOW_CENTER_COLOR,
@@ -349,6 +350,7 @@ export function CashflowSankeyChart({
   categoryLookup: CategoryLookup;
   apiBase: string;
 }) {
+  const { baseCurrency } = useBaseCurrency();
   const uid = useId().replace(/:/g, "");
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [containerWidth, setContainerWidth] = useState(() =>
@@ -449,7 +451,7 @@ export function CashflowSankeyChart({
         role="button"
         tabIndex={0}
         aria-pressed={selectedNodeId === node.id}
-        aria-label={`${node.name}: ${formatAmount(node.totalRubCents)} рублей, ${share} от общего потока${operationsLabel}`}
+        aria-label={`${node.name}: ${formatAmount(node.totalRubCents)} ${baseCurrency}, ${share} от общего потока${operationsLabel}`}
         onClick={() => onSelectNode(node.id)}
         onKeyDown={(event) => {
           if (event.key === "Enter" || event.key === " ") {
@@ -464,7 +466,7 @@ export function CashflowSankeyChart({
           if (hoveredNodeId === node.id) onHoverNode(null);
         }}
       >
-        <title>{`${node.name}: ${formatAmount(node.totalRubCents)} ₽ (${share})`}</title>
+        <title>{`${node.name}: ${formatAmount(node.totalRubCents)} ${baseCurrency} (${share})`}</title>
       </path>
     );
   };
@@ -538,7 +540,7 @@ export function CashflowSankeyChart({
         >
           {layoutNode.label}
         </text>
-        <title>{`${node.name}: ${formatAmount(node.totalRubCents)} ₽ (${share})`}</title>
+        <title>{`${node.name}: ${formatAmount(node.totalRubCents)} ${baseCurrency} (${share})`}</title>
       </g>
     );
   };
@@ -634,7 +636,7 @@ export function CashflowSankeyChart({
               fill="#FFFFFF"
               className="select-none"
             >
-              RUB
+              {baseCurrency}
             </text>
           </g>
         </g>

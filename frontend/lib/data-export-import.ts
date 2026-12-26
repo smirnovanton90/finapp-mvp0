@@ -14,21 +14,33 @@ import {
   fetchBudgets,
   fetchBalanceCheckpointsForItems,
   fetchItemMarketValues,
+  fetchNotificationSettings,
+  fetchPlanSnapshots,
+  fetchPlanSnapshot,
   setAccountingStartDate,
+  updateUserProfile,
+  updateNotificationSettings,
+  updateCounterpartySynonyms,
   createCounterparty,
   updateCounterpartyDeletedAt,
   createCategory,
+  updateCategoryVisibility,
+  updateCategoryIcon,
   updateCategoryArchivedAt,
   createItem,
   updateItemClosedAt,
   updateItemArchivedAt,
   createPlan,
+  updatePlanClosedAt,
   createTransaction,
+  deleteTransaction,
   createBudget,
   updateBudgetDeletedAt,
   updateBudgetReminders,
   createBalanceCheckpoint,
   createItemMarketValue,
+  importPlanSnapshots,
+  invalidateReferenceCache,
   type ItemOut,
   type CounterpartyOut,
   type CategoryNode,
@@ -47,9 +59,14 @@ import {
   type ItemKind,
   type CardKind,
   type BudgetPeriod,
+  type NotificationSettingsUpdate,
+  type PlanSnapshotListItem,
+  type PlanSnapshotImportItem,
+  type UserProfileUpdate,
 } from "@/lib/api";
 
 const SECTION_ACCOUNTING_START_DATE = "[ACCOUNTING_START_DATE]";
+const SECTION_PROFILE = "[PROFILE_SETTINGS]";
 const SECTION_COUNTERPARTIES = "[COUNTERPARTIES]";
 const SECTION_CATEGORIES = "[CATEGORIES]";
 const SECTION_ITEMS = "[ITEMS]";
@@ -62,6 +79,7 @@ const SECTION_BUDGETS = "[BUDGETS]";
 /** Старый заголовок секции бюджетов в ранее выгруженных файлах. */
 const SECTION_GOALS = "[GOALS]";
 const SECTION_BALANCE_CHECKPOINTS = "[BALANCE_CHECKPOINTS]";
+const SECTION_PLAN_SNAPSHOTS = "[PLAN_SNAPSHOTS]";
 
 const UTF8_BOM = "\uFEFF";
 
@@ -178,7 +196,15 @@ function flattenCategoriesForLookup(nodes: CategoryNode[]): { id: number; name: 
   return out;
 }
 
-type CategoryFlatWithPath = { id: number; name: string; parent_id: number | null; full_path: string };
+type CategoryFlatWithPath = {
+  id: number;
+  name: string;
+  parent_id: number | null;
+  full_path: string;
+  owner_user_id: number | null;
+  enabled: boolean;
+  icon_override: string | null;
+};
 
 /** Плоский список категорий с полным путём "Уровень1 > Уровень2 > Уровень3" для поиска по полному совпадению. */
 function flattenCategoriesWithFullPath(nodes: CategoryNode[], parentPath: string[] = []): CategoryFlatWithPath[] {
@@ -191,6 +217,9 @@ function flattenCategoriesWithFullPath(nodes: CategoryNode[], parentPath: string
         name: n.name,
         parent_id: n.parent_id ?? null,
         full_path: fullPath,
+        owner_user_id: n.owner_user_id ?? null,
+        enabled: n.enabled !== false,
+        icon_override: n.icon_override ?? null,
       });
       if (n.children?.length) walk(n.children, [...path, n.name.trim()]);
     }
@@ -274,6 +303,212 @@ function findExistingItem(
   );
 }
 
+const PROFILE_NOTIFICATION_PREFIX = "notifications.";
+const PROFILE_NOTIFICATION_BOOL_KEYS = new Set([
+  "actualization_reminders_enabled",
+  "planned_payment_reminders_enabled",
+  "budget_reminders_enabled",
+  "upcoming_payment_reminders_enabled",
+  "deposit_reminders_enabled",
+  "period_summary_reminders_enabled",
+]);
+const PROFILE_NOTIFICATION_NUMBER_KEYS = new Set([
+  "actualization_reminder_hour",
+  "planned_payment_reminder_hour",
+  "upcoming_payment_reminder_hour",
+  "upcoming_payment_horizon_days",
+  "budget_reminder_hour",
+  "deposit_reminder_hour",
+  "deposit_reminder_advance_days",
+  "period_summary_hour",
+  "period_summary_weekday",
+]);
+
+function parseEntitySource(
+  raw: string
+): "MANUAL" | "AI" | "IMPORTED" | undefined {
+  const value = str(raw).trim().toUpperCase();
+  if (value === "MANUAL" || value === "AI" || value === "IMPORTED") return value;
+  return undefined;
+}
+
+function parseTransactionSource(
+  raw: string
+): NonNullable<TransactionCreate["source"]> | undefined {
+  const value = str(raw).trim().toUpperCase();
+  if (
+    value === "AUTO_ITEM_OPENING" ||
+    value === "AUTO_ITEM_CLOSING" ||
+    value === "AUTO_ITEM_COMMISSION" ||
+    value === "MANUAL" ||
+    value === "TBANK_IMPORT" ||
+    value === "AI_MCP_IMPORT"
+  ) {
+    return value;
+  }
+  return undefined;
+}
+
+function parseJsonArray<T>(raw: string): T[] | null {
+  const text = raw.trim();
+  if (!text) return null;
+  try {
+    const parsed = JSON.parse(text);
+    return Array.isArray(parsed) ? (parsed as T[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseDecimalRuToCents(raw: string): number | null {
+  const cleaned = raw.replace(/\s+/g, "").replace(",", ".");
+  const n = Number(cleaned);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.round(n * 100);
+}
+
+function parseOpeningCommentNumbers(comment: string): { priceCents?: number; accintCents?: number } {
+  const out: { priceCents?: number; accintCents?: number } = {};
+  const priceMatch = comment.match(/по\s+цене\s+([\d\s]+(?:[.,]\d+)?)/i);
+  if (priceMatch) {
+    const cents = parseDecimalRuToCents(priceMatch[1]);
+    if (cents != null) out.priceCents = cents;
+  }
+  const accintMatch = comment.match(/НКД\s*[-–—]?\s*([\d\s]+(?:[.,]\d+)?)/i);
+  if (accintMatch) {
+    const cents = parseDecimalRuToCents(accintMatch[1]);
+    if (cents != null) out.accintCents = cents;
+  }
+  return out;
+}
+
+function getOpeningTxQuantity(
+  itemId: number,
+  openingTx: TransactionOut,
+  typeCode: string
+): number {
+  const isPrimary = openingTx.primary_item_id === itemId;
+  if (typeCode === "crypto") {
+    const value = isPrimary
+      ? openingTx.primary_quantity_units
+      : openingTx.counterparty_quantity_units;
+    return Number(value || 0);
+  }
+  const value = isPrimary
+    ? openingTx.primary_quantity_lots
+    : openingTx.counterparty_quantity_lots;
+  return Number(value || 0);
+}
+
+function computeOpeningFieldsForExport(
+  item: ItemOut,
+  transactions: TransactionOut[]
+): {
+  openingDeals: string;
+  openingPriceCents: string;
+  openingAccintMinor: string;
+} {
+  const deals = Array.isArray(item.opening_deals) ? item.opening_deals : [];
+  const openingTx =
+    transactions.find(
+      (t) =>
+        t.related_item_id === item.id &&
+        (t.source === "AUTO_ITEM_OPENING" || (t.comment ?? "").trim().startsWith("Открытие: "))
+    ) ?? null;
+  const lotSize = item.lot_size ?? 1;
+  const dealsTotal = deals.reduce(
+    (sum, d) => sum + (Number(d.quantity_lots) || 0) * (Number(d.price_cents) || 0) * lotSize,
+    0
+  );
+  const typeCode = (item.type_code || "").toLowerCase();
+  let openingPriceCents: number | null = null;
+  let openingAccintMinor: number | null = null;
+
+  if (typeCode === "bonds") {
+    openingAccintMinor = 0;
+    if (openingTx) {
+      const parsed = parseOpeningCommentNumbers((openingTx.comment ?? "").trim());
+      if (parsed.accintCents != null) {
+        openingAccintMinor = parsed.accintCents;
+      } else if (deals.length > 0) {
+        openingAccintMinor = Math.max(0, Number(openingTx.amount || 0) - dealsTotal);
+      }
+      if (parsed.priceCents != null) openingPriceCents = parsed.priceCents;
+    }
+  }
+  if (openingPriceCents == null && openingTx) {
+    const openingQty = getOpeningTxQuantity(item.id, openingTx, typeCode);
+    if (typeCode === "crypto") {
+      const units = openingQty || Number(item.quantity_units || 0);
+      if (units > 0) openingPriceCents = Math.round(Number(openingTx.amount || 0) / units);
+    } else if (deals.length === 0) {
+      const lots = openingQty || Number(item.position_lots || 0);
+      const units = lots * lotSize;
+      if (units > 0) {
+        const comments = parseOpeningCommentNumbers((openingTx.comment ?? "").trim());
+        if (comments.priceCents != null) {
+          openingPriceCents = comments.priceCents;
+        } else {
+          const total = Math.max(0, Number(openingTx.amount || 0) - (openingAccintMinor ?? 0));
+          openingPriceCents = Math.round(total / units);
+        }
+      }
+    }
+  }
+  return {
+    openingDeals: deals.length > 0 ? JSON.stringify(deals) : "",
+    openingPriceCents:
+      openingPriceCents != null && Number.isFinite(openingPriceCents)
+        ? String(Math.max(0, Math.round(openingPriceCents)))
+        : "",
+    openingAccintMinor:
+      openingAccintMinor != null && Number.isFinite(openingAccintMinor)
+        ? String(Math.max(0, Math.round(openingAccintMinor)))
+        : "",
+  };
+}
+
+/** Изменение количества лотов/единиц MOEX/crypto-актива фактическими импортируемыми операциями. */
+function computePositionDeltaForItem(
+  oldItemId: number,
+  rows: Array<Record<string, string>>
+): { lots: number; units: number } {
+  let lots = 0;
+  let units = 0;
+  for (const row of rows) {
+    if (num(row.id) == null) continue;
+    if (str(row.deleted_at).trim()) continue;
+    if (str(row.balance_applied).trim().toLowerCase() === "false") continue;
+    if ((str(row.transaction_type) || "ACTUAL").toUpperCase() !== "ACTUAL") continue;
+    if (str(row.is_split_parent).toLowerCase() === "true") continue;
+    const direction = (str(row.direction) || "").toUpperCase();
+    const primaryId = num(row.primary_item_id);
+    const counterpartyId = num(row.counterparty_item_id);
+    const relatedId = num(row.related_item_id);
+    if (direction === "TRANSFER") {
+      if (primaryId === oldItemId) {
+        lots -= num(row.primary_quantity_lots) ?? 0;
+        units -= num(row.primary_quantity_units) ?? 0;
+      }
+      if (counterpartyId === oldItemId) {
+        lots += num(row.counterparty_quantity_lots) ?? 0;
+        units += num(row.counterparty_quantity_units) ?? 0;
+      }
+    } else if (direction === "INCOME" || direction === "EXPENSE") {
+      const sign = direction === "INCOME" ? 1 : -1;
+      if (primaryId === oldItemId) {
+        lots += sign * (num(row.primary_quantity_lots) ?? 0);
+        units += sign * (num(row.primary_quantity_units) ?? 0);
+      }
+      if (relatedId === oldItemId && primaryId !== oldItemId) {
+        lots += (direction === "EXPENSE" ? 1 : -1) * (num(row.primary_quantity_lots) ?? 0);
+        units += (direction === "EXPENSE" ? 1 : -1) * (num(row.primary_quantity_units) ?? 0);
+      }
+    }
+  }
+  return { lots, units };
+}
+
 /** Порядок направления для сортировки при восстановлении из резервной копии: сначала доходы, потом переводы, затем расходы — чтобы не получать отрицательное сальдо в течение дня. */
 const TRANSACTION_DIRECTION_ORDER: Record<string, number> = {
   INCOME: 0,
@@ -298,12 +533,33 @@ function getTransferReceiverSender(
   };
 }
 
+/** Транзакции, которые бэкенд пересоздаёт сам при создании актива (открытие/план закрытия вклада). */
+function isAutoRecreatedTransaction(row: Record<string, string>): boolean {
+  const comment = str(row.comment).trim();
+  const source = str(row.source).trim().toUpperCase();
+  const txType = str(row.transaction_type).trim().toUpperCase();
+  const hasSourceColumn = source !== "";
+  if (source === "AUTO_ITEM_OPENING") return true;
+  if (!hasSourceColumn) {
+    if (comment.startsWith("Открытие: ")) return true;
+    if (/^Покупка\s+\d+\s+облигаций/.test(comment) && num(row.related_item_id) != null) return true;
+  }
+  if (
+    txType === "PLANNED" &&
+    (source === "AUTO_ITEM_CLOSING" ||
+      (!hasSourceColumn && comment.startsWith("Закрытие: ")))
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /** Сортирует транзакции для импорта: по дню по возрастанию, внутри дня — доходы → переводы → расходы; внутри переводов — сначала переводы НА счёт, потом СО счёта; родительские транзакции (split parent) всегда перед дочерними. */
 function sortTransactionsForImport(
   rows: Array<Record<string, string>>,
   itemRows?: Array<Record<string, string>>
 ): Array<Record<string, string>> {
-  return [...rows].sort((a, b) => {
+  const baseSorted = [...rows].sort((a, b) => {
     const rawA = str(a.transaction_date).trim();
     const rawB = str(b.transaction_date).trim();
     const dateOnlyA = rawA.slice(0, 10);
@@ -312,12 +568,6 @@ function sortTransactionsForImport(
     const dirA = TRANSACTION_DIRECTION_ORDER[str(a.direction)] ?? 2;
     const dirB = TRANSACTION_DIRECTION_ORDER[str(b.direction)] ?? 2;
     if (dirA !== dirB) return dirA - dirB;
-    const parentIdA = num(a.parent_transaction_id);
-    const parentIdB = num(b.parent_transaction_id);
-    const idA = num(a.id);
-    const idB = num(b.id);
-    if (parentIdA === idB) return 1;
-    if (parentIdB === idA) return -1;
     if (str(a.direction) === "TRANSFER" && str(b.direction) === "TRANSFER" && itemRows?.length) {
       const rsA = getTransferReceiverSender(a, itemRows);
       const rsB = getTransferReceiverSender(b, itemRows);
@@ -328,6 +578,30 @@ function sortTransactionsForImport(
     }
     return rawA.slice(0, 19).localeCompare(rawB.slice(0, 19));
   });
+  // Топологическая стабилизация: дочерние части сплита всегда после родителя,
+  // даже если у них отличается время/направление.
+  const ids = new Set<number>();
+  for (const r of baseSorted) {
+    const id = num(r.id);
+    if (id != null) ids.add(id);
+  }
+  const emitted = new Set<number>();
+  const pooled = [...baseSorted];
+  const ordered: Array<Record<string, string>> = [];
+  while (pooled.length > 0) {
+    let pickIdx = pooled.findIndex((r) => {
+      const parentId = num(r.parent_transaction_id);
+      if (parentId == null) return true;
+      if (!ids.has(parentId)) return true;
+      return emitted.has(parentId);
+    });
+    if (pickIdx < 0) pickIdx = 0;
+    const [row] = pooled.splice(pickIdx, 1);
+    ordered.push(row);
+    const id = num(row.id);
+    if (id != null) emitted.add(id);
+  }
+  return ordered;
 }
 
 /** Загрузить все транзакции постранично. */
@@ -364,21 +638,37 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
     plans,
     goals,
     checkpointsWithItems,
+    notifications,
   ] = await Promise.all([
     fetchUserMe(),
-    fetchItems({ includeArchived: true, includeClosed: true }),
-    fetchCounterparties({ include_deleted: true }),
-    fetchCategories({ includeArchived: true }),
+    fetchItems({ includeArchived: true, includeClosed: true, fresh: true }),
+    fetchCounterparties({ include_deleted: true, fresh: true }),
+    fetchCategories({ includeArchived: true, fresh: true }),
     fetchAllTransactions(),
-    fetchPlans(),
+    fetchPlans({ includeClosed: true }),
     fetchBudgets({ include_deleted: true }),
     fetchBalanceCheckpointsForItems(undefined, {
       includeClosed: true,
       includeArchived: true,
     }),
+    fetchNotificationSettings(),
   ]);
 
-  const userCounterparties = counterparties.filter((c) => c.owner_user_id != null);
+  // Срезы плана: все активные (включая автоматические), без создания новых baseline.
+  const snapshotList: PlanSnapshotListItem[] = [];
+  for (;;) {
+    const batch = await fetchPlanSnapshots({
+      ensure_baselines: false,
+      limit: 500,
+      offset: snapshotList.length,
+    });
+    snapshotList.push(...batch);
+    if (batch.length < 500) break;
+  }
+  const snapshots = await Promise.all(
+    snapshotList.map((s) => fetchPlanSnapshot(s.id))
+  );
+
   const counterpartyIdsReferenced = new Set<number>();
   for (const i of items) {
     if (i.counterparty_id != null) counterpartyIdsReferenced.add(i.counterparty_id);
@@ -387,7 +677,11 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
     if (t.counterparty_id != null) counterpartyIdsReferenced.add(t.counterparty_id);
   }
   const counterpartiesToExport = counterparties.filter(
-    (c) => c.owner_user_id != null || counterpartyIdsReferenced.has(c.id)
+    (c) =>
+      c.owner_user_id != null ||
+      counterpartyIdsReferenced.has(c.id) ||
+      (c.owner_user_id == null && Boolean(c.has_user_synonyms_override)) ||
+      ((c.user_synonyms ?? []).length > 0)
   );
   const allCategoriesFlat = flattenAllCategories(categoriesTree);
   const categoryIdsToExport = getCategoryIdsToExport(
@@ -396,8 +690,24 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
     plans,
     goals
   );
-  const categoriesToExport = allCategoriesFlat.filter(
-    (c) => c.owner_user_id != null || categoryIdsToExport.has(c.id)
+  const categoryById = new Map(allCategoriesFlat.map((c) => [c.id, c]));
+  const categoryExportIds = new Set<number>();
+  for (const c of allCategoriesFlat) {
+    const selected =
+      c.owner_user_id != null ||
+      categoryIdsToExport.has(c.id) ||
+      c.enabled === false ||
+      (c.icon_override != null && c.icon_override !== "");
+    if (!selected) continue;
+    let cur: CategoryNode | undefined = c;
+    while (cur) {
+      if (categoryExportIds.has(cur.id)) break;
+      categoryExportIds.add(cur.id);
+      cur = cur.parent_id != null ? categoryById.get(cur.parent_id) : undefined;
+    }
+  }
+  const categoriesToExport = allCategoriesFlat.filter((c) =>
+    categoryExportIds.has(c.id)
   );
   const sortedCategories = sortCategoriesForImport(categoriesToExport);
   const categoryFullPathById = buildCategoryFullPathMap(sortedCategories);
@@ -420,6 +730,38 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
   const lines: string[] = [];
   lines.push(UTF8_BOM);
 
+  // Настройки профиля (включая базовую валюту и уведомления)
+  const profileRows: Array<[string, string]> = [];
+  const addProfile = (key: string, value: unknown) => {
+    if (value == null) return;
+    if (typeof value === "boolean") {
+      profileRows.push([key, value ? "true" : "false"]);
+      return;
+    }
+    const text = String(value);
+    if (text === "") return;
+    profileRows.push([key, text]);
+  };
+  profileRows.push(["first_name", me.first_name ?? ""]);
+  profileRows.push(["birth_date", me.birth_date ?? ""]);
+  profileRows.push(["timezone", me.timezone ?? ""]);
+  profileRows.push(["timezone_auto", me.timezone_auto === false ? "false" : me.timezone_auto === true ? "true" : ""]);
+  profileRows.push(["timezone_detected", me.timezone_detected ?? ""]);
+  profileRows.push(["base_currency", me.base_currency || "RUB"]);
+  if (notifications) {
+    for (const [key, value] of Object.entries(notifications)) {
+      if (key === "push_subscribed" || key === "vapid_configured") continue;
+      if (value == null || typeof value === "object") continue;
+      addProfile(`${PROFILE_NOTIFICATION_PREFIX}${key}`, value);
+    }
+  }
+  lines.push(SECTION_PROFILE);
+  lines.push(csvRow(["key", "value"]));
+  for (const [key, value] of profileRows) {
+    lines.push(csvRow([key, value]));
+  }
+  lines.push("");
+
   // Дата начала учёта (восстанавливается при импорте из резервной копии)
   if (me.accounting_start_date) {
     lines.push(SECTION_ACCOUNTING_START_DATE);
@@ -427,7 +769,7 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
     lines.push("");
   }
 
-  // COUNTERPARTIES (все добавленные пользователем + все, на кого ссылаются активы и транзакции)
+  // COUNTERPARTIES (все добавленные пользователем + все, на кого ссылаются активы и транзакции + персональные синонимы)
   const cpDateOnly = (d: string | null | undefined): string =>
     d ? (typeof d === "string" ? d.slice(0, 10) : "") : "";
   lines.push(SECTION_COUNTERPARTIES);
@@ -441,6 +783,9 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
       "is_bank",
       "synonyms",
       "deleted_at",
+      "is_default",
+      "source",
+      "has_synonyms_override",
     ])
   );
   for (const r of counterpartiesToExport) {
@@ -454,6 +799,9 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
         r.is_bank ? "true" : "false",
         (r.synonyms ?? []).join(";"),
         cpDateOnly(r.deleted_at ?? undefined),
+        r.owner_user_id == null ? "true" : "false",
+        r.source ?? "MANUAL",
+        r.owner_user_id == null && r.has_user_synonyms_override ? "true" : "false",
       ])
     );
   }
@@ -474,6 +822,8 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
       "synonyms",
       "full_path",
       "archived_at",
+      "icon_override",
+      "source",
     ])
   );
   for (const c of sortedCategories) {
@@ -488,6 +838,8 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
         (c.synonyms ?? []).join(";"),
         categoryFullPathById.get(c.id) ?? c.name,
         catDateOnly(c.archived_at ?? undefined),
+        c.icon_override ?? "",
+        c.source ?? "MANUAL",
       ])
     );
   }
@@ -524,19 +876,22 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
     "face_value_cents",
     "quantity_units",
     "initial_balance_minor",
-        "closed_at",
+    "closed_at",
     "archived_at",
     "primary_value_kind",
     "acquisition_value_rub",
+    "opening_deals",
+    "opening_price_cents",
+    "opening_accint_minor",
+    "actualization_frequency",
+    "source",
   ];
   lines.push(csvRow(itemHeaders));
   const dateOnly = (d: string | Date | null | undefined): string =>
     d ? (typeof d === "string" ? d : (d as Date).toISOString().slice(0, 10)) : "";
   for (const i of items) {
-    const acqVal =
-      (i as { acquisitionCents?: number | null }).acquisitionCents ??
-      (i as { acquisition_rub?: number | null }).acquisition_rub ??
-      "";
+    const acqVal = i.initial_acquisition_rub ?? "";
+    const opening = computeOpeningFieldsForExport(i, transactions);
     lines.push(
       csvRow([
         i.id,
@@ -571,6 +926,11 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
         dateOnly(i.archived_at ?? undefined),
         (i as { primary_value_kind?: string | null }).primary_value_kind ?? "",
         acqVal !== "" ? String(acqVal) : "",
+        opening.openingDeals,
+        opening.openingPriceCents,
+        opening.openingAccintMinor,
+        i.actualization_frequency ?? "MONTHLY",
+        i.source ?? "MANUAL",
       ])
     );
   }
@@ -599,6 +959,7 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
       "comment",
       "direction",
       "source",
+      "closed_at",
     ])
   );
   for (const ch of plans) {
@@ -609,6 +970,7 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
         ch.comment ?? "",
         ch.direction ?? "EXPENSE",
         ch.source ?? "MANUAL",
+        ch.closed_at ? dateOnly(ch.closed_at) : "",
       ])
     );
   }
@@ -640,6 +1002,12 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
       "is_split_parent",
       "plan_id",
       "realizes_planned_id",
+      "timezone",
+      "primary_card_item_id",
+      "counterparty_card_item_id",
+      "deleted_at",
+      "source",
+      "balance_applied",
     ])
   );
   for (const t of transactions) {
@@ -667,10 +1035,16 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
         t.comment ?? "",
         t.related_item_id ?? "",
         t.asset_link_type ?? "",
-        (t as { parent_transaction_id?: number | null }).parent_transaction_id ?? "",
-        (t as { is_split_parent?: boolean }).is_split_parent ? "true" : "false",
+        t.parent_transaction_id ?? "",
+        t.is_split_parent ? "true" : "false",
         t.plan_id ?? "",
         t.realizes_planned_id ?? "",
+        t.timezone ?? "",
+        t.primary_card_item_id ?? "",
+        t.counterparty_card_item_id ?? "",
+        t.deleted_at ? t.deleted_at.slice(0, 10) : "",
+        t.source ?? "",
+        t.balance_applied === false ? "false" : "true",
       ])
     );
   }
@@ -691,9 +1065,12 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
       "amount",
       "deleted_at",
       "status_reminders_enabled",
+      "currency_code",
+      "source",
     ])
   );
   for (const g of goals) {
+    const storedAmount = g.amount_rub ?? g.amount;
     lines.push(
       csvRow([
         g.id,
@@ -702,9 +1079,11 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
         g.custom_start_date ?? "",
         g.custom_end_date ?? "",
         g.category_id,
-        g.amount,
+        storedAmount,
         goalDateOnly(g.deleted_at ?? undefined),
         g.status_reminders_enabled === false ? "false" : "true",
+        g.currency_code || "RUB",
+        g.source ?? "MANUAL",
       ])
     );
   }
@@ -718,6 +1097,36 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
       csvRow([cp.item_id, cp.checkpoint_at, cp.stated_balance_cents, cp.source ?? "MANUAL", cp.timezone ?? ""])
     );
   }
+  lines.push("");
+
+  // PLAN_SNAPSHOTS (срезы планов; payload — JSON, ссылки на id пересчитываются при импорте)
+  lines.push(SECTION_PLAN_SNAPSHOTS);
+  lines.push(
+    csvRow([
+      "id",
+      "as_of",
+      "reason",
+      "period_type",
+      "period_key",
+      "label",
+      "comment",
+      "payload",
+    ])
+  );
+  for (const snap of snapshots) {
+    lines.push(
+      csvRow([
+        snap.id,
+        snap.as_of,
+        snap.reason,
+        snap.period_type ?? "",
+        snap.period_key ?? "",
+        snap.label ?? "",
+        snap.comment ?? "",
+        JSON.stringify(snap.payload ?? {}),
+      ])
+    );
+  }
 
   const csv = lines.join("\r\n");
   const filename = `finatik-export-${new Date().toISOString().slice(0, 10)}.csv`;
@@ -726,6 +1135,7 @@ export async function buildExportCsv(): Promise<ExportDataResult> {
 
 export type ParsedExport = {
   accounting_start_date?: string | null;
+  profile: Record<string, string>;
   counterparties: Array<Record<string, string>>;
   categories: Array<Record<string, string>>;
   items: Array<Record<string, string>>;
@@ -734,6 +1144,7 @@ export type ParsedExport = {
   transactions: Array<Record<string, string>>;
   goals: Array<Record<string, string>>;
   balanceCheckpoints: Array<Record<string, string>>;
+  planSnapshots: Array<Record<string, string>>;
 };
 
 export type InvalidTransferItem = {
@@ -760,14 +1171,13 @@ export function validateExportForImport(data: ParsedExport): ValidateExportResul
   );
   const invalidTransfers: InvalidTransferItem[] = [];
 
-  const OPENING_PREFIX = "Открытие: ";
   for (let i = 0; i < data.transactions.length; i++) {
     const row = data.transactions[i];
     const comment = (row?.comment ?? "").trim();
-    if (comment.startsWith(OPENING_PREFIX)) continue;
+    if (isAutoRecreatedTransaction(row ?? {})) continue;
     const direction = (row?.direction ?? "").trim().toUpperCase();
     if (direction !== "TRANSFER") continue;
-    const cpId = num(row?.counterparty_item_id ?? "");
+    const cpId = num(row?.counterparty_item_id ?? row?.counterparty_card_item_id ?? "");
     if (cpId == null || !itemIds.has(cpId)) {
       invalidTransfers.push({
         type: "transaction",
@@ -841,10 +1251,44 @@ function parseCsvLine(line: string): string[] {
   return out;
 }
 
+/** Разбить CSV на логические строки, не ломая многострочные значения в кавычках. */
+function splitCsvRowsPreservingQuotes(raw: string): string[] {
+  const rows: string[] = [];
+  let current = "";
+  let inQuotes = false;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === '"') {
+      if (inQuotes && raw[i + 1] === '"') {
+        current += '""';
+        i += 1;
+        continue;
+      }
+      inQuotes = !inQuotes;
+      current += ch;
+      continue;
+    }
+    if (ch === "\n" && !inQuotes) {
+      rows.push(current.replace(/\r$/, ""));
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  if (current.length > 0 || raw.endsWith("\n")) {
+    rows.push(current.replace(/\r$/, ""));
+  }
+  return rows;
+}
+
 export function parseExportCsv(csvText: string): ParsedExport {
-  const raw = csvText.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  const lines = raw.split("\n").map((l) => l.trimEnd());
+  const raw = csvText
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n");
+  const lines = splitCsvRowsPreservingQuotes(raw).map((l) => l.trimEnd());
   const result: ParsedExport = {
+    profile: {},
     counterparties: [],
     categories: [],
     items: [],
@@ -853,10 +1297,22 @@ export function parseExportCsv(csvText: string): ParsedExport {
     transactions: [],
     goals: [],
     balanceCheckpoints: [],
+    planSnapshots: [],
   };
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
+    if (line === SECTION_PROFILE) {
+      i += 1;
+      const { rows, nextIndex } = parseCsvSection(lines, i);
+      for (const row of rows) {
+        const key = str(row.key).trim();
+        if (!key) continue;
+        result.profile[key] = str(row.value);
+      }
+      i = nextIndex;
+      continue;
+    }
     if (line === SECTION_ACCOUNTING_START_DATE) {
       i += 1;
       const dateLine = lines[i]?.trim();
@@ -919,6 +1375,13 @@ export function parseExportCsv(csvText: string): ParsedExport {
       i += 1;
       const { rows, nextIndex } = parseCsvSection(lines, i);
       result.balanceCheckpoints = rows;
+      i = nextIndex;
+      continue;
+    }
+    if (line === SECTION_PLAN_SNAPSHOTS) {
+      i += 1;
+      const { rows, nextIndex } = parseCsvSection(lines, i);
+      result.planSnapshots = rows;
       i = nextIndex;
       continue;
     }
@@ -1052,8 +1515,148 @@ export type ImportResult = {
     transactions: number;
     goals: number;
     balanceCheckpoints: number;
+    planSnapshots: number;
   };
 };
+
+function resolveSnapshotId(
+  value: unknown,
+  map: Map<number, number>
+): unknown {
+  if (value == null) return value;
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return value;
+  return map.get(n) ?? value;
+}
+
+function remapSnapshotPayload(
+  input: Record<string, unknown>,
+  maps: {
+    plan: Map<number, number>;
+    transaction: Map<number, number>;
+    budget: Map<number, number>;
+    category: Map<number, number>;
+  }
+): Record<string, unknown> {
+  const payload = JSON.parse(JSON.stringify(input ?? {})) as Record<string, unknown>;
+  delete payload.base_currency;
+  const sections = (payload.sections ?? {}) as Record<string, unknown>;
+  const plansRaw = Array.isArray(sections.plans) ? (sections.plans as Record<string, unknown>[]) : [];
+  const plannedRaw = Array.isArray(sections.planned_transactions)
+    ? (sections.planned_transactions as Record<string, unknown>[])
+    : [];
+  const budgetsRaw = Array.isArray(sections.budgets)
+    ? (sections.budgets as Record<string, unknown>[])
+    : [];
+  payload.sections = {
+    ...sections,
+    plans: plansRaw.map((row) => ({
+      ...row,
+      id: resolveSnapshotId(row.id, maps.plan),
+    })),
+    planned_transactions: plannedRaw.map((row) => {
+      const next = { ...row };
+      delete next.amount_base_minor;
+      next.id = resolveSnapshotId(row.id, maps.transaction);
+      if (row.plan_id != null) next.plan_id = resolveSnapshotId(row.plan_id, maps.plan);
+      if (row.category_id != null) next.category_id = resolveSnapshotId(row.category_id, maps.category);
+      if (row.parent_id != null) next.parent_id = resolveSnapshotId(row.parent_id, maps.transaction);
+      return next;
+    }),
+    budgets: budgetsRaw.map((row) => {
+      const next = { ...row };
+      delete next.amount_base;
+      next.id = resolveSnapshotId(row.id, maps.budget);
+      if (row.category_id != null) next.category_id = resolveSnapshotId(row.category_id, maps.category);
+      return next;
+    }),
+  };
+  return payload;
+}
+
+function deriveOpeningFieldsForImport(
+  row: Record<string, string>,
+  itemRows: Array<Record<string, string>>,
+  transactions: Array<Record<string, string>>,
+  initialLots: number | null,
+  initialUnits: number | null
+): {
+  deals: Array<{ quantity_lots: number; price_cents: number }>;
+  openingPriceCents: number | null;
+  openingAccintMinor: number | null;
+} {
+  const typeCode = str(row.type_code).toLowerCase();
+  const parsedDeals = parseJsonArray<{ quantity_lots?: unknown; price_cents?: unknown }>(
+    str(row.opening_deals)
+  );
+  const deals = (parsedDeals ?? [])
+    .map((d) => ({
+      quantity_lots: Number(d?.quantity_lots),
+      price_cents: Number(d?.price_cents),
+    }))
+    .filter(
+      (d): d is { quantity_lots: number; price_cents: number } =>
+        Number.isFinite(d.quantity_lots) &&
+        d.quantity_lots >= 0 &&
+        Number.isFinite(d.price_cents) &&
+        d.price_cents >= 0
+    );
+  let openingPriceCents = num(str(row.opening_price_cents));
+  let openingAccintMinor = num(str(row.opening_accint_minor));
+  const oldId = num(str(row.id));
+  const openingTx = transactions.find((t) => {
+    if (oldId == null || num(str(t.related_item_id)) !== oldId) return false;
+    const source = str(t.source ?? "").trim().toUpperCase();
+    const comment = str(t.comment ?? "").trim();
+    return (
+      source === "AUTO_ITEM_OPENING" ||
+      comment.startsWith("Открытие: ") ||
+      /^Покупка\s+\d+\s+облигаций/.test(comment)
+    );
+  });
+  const lotSize = num(str(row.lot_size)) ?? 1;
+  const dealsTotal = deals.reduce(
+    (sum, d) => sum + d.quantity_lots * d.price_cents * lotSize,
+    0
+  );
+  if (typeCode === "bonds" && openingAccintMinor == null) {
+    openingAccintMinor = 0;
+    if (openingTx) {
+      const parsed = parseOpeningCommentNumbers(str(openingTx.comment ?? "").trim());
+      if (parsed.accintCents != null) {
+        openingAccintMinor = parsed.accintCents;
+      } else if (deals.length > 0) {
+        openingAccintMinor = Math.max(0, Number(openingTx.amount || 0) - dealsTotal);
+      }
+    }
+  }
+  if (openingPriceCents == null && openingTx) {
+    if (typeCode === "crypto") {
+      const units =
+        initialUnits != null ? initialUnits : Number(str(row.quantity_units) || 0);
+      if (units > 0) {
+        openingPriceCents = Math.round(Number(openingTx.amount || 0) / units);
+      }
+    } else if (deals.length === 0) {
+      const lots =
+        initialLots != null ? initialLots : num(str(row.position_lots)) ?? 0;
+      const units = lots * lotSize;
+      if (units > 0) {
+        const comments = parseOpeningCommentNumbers(str(openingTx.comment ?? "").trim());
+        if (comments.priceCents != null) {
+          openingPriceCents = comments.priceCents;
+        } else {
+          const total = Math.max(0, Number(openingTx.amount || 0) - (openingAccintMinor ?? 0));
+          openingPriceCents = Math.round(total / units);
+        }
+      }
+    }
+  }
+  // Для облигаций при наличии слотов бэкенд требует opening_accint_minor.
+  if (typeCode === "bonds" && openingAccintMinor == null) openingAccintMinor = 0;
+  void itemRows;
+  return { deals, openingPriceCents, openingAccintMinor };
+}
 
 /** Импортировать данные из распарсенного экспорта. Вызывает onProgress. */
 export async function runImport(
@@ -1068,6 +1671,8 @@ export async function runImport(
   const categoryIdMap = new Map<number, number>();
   const itemIdMap = new Map<number, number>();
   const planIdMap = new Map<number, number>();
+  const budgetIdMap = new Map<number, number>();
+  const transactionIdMap = new Map<number, number>();
 
   const counts = {
     counterparties: 0,
@@ -1078,9 +1683,80 @@ export async function runImport(
     transactions: 0,
     goals: 0,
     balanceCheckpoints: 0,
+    planSnapshots: 0,
   };
 
   try {
+    // 0. Настройки профиля (в т.ч. базовая валюта и уведомления) — до создания сущностей.
+    const profile = data.profile ?? {};
+    const hasProfileValue = (key: string) => {
+      const v = profile[key];
+      return typeof v === "string" && v.trim() !== "";
+    };
+    const profileFieldKeys = [
+      "first_name",
+      "birth_date",
+      "timezone",
+      "timezone_auto",
+      "timezone_detected",
+      "base_currency",
+    ];
+    const hasProfileFields = profileFieldKeys.some((k) =>
+      Object.prototype.hasOwnProperty.call(profile, k)
+    );
+    if (hasProfileFields) {
+      report("Настройки профиля", 1, 1);
+      let currentFirstName: string | null = null;
+      try {
+        const currentMe = await fetchUserMe();
+        currentFirstName = currentMe.first_name ?? null;
+      } catch {
+        currentFirstName = null;
+      }
+      const profilePayload: UserProfileUpdate = {};
+      const firstName = str(profile.first_name ?? "").trim();
+      if (firstName) profilePayload.first_name = firstName;
+      else if (currentFirstName) profilePayload.first_name = currentFirstName;
+      if (Object.prototype.hasOwnProperty.call(profile, "birth_date")) {
+        const raw = str(profile.birth_date ?? "").trim();
+        profilePayload.birth_date = raw || null;
+      }
+      if (hasProfileValue("timezone")) profilePayload.timezone = profile.timezone.trim();
+      if (hasProfileValue("timezone_auto")) {
+        profilePayload.timezone_auto = parseCsvBool(profile.timezone_auto);
+      }
+      if (Object.prototype.hasOwnProperty.call(profile, "timezone_detected")) {
+        const raw = str(profile.timezone_detected ?? "").trim();
+        profilePayload.timezone_detected = raw || null;
+      }
+      if (hasProfileValue("base_currency")) {
+        profilePayload.base_currency = profile.base_currency.trim().toUpperCase();
+      }
+      if (Object.keys(profilePayload).length > 0) {
+        await updateUserProfile(profilePayload);
+      }
+    }
+
+    const notificationPayload: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(profile)) {
+      if (!key.startsWith(PROFILE_NOTIFICATION_PREFIX)) continue;
+      const nk = key.slice(PROFILE_NOTIFICATION_PREFIX.length);
+      const raw = String(value ?? "").trim();
+      if (!raw) continue;
+      if (PROFILE_NOTIFICATION_BOOL_KEYS.has(nk)) {
+        notificationPayload[nk] = parseCsvBool(raw);
+      } else if (PROFILE_NOTIFICATION_NUMBER_KEYS.has(nk)) {
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed)) notificationPayload[nk] = parsed;
+      } else {
+        notificationPayload[nk] = raw;
+      }
+    }
+    if (Object.keys(notificationPayload).length > 0) {
+      report("Настройки уведомлений", 1, 1);
+      await updateNotificationSettings(notificationPayload as NotificationSettingsUpdate);
+    }
+
     // Дата начала учёта задаётся в начале импорта, чтобы бэкенд не возвращал "Accounting start date is not set" при создании активов/транзакций.
     let dateToSet = data.accounting_start_date?.trim() || null;
     if (!dateToSet && data.transactions?.length > 0) {
@@ -1103,7 +1779,10 @@ export async function runImport(
     // 1. Контрагенты (если с такими реквизитами уже есть — используем существующего)
     // Синонимы на бэкенде уникальны среди контрагентов: при импорте пропускаем уже «занятые» синонимы, чтобы не падать на дубликатах в файле.
     const usedSynonyms = new Set<string>();
-    const existingCounterparties = await fetchCounterparties({ include_deleted: true });
+    const existingCounterparties = await fetchCounterparties({
+      include_deleted: true,
+      fresh: true,
+    });
     const totalCp = data.counterparties.length;
     for (let i = 0; i < totalCp; i++) {
       const row = data.counterparties[i];
@@ -1133,8 +1812,18 @@ export async function runImport(
         last_name: str(row.last_name) || null,
         is_bank: entityType === "LEGAL" && parseCsvBool(str(row.is_bank)),
         synonyms,
+        ...(parseEntitySource(str(row.source))
+          ? { source: parseEntitySource(str(row.source)) }
+          : {}),
       };
-      const existing = findExistingCounterparty(existingCounterparties, payload);
+      const isDefaultRow = parseCsvBool(str(row.is_default));
+      const searchPool = isDefaultRow
+        ? existingCounterparties.filter((c) => c.owner_user_id == null)
+        : existingCounterparties;
+      let existing = findExistingCounterparty(searchPool, payload);
+      if (!existing && isDefaultRow) {
+        existing = findExistingCounterparty(existingCounterparties, payload);
+      }
       let counterpartyId: number;
       if (existing) {
         counterpartyIdMap.set(oldId, existing.id);
@@ -1147,15 +1836,20 @@ export async function runImport(
           existingCounterparties.push(created);
           counterpartyId = created.id;
           counts.counterparties += 1;
+          existing = created;
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           if (msg.includes("уже существует")) {
-            const refreshed = await fetchCounterparties({ include_deleted: true });
-            const found = findExistingCounterparty(refreshed, payload);
+            const refreshed = await fetchCounterparties({ include_deleted: true, fresh: true });
+            const found = findExistingCounterparty(
+              isDefaultRow ? refreshed.filter((c) => c.owner_user_id == null) : refreshed,
+              payload
+            ) ?? findExistingCounterparty(refreshed, payload);
             if (found) {
               counterpartyIdMap.set(oldId, found.id);
               counterpartyId = found.id;
               counts.counterparties += 1;
+              existing = found;
             } else {
               throw err;
             }
@@ -1166,8 +1860,26 @@ export async function runImport(
             existingCounterparties.push(created);
             counterpartyId = created.id;
             counts.counterparties += 1;
+            existing = created;
           } else {
             throw err;
+          }
+        }
+      }
+      // Персональные синонимы системного контрагента хранятся в user_counterparty_state.
+      if (existing && existing.owner_user_id == null) {
+        const currentKeys = (existing.synonyms ?? []).map(counterpartyMatchKey);
+        const wantedKeys = synonyms.map(counterpartyMatchKey);
+        const hasExplicitOverride =
+          str(row.has_synonyms_override).trim().toLowerCase() === "true";
+        if (hasExplicitOverride || JSON.stringify(currentKeys) !== JSON.stringify(wantedKeys)) {
+          try {
+            const updated = await updateCounterpartySynonyms(counterpartyId, synonyms);
+            const idx = existingCounterparties.findIndex((c) => c.id === counterpartyId);
+            if (idx >= 0) existingCounterparties[idx] = updated;
+            existing = updated;
+          } catch {
+            // если синонимы заняты — не прерываем восстановление
           }
         }
       }
@@ -1182,7 +1894,7 @@ export async function runImport(
     }
 
     // 2. Категории: все уровни; поиск по полному пути (Уровень1 > Уровень2 > Уровень3); если не найдено — создаём
-    const existingCategoriesTree = await fetchCategories({ includeArchived: true });
+    const existingCategoriesTree = await fetchCategories({ includeArchived: true, fresh: true });
     let existingCategoriesFlat: CategoryFlatWithPath[] = flattenCategoriesWithFullPath(existingCategoriesTree);
     const catRows = data.categories;
     const sortedCats: Array<Record<string, string>> = [];
@@ -1230,6 +1942,9 @@ export async function runImport(
             scope: (str(row.scope) || "BOTH") as CategoryScope,
             icon_name: str(row.icon_name) || null,
             synonyms: str(row.synonyms) ? str(row.synonyms).split(";").filter(Boolean) : [],
+            ...(parseEntitySource(str(row.source))
+              ? { source: parseEntitySource(str(row.source)) }
+              : {}),
           };
           const created = await createCategory(payload);
           categoryIdMap.set(oldId, created.id);
@@ -1242,12 +1957,15 @@ export async function runImport(
             name: created.name,
             parent_id: created.parent_id ?? null,
             full_path: newFullPath,
+            owner_user_id: created.owner_user_id ?? null,
+            enabled: created.enabled !== false,
+            icon_override: created.icon_override ?? null,
           });
           counts.categories += 1;
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           if (msg.includes("same name already exists")) {
-            const refreshed = await fetchCategories({ includeArchived: true });
+            const refreshed = await fetchCategories({ includeArchived: true, fresh: true });
             existingCategoriesFlat = flattenCategoriesWithFullPath(refreshed);
             const found = findExistingCategoryByFullPath(existingCategoriesFlat, fullPath);
             if (found) {
@@ -1262,6 +1980,30 @@ export async function runImport(
           }
         }
       }
+      const flatCat = existingCategoriesFlat.find((c) => c.id === categoryId);
+      const enabledRaw = str(row.enabled).trim().toLowerCase();
+      if (flatCat && (enabledRaw === "true" || enabledRaw === "false")) {
+        const desiredEnabled = enabledRaw !== "false";
+        if (flatCat.enabled !== desiredEnabled) {
+          try {
+            await updateCategoryVisibility(categoryId, desiredEnabled, { cascade: false });
+            flatCat.enabled = desiredEnabled;
+          } catch {
+            // игнорируем ошибку
+          }
+        }
+      }
+      if (flatCat && flatCat.owner_user_id == null && "icon_override" in row) {
+        const desiredIcon = str(row.icon_override).trim() || null;
+        if ((flatCat.icon_override ?? null) !== desiredIcon) {
+          try {
+            await updateCategoryIcon(categoryId, desiredIcon);
+            flatCat.icon_override = desiredIcon;
+          } catch {
+            // игнорируем ошибку
+          }
+        }
+      }
       const archivedAtRaw = str(row.archived_at).trim().slice(0, 10);
       if (/^\d{4}-\d{2}-\d{2}$/.test(archivedAtRaw)) {
         try {
@@ -1273,7 +2015,11 @@ export async function runImport(
     }
 
     // 3. Активы/обязательства (если с такими же реквизитами уже есть — используем существующий)
-    const existingItems = await fetchItems({ includeArchived: true, includeClosed: true });
+    const existingItems = await fetchItems({
+      includeArchived: true,
+      includeClosed: true,
+      fresh: true,
+    });
     const existingItemsFlat = existingItems.map((i) => ({
       id: i.id,
       kind: i.kind,
@@ -1283,6 +2029,9 @@ export async function runImport(
       counterparty_id: i.counterparty_id,
     }));
     const itemRows = data.items;
+    const importableTransactionsForPosition = data.transactions.filter(
+      (r) => !isAutoRecreatedTransaction(r)
+    );
     const sortedItems = [...itemRows].sort((a, b) => {
       const aOpen = num(a.opening_counterparty_item_id);
       const bOpen = num(b.opening_counterparty_item_id);
@@ -1374,6 +2123,9 @@ export async function runImport(
         quantity_units: num(row.quantity_units) ?? null,
         initial_balance_minor: num(row.initial_balance_minor ?? row.initial_value_rub) ?? 0,
         synonyms: str(row.synonyms) ? str(row.synonyms).split(";").filter(Boolean) : [],
+        ...(parseEntitySource(str(row.source))
+          ? { source: parseEntitySource(str(row.source)) }
+          : {}),
       };
       const primaryValueKindRaw = str(row.primary_value_kind).toUpperCase();
       const primaryValueKind =
@@ -1383,6 +2135,47 @@ export async function runImport(
       if (primaryValueKind) payload.primary_value_kind = primaryValueKind;
       const acquisitionValueRub = num(row.acquisition_value_rub);
       if (acquisitionValueRub != null && acquisitionValueRub >= 0) payload.acquisition_value_rub = acquisitionValueRub;
+      const typeCodeLower = typeCode.toLowerCase();
+      const isMoexType = ["securities", "bonds", "etf", "bpif", "pif", "precious_metals"].includes(typeCodeLower);
+      const isCryptoType = typeCodeLower === "crypto";
+      const finalLots = num(row.position_lots);
+      const finalUnits = num(row.quantity_units);
+      const positionDelta =
+        isMoexType || isCryptoType
+          ? computePositionDeltaForItem(oldId, importableTransactionsForPosition)
+          : { lots: 0, units: 0 };
+      const initialLots =
+        finalLots != null ? Math.max(0, Math.round(finalLots - positionDelta.lots)) : null;
+      const initialUnits =
+        finalUnits != null
+          ? Math.max(0, Number((finalUnits - positionDelta.units).toFixed(10)))
+          : null;
+      if (isMoexType) payload.position_lots = initialLots;
+      if (isCryptoType) payload.quantity_units = initialUnits;
+      const opening = deriveOpeningFieldsForImport(
+        row,
+        itemRows,
+        data.transactions,
+        initialLots,
+        initialUnits
+      );
+      if (isMoexType) {
+        if (opening.deals.length > 0) payload.opening_deals = opening.deals;
+        if (opening.openingPriceCents != null && opening.openingPriceCents >= 0) {
+          payload.opening_price_cents = opening.openingPriceCents;
+        }
+        if (typeCodeLower === "bonds") {
+          payload.opening_accint_minor = Math.max(0, opening.openingAccintMinor ?? 0);
+        }
+      } else if (isCryptoType) {
+        if (opening.openingPriceCents != null && opening.openingPriceCents >= 0) {
+          payload.opening_price_cents = opening.openingPriceCents;
+        }
+      }
+      const actualizationRaw = str(row.actualization_frequency).trim().toUpperCase();
+      if (["DAILY", "WEEKLY", "MONTHLY", "SEMIANNUAL", "YEARLY", "NEVER"].includes(actualizationRaw)) {
+        payload.actualization_frequency = actualizationRaw as ItemCreate["actualization_frequency"];
+      }
       const created = await createItem(payload);
       itemIdMap.set(oldId, created.id);
       const closedAtRaw = str(row.closed_at).trim().slice(0, 10);
@@ -1433,6 +2226,7 @@ export async function runImport(
     }
 
     // 5. Планы
+    const closedPlanOldIds = new Map<number, string>();
     const totalPlans = data.plans.length;
     for (let i = 0; i < totalPlans; i++) {
       const row = data.plans[i];
@@ -1452,44 +2246,78 @@ export async function runImport(
         const created = await createPlan(payload);
         planIdMap.set(oldId, created.id);
         counts.plans += 1;
+        const closedAtRaw = str(row.closed_at).trim().slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(closedAtRaw)) {
+          closedPlanOldIds.set(oldId, closedAtRaw);
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         throw new Error(`${msg} (план «${planName}», строка ${i + 1} из ${totalPlans})`);
       }
     }
 
-    // 6. Транзакции (сортируем по дате; родительские транзакции split — перед дочерними)
-    // Транзакции открытия по обязательствам/активам не импортируем — бэкенд создаёт их при создании позиции (createItem).
-    const OPENING_COMMENT_PREFIX = "Открытие: ";
-    const sortedTransactions = sortTransactionsForImport(data.transactions, data.items);
-    const transactionIdMap = new Map<number, number>();
-    const totalTx = sortedTransactions.length;
-    for (let i = 0; i < totalTx; i++) {
-      const row = sortedTransactions[i];
-      report("Транзакции", i + 1, totalTx);
-      const comment = str(row.comment).trim();
-      if (comment.startsWith(OPENING_COMMENT_PREFIX)) continue;
+    // 6. Транзакции. Сначала плановые (чтобы фактические могли сослаться через realizes_planned_id),
+    // затем фактические в хронологическом порядке. Автогенерируемые при создании актива транзакции пропускаем.
+    const importableTransactions = data.transactions.filter(
+      (row) => !isAutoRecreatedTransaction(row)
+    );
+    const sortedTransactions = sortTransactionsForImport(importableTransactions, data.items);
+    const plannedTransactions = sortedTransactions.filter(
+      (row) => (str(row.transaction_type) || "ACTUAL").toUpperCase() === "PLANNED"
+    );
+    const actualTransactions = sortedTransactions.filter(
+      (row) => (str(row.transaction_type) || "ACTUAL").toUpperCase() !== "PLANNED"
+    );
+    const deletedTxJobs: Array<{ newId: number }> = [];
+    const totalTx = plannedTransactions.length + actualTransactions.length;
+    let txProgress = 0;
+
+    const importTransactionRow = async (row: Record<string, string>) => {
+      txProgress += 1;
+      report("Транзакции", txProgress, totalTx);
       const oldTxId = num(row.id);
       const primaryItemId = num(row.primary_item_id);
-      const counterpartyItemId = num(row.counterparty_item_id);
+      const primaryCardItemId = num(row.primary_card_item_id);
+      const selectedPrimaryOldId =
+        primaryCardItemId != null && itemIdMap.has(primaryCardItemId)
+          ? primaryCardItemId
+          : primaryItemId;
+      if (selectedPrimaryOldId == null || !itemIdMap.has(selectedPrimaryOldId)) return;
+      const direction = (str(row.direction) || "EXPENSE") as TransactionDirection;
+      const txType = ((str(row.transaction_type) || "ACTUAL").toUpperCase() === "PLANNED"
+        ? "PLANNED"
+        : "ACTUAL") as TransactionType;
       const counterpartyId = num(row.counterparty_id);
       const categoryId = num(row.category_id);
       const relatedItemId = num(row.related_item_id);
-      if (primaryItemId == null || !itemIdMap.has(primaryItemId)) continue;
-      const resolvedCounterpartyItemId =
-        counterpartyItemId != null && itemIdMap.has(counterpartyItemId)
-          ? itemIdMap.get(counterpartyItemId)!
-          : null;
       const resolvedRelatedItemId =
-        relatedItemId != null && itemIdMap.has(relatedItemId) ? itemIdMap.get(relatedItemId)! : null;
+        direction === "TRANSFER"
+          ? null
+          : relatedItemId != null && itemIdMap.has(relatedItemId)
+            ? itemIdMap.get(relatedItemId)!
+            : null;
+      let resolvedCounterpartyItemId: number | null = null;
+      if (direction === "TRANSFER") {
+        const counterpartyItemId = num(row.counterparty_item_id);
+        const counterpartyCardItemId = num(row.counterparty_card_item_id);
+        const selectedCounterpartyOldId =
+          counterpartyCardItemId != null && itemIdMap.has(counterpartyCardItemId)
+            ? counterpartyCardItemId
+            : counterpartyItemId;
+        if (selectedCounterpartyOldId != null && itemIdMap.has(selectedCounterpartyOldId)) {
+          resolvedCounterpartyItemId = itemIdMap.get(selectedCounterpartyOldId)!;
+        }
+      } else if (num(row.counterparty_item_id) != null) {
+        // legacy/аномалия: для не-переводов counterparty_item_id недопустим
+      }
       const assetLinkTypeRaw = str(row.asset_link_type);
       const assetLinkType = assetLinkTypeRaw
         ? (assetLinkTypeRaw as TransactionCreate["asset_link_type"])
         : undefined;
-      const direction = (str(row.direction) || "EXPENSE") as TransactionDirection;
       const txDate = str(row.transaction_date) || new Date().toISOString().slice(0, 10);
       const amount = num(row.amount) ?? 0;
-      const txRowInfo = `транзакция ${i + 1} из ${totalTx}, дата ${txDate}, сумма ${amount}${comment ? `, комментарий: ${comment.slice(0, 50)}${comment.length > 50 ? "…" : ""}` : ""}`;
+      const comment = str(row.comment);
+      const txRowInfo = `транзакция ${txProgress} из ${totalTx}, дата ${txDate}, сумма ${amount}${comment ? `, комментарий: ${comment.slice(0, 50)}${comment.length > 50 ? "…" : ""}` : ""}`;
       if (direction === "TRANSFER" && resolvedCounterpartyItemId == null) {
         throw new Error(
           `counterparty_item_id is required for TRANSFER (${txRowInfo}). Для перевода должен быть указан контрагентский счёт в файле и он должен быть импортирован.`
@@ -1501,9 +2329,28 @@ export async function runImport(
           ? transactionIdMap.get(parentOldId)!
           : null;
       const isSplitParent = str(row.is_split_parent).toLowerCase() === "true";
+      const rawStatus = str(row.status).trim().toUpperCase();
+      let status: TransactionStatus;
+      if (txType === "PLANNED") {
+        status =
+          rawStatus === "SKIPPED"
+            ? "SKIPPED"
+            : rawStatus === "CONFIRMED"
+              ? "CONFIRMED"
+              : "UNCONFIRMED";
+      } else {
+        status = rawStatus === "UNCONFIRMED" ? "UNCONFIRMED" : "CONFIRMED";
+      }
+      const realizesOldId = num(row.realizes_planned_id);
+      const resolvedRealizesId =
+        txType === "ACTUAL" && realizesOldId != null && transactionIdMap.has(realizesOldId)
+          ? transactionIdMap.get(realizesOldId)!
+          : null;
+      const txPlanOldId = num(row.plan_id);
       const payload: TransactionCreate = {
         transaction_date: txDate,
-        primary_item_id: itemIdMap.get(primaryItemId)!,
+        timezone: str(row.timezone).trim() || null,
+        primary_item_id: itemIdMap.get(selectedPrimaryOldId)!,
         counterparty_item_id: resolvedCounterpartyItemId,
         counterparty_id:
           direction === "TRANSFER"
@@ -1518,16 +2365,16 @@ export async function runImport(
         primary_quantity_units: num(row.primary_quantity_units) ?? null,
         counterparty_quantity_units: num(row.counterparty_quantity_units) ?? null,
         direction,
-        transaction_type: (str(row.transaction_type) || "ACTUAL") as TransactionType,
-        status: "UNCONFIRMED",
+        transaction_type: txType,
+        status,
         category_id:
           direction === "TRANSFER"
             ? null
             : categoryId != null && categoryIdMap.has(categoryId)
               ? categoryIdMap.get(categoryId)!
               : null,
-        comment: str(row.comment) || null,
-        related_item_id: direction === "TRANSFER" ? null : resolvedRelatedItemId,
+        comment: comment || null,
+        related_item_id: resolvedRelatedItemId,
         asset_link_type:
           direction === "TRANSFER"
             ? undefined
@@ -1536,18 +2383,22 @@ export async function runImport(
               : undefined,
         ...(resolvedParentId != null ? { parent_transaction_id: resolvedParentId } : {}),
         ...(isSplitParent ? { is_split_parent: true } : {}),
-        ...(() => {
-          const oldPlanId = num(row.plan_id);
-          if (oldPlanId != null && planIdMap.has(oldPlanId)) {
-            return { plan_id: planIdMap.get(oldPlanId)! };
-          }
-          return {};
-        })(),
+        ...(txPlanOldId != null && planIdMap.has(txPlanOldId)
+          ? { plan_id: planIdMap.get(txPlanOldId)! }
+          : {}),
+        ...(resolvedRealizesId != null ? { realizes_planned_id: resolvedRealizesId } : {}),
+        ...(parseTransactionSource(str(row.source))
+          ? { source: parseTransactionSource(str(row.source)) }
+          : {}),
       };
       try {
         const created = await createTransaction(payload);
         if (oldTxId != null) transactionIdMap.set(oldTxId, created.id);
         counts.transactions += 1;
+        const deletedRaw = str(row.deleted_at).trim();
+        if (/^\d{4}-\d{2}-\d{2}/.test(deletedRaw)) {
+          deletedTxJobs.push({ newId: created.id });
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         throw new Error(
@@ -1558,6 +2409,32 @@ export async function runImport(
             : msg
         );
       }
+    };
+
+    for (const row of plannedTransactions) {
+      await importTransactionRow(row);
+    }
+    for (const row of actualTransactions) {
+      await importTransactionRow(row);
+    }
+    // Мягко удаляем транзакции, помеченные в экспорте как удалённые.
+    for (const job of deletedTxJobs) {
+      try {
+        await deleteTransaction(job.newId);
+      } catch {
+        // игнорируем ошибку удаления
+      }
+    }
+
+    // Закрытые планы закрываем после импорта транзакций (иначе к закрытому плану нельзя привязать операции).
+    for (const [oldPlanId, closedDate] of closedPlanOldIds) {
+      const newPlanId = planIdMap.get(oldPlanId);
+      if (newPlanId == null) continue;
+      try {
+        await updatePlanClosedAt(newPlanId, closedDate);
+      } catch {
+        // игнорируем ошибку
+      }
     }
 
     // 7. Бюджеты
@@ -1565,6 +2442,7 @@ export async function runImport(
     for (let i = 0; i < totalGoals; i++) {
       const row = data.goals[i];
       report("Бюджеты", i + 1, totalGoals);
+      const oldBudgetId = num(row.id);
       const categoryId = num(row.category_id);
       if (categoryId == null || !categoryIdMap.has(categoryId)) continue;
       const payload: BudgetCreate = {
@@ -1574,8 +2452,13 @@ export async function runImport(
         custom_end_date: str(row.custom_end_date) || null,
         category_id: categoryIdMap.get(categoryId)!,
         amount: num(row.amount) ?? 0,
+        currency_code: str(row.currency_code) || "RUB",
+        ...(str(row.source).trim()
+          ? { source: str(row.source).trim().toUpperCase() === "AI" ? "AI" : "MANUAL" }
+          : {}),
       };
       const created = await createBudget(payload);
+      if (oldBudgetId != null) budgetIdMap.set(oldBudgetId, created.id);
       if (str(row.status_reminders_enabled).toLowerCase() === "false") {
         try {
           await updateBudgetReminders(created.id, false);
@@ -1620,6 +2503,55 @@ export async function runImport(
       }
     }
 
+    // 9. Срезы плана (с пересчётом ссылок на новые id планов/транзакций/бюджетов/категорий)
+    const snapshotRows = data.planSnapshots ?? [];
+    const snapshotItems: PlanSnapshotImportItem[] = [];
+    for (const row of snapshotRows) {
+      const asOf = str(row.as_of).trim();
+      const reasonRaw = str(row.reason).trim();
+      const reason =
+        reasonRaw === "period_start" || reasonRaw === "on_change" || reasonRaw === "manual"
+          ? reasonRaw
+          : null;
+      if (!asOf || !reason) continue;
+      const payloadRaw = str(row.payload).trim();
+      if (!payloadRaw) continue;
+      let payloadJson: Record<string, unknown>;
+      try {
+        const parsed = JSON.parse(payloadRaw);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+        payloadJson = parsed as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      const remapped = remapSnapshotPayload(payloadJson, {
+        plan: planIdMap,
+        transaction: transactionIdMap,
+        budget: budgetIdMap,
+        category: categoryIdMap,
+      });
+      const periodTypeRaw = str(row.period_type).trim().toUpperCase();
+      const periodType =
+        periodTypeRaw === "WEEKLY" || periodTypeRaw === "MONTHLY" || periodTypeRaw === "YEARLY"
+          ? (periodTypeRaw as "WEEKLY" | "MONTHLY" | "YEARLY")
+          : null;
+      snapshotItems.push({
+        as_of: asOf,
+        reason,
+        period_type: reason === "period_start" ? periodType : null,
+        period_key: reason === "period_start" ? str(row.period_key).trim() || null : null,
+        label: str(row.label).trim() || null,
+        comment: str(row.comment).trim() || null,
+        payload: remapped,
+      });
+    }
+    if (snapshotItems.length > 0) {
+      report("Срезы планов", 1, 1);
+      const res = await importPlanSnapshots(snapshotItems);
+      counts.planSnapshots = res.imported ?? snapshotItems.length;
+    }
+
+    invalidateReferenceCache("all");
     report("Готово", 1, 1);
     return { success: true, counts };
   } catch (err) {

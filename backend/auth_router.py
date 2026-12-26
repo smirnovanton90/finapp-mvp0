@@ -271,15 +271,12 @@ def prepare_provider_link(
         raise HTTPException(status_code=404)
     if not (settings.vk_id_client_id if provider == "vk" else settings.yandex_client_id):
         raise _auth_error(503, "PROVIDER_DISABLED", "Привязка этого способа входа недоступна.")
-    if user.password_hash:
-        _require_current_password(db, user, payload.password or "")
-    else:
-        if user.yandex_id and not settings.yandex_client_id:
-            raise _auth_error(503, "PROVIDER_DISABLED", "Подтверждение профиля Яндекса недоступно.")
-        token = verify_access_token(authorization.removeprefix("Bearer ").strip())
-        issued_at = token["exp"] - AUTH_TOKEN_TTL_SECONDS
-        if utcnow().timestamp() - issued_at > 600:
-            raise _auth_error(428, "LINK_REAUTH_REQUIRED", "Выйдите и снова войдите в текущий профиль перед привязкой.")
+    if user.yandex_id and not settings.yandex_client_id:
+        raise _auth_error(503, "PROVIDER_DISABLED", "Подтверждение профиля Яндекса недоступно.")
+    token = verify_access_token(authorization.removeprefix("Bearer ").strip())
+    issued_at = token["exp"] - AUTH_TOKEN_TTL_SECONDS
+    if utcnow().timestamp() - issued_at > 600:
+        raise _auth_error(428, "LINK_REAUTH_REQUIRED", "Войдите в профиль заново и повторите подключение.")
     expires = int(utcnow().timestamp()) + 600
     return {"grant": f"{expires}.{_link_signature(user, provider, expires)}"}
 

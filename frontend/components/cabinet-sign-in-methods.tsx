@@ -11,8 +11,7 @@ import { TextField } from "@/components/ui/form-field";
 import { fetchUserMe, type UserMeOut } from "@/lib/api";
 import { unlinkProvider } from "@/lib/auth-api";
 import { ACCOUNT_LINK_PATH } from "@/lib/account-link-path";
-import { ACTIVE_TEXT_DARK, RED, RED_FILL } from "@/lib/colors";
-import { cn } from "@/lib/utils";
+import { ACCENT_FILL_LIGHT_SOLID, ACTIVE_TEXT_DARK, RED, RED_FILL } from "@/lib/colors";
 
 const LABELS = { vk: "VK", yandex: "Яндекс" } as const;
 type Provider = keyof typeof LABELS;
@@ -23,12 +22,10 @@ type Notice = { kind: "status" | "error"; title?: string; text: string };
 const PROVIDER_BRAND = {
   yandex: {
     background: "linear-gradient(135deg, #7F1709 0%, #C9280F 55%, #FC3F1D 100%)",
-    mutedBackground: "linear-gradient(135deg, #3A2828 0%, #4C2B28 55%, #5C312B 100%)",
     Icon: YandexIdIcon,
   },
   vk: {
     background: "linear-gradient(135deg, #0043A8 0%, #0077FF 55%, #57A9FF 100%)",
-    mutedBackground: "linear-gradient(135deg, #1E2A40 0%, #233552 55%, #284269 100%)",
     Icon: VkIdIcon,
   },
 } as const;
@@ -122,11 +119,11 @@ export function CabinetSignInMethods({ profile, onUpdated }: {
         setNotice({ kind: "status", text: `${LABELS[provider]} отключён.` });
         setOperation(null);
       } else {
-        const response = await accountLink({ action: "prepare", provider, password: currentPassword });
-        if (response.status === 401) throw new Error(hasPassword
+        const response = await accountLink({ action: "prepare", provider });
+        if (response.status === 401) throw new Error(isUnlink && hasPassword
           ? "Проверьте текущий пароль и войдите в профиль снова, если сессия истекла."
-          : "Войдите в текущий профиль снова и повторите подключение.");
-        if (response.status === 428) throw new Error("Выйдите и снова войдите в текущий профиль перед привязкой.");
+          : "Войдите в текущий профиль заново и повторите действие.");
+        if (response.status === 428) throw new Error("Войдите в профиль заново и повторите подключение.");
         if (response.status === 429) throw new Error("Слишком много попыток. Попробуйте позже.");
         if (!response.ok) {
           const error = await response.json().catch(() => null);
@@ -157,11 +154,9 @@ export function CabinetSignInMethods({ profile, onUpdated }: {
     const otherLinked = Boolean(otherProvider === "vk" ? profile.vk_linked : profile.yandex_linked);
     const canUnlink = otherLinked || canSignInWithPassword;
     const unlinkNeedsPassword = !otherLinked;
-    const activeOperation: Operation = linked ? unlinkOperation(provider) : provider;
-    const directVkLink = provider === "vk" && !linked && !hasPassword;
-    const expanded = operation === activeOperation;
-    const unlinkPasswordRequired = expanded && unlinkNeedsPassword;
-    const passwordRequired = operation === activeOperation && (linked ? unlinkPasswordRequired : hasPassword);
+    const activeOperation: Operation = unlinkOperation(provider);
+    const expanded = linked && operation === activeOperation;
+    const passwordRequired = expanded && unlinkNeedsPassword;
     const brand = PROVIDER_BRAND[provider];
     const BrandIcon = brand.Icon;
     const toggleOperation = () => {
@@ -169,20 +164,25 @@ export function CabinetSignInMethods({ profile, onUpdated }: {
       setPassword("");
       setNotice(null);
     };
+    const connectProvider = () => {
+      setOperation(null);
+      setNotice(null);
+      void runOperation(provider, "");
+    };
 
     return (
       <div
         key={provider}
         className="space-y-3 rounded-[10px] p-4"
-        style={{ background: linked ? brand.background : brand.mutedBackground }}
+        style={linked ? { background: brand.background } : { backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
       >
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
           <div className="flex min-w-0 items-center gap-3">
-            <BrandIcon className={cn("size-10 shrink-0", !linked && "opacity-75")} />
+            <BrandIcon className="size-10 shrink-0" />
             <div className="min-w-0 space-y-1">
               <p
                 className="flex items-center gap-2 text-[22px] font-semibold leading-[23px] tracking-[-0.3px] md:text-2xl md:font-medium md:leading-normal md:tracking-normal"
-                style={{ color: linked ? "#FFFFFF" : "rgba(255, 255, 255, 0.85)" }}
+                style={{ color: linked ? "#FFFFFF" : ACTIVE_TEXT_DARK }}
               >
                 <span className="min-w-0">{LABELS[provider]}</span>
                 {linked && (
@@ -232,12 +232,7 @@ export function CabinetSignInMethods({ profile, onUpdated }: {
                 className="h-11 w-full shrink-0 rounded-lg border-0 px-5 text-sm sm:w-auto"
                 disabled={pending || available?.[provider] === false}
                 aria-label={`Подключить ${LABELS[provider]}`}
-                aria-expanded={directVkLink ? undefined : expanded}
-                onClick={directVkLink ? () => {
-                  setOperation(null);
-                  setNotice(null);
-                  void runOperation("vk", "");
-                } : toggleOperation}
+                onClick={connectProvider}
               >
                 <Image
                   src="/images/navigation/add.png"
@@ -254,18 +249,11 @@ export function CabinetSignInMethods({ profile, onUpdated }: {
         </div>
         {expanded && (
           <form className="flex flex-col gap-3" onSubmit={submit} style={{ color: "#FFFFFF" }}>
-            {operation === provider && provider === "yandex" && (
-              <p className="text-sm">
-                Подтвердите вход через {LABELS[provider]}. Если этот вход уже связан с другим профилем ФИНАТИК, сначала войдите в тот профиль и удалите его.
-              </p>
-            )}
-            {operation === unlinkOperation(provider) && (
-              <p className="text-sm">
-                {unlinkNeedsPassword
-                  ? "После отключения останется вход по почте и паролю. Для подтверждения введите текущий пароль."
-                  : `После отключения останется вход через ${LABELS[otherProvider]}. Пароль не требуется.`}
-              </p>
-            )}
+            <p className="text-sm">
+              {unlinkNeedsPassword
+                ? "После отключения останется вход по почте и паролю. Для подтверждения введите текущий пароль."
+                : `После отключения останется вход через ${LABELS[otherProvider]}. Пароль не требуется.`}
+            </p>
             {passwordRequired && (
               <TextField
                 type="password"
@@ -283,9 +271,7 @@ export function CabinetSignInMethods({ profile, onUpdated }: {
                 className="rounded-lg border-0 text-sm"
                 disabled={pending || (passwordRequired && !password)}
               >
-                {operation === unlinkOperation(provider)
-                  ? `Отключить ${LABELS[provider]}`
-                  : `Продолжить через ${LABELS[provider]}`}
+                Отключить {LABELS[provider]}
               </Button>
               <Button
                 type="button"

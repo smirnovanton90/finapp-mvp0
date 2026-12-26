@@ -278,7 +278,7 @@ class EmailAuthTests(unittest.TestCase):
         ):
             result = self.client.post("/auth/vk/exchange", json=payload)
             self.assertEqual(result.status_code, 409, result.text)
-            grant = self.client.post("/users/me/vk/prepare", json={"password": PASSWORD}, headers=headers)
+            grant = self.client.post("/users/me/vk/prepare", json={}, headers=headers)
             self.assertEqual(grant.status_code, 200, grant.text)
             result = self.client.post(
                 "/users/me/vk/link", json={**payload, "grant": grant.json()["grant"]}, headers=headers

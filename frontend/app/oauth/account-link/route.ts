@@ -26,7 +26,7 @@ export async function POST(request: NextRequest) {
   const result = await fetch(`${BACKEND_BASE}/users/me/${provider}/prepare`, {
     method: "POST",
     headers,
-    body: JSON.stringify({ password: payload.password }),
+    body: JSON.stringify({}),
     signal: AbortSignal.timeout(20000),
   }).catch(() => failure(502, "Сервер привязки временно недоступен. Попробуйте позже."));
   if (!result.ok) {

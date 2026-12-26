@@ -225,7 +225,7 @@ function ToastCard({
     <div
       role={toast.variant === "error" ? "alert" : "status"}
       aria-live={toast.variant === "error" ? "assertive" : "polite"}
-      className="toast-enter pointer-events-auto relative flex w-full max-w-[460px] items-start gap-3 overflow-hidden rounded-[14px] border py-3 pl-3.5 pr-1.5 shadow-[0_18px_54px_rgba(0,0,0,0.5)] backdrop-blur-2xl"
+      className="toast-enter pointer-events-auto relative flex w-full max-w-[460px] items-start gap-3 overflow-hidden rounded-[14px] border px-3.5 py-3 shadow-[0_18px_54px_rgba(0,0,0,0.5)] backdrop-blur-2xl"
       style={{
         backgroundColor: isDark ? "rgba(25, 23, 50, 0.9)" : "rgba(255, 255, 255, 0.95)",
         borderColor: isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(0, 0, 0, 0.08)",
@@ -278,8 +278,8 @@ function ToastCard({
         onClick={onDismiss}
         className={cn(
           // Как у IconButton в модалках приложения: 32×32, скругление 9px.
-          // self-center — кнопка по центру карточки по вертикали.
-          "h-8 w-8 shrink-0 self-center rounded-[9px]",
+          // mt-1 выравнивает центр кнопки по центру левой иконки 36×36 (mt-0.5).
+          "mt-1 h-8 w-8 shrink-0 rounded-[9px]",
           "bg-transparent shadow-xs hover:bg-input/20 dark:bg-input/30 dark:hover:bg-input/50",
           "text-[rgba(197,191,241,0.6)]"
         )}

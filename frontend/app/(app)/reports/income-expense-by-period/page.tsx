@@ -58,6 +58,7 @@ import {
   getCurrencyRateForDate,
 } from "@/lib/currency";
 import { useBaseCurrency } from "@/components/base-currency-context";
+import { CurrencyChip } from "@/components/currency-chip";
 import { useAccountingStart } from "@/components/accounting-start-context";
 import { FilterSectionTitle } from "@/components/filter-section-title";
 import { MobileCardPress } from "@/components/mobile-card-press";
@@ -562,6 +563,7 @@ function ReportCategoryTree({
   linkPeriodRange: { startKey: string; endKey: string } | null;
   linkBucket: CashflowPresetBucket;
 }) {
+  const { baseCurrency } = useBaseCurrency();
   if (nodes.length === 0) return null;
   const amountColor = direction === "INCOME" ? GREEN : RED;
   const totalForNode = (node: CategoryNode) =>
@@ -606,23 +608,23 @@ function ReportCategoryTree({
             <span className="min-w-0 flex-1 truncate text-base leading-5 text-white/60">
               {node.name}
             </span>
-            <span
-              className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-base font-medium leading-5 tabular-nums"
-              style={{ color: amountColor }}
-            >
-              {values.length === 2 ? (
-                <>
+            <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-base font-medium leading-5 tabular-nums">
+              <span className="inline-flex items-center gap-1.5" style={{ color: amountColor }}>
+                {values.length === 2 ? (
+                  <>
+                    <span>{formatCategoryValue(values[0] ?? 0)}</span>
+                    <ArrowRight
+                      className="size-3 shrink-0 opacity-70"
+                      strokeWidth={1.8}
+                      aria-hidden
+                    />
+                    <span>{formatCategoryValue(values[1] ?? 0)}</span>
+                  </>
+                ) : (
                   <span>{formatCategoryValue(values[0] ?? 0)}</span>
-                  <ArrowRight
-                    className="size-3 shrink-0 opacity-70"
-                    strokeWidth={1.8}
-                    aria-hidden
-                  />
-                  <span>{formatCategoryValue(values[1] ?? 0)}</span>
-                </>
-              ) : (
-                <span>{formatCategoryValue(values[0] ?? 0)}</span>
-              )}
+                )}
+              </span>
+              <CurrencyChip code={baseCurrency} className="shrink-0" />
             </span>
           </>
         );
@@ -2420,7 +2422,7 @@ export default function IncomeExpenseDynamicsPage() {
       const list = inputsByPeriod.get(matchedPeriod.periodKey) ?? [];
       list.push({
         id: budget.id,
-        amount: budget.amount,
+        amount: budget.amount_base ?? budget.amount,
         factRubCents: progressById.get(budget.id) ?? 0,
         topLevelLabel: topLabelOf(budget.category_id),
         direction,
@@ -3894,6 +3896,15 @@ export default function IncomeExpenseDynamicsPage() {
     );
   };
 
+  const renderAmountValue = (value: number | null) => (
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+      <span>{value == null ? "–" : formatSignedValue(value, formatRub)}</span>
+      {value != null && baseCurrency ? (
+        <CurrencyChip code={baseCurrency} className="shrink-0" />
+      ) : null}
+    </span>
+  );
+
   const renderAmountFlow = (
     values: (number | null)[],
     positiveIsGood: boolean
@@ -3908,27 +3919,19 @@ export default function IncomeExpenseDynamicsPage() {
     if (values.length === 2) {
       return (
         <>
-          <span className="whitespace-nowrap">
-            {values[0] == null ? "–" : formatSignedValue(values[0], formatRub)}
-          </span>
+          {renderAmountValue(values[0])}
           <ArrowRight
             className="size-3.5 shrink-0 opacity-80"
             strokeWidth={1.8}
             aria-hidden
           />
-          <span className="whitespace-nowrap">
-            {values[1] == null ? "–" : formatSignedValue(values[1], formatRub)}
-          </span>
+          {renderAmountValue(values[1])}
           {renderGrowthBadge(percent, positiveIsGood)}
         </>
       );
     }
     if (values.length === 1) {
-      return (
-        <span className="whitespace-nowrap">
-          {values[0] == null ? "–" : formatSignedValue(values[0], formatRub)}
-        </span>
-      );
+      return renderAmountValue(values[0]);
     }
     return null;
   };

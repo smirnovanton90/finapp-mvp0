@@ -397,6 +397,210 @@ class PlansBaseCurrencyTest(unittest.TestCase):
         engine.dispose()
 
 
+class GoalCurrencyValidationTest(unittest.TestCase):
+    def test_validate_goal_currency_normalizes_and_checks_db(self):
+        from fastapi import HTTPException
+        from goals import _validate_goal_currency
+        from schemas import GoalCreate
+
+        class _Query:
+            def __init__(self, exists: bool):
+                self.exists = exists
+
+            def filter(self, *_args):
+                return self
+
+            def first(self):
+                return object() if self.exists else None
+
+        class _Db:
+            def __init__(self, exists: bool):
+                self.exists = exists
+
+            def query(self, *_args):
+                return _Query(self.exists)
+
+        self.assertEqual(_validate_goal_currency(_Db(False), "rub"), "RUB")
+        self.assertEqual(_validate_goal_currency(_Db(True), "usd"), "USD")
+        with self.assertRaises(HTTPException):
+            _validate_goal_currency(_Db(False), "ZZZ")
+
+        data = GoalCreate(
+            name="Бюджет",
+            period="MONTHLY",
+            category_id=1,
+            amount_rub=100,
+            currency_code="usd",
+        )
+        self.assertEqual(data.currency_code, "USD")
+
+
+class GoalProgressBaseCurrencyTest(unittest.TestCase):
+    def test_progress_returns_goal_currency_and_base_currency(self):
+        import goals as goals_module
+
+        goal = SimpleNamespace(
+            id=5,
+            user_id=1,
+            name="Бюджет",
+            period="MONTHLY",
+            category_id=1,
+            amount_rub=100_000,
+            currency_code="USD",
+            created_at=datetime(2026, 1, 1),
+            deleted_at=None,
+            custom_start_date=None,
+            custom_end_date=None,
+        )
+
+        class _FakeScalars:
+            def scalars(self):
+                return [goal]
+
+        class _FakeQuery:
+            def __init__(self, rows):
+                self._rows = rows
+
+            def all(self):
+                return self._rows
+
+            def __iter__(self):
+                return iter(self._rows)
+
+        class _FakeDb:
+            def execute(self, _stmt):
+                return _FakeScalars()
+
+            def query(self, *cols):
+                if len(cols) == 2:
+                    return _FakeQuery(
+                        [SimpleNamespace(id=1, scope="EXPENSE")]
+                    )
+                return _FakeQuery([])
+
+        user = SimpleNamespace(
+            id=1,
+            timezone="Europe/Moscow",
+            timezone_auto=False,
+            base_currency="RUB",
+        )
+
+        def fake_buckets(_db, _user, _zone, _start, _end, target_currency, _cats=None):
+            if target_currency == "USD":
+                return {1: {date(2026, 12, 10): {"EXPENSE": 100_000}}}
+            return {1: {date(2026, 12, 10): {"EXPENSE": 800_000}}}
+
+        class _FixedDatetime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 12, 20, 12, tzinfo=tz)
+
+        with (
+            patch.object(
+                goals_module, "_category_descendants", return_value={1: {1}}
+            ),
+            patch.object(
+                goals_module, "_load_buckets_in_currency", side_effect=fake_buckets
+            ),
+            patch.object(goals_module, "datetime", _FixedDatetime),
+        ):
+            rows = goals_module.goal_progress(
+                include_deleted=False,
+                include_history=False,
+                db=_FakeDb(),
+                user=user,
+            )
+
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row.currency_code, "USD")
+        self.assertEqual(row.base_currency, "RUB")
+        self.assertEqual(row.amount_cents, 100_000)
+        self.assertEqual(row.rub_cents, 800_000)
+
+
+class GoalHistoryBaseCurrencyTest(unittest.TestCase):
+    def test_history_returns_native_and_base_plan_and_fact(self):
+        import goals as goals_module
+        from models import Goal
+
+        goal = SimpleNamespace(
+            id=5,
+            user_id=1,
+            name="Бюджет",
+            period="MONTHLY",
+            category_id=1,
+            amount_rub=100_000,
+            currency_code="USD",
+            created_at=datetime(2026, 12, 1),
+            deleted_at=None,
+            custom_start_date=None,
+            custom_end_date=None,
+        )
+
+        class _GoalQuery:
+            def filter(self, *_args):
+                return self
+
+            def first(self):
+                return goal
+
+        class _ScopeQuery:
+            def filter(self, *_args):
+                return self
+
+            def scalar(self):
+                return "EXPENSE"
+
+        class _FakeDb:
+            def query(self, *cols):
+                if cols and cols[0] is Goal:
+                    return _GoalQuery()
+                return _ScopeQuery()
+
+        user = SimpleNamespace(
+            id=1,
+            timezone="Europe/Moscow",
+            timezone_auto=False,
+            base_currency="RUB",
+        )
+
+        def fake_buckets(_db, _user, _zone, _start, _end, target_currency, _cats=None):
+            if target_currency == "USD":
+                return {1: {date(2026, 12, 10): {"EXPENSE": 100_000}}}
+            return {1: {date(2026, 12, 10): {"EXPENSE": 800_000}}}
+
+        class _FixedDatetime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 12, 20, 12, tzinfo=tz)
+
+        with (
+            patch.object(
+                goals_module, "_category_descendants", return_value={1: {1}}
+            ),
+            patch.object(goals_module, "_budget_amount_timeline", return_value=[]),
+            patch.object(
+                goals_module, "_load_buckets_in_currency", side_effect=fake_buckets
+            ),
+            patch.object(goals_module, "_goal_amount_base", return_value=800_000),
+            patch.object(goals_module, "datetime", _FixedDatetime),
+        ):
+            out = goals_module.goal_history(goal_id=5, db=_FakeDb(), user=user)
+
+        self.assertEqual(out.currency_code, "USD")
+        self.assertEqual(out.base_currency, "RUB")
+        self.assertEqual(len(out.periods), 1)
+        period = out.periods[0]
+        self.assertEqual(period.start_date, date(2026, 12, 1))
+        self.assertEqual(period.end_date, date(2026, 12, 31))
+        self.assertEqual(period.plan_amount, 100_000)
+        self.assertEqual(period.plan_rub, 800_000)
+        self.assertEqual(period.amount_cents, 100_000)
+        self.assertEqual(period.rub_cents, 800_000)
+        self.assertTrue(period.is_current)
+
+
 class PlanSnapshotCompareBaseCurrencyTest(unittest.TestCase):
     def test_compare_plans_section_reports_base_currency_totals(self):
         db = _fx_db([("2026-12-02", "USD", 80.0), ("2026-12-03", "USD", 80.0)])

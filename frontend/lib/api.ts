@@ -642,11 +642,13 @@ export type BudgetOut = {
   custom_start_date: string | null;
   custom_end_date: string | null;
   category_id: number;
-  /** Сумма бюджета в базовой валюте пользователя (минорные единицы). */
+  /** Сумма бюджета в валюте бюджета (минорные единицы). */
   amount: number;
   /** Исходная сумма бюджета в его валюте (минорные единицы), как хранится на бэкенде. */
   amount_rub?: number;
-  /** Валюта, в которой сумма бюджета хранится на бэкенде. */
+  /** Сумма бюджета в базовой валюте пользователя (минорные единицы). */
+  amount_base?: number;
+  /** Валюта, в которой создан и хранится бюджет. */
   currency_code?: string;
   /** Базовая валюта отображения. */
   base_currency?: string;
@@ -1993,9 +1995,16 @@ function mapReceiptRecognizeFromApi(raw: unknown): ReceiptRecognizeOut {
 
 function mapBudgetFromApi(raw: unknown): BudgetOut {
   const r = raw as Record<string, unknown>;
+  const storedAmount = (r.amount_rub ?? r.amount) as number;
   return {
     ...r,
-    amount: (r.amount_base ?? r.amount ?? r.amount_rub) as number,
+    amount: storedAmount,
+    amount_rub: storedAmount,
+    amount_base: (r.amount_base ?? storedAmount) as number,
+    currency_code:
+      typeof r.currency_code === "string" && r.currency_code
+        ? r.currency_code.toUpperCase()
+        : "RUB",
   } as BudgetOut;
 }
 /** @deprecated используйте mapBudgetFromApi */
@@ -2900,24 +2909,37 @@ export const fetchGoals = fetchBudgets;
 export type BudgetProgressPeriod = {
   start_date: string;
   end_date: string;
+  /** Факт в базовой валюте пользователя (legacy-имя поля). */
   rub_cents: number;
+  /** Факт в валюте бюджета. */
+  amount_cents?: number;
 };
 /** @deprecated используйте BudgetProgressPeriod */
 export type GoalProgressPeriod = BudgetProgressPeriod;
 
 export type BudgetProgress = {
   goal_id: number;
+  /** Валюта, в которой создан бюджет. */
+  currency_code?: string;
+  base_currency?: string;
+  /** Факт в базовой валюте пользователя (legacy-имя поля). */
   rub_cents: number;
+  /** Факт в валюте бюджета. */
+  amount_cents?: number;
   history: BudgetProgressPeriod[];
 };
 
 export type BudgetHistoryPeriod = {
   start_date: string;
   end_date: string;
-  /** Лимит, который действовал в периоде, в копейках. */
+  /** Лимит, который действовал в периоде, в базовой валюте (legacy-имя поля). */
   plan_rub: number;
-  /** Факт по категории за период, в копейках. */
+  /** Лимит в валюте бюджета. */
+  plan_amount?: number;
+  /** Факт по категории за период, в базовой валюте (legacy-имя поля). */
   rub_cents: number;
+  /** Факт по категории за период, в валюте бюджета. */
+  amount_cents?: number;
   is_current: boolean;
 };
 /** @deprecated используйте BudgetProgress */

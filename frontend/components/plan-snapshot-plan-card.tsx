@@ -351,33 +351,35 @@ export function PlanSnapshotPlanCard({
                           </p>
                         </div>
                       </div>
-                      <span className="flex shrink-0 items-center gap-1.5">
-                        <span
-                          className="text-sm font-medium tabular-nums leading-4"
-                          style={{
-                            color:
-                              highlightStyle?.color ??
-                              (status === "realized"
-                                ? GREEN_TRANSACTION
-                                : status === "overdue"
-                                  ? RED
-                                  : ACTIVE_TEXT_DARK),
-                          }}
-                        >
-                          {formatAmount(
-                            tx.amount_base_minor != null
-                              ? tx.amount_base_minor
-                              : tx.amount_minor
-                          )}
+                      <span className="flex shrink-0 flex-col items-end gap-0.5">
+                        <span className="flex items-center gap-1.5">
+                          <span
+                            className="text-sm font-medium tabular-nums leading-4"
+                            style={{
+                              color:
+                                highlightStyle?.color ??
+                                (status === "realized"
+                                  ? GREEN_TRANSACTION
+                                  : status === "overdue"
+                                    ? RED
+                                    : ACTIVE_TEXT_DARK),
+                            }}
+                          >
+                            {formatAmount(tx.amount_minor)}
+                          </span>
+                          <CurrencyChip
+                            code={tx.currency || "RUB"}
+                            className="shrink-0"
+                          />
                         </span>
-                        <CurrencyChip
-                          code={
-                            tx.amount_base_minor != null
-                              ? baseCurrency
-                              : tx.currency || "RUB"
-                          }
-                          className="shrink-0"
-                        />
+                        {tx.amount_base_minor != null &&
+                        (tx.currency || "RUB").toUpperCase() !==
+                          baseCurrency.toUpperCase() ? (
+                          <span className="flex items-center gap-1.5 text-[11px] tabular-nums" style={{ color: MUTED }}>
+                            <span>{formatAmount(tx.amount_base_minor)}</span>
+                            <CurrencyChip code={baseCurrency} className="shrink-0" />
+                          </span>
+                        ) : null}
                       </span>
                     </div>
                   );

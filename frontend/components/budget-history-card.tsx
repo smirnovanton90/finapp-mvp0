@@ -22,6 +22,8 @@ const MUTED = "rgba(255,255,255,0.55)";
 type BudgetHistoryCardProps = {
   period: BudgetPeriod;
   periods: BudgetHistoryPeriod[];
+  /** Валюта, в которой создан бюджет. */
+  currencyCode?: string;
   isIncome: boolean;
   unavailable?: boolean;
 };
@@ -29,10 +31,13 @@ type BudgetHistoryCardProps = {
 export function BudgetHistoryCard({
   period,
   periods,
+  currencyCode = "RUB",
   isIncome,
   unavailable = false,
 }: BudgetHistoryCardProps) {
   const { baseCurrency } = useBaseCurrency();
+  const goalCurrency = (currencyCode || "RUB").toUpperCase();
+  const showBaseConversion = goalCurrency !== (baseCurrency || "RUB").toUpperCase();
   const tone = isIncome ? "income" : "expense";
 
   return (
@@ -54,10 +59,12 @@ export function BudgetHistoryCard({
       ) : (
         <div className="flex flex-col">
           {periods.map((item, index) => {
+            const fact = item.amount_cents ?? item.rub_cents;
+            const plan = item.plan_amount ?? item.plan_rub;
             const ratio =
-              item.plan_rub > 0
-                ? item.rub_cents / item.plan_rub
-                : item.rub_cents > 0
+              plan > 0
+                ? fact / plan
+                : fact > 0
                   ? Number.POSITIVE_INFINITY
                   : 0;
             const barColor = getGoalProgressColor(
@@ -74,7 +81,7 @@ export function BudgetHistoryCard({
                 key={`${item.start_date}-${item.end_date}`}
                 className={cn("space-y-1.5", index > 0 && "mt-3 border-t border-white/10 pt-3")}
               >
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-col gap-2">
                   <span className="flex min-w-0 items-baseline gap-2">
                     <span
                       className="truncate text-base font-medium leading-5"
@@ -91,24 +98,50 @@ export function BudgetHistoryCard({
                       </span>
                     ) : null}
                   </span>
-                  <span className="inline-flex shrink-0 items-center gap-1.5">
-                    <CurrencyChip code={baseCurrency} tone={tone} />
-                    <span
-                      className="text-base font-medium leading-5 tabular-nums"
-                      style={{ color: barColor }}
-                    >
-                      {formatAmount(item.rub_cents)}
+                  <div className="flex w-full min-w-0 items-center justify-between gap-2">
+                    <span className="inline-flex min-w-0 items-center gap-1.5">
+                      <span
+                        className="text-base font-medium leading-5 tabular-nums"
+                        style={{ color: barColor }}
+                      >
+                        {formatAmount(fact)}
+                      </span>
+                      <span className="text-sm font-medium" style={{ color: MUTED }}>
+                        /
+                      </span>
+                      <span
+                        className="text-base font-medium leading-5 tabular-nums"
+                        style={{ color: ACTIVE_TEXT_DARK }}
+                      >
+                        {formatAmount(plan)}
+                      </span>
+                      <CurrencyChip
+                        code={goalCurrency}
+                        tone={tone}
+                        className="w-11 shrink-0 px-0"
+                      />
                     </span>
-                    <span className="text-sm font-medium" style={{ color: MUTED }}>
-                      /
-                    </span>
-                    <span
-                      className="text-base font-medium leading-5 tabular-nums"
-                      style={{ color: ACTIVE_TEXT_DARK }}
-                    >
-                      {formatAmount(item.plan_rub)}
-                    </span>
-                  </span>
+                    {showBaseConversion ? (
+                      <span
+                        className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[7px] px-2 py-0.5 text-sm font-medium leading-5 tabular-nums"
+                        style={{ backgroundColor: "rgba(255,255,255,0.06)" }}
+                      >
+                        <span className="inline-flex items-center gap-1.5" style={{ opacity: 0.65 }}>
+                          <span style={{ color: barColor }}>
+                            {formatAmount(item.rub_cents)}
+                          </span>
+                          <span style={{ color: MUTED }}>/</span>
+                          <span style={{ color: ACTIVE_TEXT_DARK }}>
+                            {formatAmount(item.plan_rub)}
+                          </span>
+                        </span>
+                        <CurrencyChip
+                          code={baseCurrency}
+                          className="w-11 shrink-0 px-0"
+                        />
+                      </span>
+                    ) : null}
+                  </div>
                 </div>
                 <GoalProgressBar
                   progress={ratio}

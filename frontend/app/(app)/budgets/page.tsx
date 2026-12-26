@@ -9,6 +9,7 @@ import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAccountingStart } from "@/components/accounting-start-context";
 import { useBaseCurrency } from "@/components/base-currency-context";
+import { CurrencySelectField } from "@/components/currency-select-field";
 import { Gauge } from "lucide-react";
 
 import { ConfirmModal } from "@/components/confirm-modal";
@@ -39,10 +40,12 @@ import {
   fetchBudgetProgress,
   fetchAllTransactionsPaged,
   fetchCounterparties,
+  fetchCurrencies,
   BudgetCreate,
   BudgetOut,
   BudgetPeriod,
   BudgetProgress,
+  CurrencyOut,
   TransactionOut,
   updateBudget,
 } from "@/lib/api";
@@ -191,6 +194,7 @@ export default function BudgetsPage() {
   const [txs, setTxs] = useState<TransactionOut[]>([]);
   const [goalProgress, setGoalProgress] = useState<BudgetProgress[]>([]);
   const [categoryNodes, setCategoryNodes] = useState<CategoryNode[]>([]);
+  const [currencies, setCurrencies] = useState<CurrencyOut[]>([]);
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
   const [counterparties, setCounterparties] = useState<import("@/lib/api").CounterpartyOut[]>([]);
@@ -220,6 +224,7 @@ export default function BudgetsPage() {
   const [customStartDate, setCustomStartDate] = useState("");
   const [customEndDate, setCustomEndDate] = useState("");
   const [amountStr, setAmountStr] = useState("");
+  const [currencyCode, setCurrencyCode] = useState(baseCurrency);
   const [selectedCategoryPath, setSelectedCategoryPath] = useState<{
     l1: string;
     l2: string;
@@ -271,8 +276,9 @@ export default function BudgetsPage() {
     return goals.filter((goal) => {
       if (nameNorm && !goal.name.toLowerCase().includes(nameNorm)) return false;
       // BudgetOut не содержит комментария/описания: filterComment пока не влияет на выдачу.
-      if (Number.isFinite(amountFromCents) && goal.amount < amountFromCents) return false;
-      if (Number.isFinite(amountToCents) && goal.amount > amountToCents) return false;
+      const amountForFilter = goal.amount_base ?? goal.amount;
+      if (Number.isFinite(amountFromCents) && amountForFilter < amountFromCents) return false;
+      if (Number.isFinite(amountToCents) && amountForFilter > amountToCents) return false;
       if (filterDirection.size > 0) {
         const scope = categoryLookup.idToScope?.get(goal.category_id);
         const direction: BudgetDirectionFilter = scope === "INCOME" ? "INCOME" : "EXPENSE";
@@ -323,21 +329,31 @@ export default function BudgetsPage() {
     const now = new Date();
     const map = new Map<
       number,
-      { amount: number; progress: number; rangeLabel: string | null; isIncome: boolean; history: BudgetProgress["history"] }
+      {
+        amount: number;
+        amountBase: number;
+        progress: number;
+        rangeLabel: string | null;
+        isIncome: boolean;
+        history: BudgetProgress["history"];
+      }
     >();
 
     goals.forEach((goal) => {
       const range = getGoalRange(goal, now);
       const scope: CategoryScope | undefined = categoryLookup.idToScope?.get(goal.category_id);
       const isIncome = scope === "INCOME";
-      const amount = progressById.get(goal.id)?.rub_cents ?? 0;
+      const progressRow = progressById.get(goal.id);
+      const amount = progressRow?.amount_cents ?? progressRow?.rub_cents ?? 0;
+      const amountBase = progressRow?.rub_cents ?? amount;
       const progress = goal.amount > 0 ? amount / goal.amount : 0;
       map.set(goal.id, {
         amount,
+        amountBase,
         progress,
         rangeLabel: range?.rangeLabel ?? null,
         isIncome,
-        history: progressById.get(goal.id)?.history ?? [],
+        history: progressRow?.history ?? [],
       });
     });
     return map;
@@ -346,16 +362,18 @@ export default function BudgetsPage() {
   const loadAll = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const [goalsData, categoriesData, counterpartiesData, progressData] = await Promise.all([
+      const [goalsData, categoriesData, counterpartiesData, progressData, currenciesData] = await Promise.all([
         fetchBudgets({ include_deleted: true }),
         fetchCategories(),
         fetchCounterparties(),
         fetchBudgetProgress({ include_deleted: true, include_history: true }),
+        fetchCurrencies().catch(() => [] as CurrencyOut[]),
       ]);
       setGoals(goalsData);
       setCategoryNodes(categoriesData);
       setCounterparties(counterpartiesData);
       setGoalProgress(progressData);
+      setCurrencies(currenciesData);
     } catch (e: unknown) {
       const err = e as { message?: string };
       toast.error({
@@ -439,6 +457,7 @@ export default function BudgetsPage() {
     setCustomStartDate("");
     setCustomEndDate("");
     setAmountStr("");
+    setCurrencyCode((baseCurrency || "RUB").toUpperCase());
     setFormError(null);
     setSelectedCategoryPath(null);
   };
@@ -455,13 +474,14 @@ export default function BudgetsPage() {
     setCustomStartDate(editingGoal.custom_start_date ?? "");
     setCustomEndDate(editingGoal.custom_end_date ?? "");
     setAmountStr(formatCentsForInput(editingGoal.amount));
+    setCurrencyCode((editingGoal.currency_code ?? baseCurrency ?? "RUB").toUpperCase());
     const path = categoryLookup.idToPath.get(editingGoal.category_id) ?? [];
     const nextL1 = path[0] ?? "";
     const nextL2 = path[1] ?? CATEGORY_PLACEHOLDER;
     const nextL3 = path[2] ?? CATEGORY_PLACEHOLDER;
     applyCategorySelection(nextL1, nextL2, nextL3);
     setFormError(null);
-  }, [categoryLookup.idToPath, editingGoal, isDialogOpen, categoryMaps.l1.length]);
+  }, [categoryLookup.idToPath, editingGoal, isDialogOpen, categoryMaps.l1.length, baseCurrency]);
 
   useEffect(() => {
     if (!isWizardOpen || activeStep?.key !== "limits") return;
@@ -546,6 +566,7 @@ export default function BudgetsPage() {
       period,
       category_id: categoryId,
       amount: amountCents,
+      currency_code: currencyCode,
       custom_start_date: period === "CUSTOM" ? customStartDate : null,
       custom_end_date: period === "CUSTOM" ? customEndDate : null,
     };
@@ -698,6 +719,7 @@ export default function BudgetsPage() {
           await loadAll();
         }}
         categoryNodes={categoryNodes}
+        currencies={currencies}
         accountingStartDate={accountingStartDate}
         onCategoriesChanged={async () => {
           const cats = await fetchCategories();
@@ -782,15 +804,24 @@ export default function BudgetsPage() {
           />
         </div>
 
-        <TextField
-          label="Сумма бюджета"
-          currencyCode={baseCurrency}
-          value={amountStr}
-          onChange={(e) => setAmountStr(formatRubInput(e.target.value))}
-          onBlur={() => setAmountStr((prev) => normalizeRubOnBlur(prev))}
-          inputMode="decimal"
-          placeholder="Например, 10 000,00"
-        />
+        <div className="grid gap-4 md:grid-cols-2">
+          <CurrencySelectField
+            label="Валюта бюджета"
+            currencies={currencies}
+            value={currencyCode}
+            onChange={setCurrencyCode}
+            disabled={isSubmitting}
+          />
+          <TextField
+            label="Сумма бюджета"
+            currencyCode={currencyCode}
+            value={amountStr}
+            onChange={(e) => setAmountStr(formatRubInput(e.target.value))}
+            onBlur={() => setAmountStr((prev) => normalizeRubOnBlur(prev))}
+            inputMode="decimal"
+            placeholder="Например, 10 000,00"
+          />
+        </div>
       </FormModal>
 
       <CreateCategoryModal
@@ -952,6 +983,7 @@ export default function BudgetsPage() {
               {visibleGoals.map((goal) => {
                 const summary = goalSummaryById.get(goal.id) ?? {
                   amount: 0,
+                  amountBase: 0,
                   progress: 0,
                   rangeLabel: null,
                   isIncome: false,
@@ -969,6 +1001,7 @@ export default function BudgetsPage() {
                     txs={txs}
                     history={summary.history}
                     currentAmount={summary.amount}
+                    currentAmountBase={summary.amountBase}
                     currentProgress={summary.progress}
                     onEdit={goal.deleted_at ? undefined : openEditDialog}
                     onDelete={(g) => setDeleteTarget(g)}

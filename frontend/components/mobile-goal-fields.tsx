@@ -4,10 +4,11 @@ import { MobileFieldChoiceButton } from "@/components/mobile-field-flow-shell";
 import { MobileCategorySearchField } from "@/components/mobile-category-search-field";
 import { MobileSearchField } from "@/components/mobile-search-field";
 import { GoalCard } from "@/components/goal-card";
+import { AssetCurrencyField } from "@/components/mobile-asset-fields";
 import { CurrencyChip } from "@/components/currency-chip";
 import { useBaseCurrency } from "@/components/base-currency-context";
 import { DateInput } from "@/components/ui/date-input";
-import { API_BASE, type GoalOut, type GoalPeriod } from "@/lib/api";
+import { API_BASE, type CurrencyOut, type GoalOut, type GoalPeriod } from "@/lib/api";
 import type { CategoryLookup, CategoryNode } from "@/lib/categories";
 import { GOAL_PERIOD_LABELS } from "@/lib/goal-period";
 import { PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
@@ -16,7 +17,7 @@ import { goalsIconPath } from "@/lib/image-paths";
 
 export { TappableField } from "@/components/mobile-tappable-field";
 
-export type GoalFieldId = "name" | "period" | "dates" | "category" | "amount";
+export type GoalFieldId = "name" | "period" | "dates" | "category" | "currency" | "amount";
 
 export type GoalWizardStepId = GoalFieldId | "confirm";
 
@@ -43,6 +44,11 @@ export const GOAL_FIELD_META: Record<
     title: "Какая категория?",
     description: "Доходы или расходы, которые учитываются в бюджете.",
     editLabel: "Категория",
+  },
+  currency: {
+    title: "В какой валюте?",
+    description: "Бюджет и суммы по нему будут отображаться в этой валюте.",
+    editLabel: "Валюта",
   },
   amount: {
     title: "Какая сумма?",
@@ -205,25 +211,50 @@ export function GoalCategoryField({
   );
 }
 
+export function GoalCurrencyField({
+  currencies,
+  value,
+  onChange,
+  disabled = false,
+}: {
+  currencies: CurrencyOut[];
+  value: string;
+  onChange: (code: string) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <AssetCurrencyField
+      currencies={currencies}
+      value={value}
+      onChange={onChange}
+      autoOpen={false}
+      disabled={disabled}
+    />
+  );
+}
+
 export function GoalAmountField({
   value,
   onChange,
   onSubmit,
   autoFocus = true,
+  currencyCode,
 }: {
   value: string;
   onChange: (value: string) => void;
   onSubmit?: () => void;
   autoFocus?: boolean;
+  currencyCode?: string;
 }) {
   const { baseCurrency } = useBaseCurrency();
+  const chipCurrency = (currencyCode || baseCurrency || "RUB").toUpperCase();
   return (
     <MobileSearchField
       value={value}
       onChange={(next) => onChange(formatRubInput(next))}
       autoFocus={autoFocus}
       showSearchIcon={false}
-      leading={<CurrencyChip code={baseCurrency} />}
+      leading={<CurrencyChip code={chipCurrency} />}
       inputMode="decimal"
       placeholder="0"
       aria-label="Сумма бюджета"
@@ -260,6 +291,7 @@ export function GoalConfirmPreview({
       categoryDescendants={categoryDescendants}
       txs={[]}
       currentAmount={0}
+      currentAmountBase={0}
       currentProgress={0}
       variant="mobile"
     />
@@ -274,6 +306,7 @@ export function goalFieldValueLabel(
     customStartDate: string;
     customEndDate: string;
     categoryLabel: string;
+    currencyLabel?: string;
     amountLabel: string;
   }
 ): string {
@@ -288,6 +321,8 @@ export function goalFieldValueLabel(
         : "Не задано";
     case "category":
       return values.categoryLabel || "Не выбрана";
+    case "currency":
+      return values.currencyLabel || "RUB";
     case "amount":
       return values.amountLabel || "Не задана";
     default:

@@ -32,12 +32,13 @@ import {
   CAPITAL_ITEMS,
   CapitalStage,
   ChatDemoStage,
+  CurrencyStage,
   FinaleStage,
   PlannedPaymentsStage,
   onboardingCopy,
 } from "./onboarding-demos";
 
-const LAST_STEP = 7;
+const LAST_STEP = 8;
 
 function todayKey(): string {
   const now = new Date();
@@ -91,6 +92,11 @@ const STEPS: { title: string; body: string; stage: ReactNode; stageAbove?: boole
   {
     ...onboardingCopy.capital,
     stage: null,
+    stageAbove: true,
+  },
+  {
+    ...onboardingCopy.currency,
+    stage: <CurrencyStage autoPlay />,
     stageAbove: true,
   },
   {
@@ -152,7 +158,7 @@ export function FirstLoadOnboarding({
   const warpTimer = useRef<number | null>(null);
   const current = STEPS[step];
   const capitalStep = 1;
-  const budgetsStep = 5;
+  const budgetsStep = 6;
 
   useMobileOverlayScrollLock(true);
 

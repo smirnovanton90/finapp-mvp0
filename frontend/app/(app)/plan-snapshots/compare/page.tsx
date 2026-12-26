@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 
 import { AppLoadingScreen } from "@/components/app-loading-screen";
+import { BaseCurrencyChipPicker } from "@/components/base-currency-chip-picker";
 import { PlanSnapshotCard } from "@/components/plan-snapshot-card";
 import { PlanSnapshotDiffView } from "@/components/plan-snapshot-diff-view";
 import { PlanSnapshotPeriodFilter } from "@/components/plan-snapshot-period-filter";
@@ -184,6 +185,9 @@ function PlanSnapshotsComparePageInner() {
             <div className="pointer-events-auto relative z-10 flex items-center justify-center">
               <div className="absolute left-0 top-1/2 -translate-y-1/2">
                 {backButton}
+              </div>
+              <div className="absolute right-0 top-1/2 -translate-y-1/2">
+                <BaseCurrencyChipPicker />
               </div>
               <div
                 className="px-12 text-center text-sm"

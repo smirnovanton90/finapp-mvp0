@@ -56,6 +56,9 @@ export function PlanSnapshotBudgetCard({
   highlightNotes = null,
 }: PlanSnapshotBudgetCardProps) {
   const { baseCurrency } = useBaseCurrency();
+  const budgetCurrency = (budget.currency_code ?? "RUB").toUpperCase();
+  const showBaseConversion =
+    budgetCurrency !== (baseCurrency || "RUB").toUpperCase() && budget.amount_base != null;
   const path = categoryLookup.idToPath.get(budget.category_id) ?? [];
   const leaf = path.filter(Boolean).at(-1) ?? "";
   const scope = categoryLookup.idToScope.get(budget.category_id);
@@ -128,14 +131,34 @@ export function PlanSnapshotBudgetCard({
         className="flex flex-col gap-2 px-4 py-3"
         style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
       >
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <span
-            className="text-[24px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
-            style={{ color: highlightStyle?.color ?? ACTIVE_TEXT_DARK }}
-          >
-            {formatAmount(budget.amount_base ?? budget.amount_rub)}
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <span
+              className="text-[24px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
+              style={{ color: highlightStyle?.color ?? ACTIVE_TEXT_DARK }}
+            >
+              {formatAmount(budget.amount_rub)}
+            </span>
+            <CurrencyChip
+              code={budgetCurrency}
+              tone={amountTone}
+              className="w-11 shrink-0 px-0"
+            />
           </span>
-          <CurrencyChip code={baseCurrency} tone={amountTone} />
+          {showBaseConversion ? (
+            <span
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[7px] px-2.5 py-1 text-[20px] font-medium leading-6 tabular-nums"
+              style={{
+                backgroundColor: "rgba(255,255,255,0.06)",
+                color: MUTED,
+              }}
+            >
+              <span style={{ opacity: 0.65 }}>
+                {formatAmount(budget.amount_base ?? 0)}
+              </span>
+              <CurrencyChip code={baseCurrency} className="w-11 shrink-0 px-0" />
+            </span>
+          ) : null}
         </div>
         {highlightNotes && highlightNotes.length > 0 ? (
           <ul className="flex flex-col gap-1">

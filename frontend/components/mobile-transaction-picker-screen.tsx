@@ -15,6 +15,7 @@ import Image from "next/image";
 import { Check } from "lucide-react";
 
 import { buildCategoryPaths } from "@/components/category-selector";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { MobileAppOverlayFrame } from "@/components/mobile-app-overlay-frame";
 import { MobileSearchField } from "@/components/mobile-search-field";
 import { useMobileWizardOpen } from "@/components/mobile-wizard-open-context";
@@ -34,6 +35,7 @@ import {
   API_BASE,
   fetchCategories,
   fetchCounterparties,
+  fetchFxRates,
   fetchItems,
   fetchPlans,
   fetchTransactionFilterFacets,
@@ -387,6 +389,17 @@ export function MobileTransactionPickerScreen({
   const [selectedById, setSelectedById] = useState<Map<number, TransactionOut>>(
     () => new Map()
   );
+  const { baseCurrency } = useBaseCurrency();
+  const [rateByCode, setRateByCode] = useState<Record<string, number>>({ RUB: 1 });
+
+  const getRubEquivalentCents = (tx: TransactionOut, code: string) => {
+    const normalized = code.toUpperCase();
+    if (normalized === baseCurrency) return tx.amount;
+    const fromRate = normalized === "RUB" ? 1 : rateByCode[normalized];
+    const baseRate = baseCurrency === "RUB" ? 1 : rateByCode[baseCurrency];
+    if (!fromRate || !baseRate || fromRate <= 0 || baseRate <= 0) return null;
+    return Math.round((tx.amount * fromRate) / baseRate);
+  };
 
   const exclude = useMemo(
     () => new Set(preset?.excludeIds ?? []),
@@ -454,6 +467,24 @@ export function MobileTransactionPickerScreen({
     setMobileWizardOpen?.(true);
     return () => setMobileWizardOpen?.(false);
   }, [shouldRender, setMobileWizardOpen]);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    fetchFxRates()
+      .then((rates) => {
+        if (cancelled) return;
+        const next: Record<string, number> = { RUB: 1 };
+        rates.forEach((rate) => {
+          next[rate.char_code] = rate.rate;
+        });
+        setRateByCode(next);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   // Enforce locked transaction types from preset.
   useEffect(() => {
@@ -1229,6 +1260,7 @@ export function MobileTransactionPickerScreen({
                             itemsById={itemsById}
                             getItemCounterparty={getItemCounterparty}
                             apiBase={API_BASE}
+                            getRubEquivalentCents={getRubEquivalentCents}
                             onActivate={() => toggle(tx)}
                             actionsDisabled
                             dateContext="list"

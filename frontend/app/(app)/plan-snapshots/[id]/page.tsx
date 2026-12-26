@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { AppLoadingScreen } from "@/components/app-loading-screen";
+import { BaseCurrencyChipPicker } from "@/components/base-currency-chip-picker";
 import { CalendarIcon } from "@/components/calendar-icon";
 import { DetailActionsBar } from "@/components/detail-actions-bar";
 import { useBaseCurrency } from "@/components/base-currency-context";
@@ -58,6 +59,7 @@ import {
 } from "@/lib/plan-snapshot-labels";
 import {
   budgetAmountForViewPeriod,
+  budgetStoredAmountForViewPeriod,
   computeSnapshotPeriodSummary,
   isDateInPeriod,
   periodKeyFromDate,
@@ -243,8 +245,9 @@ export default function PlanSnapshotDetailPage() {
   const budgets = (sections.budgets ?? [])
     .map((budget) => {
       const amountBase = budgetAmountForViewPeriod(budget, periodType, periodKey);
-      if (amountBase == null) return null;
-      return { ...budget, amount_base: amountBase, amount_rub: amountBase };
+      const amountStored = budgetStoredAmountForViewPeriod(budget, periodType, periodKey);
+      if (amountBase == null || amountStored == null) return null;
+      return { ...budget, amount_rub: amountStored, amount_base: amountBase };
     })
     .filter((budget): budget is NonNullable<typeof budget> => budget != null);
 
@@ -460,6 +463,9 @@ export default function PlanSnapshotDetailPage() {
           <div className={detailHeaderContentClass(viewportIsDesktop)}>
             <div className="pointer-events-auto relative z-10 flex items-center justify-center">
               <div className="absolute left-0 top-1/2 -translate-y-1/2">{backButton}</div>
+              <div className="absolute right-0 top-1/2 -translate-y-1/2">
+                <BaseCurrencyChipPicker />
+              </div>
               <div
                 className="px-12 text-center text-sm"
                 style={{ color: PLACEHOLDER_COLOR_DARK }}

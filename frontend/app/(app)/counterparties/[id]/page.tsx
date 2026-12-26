@@ -11,6 +11,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { Building2, ChevronRight, ImageIcon, User } from "lucide-react";
 import { AppLoadingScreen } from "@/components/app-loading-screen";
+import { BaseCurrencyChipPicker } from "@/components/base-currency-chip-picker";
 import { CardIcon } from "@/components/card-icon";
 import { CounterpartyBankBadge } from "@/components/counterparty-bank-badge";
 import { DetailActionsBar, type DetailAction } from "@/components/detail-actions-bar";
@@ -566,6 +567,9 @@ export default function CounterpartyDetailPage() {
             <div className={detailHeaderContentClass(viewportIsDesktop)}>
               <div className="pointer-events-auto relative z-10 flex min-h-9 items-center justify-center">
                 <div className="absolute left-0 top-1/2 -translate-y-1/2">{backButton}</div>
+                <div className="absolute right-0 top-1/2 -translate-y-1/2">
+                  <BaseCurrencyChipPicker />
+                </div>
               </div>
               {showHeroPhoto && heroPhotoUrl ? (
                 <DetailHeaderPhotoStage

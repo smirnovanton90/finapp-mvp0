@@ -12,6 +12,7 @@ import { ChipsInput } from "@/components/ui/chips-input";
 import { TransactionMobileCard } from "@/components/transaction-mobile-card";
 import { CurrencyChip } from "@/components/currency-chip";
 import { useBaseCurrency } from "@/components/base-currency-context";
+import { buildCurrencyList } from "@/lib/currency-options";
 import { DateInput } from "@/components/ui/date-input";
 import { Table, TableBody } from "@/components/ui/table";
 import {
@@ -246,6 +247,7 @@ export function AssetCurrencyField({
   onChange,
   autoOpen = false,
   disabled = false,
+  showOptionSubtitle = true,
 }: {
   currencies: CurrencyOut[];
   value: string;
@@ -253,28 +255,13 @@ export function AssetCurrencyField({
   /** Открывать поиск сразу при монтировании (по умолчанию нет — сначала поле, клик открывает). */
   autoOpen?: boolean;
   disabled?: boolean;
+  /** Показывать вторую строку с кодом и английским названием валюты. */
+  showOptionSubtitle?: boolean;
 }) {
-  const primaryOrder = ["RUB", "USD", "EUR", "CNY", "JPY"];
-  const options = useMemo(() => {
-    const unique = new Map(currencies.map((currency) => [currency.iso_char_code, currency]));
-    if (!unique.has("RUB")) {
-      unique.set("RUB", {
-        iso_char_code: "RUB",
-        iso_num_code: "643",
-        nominal: 1,
-        name: "Российский рубль",
-        eng_name: "Russian ruble",
-      });
-    }
-    return [...unique.values()].sort((a, b) => {
-      const aIndex = primaryOrder.indexOf(a.iso_char_code);
-      const bIndex = primaryOrder.indexOf(b.iso_char_code);
-      if (aIndex >= 0 || bIndex >= 0) {
-        return (aIndex < 0 ? primaryOrder.length : aIndex) - (bIndex < 0 ? primaryOrder.length : bIndex);
-      }
-      return a.name.localeCompare(b.name, "ru", { sensitivity: "base" });
-    });
-  }, [currencies]);
+  const options = useMemo(
+    () => buildCurrencyList(currencies, [value]),
+    [currencies, value]
+  );
 
   const selected = useMemo(
     () => options.find((currency) => currency.iso_char_code === value) ?? null,
@@ -312,10 +299,12 @@ export function AssetCurrencyField({
             <span className="block truncate text-base font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
               {currency.name}
             </span>
-            <span className="mt-0.5 block truncate text-xs" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-              {currency.iso_char_code}
-              {currency.eng_name ? ` · ${currency.eng_name}` : ""}
-            </span>
+            {showOptionSubtitle ? (
+              <span className="mt-0.5 block truncate text-xs" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                {currency.iso_char_code}
+                {currency.eng_name ? ` · ${currency.eng_name}` : ""}
+              </span>
+            ) : null}
           </span>
         </>
       )}
@@ -602,6 +591,7 @@ export function AssetConfirmPreview({
             itemsById={map}
             getItemCounterparty={() => null}
             apiBase={API_BASE}
+            getRubEquivalentCents={() => resolvedRub}
             onActivate={() => {}}
             actionsDisabled
           />

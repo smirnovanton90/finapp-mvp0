@@ -16,6 +16,7 @@ import { CounterpartySelector } from "@/components/counterparty-selector";
 import { ChipsInput } from "@/components/ui/chips-input";
 import { SegmentedSelector } from "@/components/ui/segmented-selector";
 import { CurrencyChip } from "@/components/currency-chip";
+import { CurrencySelectField } from "@/components/currency-select-field";
 import { useBaseCurrency } from "@/components/base-currency-context";
 import { IconButton } from "@/components/ui/icon-button";
 import { useAccountingStart } from "@/components/accounting-start-context";
@@ -436,22 +437,6 @@ export function AddEditItemFormModal({
     [sectionOptions, sectionId]
   );
   const effectiveAllowedTypeCodes = isGeneralCreate ? sectionTypeCodes : allowedTypeCodes;
-  const currencySelectOptions = useMemo(() => {
-    const list = [...currencies];
-    const hasCurrent = list.some((c) => c.iso_char_code === currencyCode);
-    if (currencyCode && !hasCurrent) {
-      list.unshift({ iso_char_code: currencyCode, iso_num_code: "", nominal: 1, name: currencyCode, eng_name: currencyCode });
-    }
-    return list.map((c) => ({
-      value: c.iso_char_code,
-      label: (
-        <span className="inline-flex items-center gap-2">
-          <CurrencyChip code={c.iso_char_code} className="shrink-0" />
-          <span>{c.name}</span>
-        </span>
-      ),
-    }));
-  }, [currencies, currencyCode]);
 
   const typeOptions = useMemo(() => {
     const base = kind === "ASSET" ? ASSET_TYPES : LIABILITY_TYPES;
@@ -2144,12 +2129,11 @@ export function AddEditItemFormModal({
                 )}>
                   {/* Колонка 1: Валюта — скрыта для карты, привязанной к счёту (валюта со счёта) */}
                   {!showInstrumentBlock && !hideInitialAmountField && (
-                    <SelectField
+                    <CurrencySelectField
                       label="Валюта"
+                      currencies={currencies}
                       value={currencyCode}
-                      onValueChange={setCurrencyCode}
-                      options={currencySelectOptions}
-                      placeholder="Выберите валюту"
+                      onChange={setCurrencyCode}
                     />
                   )}
                   {/* Колонка 2 (и 3 при isCostOneRowType): Баланс / рыночная стоимость / сумма на дату появления */}

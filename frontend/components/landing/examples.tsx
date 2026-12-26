@@ -9,6 +9,7 @@ import {
   CAPITAL_ITEMS,
   CapitalStage,
   ChatDemoStage,
+  CurrencyStage,
   MONTHLY_TRAVEL_SAVINGS,
   PlannedPaymentsStage,
   onboardingCopy as copy,
@@ -91,6 +92,28 @@ function CapitalExample() {
   );
 }
 
+function CurrencyExample() {
+  return (
+    <Feature
+      id="currency"
+      step={copy.currency}
+      emphasis="любой валюте"
+      preview={
+        <div className={s.panel}>
+          <div className={s.caption}>Пример пересчёта</div>
+          <CurrencyStage autoPlay />
+        </div>
+      }
+    >
+      <p>
+        Больше 40 валют: выберите базовую валюту в шапке на любом экране — капитал,
+        отчёты, планы и бюджеты пересчитаются сразу. Исходные счета и операции
+        остаются в своей валюте.
+      </p>
+    </Feature>
+  );
+}
+
 function AccountingExample() {
   const [receipt, setReceipt] = useState(false);
   return (
@@ -152,6 +175,7 @@ export function OnboardingExamples() {
   return (
     <>
       <CapitalExample />
+      <CurrencyExample />
       <AccountingExample />
       <Feature id="insights" step={copy.analytics} emphasis="на ладони" preview={
         <Example label="Пример отчёта">

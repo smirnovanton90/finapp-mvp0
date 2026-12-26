@@ -11,8 +11,10 @@ import {
   ACTIVE_TEXT_DARK,
   DROPDOWN_BG,
   GREEN,
+  GREEN_FILL,
   MODAL_BG,
   RED,
+  RED_FILL,
   TX_HEADER_EXPENSE_BG,
   TX_HEADER_INCOME_BG,
   TX_HEADER_TRANSFER_BG,
@@ -621,6 +623,15 @@ export function TransactionMobileCard({
       : TX_HEADER_EXPENSE_BG;
   const mutedAmount = "rgba(255,255,255,0.35)";
   const amountColor = tx.isDeleted ? mutedAmount : isIncome ? GREEN : RED;
+  const amountPlateTint = tx.isDeleted
+    ? "rgba(255,255,255,0.06)"
+    : isIncome
+      ? GREEN_FILL
+      : RED_FILL;
+  const amountPlateStyle = {
+    backgroundColor: MODAL_BG,
+    backgroundImage: `linear-gradient(${amountPlateTint}, ${amountPlateTint})`,
+  };
   const transferOutColor = tx.isDeleted ? mutedAmount : RED;
   const transferInColor = tx.isDeleted ? mutedAmount : GREEN;
   const plannedBorderColor = headerBg;
@@ -632,10 +643,6 @@ export function TransactionMobileCard({
     !isTransfer && primaryCode !== baseCurrency
       ? getRubEquivalentCents?.(tx, primaryCode) ?? null
       : null;
-  const rubLine =
-    rubCents == null
-      ? ""
-      : `${isIncome ? "+" : "-"}${formatAmount(Math.abs(rubCents))} ${baseCurrency}`;
 
   const openDetails = () => {
     router.push(`/transactions/${tx.id}`);
@@ -960,12 +967,29 @@ export function TransactionMobileCard({
                 </div>
               ) : (
                 <div className="flex items-stretch gap-3">
-                  <div className="flex shrink-0 flex-col justify-center rounded-[10px] px-6 py-3" style={{ backgroundColor: MODAL_BG }}>
-                    <AmountWithChip text={signedAmount} color={amountColor} currency={primaryCode} tone={tone} />
-                    {rubLine ? (
-                      <p className="text-sm font-normal leading-4" style={{ color: MUTED }}>
-                        {rubLine}
-                      </p>
+                  <div className="flex shrink-0 flex-col items-center">
+                    <div
+                      className="relative z-10 flex flex-col justify-center rounded-[10px] px-6 py-3"
+                      style={amountPlateStyle}
+                    >
+                      <AmountWithChip text={signedAmount} color={amountColor} currency={primaryCode} tone={tone} />
+                    </div>
+                    {rubCents != null ? (
+                      <div className="relative z-0 -mt-2 flex justify-center">
+                        <span
+                          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[8px] px-2.5 pt-3 pb-1 text-[20px] font-medium leading-6 tabular-nums"
+                          style={{
+                            ...amountPlateStyle,
+                            color: tx.isDeleted ? MUTED : amountColor,
+                          }}
+                        >
+                          <span style={{ opacity: 0.65 }}>
+                            {isIncome ? "+" : "-"}
+                            {formatAmount(Math.abs(rubCents))}
+                          </span>
+                          <CurrencyChip code={baseCurrency} className="shrink-0" />
+                        </span>
+                      </div>
                     ) : null}
                   </div>
                   <div className="flex min-w-0 flex-1 flex-col justify-center gap-3">

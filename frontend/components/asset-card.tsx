@@ -604,37 +604,18 @@ export function AssetCard({
           <div className="flex flex-col gap-1">
             <div className="flex items-stretch gap-2">
               <div className="flex min-h-12 min-w-0 flex-1 flex-col justify-center gap-0.5">
-                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                  <span className="inline-flex items-center gap-1.5">
-                    <span
-                      className="text-[24px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
-                      style={{ color: amountColor }}
-                    >
-                      {isAsset
-                        ? hasNegativeBalance
-                          ? `-${formatAmount(Math.abs(displayBalanceCents))}`
-                          : formatAmount(displayBalanceCents)
-                        : `-${formatAmount(Math.abs(displayBalanceCents))}`}
-                    </span>
-                    <CurrencyChip code={currencyCode || "RUB"} />
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span
+                    className="text-[24px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
+                    style={{ color: amountColor }}
+                  >
+                    {isAsset
+                      ? hasNegativeBalance
+                        ? `-${formatAmount(Math.abs(displayBalanceCents))}`
+                        : formatAmount(displayBalanceCents)
+                      : `-${formatAmount(Math.abs(displayBalanceCents))}`}
                   </span>
-                  {showRubEquivalent && currencyCode && currencyCode !== baseCurrency ? (
-                    <span className="inline-flex items-center gap-1.5">
-                      <span
-                        className="text-sm font-medium tabular-nums"
-                        style={{ color: PLACEHOLDER_COLOR_DARK }}
-                      >
-                        {rubEquivalent != null
-                          ? isAsset
-                            ? hasNegativeBalance
-                              ? `-${formatAmount(Math.abs(rubEquivalent))}`
-                              : formatAmount(rubEquivalent)
-                            : `-${formatAmount(Math.abs(rubEquivalent))}`
-                          : "—"}
-                      </span>
-                      <CurrencyChip code={baseCurrency} />
-                    </span>
-                  ) : null}
+                  <CurrencyChip code={currencyCode || "RUB"} className="w-11 shrink-0 px-0" />
                 </div>
                 <span
                   className="text-base font-normal break-words whitespace-normal line-clamp-2"
@@ -654,12 +635,34 @@ export function AssetCard({
                   />
                 </div>
               ) : null}
-              {latestCheckpoint ? (
-                <div
-                  className="flex shrink-0 items-center self-stretch"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <CheckpointDaysBadge checkpoint={latestCheckpoint} />
+              {(showRubEquivalent && currencyCode && currencyCode !== baseCurrency) ||
+              latestCheckpoint ? (
+                <div className="flex shrink-0 flex-col items-end gap-1 self-start">
+                  {showRubEquivalent && currencyCode && currencyCode !== baseCurrency ? (
+                    <span
+                      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[7px] px-2.5 py-1 text-[20px] font-medium leading-6 tabular-nums"
+                      style={{
+                        backgroundColor: "rgba(255,255,255,0.06)",
+                        color: PLACEHOLDER_COLOR_DARK,
+                      }}
+                    >
+                      <span style={{ opacity: 0.65 }}>
+                        {rubEquivalent != null
+                          ? isAsset
+                            ? hasNegativeBalance
+                              ? `-${formatAmount(Math.abs(rubEquivalent))}`
+                              : formatAmount(rubEquivalent)
+                            : `-${formatAmount(Math.abs(rubEquivalent))}`
+                          : "—"}
+                      </span>
+                      <CurrencyChip code={baseCurrency} className="w-11 shrink-0 px-0" />
+                    </span>
+                  ) : null}
+                  {latestCheckpoint ? (
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <CheckpointDaysBadge checkpoint={latestCheckpoint} />
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
             </div>
@@ -796,52 +799,10 @@ export function AssetCard({
               </div>
             )}
           </div>
-          {/* Стоимость: при showRubEquivalent — рубли и под ними валюта актива; иначе только сальдо в валюте актива. */}
+          {/* Стоимость: основная сумма в валюте актива слева, пересчёт в базовую — справа в плашке. */}
           <div className="flex flex-col items-end shrink-0 text-right min-w-0 gap-0.5">
-            {showRubEquivalent ? (
-              <>
-                <div className="flex items-center justify-end gap-1.5 flex-wrap">
-                  {hasNegativeBalance && !(currencyCode && currencyCode !== baseCurrency) && (
-                    <AlertCircle className="h-5 w-5 shrink-0" style={{ color: RED }} aria-label="Отрицательное сальдо" />
-                  )}
-                  <span
-                    className="text-2xl font-medium tabular-nums"
-                    style={{ color: amountColor }}
-                  >
-                    {rubEquivalent != null
-                      ? isAsset
-                        ? hasNegativeBalance
-                          ? `-${formatAmount(Math.abs(rubEquivalent))}`
-                          : formatAmount(rubEquivalent)
-                        : `-${formatAmount(Math.abs(rubEquivalent))}`
-                      : "-"}
-                  </span>
-                  <CurrencyChip code={baseCurrency} />
-                </div>
-                {currencyCode && currencyCode !== baseCurrency && (
-                  <div className="flex items-center justify-end gap-1.5 flex-wrap">
-                    {hasNegativeBalance && (
-                      <AlertCircle className="h-5 w-5 shrink-0" style={{ color: RED }} aria-label="Отрицательное сальдо" />
-                    )}
-                    <span
-                      className="text-2xl font-medium tabular-nums"
-                      style={{ color: amountColor }}
-                    >
-                      {isAsset
-                        ? hasNegativeBalance
-                          ? `-${formatAmount(Math.abs(displayBalanceCents))}`
-                          : formatAmount(displayBalanceCents)
-                        : `-${formatAmount(Math.abs(displayBalanceCents))}`}
-                    </span>
-                    <CurrencyChip
-                      code={currencyCode}
-                      style={badgeColor ? { color: badgeColor, backgroundColor: `${badgeColor}20` } : undefined}
-                    />
-                  </div>
-                )}
-              </>
-            ) : (
-              <div className="flex items-center justify-end gap-1.5 flex-wrap">
+            <div className="flex items-center justify-end gap-2 flex-wrap">
+              <span className="inline-flex items-center gap-1.5">
                 {hasNegativeBalance && (
                   <AlertCircle className="h-5 w-5 shrink-0" style={{ color: RED }} aria-label="Отрицательное сальдо" />
                 )}
@@ -857,10 +818,31 @@ export function AssetCard({
                 </span>
                 <CurrencyChip
                   code={currencyCode || "RUB"}
+                  className="w-11 shrink-0 px-0"
                   style={badgeColor ? { color: badgeColor, backgroundColor: `${badgeColor}20` } : undefined}
                 />
-              </div>
-            )}
+              </span>
+              {showRubEquivalent && currencyCode && currencyCode.toUpperCase() !== baseCurrency.toUpperCase() ? (
+                <span
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[7px] px-2.5 py-1 text-[20px] font-medium leading-6 tabular-nums"
+                  style={{
+                    backgroundColor: "rgba(255,255,255,0.06)",
+                    color: PLACEHOLDER_COLOR_DARK,
+                  }}
+                >
+                  <span style={{ opacity: 0.65 }}>
+                    {rubEquivalent != null
+                      ? isAsset
+                        ? hasNegativeBalance
+                          ? `-${formatAmount(Math.abs(rubEquivalent))}`
+                          : formatAmount(rubEquivalent)
+                        : `-${formatAmount(Math.abs(rubEquivalent))}`
+                      : "—"}
+                  </span>
+                  <CurrencyChip code={baseCurrency} className="w-11 shrink-0 px-0" />
+                </span>
+              ) : null}
+            </div>
             {isMoexItem && item.instrument_id && item.position_lots != null ? (
               <span
                 className="text-lg font-normal tabular-nums w-full text-right mt-0.5"

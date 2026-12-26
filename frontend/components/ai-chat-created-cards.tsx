@@ -287,6 +287,11 @@ export function AiChatCreatedCards({ cards }: { cards: AiEntityCard[] | undefine
     }
     return fromRate / baseRate;
   };
+  const getRubEquivalentCents = (tx: TransactionOut, code: string) => {
+    const rate = getRateToBase(code);
+    if (rate == null) return null;
+    return Math.round(tx.amount * rate);
+  };
   const getItemDisplayBalanceCents = (item: ItemOut) => {
     if (isBankCardItem(item) && item.card_account_id) {
       const linked = loaded.itemsById.get(item.card_account_id);
@@ -363,6 +368,7 @@ export function AiChatCreatedCards({ cards }: { cards: AiEntityCard[] | undefine
               itemsById={loaded.itemsById}
               getItemCounterparty={getItemCounterparty}
               apiBase={API_BASE}
+              getRubEquivalentCents={getRubEquivalentCents}
               dateContext="list"
             />
           );
@@ -384,7 +390,9 @@ export function AiChatCreatedCards({ cards }: { cards: AiEntityCard[] | undefine
         if (ref.kind === "goal") {
           const goal = loaded.goalsById.get(ref.id);
           if (!goal) return null;
-          const amount = loaded.progressById.get(goal.id)?.rub_cents ?? 0;
+          const progress = loaded.progressById.get(goal.id);
+          const amount = progress?.amount_cents ?? progress?.rub_cents ?? 0;
+          const amountBase = progress?.rub_cents ?? amount;
           const scope = categoryLookup.idToScope?.get(goal.category_id);
           return (
             <GoalCard
@@ -398,6 +406,7 @@ export function AiChatCreatedCards({ cards }: { cards: AiEntityCard[] | undefine
               txs={[]}
               history={loaded.progressById.get(goal.id)?.history ?? []}
               currentAmount={amount}
+              currentAmountBase={amountBase}
               currentProgress={goal.amount > 0 ? amount / goal.amount : 0}
               onOpen={(next) => router.push(`/budgets/${next.id}`)}
               variant="mobile"

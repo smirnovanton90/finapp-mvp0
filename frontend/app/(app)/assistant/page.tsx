@@ -1412,7 +1412,11 @@ function AssistantPageInner() {
   const chatPane = (
     <section className="flex min-h-0 w-full flex-1 flex-col rounded-[9px] md:h-full">
       <div className={cn(CHAT_CONTENT_WIDTH_CLASS, "px-1 md:px-4")}>
-        <MobileProfileHeader showSearch={false} className="bg-transparent" />
+        <MobileProfileHeader
+          showSearch={false}
+          showBaseCurrency={false}
+          className="bg-transparent"
+        />
       </div>
 
       <div className="relative min-h-0 flex-1">

@@ -88,14 +88,14 @@ export function AssetSectionHeading({
                 onError={() => setIconFailed(true)}
               />
             ) : null}
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
               <h2
-                className="min-w-0 truncate text-xl font-semibold"
+                className="min-w-0 flex-1 truncate text-xl font-semibold"
                 style={{ color: "rgba(255,255,255,0.95)" }}
               >
                 {title}
               </h2>
-              <div className="inline-flex flex-wrap items-center gap-1.5">
+              <div className="inline-flex shrink-0 flex-wrap items-center justify-end gap-1.5">
                 {amountContent}
               </div>
             </div>

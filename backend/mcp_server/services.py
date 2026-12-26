@@ -14,6 +14,7 @@ from market_utils import is_crypto_item, is_crypto_type, is_moex_item, is_moex_t
 from models import (
     Category,
     Counterparty,
+    Currency,
     Goal,
     Item,
     ItemBalanceCheckpoint,
@@ -827,7 +828,9 @@ def get_goal(db: Session, user: User, goal_id: int) -> dict[str, Any]:
     goal = db.get(Goal, goal_id)
     if not goal or goal.user_id != user.id or goal.deleted_at is not None:
         raise HTTPException(status_code=404, detail="Бюджет не найден.")
-    brief = _goal_brief(goal)
+    from goals import _goal_out
+
+    brief = _goal_brief(_goal_out(db, user, goal))
     cat_names, cat_paths = _category_name_maps(db, user)
     category = db.get(Category, goal.category_id)
     scope = category.scope if category is not None else None
@@ -845,7 +848,11 @@ def get_goal(db: Session, user: User, goal_id: int) -> dict[str, Any]:
         include_deleted=False, include_history=False, db=db, user=user
     )
     match = next((row for row in progress_rows if row.goal_id == goal.id), None)
+    brief["current_amount_cents"] = int(match.amount_cents) if match else 0
     brief["current_rub_cents"] = int(match.rub_cents) if match else 0
+    if match is not None:
+        brief["currency_code"] = match.currency_code
+        brief["base_currency"] = match.base_currency
     return brief
 
 
@@ -1537,6 +1544,7 @@ def get_user_context(db: Session, user: User) -> dict[str, Any]:
             "id": user.id,
             "name": user.name or user.email,
             "timezone": user.timezone,
+            "base_currency": (getattr(user, "base_currency", None) or "RUB").upper(),
             "accounting_start_date": (
                 user.accounting_start_date.isoformat() if user.accounting_start_date else None
             ),
@@ -1574,6 +1582,37 @@ def get_user_context(db: Session, user: User) -> dict[str, Any]:
             "set_accounting_start_date is only needed when the start must move without creating an operation. "
             "After importing earlier operations, set opening balances so that after those operations today's balances stay the same.",
         ],
+    }
+
+
+def set_base_currency_mcp(
+    db: Session, user: User, currency_code: str
+) -> dict[str, Any]:
+    """Сменить базовую валюту пользователя по трёхбуквенному ISO-коду."""
+    from main import _normalize_currency_code, _user_base_currency
+
+    code = _normalize_currency_code(currency_code, "")
+    if len(code) != 3:
+        raise HTTPException(
+            status_code=400,
+            detail="currency_code must be a 3-letter ISO code, e.g. RUB, USD, EUR",
+        )
+    if code != "RUB":
+        exists = db.execute(
+            select(Currency.iso_char_code).where(Currency.iso_char_code == code)
+        ).scalar_one_or_none()
+        if exists is None:
+            raise HTTPException(status_code=400, detail="Выбранная валюта недоступна.")
+    previous = _user_base_currency(user)
+    user.base_currency = code
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return {
+        "ok": True,
+        "base_currency": code,
+        "previous_base_currency": previous,
+        "changed": previous != code,
     }
 
 
@@ -3467,8 +3506,12 @@ def delete_category_mcp(
 
 def create_goal_mcp(db: Session, user: User, payload: dict[str, Any]) -> dict[str, Any]:
     from goals import create_goal
+    from main import _user_base_currency
 
-    data = GoalCreate.model_validate(payload)
+    data_payload = dict(payload)
+    if not data_payload.get("currency_code"):
+        data_payload["currency_code"] = _user_base_currency(user)
+    data = GoalCreate.model_validate(data_payload)
     out = create_goal(data, db, user)
     row = db.get(Goal, out.id)
     if row is not None:
@@ -3481,7 +3524,14 @@ def update_goal_mcp(
 ) -> dict[str, Any]:
     from goals import update_goal
 
-    data = GoalCreate.model_validate(payload)
+    data_payload = dict(payload)
+    if not data_payload.get("currency_code"):
+        existing = db.get(Goal, goal_id)
+        if existing is not None:
+            data_payload["currency_code"] = (
+                getattr(existing, "currency_code", None) or "RUB"
+            )
+    data = GoalCreate.model_validate(data_payload)
     goal = update_goal(goal_id, data, db, user)
     return {"ok": True, **_goal_brief(goal)}
 

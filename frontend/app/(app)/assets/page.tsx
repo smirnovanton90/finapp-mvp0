@@ -3119,13 +3119,22 @@ export default function Page() {
                             : "",
                         ].join(" ")}
                       >
-                        {isLinkedCard
-                          ? "-"
-                          : rubEquivalent === null
-                          ? "-"
-                          : isLiability
-                          ? `-${formatRub(rubEquivalent)}`
-                          : formatRub(rubEquivalent)}
+                        {isLinkedCard ? (
+                          "-"
+                        ) : (
+                          <span className="inline-flex items-center justify-end gap-1.5">
+                            <span>
+                              {rubEquivalent === null
+                                ? "-"
+                                : isLiability
+                                  ? `-${formatRub(rubEquivalent)}`
+                                  : formatRub(rubEquivalent)}
+                            </span>
+                            {rubEquivalent !== null ? (
+                              <CurrencyChip code={baseCurrency} className="shrink-0" />
+                            ) : null}
+                          </span>
+                        )}
                       </TableCell>
 
                       <TableCell className="pr-[2.5rem] sm:pr-[3rem] text-right">
@@ -3193,7 +3202,12 @@ export default function Page() {
                       isLiability ? "text-red-600" : "",
                     ].join(" ")}
                   >
-                    {isLiability ? `-${formatRub(total)}` : formatRub(total)}
+                    <span className="inline-flex items-center justify-end gap-1.5">
+                      <span>
+                        {isLiability ? `-${formatRub(total)}` : formatRub(total)}
+                      </span>
+                      <CurrencyChip code={baseCurrency} className="shrink-0" />
+                    </span>
                   </TableCell>
                   <TableCell className="pr-[2.5rem] sm:pr-[3rem]" />
                 </TableRow>

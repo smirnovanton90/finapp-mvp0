@@ -8,6 +8,7 @@ import {
   GOAL_FIELD_META,
   GoalAmountField,
   GoalCategoryField,
+  GoalCurrencyField,
   GoalDatesField,
   GoalNameField,
   GoalPeriodField,
@@ -15,6 +16,7 @@ import {
 } from "@/components/mobile-goal-fields";
 import {
   updateGoal,
+  type CurrencyOut,
   type GoalCreate,
   type GoalOut,
   type GoalPeriod,
@@ -48,6 +50,7 @@ export function MobileGoalFieldEditor({
   field,
   goal,
   categoryNodes,
+  currencies,
   accountingStartDate,
   onClose,
   onSaved,
@@ -57,6 +60,7 @@ export function MobileGoalFieldEditor({
   field: GoalFieldId | null;
   goal: GoalOut | null;
   categoryNodes: CategoryNode[];
+  currencies: CurrencyOut[];
   accountingStartDate?: string | null;
   onClose: () => void;
   onSaved: (goal: GoalOut) => void | Promise<void>;
@@ -66,6 +70,7 @@ export function MobileGoalFieldEditor({
   const [period, setPeriod] = useState<GoalPeriod>("MONTHLY");
   const [customStartDate, setCustomStartDate] = useState("");
   const [customEndDate, setCustomEndDate] = useState("");
+  const [currencyCode, setCurrencyCode] = useState("RUB");
   const [amountStr, setAmountStr] = useState("");
   const [selectedPath, setSelectedPath] = useState<{ l1: string; l2: string; l3: string } | null>(null);
   const [error, setError] = useToastErrorState();
@@ -80,6 +85,7 @@ export function MobileGoalFieldEditor({
     setPeriod(goal.period);
     setCustomStartDate(goal.custom_start_date ?? "");
     setCustomEndDate(goal.custom_end_date ?? "");
+    setCurrencyCode((goal.currency_code ?? "RUB").toUpperCase());
     setAmountStr(formatCentsForInput(goal.amount));
     setSelectedPath(pathFromGoal(goal, categoryLookup));
     setError(null);
@@ -133,6 +139,7 @@ export function MobileGoalFieldEditor({
       period: nextPeriod,
       category_id: categoryId,
       amount: amountCents,
+      currency_code: currencyCode,
       custom_start_date: nextPeriod === "CUSTOM" ? start : null,
       custom_end_date: nextPeriod === "CUSTOM" ? end : null,
     };
@@ -145,6 +152,7 @@ export function MobileGoalFieldEditor({
       if (!Number.isFinite(cents) || cents <= 0) return "Укажите сумму бюджета.";
     }
     if (field === "category" && !resolveCategoryId(selectedPath)) return "Выберите категорию.";
+    if (field === "currency" && !currencyCode) return "Выберите валюту бюджета.";
     if (field === "period" && period === "CUSTOM") {
       if (!customStartDate || !customEndDate) return "Укажите период для бюджета.";
     }
@@ -241,10 +249,19 @@ export function MobileGoalFieldEditor({
             disabled={saving}
           />
         )}
+        {field === "currency" && (
+          <GoalCurrencyField
+            currencies={currencies}
+            value={currencyCode}
+            onChange={setCurrencyCode}
+            disabled={saving}
+          />
+        )}
         {field === "amount" && (
           <GoalAmountField
             value={amountStr}
             onChange={setAmountStr}
+            currencyCode={currencyCode}
             onSubmit={() => {
               setAmountStr((prev) => normalizeRubOnBlur(prev));
               void save();

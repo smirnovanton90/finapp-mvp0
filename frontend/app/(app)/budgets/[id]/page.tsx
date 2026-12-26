@@ -9,6 +9,7 @@ import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { BudgetHistoryCard } from "@/components/budget-history-card";
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { DetailActionsBar } from "@/components/detail-actions-bar";
+import { BaseCurrencyChipPicker } from "@/components/base-currency-chip-picker";
 import { CurrencyChip } from "@/components/currency-chip";
 import { useBaseCurrency } from "@/components/base-currency-context";
 import { GoalProgressBar } from "@/components/goal-progress-bar";
@@ -29,21 +30,26 @@ import {
   fetchBudgetHistory,
   fetchBudgetProgress,
   fetchBudgets,
+  fetchCurrencies,
   updateBudgetReminders,
   type EntitySource,
   type BudgetHistoryPeriod,
   type BudgetOut,
   type BudgetProgress,
+  type CurrencyOut,
 } from "@/lib/api";
 import { buildCategoryLookup, type CategoryNode } from "@/lib/categories";
+import { buildCurrencyList } from "@/lib/currency-options";
 import {
   ACCENT,
   ACCENT_FILL_LIGHT_SOLID,
   ACTIVE_TEXT_DARK,
   BURGUNDY,
+  GREEN_FILL,
   GREEN_TRANSACTION,
   PLACEHOLDER_COLOR_DARK,
   RED,
+  RED_FILL,
   TX_HEADER_EXPENSE_BG,
   TX_HEADER_INCOME_BG,
 } from "@/lib/colors";
@@ -114,6 +120,7 @@ export default function BudgetDetailPage() {
   const [historyPeriods, setHistoryPeriods] = useState<BudgetHistoryPeriod[]>([]);
   const [historyUnavailable, setHistoryUnavailable] = useState(false);
   const [categoryNodes, setCategoryNodes] = useState<CategoryNode[]>([]);
+  const [currencies, setCurrencies] = useState<CurrencyOut[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -140,10 +147,11 @@ export default function BudgetDetailPage() {
     if (!silent) setLoading(true);
     setLoadFailed(false);
     try {
-      const [goalsData, categoriesData, progressData, historyResult] = await Promise.all([
+      const [goalsData, categoriesData, progressData, currenciesData, historyResult] = await Promise.all([
         fetchBudgets({ include_deleted: true }),
         fetchCategories(),
         fetchBudgetProgress({ include_deleted: true }),
+        fetchCurrencies().catch(() => [] as CurrencyOut[]),
         fetchBudgetHistory(goalId).then(
           (periods) => ({ periods, error: null as string | null }),
           (cause: unknown) => ({
@@ -164,6 +172,7 @@ export default function BudgetDetailPage() {
       }
       setGoal(found);
       setCategoryNodes(categoriesData);
+      setCurrencies(currenciesData);
       setProgress(progressData.find((row) => row.goal_id === goalId) ?? null);
       setHistoryPeriods(historyResult.periods);
       if (historyResult.error) {
@@ -194,7 +203,15 @@ export default function BudgetDetailPage() {
 
   const isIncomeGoal =
     goal != null && categoryLookup.idToScope?.get(goal.category_id) === "INCOME";
-  const currentAmount = progress?.rub_cents ?? 0;
+  const goalCurrency = (goal?.currency_code ?? "RUB").toUpperCase();
+  const goalCurrencyName =
+    buildCurrencyList(currencies, [goalCurrency]).find(
+      (currency) => currency.iso_char_code === goalCurrency
+    )?.name ?? goalCurrency;
+  const showBaseConversion = goalCurrency !== (baseCurrency || "RUB").toUpperCase();
+  const currentAmount = progress?.amount_cents ?? progress?.rub_cents ?? 0;
+  const currentAmountBase = progress?.rub_cents ?? currentAmount;
+  const goalAmountBase = goal?.amount_base ?? (showBaseConversion ? null : goal?.amount ?? 0);
   const currentProgress =
     goal && goal.amount > 0
       ? currentAmount / goal.amount
@@ -388,6 +405,23 @@ export default function BudgetDetailPage() {
           {periodLabel}
         </span>
       </TappableField>
+      <TappableField
+        ariaLabel="Изменить валюту бюджета"
+        disabled={!canEditFields}
+        onClick={canEditFields ? () => openFieldEdit("currency") : undefined}
+        className="flex w-full items-center justify-between gap-3"
+      >
+        <span className="text-sm font-normal leading-4" style={{ color: MUTED }}>
+          Валюта
+        </span>
+        <span
+          className="inline-flex items-center gap-1.5 text-base font-medium leading-5"
+          style={{ color: ACTIVE_TEXT_DARK }}
+        >
+          <CurrencyChip code={goalCurrency} className="shrink-0" />
+          <span>{goalCurrencyName}</span>
+        </span>
+      </TappableField>
       {currentRange ? (
         <div className="flex w-full items-center justify-between gap-3">
           <span className="text-sm font-normal leading-4" style={{ color: MUTED }}>
@@ -415,6 +449,7 @@ export default function BudgetDetailPage() {
     <BudgetHistoryCard
       period={goal.period}
       periods={historyPeriods}
+      currencyCode={goalCurrency}
       isIncome={isIncomeGoal}
       unavailable={historyUnavailable}
     />
@@ -496,6 +531,9 @@ export default function BudgetDetailPage() {
             <div className={detailHeaderContentClass(viewportIsDesktop)}>
               <div className="pointer-events-auto relative z-10 flex min-h-9 items-center justify-center">
                 <div className="absolute left-0 top-1/2 -translate-y-1/2">{backButton}</div>
+                <div className="absolute right-0 top-1/2 -translate-y-1/2">
+                  <BaseCurrencyChipPicker />
+                </div>
               </div>
               <div className="pointer-events-auto relative z-10 flex flex-col items-center px-2 text-center">
                 <div className="grid h-20 w-20 place-items-center overflow-hidden">{heroIcon}</div>
@@ -533,9 +571,28 @@ export default function BudgetDetailPage() {
                     >
                       {formatAmount(goal.amount)}
                     </span>
-                    <CurrencyChip code={baseCurrency} tone={amountTone} />
+                    <CurrencyChip code={goalCurrency} tone={amountTone} />
                   </TappableField>
                 </div>
+                {showBaseConversion && goalAmountBase != null ? (
+                  <div className="mt-1.5 flex items-center justify-center">
+                    <span
+                      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[8px] px-2.5 py-1 text-[20px] font-medium leading-6 tabular-nums"
+                      style={{ backgroundColor: isIncomeGoal ? GREEN_FILL : RED_FILL }}
+                    >
+                      <span className="inline-flex items-center gap-1.5" style={{ opacity: 0.65 }}>
+                        <span style={{ color: currentBarColor }}>
+                          {formatAmount(currentAmountBase)}
+                        </span>
+                        <span style={{ color: MUTED }}>/</span>
+                        <span style={{ color: ACTIVE_TEXT_DARK }}>
+                          {formatAmount(goalAmountBase)}
+                        </span>
+                      </span>
+                      <CurrencyChip code={baseCurrency} className="shrink-0" />
+                    </span>
+                  </div>
+                ) : null}
                 {heroProgressBar}
               </div>
             </div>
@@ -588,6 +645,7 @@ export default function BudgetDetailPage() {
           open={editScreenOpen}
           goal={goal}
           categoryNodes={categoryNodes}
+          currencies={currencies}
           accountingStartDate={accountingStartDate}
           onClose={() => setEditScreenOpen(false)}
           onSaved={async (updated) => {
@@ -604,6 +662,7 @@ export default function BudgetDetailPage() {
           field={editingField}
           goal={goal}
           categoryNodes={categoryNodes}
+          currencies={currencies}
           accountingStartDate={accountingStartDate}
           onClose={() => setEditingField(null)}
           onSaved={async (updated) => {

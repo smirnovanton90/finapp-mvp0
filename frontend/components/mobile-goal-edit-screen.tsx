@@ -7,12 +7,14 @@ import { MobileFieldFlowShell } from "@/components/mobile-field-flow-shell";
 import {
   GoalAmountField,
   GoalCategoryField,
+  GoalCurrencyField,
   GoalDatesField,
   GoalNameField,
   GoalPeriodField,
 } from "@/components/mobile-goal-fields";
 import {
   updateGoal,
+  type CurrencyOut,
   type GoalCreate,
   type GoalOut,
   type GoalPeriod,
@@ -57,6 +59,7 @@ export function MobileGoalEditScreen({
   open,
   goal,
   categoryNodes,
+  currencies,
   accountingStartDate,
   onClose,
   onSaved,
@@ -65,6 +68,7 @@ export function MobileGoalEditScreen({
   open: boolean;
   goal: GoalOut | null;
   categoryNodes: CategoryNode[];
+  currencies: CurrencyOut[];
   accountingStartDate?: string | null;
   onClose: () => void;
   onSaved: (goal: GoalOut) => void | Promise<void>;
@@ -74,6 +78,7 @@ export function MobileGoalEditScreen({
   const [period, setPeriod] = useState<GoalPeriod>("MONTHLY");
   const [customStartDate, setCustomStartDate] = useState("");
   const [customEndDate, setCustomEndDate] = useState("");
+  const [currencyCode, setCurrencyCode] = useState("RUB");
   const [amountStr, setAmountStr] = useState("");
   const [selectedPath, setSelectedPath] = useState<{ l1: string; l2: string; l3: string } | null>(null);
   const [error, setError] = useToastErrorState();
@@ -94,6 +99,7 @@ export function MobileGoalEditScreen({
     setPeriod(goal.period);
     setCustomStartDate(goal.custom_start_date ?? "");
     setCustomEndDate(goal.custom_end_date ?? "");
+    setCurrencyCode((goal.currency_code ?? "RUB").toUpperCase());
     setAmountStr(formatCentsForInput(goal.amount));
     setSelectedPath(pathFromGoal(goal, categoryLookup));
     setError(null);
@@ -151,6 +157,7 @@ export function MobileGoalEditScreen({
       period,
       category_id: categoryId,
       amount: amountCents,
+      currency_code: currencyCode,
       custom_start_date: period === "CUSTOM" ? customStartDate : null,
       custom_end_date: period === "CUSTOM" ? customEndDate : null,
     };
@@ -224,11 +231,21 @@ export function MobileGoalEditScreen({
             />
           </FieldBlock>
 
+          <FieldBlock label="Валюта">
+            <GoalCurrencyField
+              currencies={currencies}
+              value={currencyCode}
+              onChange={setCurrencyCode}
+              disabled={saving}
+            />
+          </FieldBlock>
+
           <FieldBlock label="Сумма">
             <GoalAmountField
               value={amountStr}
               onChange={setAmountStr}
               autoFocus={false}
+              currencyCode={currencyCode}
               onSubmit={() => setAmountStr((prev) => normalizeRubOnBlur(prev))}
             />
           </FieldBlock>

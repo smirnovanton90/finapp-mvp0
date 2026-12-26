@@ -117,7 +117,7 @@ export function buildCurrentBudgetGapEntries(params: {
     });
 
     const gapCents = computeBudgetGap({
-      budgetAmount: budget.amount,
+      budgetAmount: budget.amount_base ?? budget.amount,
       factInTree: progressById.get(budget.id) ?? 0,
       plannedInTree: plannedCents,
       overdueInTree: overdueCents,

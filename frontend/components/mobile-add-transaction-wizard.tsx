@@ -39,6 +39,7 @@ import { AuthInput } from "@/components/ui/auth-input";
 import { TimeInput } from "@/components/ui/time-input";
 import { DateInput } from "@/components/ui/date-input";
 import { useDisplayTimezone } from "@/components/timezone-context";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { nowInTimezone } from "@/lib/timezone";
 import { SegmentedSelector } from "@/components/ui/segmented-selector";
 import { CurrencyChip } from "@/components/currency-chip";
@@ -85,6 +86,7 @@ import {
 } from "@/lib/special-transaction-wizard";
 import {
   createTransaction,
+  fetchFxRates,
   splitTransaction,
   API_BASE,
   type ItemOut,
@@ -212,6 +214,8 @@ export function MobileAddTransactionWizard({
   const [submitting, setSubmitting] = useState(false);
 
   const { timezone: displayTimezone } = useDisplayTimezone();
+  const { baseCurrency } = useBaseCurrency();
+  const [rateByCode, setRateByCode] = useState<Record<string, number>>({ RUB: 1 });
   const [amountStr, setAmountStr] = useState("");
   const [amountCounterpartyStr, setAmountCounterpartyStr] = useState("");
   const [date, setDate] = useState(() => nowInTimezone().dateKey);
@@ -309,6 +313,33 @@ export function MobileAddTransactionWizard({
     }
     prevOpenRef.current = open;
   }, [open, displayTimezone]);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    fetchFxRates()
+      .then((rates) => {
+        if (cancelled) return;
+        const next: Record<string, number> = { RUB: 1 };
+        rates.forEach((rate) => {
+          next[rate.char_code] = rate.rate;
+        });
+        setRateByCode(next);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  const getRubEquivalentCents = (tx: TransactionOut, code: string) => {
+    const normalized = code.toUpperCase();
+    if (normalized === baseCurrency) return tx.amount;
+    const fromRate = normalized === "RUB" ? 1 : rateByCode[normalized];
+    const baseRate = baseCurrency === "RUB" ? 1 : rateByCode[baseCurrency];
+    if (!fromRate || !baseRate || fromRate <= 0 || baseRate <= 0) return null;
+    return Math.round((tx.amount * fromRate) / baseRate);
+  };
 
   const itemsById = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
   const categoryLookup = useMemo(() => buildCategoryLookup(categoryNodes), [categoryNodes]);
@@ -2197,6 +2228,7 @@ export function MobileAddTransactionWizard({
                 itemsById,
                 getItemCounterparty,
                 apiBase: API_BASE,
+                getRubEquivalentCents,
                 actionsDisabled: true as const,
               };
               if (isSplitPreview) {

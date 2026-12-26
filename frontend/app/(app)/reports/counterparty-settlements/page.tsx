@@ -807,6 +807,19 @@ export default function CounterpartySettlementsPage() {
     baseCurrency,
   ]);
 
+  const getRubEquivalentCents = (tx: TransactionOut, code: string) => {
+    const normalized = code.toUpperCase();
+    if (tx.direction === "TRANSFER" || normalized === baseCurrency) return null;
+    const dateKey = transactionDateKey(tx.transaction_date, tx.timezone);
+    if (!dateKey) return null;
+    return convertMinorBetweenCurrencies(
+      tx.amount,
+      normalized,
+      baseCurrency,
+      (entryCode) => getCurrencyRateForDate(fxRatesByDate, dateKey, entryCode)
+    );
+  };
+
   const hasReport = reportData != null;
   const hasNoDebtItems = selectedId != null && debtItemsForSelected.length === 0 && !loading;
   const periodTransactions =
@@ -1100,6 +1113,7 @@ export default function CounterpartySettlementsPage() {
                               itemsById={itemsById}
                               getItemCounterparty={getItemCounterparty}
                               apiBase={API_BASE}
+                              getRubEquivalentCents={getRubEquivalentCents}
                             />
                           ))
                         )

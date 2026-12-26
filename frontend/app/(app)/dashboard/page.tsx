@@ -1925,15 +1925,23 @@ export default function DashboardPage() {
   }, [activeBudgets, budgetPeriodFilter]);
 
   const budgetSummaryById = useMemo(() => {
-    const progressById = new Map(budgetProgress.map((row) => [row.goal_id, row.rub_cents]));
+    const progressById = new Map(budgetProgress.map((row) => [row.goal_id, row]));
     const now = new Date();
     const map = new Map<
       number,
-      { amount: number; progress: number; rangeLabel: string; endLabel: string }
+      {
+        amount: number;
+        amountBase: number;
+        progress: number;
+        rangeLabel: string;
+        endLabel: string;
+      }
     >();
     activeBudgets.forEach((budget) => {
       const range = getBudgetRange(budget, now);
-      const amount = progressById.get(budget.id) ?? 0;
+      const row = progressById.get(budget.id);
+      const amount = row?.amount_cents ?? row?.rub_cents ?? 0;
+      const amountBase = row?.rub_cents ?? amount;
       const progress =
         budget.amount > 0
           ? amount / budget.amount
@@ -1942,6 +1950,7 @@ export default function DashboardPage() {
             : 0;
       map.set(budget.id, {
         amount,
+        amountBase,
         progress,
         rangeLabel: range?.rangeLabel ?? "",
         endLabel: range ? `до ${formatForecastDateLabel(range.endKey)}` : "",
@@ -1956,8 +1965,9 @@ export default function DashboardPage() {
     let incomeCount = 0;
     let expenseCount = 0;
     for (const budget of filteredBudgets) {
-      spent += budgetSummaryById.get(budget.id)?.amount ?? 0;
-      planned += budget.amount;
+      const summary = budgetSummaryById.get(budget.id);
+      spent += summary?.amountBase ?? 0;
+      planned += budget.amount_base ?? budget.amount;
       if (categoryLookup.idToScope?.get(budget.category_id) === "INCOME") {
         incomeCount += 1;
       } else {
@@ -1987,7 +1997,7 @@ export default function DashboardPage() {
       const direction: "INCOME" | "EXPENSE" = scope === "INCOME" ? "INCOME" : "EXPENSE";
       return {
         id: budget.id,
-        amount: budget.amount,
+        amount: budget.amount_base ?? budget.amount,
         factRubCents: progressById.get(budget.id) ?? 0,
         topLevelLabel: resolveTopLevelLabel(budget.category_id, categoryLookup),
         direction,
@@ -3894,12 +3904,15 @@ export default function DashboardPage() {
               <div className="flex flex-col">
                 {[...filteredBudgets]
                   .sort((a, b) => {
-                    if (b.amount !== a.amount) return b.amount - a.amount;
+                    const aBase = a.amount_base ?? a.amount;
+                    const bBase = b.amount_base ?? b.amount;
+                    if (bBase !== aBase) return bBase - aBase;
                     return a.name.localeCompare(b.name, "ru", { sensitivity: "base" });
                   })
                   .map((budget) => {
                     const summary = budgetSummaryById.get(budget.id) ?? {
                       amount: 0,
+                      amountBase: 0,
                       progress: 0,
                       rangeLabel: "",
                       endLabel: "",
@@ -3940,7 +3953,7 @@ export default function DashboardPage() {
                             </span>
                           ) : null}
                         </span>
-                        <span className="flex w-[8.5rem] shrink-0 flex-col items-stretch gap-1">
+                        <span className="flex w-[10.5rem] shrink-0 flex-col items-stretch gap-1">
                           {budgetsProgressLoading ? (
                             <>
                               <MobileNumberSkeleton className="ml-auto h-[18px] w-28" />
@@ -3948,8 +3961,9 @@ export default function DashboardPage() {
                             </>
                           ) : (
                             <>
-                              <span className="text-right text-base font-medium leading-[18px] tabular-nums text-white/90">
-                                {formatRub(summary.amount)} / {formatRub(budget.amount)}
+                              <span className="whitespace-nowrap text-right text-base font-medium leading-[18px] tabular-nums text-white/90">
+                                {formatRub(summary.amountBase)} /{" "}
+                                {formatRub(budget.amount_base ?? budget.amount)}
                               </span>
                               <GoalProgressBar
                                 progress={summary.progress}
@@ -3985,7 +3999,7 @@ export default function DashboardPage() {
                         Итого
                       </span>
                     </span>
-                    <span className="flex min-w-[8.5rem] shrink-0 flex-col items-stretch gap-1">
+                    <span className="flex min-w-[10rem] shrink-0 flex-col items-stretch gap-1">
                       {budgetsProgressLoading ? (
                         <>
                           <MobileNumberSkeleton className="ml-auto h-[18px] w-28" />

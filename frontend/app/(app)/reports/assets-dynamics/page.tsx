@@ -3019,6 +3019,15 @@ export default function AssetsDynamicsPage() {
     );
   };
 
+  const renderAmountValue = (value: number | null) => (
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+      <span>{value == null ? "–" : formatSignedValue(value, formatRub)}</span>
+      {value != null && baseCurrency ? (
+        <CurrencyChip code={baseCurrency} className="shrink-0" />
+      ) : null}
+    </span>
+  );
+
   const renderAmountFlow = (
     values: (number | null)[],
     positiveIsGood: boolean
@@ -3033,27 +3042,19 @@ export default function AssetsDynamicsPage() {
     if (values.length === 2) {
       return (
         <>
-          <span className="whitespace-nowrap">
-            {values[0] == null ? "–" : formatSignedValue(values[0], formatRub)}
-          </span>
+          {renderAmountValue(values[0])}
           <ArrowRight
             className="size-3.5 shrink-0 opacity-80"
             strokeWidth={1.8}
             aria-hidden
           />
-          <span className="whitespace-nowrap">
-            {values[1] == null ? "–" : formatSignedValue(values[1], formatRub)}
-          </span>
+          {renderAmountValue(values[1])}
           {renderGrowthBadge(percent, positiveIsGood)}
         </>
       );
     }
     if (values.length === 1) {
-      return (
-        <span className="whitespace-nowrap">
-          {values[0] == null ? "–" : formatSignedValue(values[0], formatRub)}
-        </span>
-      );
+      return renderAmountValue(values[0]);
     }
     return null;
   };
@@ -3637,12 +3638,6 @@ export default function AssetsDynamicsPage() {
                               >
                                 {renderAmountFlow(itemValues, plate.positiveIsGood)}
                               </div>
-                              {baseCurrency ? (
-                                <CurrencyChip
-                                  code={baseCurrency}
-                                  className="shrink-0"
-                                />
-                              ) : null}
                             </div>
                           </Link>
                         );

@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { flushSync } from "react-dom";
 import { User } from "lucide-react";
+import { BaseCurrencyChipPicker } from "@/components/base-currency-chip-picker";
 import { MobileSearchField } from "@/components/mobile-search-field";
 import { SearchIcon } from "@/components/search-icon";
 import { useCurrentUserPortrait } from "@/hooks/use-current-user-portrait";
@@ -22,6 +23,8 @@ export function MobileProfileHeader({
   onAdd,
   addAriaLabel = "Добавить",
   beforeAdd,
+  afterName,
+  showBaseCurrency = true,
   trailing,
   below,
   className,
@@ -39,6 +42,10 @@ export function MobileProfileHeader({
   addAriaLabel?: string;
   /** Действия сразу слева от кнопки «+» (после поиска). */
   beforeAdd?: ReactNode;
+  /** Элемент сразу после имени пользователя. */
+  afterName?: ReactNode;
+  /** Чип выбора базовой валюты (по умолчанию показывается). */
+  showBaseCurrency?: boolean;
   /** Доп. действия справа (после поиска/добавления) — например закрытие шита. */
   trailing?: ReactNode;
   /** Контент под строкой профиля (внутри sticky-шапки). */
@@ -96,9 +103,13 @@ export function MobileProfileHeader({
             <User className="size-5" />
           )}
         </Link>
-        <p className="min-w-0 flex-1 truncate text-[22px] font-semibold leading-[26px] tracking-[-0.4px] text-white">
-          {displayName || "Профиль"}
-        </p>
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <p className="min-w-0 truncate text-[22px] font-semibold leading-[26px] tracking-[-0.4px] text-white">
+            {displayName || "Профиль"}
+          </p>
+          {afterName}
+        </div>
+        {showBaseCurrency ? <BaseCurrencyChipPicker /> : null}
         {showSearch && onToggleSearch && onSearchChange ? (
           <button
             type="button"

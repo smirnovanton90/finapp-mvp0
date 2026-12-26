@@ -11,9 +11,8 @@ from actualization import _format_amount
 from goals import (
     _category_descendants,
     _current_goal_range,
-    _goal_amount_base,
     _goal_currency,
-    _load_rub_buckets,
+    _load_buckets_in_currency,
 )
 from models import BudgetReminderSend, Category, Goal, User
 from reminder_delivery import deliver_user_reminder
@@ -87,9 +86,12 @@ def _spent_by_goal(db: Session, user: User, goals: list[Goal], today) -> dict[in
         start, end = current
         window_start = start if window_start is None else min(window_start, start)
         window_end = end if window_end is None else max(window_end, end)
-    buckets = {}
+    buckets_by_currency: dict[str, dict[int, dict]] = {}
     if window_start and window_end:
-        buckets = _load_rub_buckets(db, user, zone, window_start, window_end)
+        for currency in {_goal_currency(goal) for goal in goals}:
+            buckets_by_currency[currency] = _load_buckets_in_currency(
+                db, user, zone, window_start, window_end, currency
+            )
     spent: dict[int, int] = {}
     for goal in goals:
         current = ranges.get(goal.id)
@@ -98,6 +100,7 @@ def _spent_by_goal(db: Session, user: User, goals: list[Goal], today) -> dict[in
             continue
         start, end = current
         direction = "INCOME" if scopes.get(goal.category_id) == "INCOME" else "EXPENSE"
+        buckets = buckets_by_currency.get(_goal_currency(goal), {})
         total = 0
         for category_id in descendants.get(goal.category_id, {goal.category_id}):
             for day, dirs in buckets.get(category_id, {}).items():
@@ -137,9 +140,7 @@ def send_due_budget_reminders(db: Session, user: User, now_local: datetime) -> b
     }
     alerts: list[tuple[Goal, int, int, int, bool, date]] = []
     for goal in tracked_goals:
-        limit = _goal_amount_base(
-            db, user, int(goal.amount_rub or 0), _goal_currency(goal), today
-        )
+        limit = int(goal.amount_rub or 0)
         if limit <= 0:
             continue
         current = _current_goal_range(goal, today)
@@ -174,9 +175,6 @@ def send_due_budget_reminders(db: Session, user: User, now_local: datetime) -> b
         for goal, threshold, _used, _limit, _income, _period_end in alerts
         if threshold == THRESHOLD_FULL
     }
-    from main import _user_base_currency
-
-    base_currency = _user_base_currency(user)
     lines = []
     for goal, threshold, used, limit, income, period_end in alerts:
         if threshold == THRESHOLD_WARN and goal.id in reached_full:
@@ -190,7 +188,7 @@ def send_due_budget_reminders(db: Session, user: User, now_local: datetime) -> b
                 limit,
                 period_end,
                 today,
-                base_currency,
+                _goal_currency(goal),
             )
         )
     if not lines:

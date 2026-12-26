@@ -108,6 +108,7 @@ import {
   DetailHeaderPhotoBackdrop,
   DetailHeaderPhotoStage,
 } from "@/components/detail-header-photo";
+import { BaseCurrencyChipPicker } from "@/components/base-currency-chip-picker";
 import { CurrencyChip } from "@/components/currency-chip";
 import { useBaseCurrency } from "@/components/base-currency-context";
 import { convertMinorBetweenCurrencies } from "@/lib/currency";
@@ -118,7 +119,6 @@ import { CategoryIconImage } from "@/components/category-icon-image";
 import { buildCategoryLookup, type CategoryNode } from "@/lib/categories";
 import { dateKeyInTimezone, formatInstantDateTimeFriendly, formatInstantDateTimeLabel, formatTransactionDateLabel, formatTransactionTimeLabel, timeInTimezone, todayDateKey } from "@/lib/timezone";
 import { useDisplayTimezone } from "@/components/timezone-context";
-import { SegmentedSelector } from "@/components/ui/segmented-selector";
 import { BuySellAssetModal } from "@/components/buy-sell-asset-modal";
 import { EditMarketValueModal } from "@/components/edit-market-value-modal";
 import { MobileEditMarketValueScreen } from "@/components/mobile-edit-market-value-screen";
@@ -439,6 +439,47 @@ function DetailMetricValue({ children }: { children: ReactNode }) {
   );
 }
 
+function CurrencyModeToggle({
+  value,
+  baseCurrency,
+  currencyCode,
+  onChange,
+}: {
+  value: "RUB" | "CURRENCY";
+  baseCurrency: string;
+  currencyCode: string;
+  onChange: (next: "RUB" | "CURRENCY") => void;
+}) {
+  const showAssetCurrency = value === "CURRENCY";
+  const options: { value: "RUB" | "CURRENCY"; code: string; selected: boolean }[] = [
+    { value: "RUB", code: baseCurrency, selected: !showAssetCurrency },
+    { value: "CURRENCY", code: currencyCode, selected: showAssetCurrency },
+  ];
+  return (
+    <div
+      role="group"
+      aria-label="Валюта графика"
+      className="flex shrink-0 items-center gap-1.5"
+    >
+      {options.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          aria-pressed={option.selected}
+          aria-label={`Валюта графика: ${option.code}`}
+          onClick={() => onChange(option.value)}
+          className={cn(
+            "inline-flex items-center justify-center transition-opacity active:scale-95",
+            option.selected ? "opacity-100" : "opacity-45 hover:opacity-80"
+          )}
+        >
+          <CurrencyChip code={option.code} className="pointer-events-none" />
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function YieldPercentValue({ value }: { value: number }) {
   return (
     <span
@@ -467,14 +508,10 @@ function MobileAssetDetailCards({
   yields: DetailYields | null;
 }) {
   const { baseCurrency } = useBaseCurrency();
-  const currencyCode = (item.currency_code ?? "RUB").toUpperCase();
-  const isCurrencyAsset = currencyCode !== baseCurrency;
   const rentRub = yields?.yieldAssetAnnualRub ?? null;
-  const rentCur = isCurrencyAsset ? (yields?.yieldAssetAnnualCurrency ?? null) : null;
   const invRub = yields?.yieldInvestmentsAnnualRub ?? null;
-  const invCur = isCurrencyAsset ? (yields?.yieldInvestmentsAnnualCurrency ?? null) : null;
-  const showRent = rentRub != null || rentCur != null;
-  const showInv = invRub != null || invCur != null;
+  const showRent = rentRub != null;
+  const showInv = invRub != null;
 
   const isInterestAsset = (AUTO_PLAN_INTEREST_TYPES as readonly string[]).includes(item.type_code);
   const payoutLabel = item.interest_payout_order
@@ -568,9 +605,6 @@ function MobileAssetDetailCards({
       </p>
       {rentRub != null ? (
         <div className="flex flex-col gap-1.5">
-          {isCurrencyAsset ? (
-            <span className="text-xs font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }}>{baseCurrency}</span>
-          ) : null}
           <YieldBreakdownRow label="Доход">
             <YieldAmount cents={yields.incomeRubCents} currencyCode={baseCurrency} />
           </YieldBreakdownRow>
@@ -584,20 +618,6 @@ function MobileAssetDetailCards({
           ) : null}
           <YieldBreakdownRow label="Среднедневная стоимость">
             <YieldAmount cents={Math.round(yields.avgDailyRub * 100)} currencyCode={baseCurrency} />
-          </YieldBreakdownRow>
-        </div>
-      ) : null}
-      {rentCur != null && yields.incomeFromAssetInCurrency != null && yields.expenseForAssetInCurrency != null && yields.avgDailyCurrency != null ? (
-        <div className="flex flex-col gap-1.5">
-          <span className="text-xs font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }}>{currencyCode}</span>
-          <YieldBreakdownRow label="Доход">
-            <YieldAmount cents={Math.round(yields.incomeFromAssetInCurrency * 100)} currencyCode={currencyCode} />
-          </YieldBreakdownRow>
-          <YieldBreakdownRow label="Расход">
-            <YieldAmount cents={Math.round(yields.expenseForAssetInCurrency * 100)} currencyCode={currencyCode} />
-          </YieldBreakdownRow>
-          <YieldBreakdownRow label="Среднедневная стоимость">
-            <YieldAmount cents={Math.round(yields.avgDailyCurrency * 100)} currencyCode={currencyCode} />
           </YieldBreakdownRow>
         </div>
       ) : null}
@@ -622,9 +642,6 @@ function MobileAssetDetailCards({
       </p>
       {invRub != null ? (
         <div className="flex flex-col gap-1.5">
-          {isCurrencyAsset ? (
-            <span className="text-xs font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }}>{baseCurrency}</span>
-          ) : null}
           <YieldBreakdownRow label="Доход">
             <YieldAmount cents={yields.incomeRubCents} currencyCode={baseCurrency} />
           </YieldBreakdownRow>
@@ -636,23 +653,6 @@ function MobileAssetDetailCards({
           </YieldBreakdownRow>
           <YieldBreakdownRow label="Вложения">
             <YieldAmount cents={yields.investedRubCents} currencyCode={baseCurrency} />
-          </YieldBreakdownRow>
-        </div>
-      ) : null}
-      {invCur != null && yields.incomeFromAssetInCurrency != null && yields.expenseForAssetInCurrency != null ? (
-        <div className="flex flex-col gap-1.5">
-          <span className="text-xs font-medium" style={{ color: PLACEHOLDER_COLOR_DARK }}>{currencyCode}</span>
-          <YieldBreakdownRow label="Доход">
-            <YieldAmount cents={Math.round(yields.incomeFromAssetInCurrency * 100)} currencyCode={currencyCode} />
-          </YieldBreakdownRow>
-          <YieldBreakdownRow label="Расход">
-            <YieldAmount cents={Math.round(yields.expenseForAssetInCurrency * 100)} currencyCode={currencyCode} />
-          </YieldBreakdownRow>
-          <YieldBreakdownRow label="Стоимость продажи">
-            <YieldAmount cents={yields.currentMarketValueCents} currencyCode={currencyCode} />
-          </YieldBreakdownRow>
-          <YieldBreakdownRow label="Вложения">
-            <YieldAmount cents={yields.investedCents} currencyCode={currencyCode} />
           </YieldBreakdownRow>
         </div>
       ) : null}
@@ -674,10 +674,7 @@ function MobileAssetDetailCards({
       {showRent
         ? yieldPlate(
             "Рентабельность",
-            <>
-              {rentRub != null ? <YieldPercentValue value={rentRub} /> : null}
-              {rentCur != null ? <YieldPercentValue value={rentCur} /> : null}
-            </>,
+            rentRub != null ? <YieldPercentValue value={rentRub} /> : null,
             rentCalcOpen,
             () => setRentCalcOpen((open) => !open),
             rentBreakdown
@@ -686,10 +683,7 @@ function MobileAssetDetailCards({
       {showInv
         ? yieldPlate(
             "Доходность вложений",
-            <>
-              {invRub != null ? <YieldPercentValue value={invRub} /> : null}
-              {invCur != null ? <YieldPercentValue value={invCur} /> : null}
-            </>,
+            invRub != null ? <YieldPercentValue value={invRub} /> : null,
             invCalcOpen,
             () => setInvCalcOpen((open) => !open),
             invBreakdown
@@ -2625,28 +2619,24 @@ export default function AssetDetailPage() {
     };
   }, [item, todayKey, effectiveEndDate, costHistoryData, dynamicsTxsActive, dynamics, costs, getRateForDateKey, baseCurrency]);
 
-  /** Показатели рентабельности и доходности вложений для размещения справа от параметров актива в шапке */
+  /** Показатели рентабельности и доходности вложений в базовой валюте пользователя. */
   const profitabilityCardsInHeader = useMemo(() => {
     if (!costs || !profitability) return null;
-    const currencyCode = (item?.currency_code ?? "RUB").toUpperCase();
-    const isCurrencyAsset = currencyCode !== baseCurrency;
     const fmt = (n: number) => new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
     const pctFmt = (n: number) => new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(n * 100);
     const gradientStyle = { background: PINK_GRADIENT, WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent", backgroundClip: "text" } as React.CSSProperties;
-    const rentHasRub = profitability.yieldAssetAnnualRub != null;
-    const rentHasCur = isCurrencyAsset && profitability.yieldAssetAnnualCurrency != null;
-    const invHasRub = profitability.yieldInvestmentsAnnualRub != null;
-    const invHasCur = isCurrencyAsset && profitability.yieldInvestmentsAnnualCurrency != null;
-    const showRent = rentHasRub || rentHasCur;
-    const showInv = invHasRub || invHasCur;
+    const showRent = profitability.yieldAssetAnnualRub != null;
+    const showInv = profitability.yieldInvestmentsAnnualRub != null;
     if (!showRent && !showInv) return null;
-    const rentRubNumerator = (profitability.incomeFromAsset - profitability.expenseForAsset) / 100 + (profitability.fxProfitRub ?? 0) / 100;
+    const rentRubNumerator =
+      (profitability.incomeRubCents - profitability.expenseRubCents) / 100 +
+      (profitability.fxProfitRub ?? 0) / 100;
     const rentRubTooltip = (
       <div className="space-y-1.5 text-left">
         <div className="font-medium">Рентабельность ({baseCurrency})</div>
         <div>Формула: (Доход − Расход + Курсовые разницы) / Среднедневная стоимость × (365 / дней)</div>
-        <div>Доход: {formatAmount(profitability.incomeFromAsset)} {baseCurrency}</div>
-        <div>Расход: {formatAmount(profitability.expenseForAsset)} {baseCurrency}</div>
+        <div>Доход: {formatAmount(profitability.incomeRubCents)} {baseCurrency}</div>
+        <div>Расход: {formatAmount(profitability.expenseRubCents)} {baseCurrency}</div>
         {profitability.fxProfitRub != null && profitability.fxProfitRub !== 0 && (
           <div>Курсовые разницы: {formatAmount(profitability.fxProfitRub)} {baseCurrency}</div>
         )}
@@ -2657,41 +2647,20 @@ export default function AssetDetailPage() {
         </div>
       </div>
     );
-    const rentCurTooltip = profitability.incomeFromAssetInCurrency != null && profitability.expenseForAssetInCurrency != null && profitability.avgDailyCurrency != null ? (
-      <div className="space-y-1.5 text-left">
-        <div className="font-medium">Рентабельность ({currencyCode})</div>
-        <div>Формула: (Доход − Расход) / Среднедневная стоимость × (365 / дней)</div>
-        <div>Доход: {fmt(profitability.incomeFromAssetInCurrency)} {currencyCode}</div>
-        <div>Расход: {fmt(profitability.expenseForAssetInCurrency)} {currencyCode}</div>
-        <div>Среднедневная стоимость: {fmt(profitability.avgDailyCurrency)} {currencyCode}</div>
-        <div>Период: {profitability.dateStart} — {profitability.dateEnd} ({profitability.daysCount} дн.)</div>
-        <div className="pt-0.5 border-t border-white/10">
-          Расчёт: ({fmt(profitability.incomeFromAssetInCurrency - profitability.expenseForAssetInCurrency)} / {fmt(profitability.avgDailyCurrency)}) × {fmt(profitability.annualFactor)} = {profitability.yieldAssetAnnualCurrency! > 0 ? "+" : ""}{pctFmt(profitability.yieldAssetAnnualCurrency!)}%
-        </div>
-      </div>
-    ) : null;
     const invRubTooltip = (
       <div className="space-y-1.5 text-left">
         <div className="font-medium">Доходность вложений ({baseCurrency})</div>
         <div>Формула: ((Доход − Расход) + (Стоимость продажи − Вложения)) / Вложения × (365 / дней)</div>
-        <div>Доход: {formatAmount(profitability.incomeFromAsset)} {baseCurrency}</div>
-        <div>Расход: {formatAmount(profitability.expenseForAsset)} {baseCurrency}</div>
-        <div>Стоимость продажи: {profitability.currentMarketValueCents != null ? formatAmount(profitability.currentMarketValueCents) : "—"}</div>
-        <div>Вложения: {formatAmount(profitability.investedCents)}</div>
+        <div>Доход: {formatAmount(profitability.incomeRubCents)} {baseCurrency}</div>
+        <div>Расход: {formatAmount(profitability.expenseRubCents)} {baseCurrency}</div>
+        <div>Стоимость продажи: {profitability.sellValueRubCents != null ? `${formatAmount(profitability.sellValueRubCents)} ${baseCurrency}` : "—"}</div>
+        <div>Вложения: {formatAmount(profitability.investedRubCents)} {baseCurrency}</div>
         <div>Период: {profitability.dateStart} — {profitability.dateEnd} ({profitability.daysCount} дн.)</div>
+        <div className="pt-0.5 border-t border-white/10">
+          Расчёт: (({fmt(profitability.incomeRubCents / 100)} − {fmt(profitability.expenseRubCents / 100)}) + ({profitability.sellValueRubCents != null ? fmt(profitability.sellValueRubCents / 100) : "—"} − {fmt(profitability.investedRubCents / 100)})) / {fmt(profitability.investedRubCents / 100)} × {fmt(profitability.annualFactor)} = {profitability.yieldInvestmentsAnnualRub! > 0 ? "+" : ""}{pctFmt(profitability.yieldInvestmentsAnnualRub!)}%
+        </div>
       </div>
     );
-    const invCurTooltip = isCurrencyAsset && profitability.yieldInvestmentsAnnualCurrency != null ? (
-      <div className="space-y-1.5 text-left">
-        <div className="font-medium">Доходность вложений ({currencyCode})</div>
-        <div>Формула: ((Доход − Расход) + (Стоимость продажи − Вложения)) / Вложения × (365 / дней)</div>
-        <div>Доход: {profitability.incomeFromAssetInCurrency != null ? fmt(profitability.incomeFromAssetInCurrency) : "—"} {currencyCode}</div>
-        <div>Расход: {profitability.expenseForAssetInCurrency != null ? fmt(profitability.expenseForAssetInCurrency) : "—"} {currencyCode}</div>
-        <div>Стоимость продажи: {profitability.currentMarketValueCents != null ? fmt(profitability.currentMarketValueCents / 100) : "—"} {currencyCode}</div>
-        <div>Вложения: {fmt(profitability.investedCents / 100)} {currencyCode}</div>
-        <div>Период: {profitability.dateStart} — {profitability.dateEnd} ({profitability.daysCount} дн.)</div>
-      </div>
-    ) : null;
     const PctCard = ({ value, tooltip, code }: { value: number; tooltip: React.ReactNode; code: string }) => (
       <div className="flex flex-row items-center gap-2">
         <Tooltip content={tooltip} side="bottom">
@@ -2710,22 +2679,20 @@ export default function AssetDetailPage() {
         {showRent && (
           <div className="flex flex-col items-center gap-2">
             <div className="flex flex-col items-center gap-2">
-              {rentHasRub && <PctCard value={profitability.yieldAssetAnnualRub!} tooltip={rentRubTooltip} code={baseCurrency} />}
-              {rentHasCur && <PctCard value={profitability.yieldAssetAnnualCurrency!} tooltip={rentCurTooltip ?? ""} code={item?.currency_code ?? "RUB"} />}
+              <PctCard value={profitability.yieldAssetAnnualRub!} tooltip={rentRubTooltip} code={baseCurrency} />
             </div>
           </div>
         )}
         {showInv && (
           <div className="flex flex-col items-center gap-2">
             <div className="flex flex-col items-center gap-2">
-              {invHasRub && <PctCard value={profitability.yieldInvestmentsAnnualRub!} tooltip={invRubTooltip} code={baseCurrency} />}
-              {invHasCur && <PctCard value={profitability.yieldInvestmentsAnnualCurrency!} tooltip={invCurTooltip ?? ""} code={item?.currency_code ?? "RUB"} />}
+              <PctCard value={profitability.yieldInvestmentsAnnualRub!} tooltip={invRubTooltip} code={baseCurrency} />
             </div>
           </div>
         )}
       </div>
     );
-  }, [costs, profitability, item, baseCurrency]);
+  }, [costs, profitability, baseCurrency]);
 
   useEffect(() => {
     if (!qtyChartContainerReady || !qtyChartContainerRef.current) return;
@@ -3120,6 +3087,10 @@ export default function AssetDetailPage() {
       />
     ) : null;
 
+  const showCostChartCurrencyToggle =
+    Boolean(item.currency_code) &&
+    item.currency_code.toUpperCase() !== baseCurrency;
+
   type CostSectionRowKey = "balance" | "market" | "acquisition" | "invested";
   const renderCostSectionExpandedContent = (opts: {
     rowKey: CostSectionRowKey;
@@ -3130,17 +3101,6 @@ export default function AssetDetailPage() {
     const displaySeries = costChartDisplaySeriesByKey[rowKey];
     return (
       <div className="min-w-0" style={{ backgroundColor: "transparent" }}>
-        {item.currency_code && item.currency_code.toUpperCase() !== baseCurrency ? (
-          <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
-            <SegmentedSelector
-              options={[{ value: "RUB", label: baseCurrency }, { value: "CURRENCY", label: item.currency_code }]}
-              value={costChartCurrency}
-              onChange={(v) => setCostChartCurrency(v === "RUB" || v === "CURRENCY" ? v : "RUB")}
-              segmentWidth="auto"
-              className="w-fit shrink-0"
-            />
-          </div>
-        ) : null}
         {loadingCostHistory ? (
           <Skeleton className={`w-full ${isMobileOverlay ? "h-[260px]" : "h-[200px]"} rounded-[9px]`} />
         ) : series.length === 0 ? (
@@ -3351,6 +3311,9 @@ export default function AssetDetailPage() {
             <div className={detailHeaderContentClass(viewportIsDesktop)}>
             <div className="pointer-events-auto relative z-10 flex min-h-9 items-center justify-center">
               <div className="absolute left-0 top-1/2 -translate-y-1/2">{backButton}</div>
+              <div className="absolute right-0 top-1/2 -translate-y-1/2">
+                <BaseCurrencyChipPicker />
+              </div>
               {openDateLabel ? (
                 <TappableField
                   ariaLabel="Изменить дату появления"
@@ -3526,16 +3489,27 @@ export default function AssetDetailPage() {
             if (rate == null || rate <= 0) return null;
             return Math.round(valueCents * rate);
           };
-          const renderRubEquivalent = (cents: number | null) =>
+          const renderRubEquivalent = (
+            cents: number | null,
+            size: "primary" | "secondary" = "primary"
+          ) =>
             showRubEquivalent ? (
-              <span className="inline-flex items-center gap-1.5">
-                <span
-                  className="text-sm font-medium tabular-nums"
-                  style={{ color: PLACEHOLDER_COLOR_DARK }}
-                >
+              <span
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[7px] tabular-nums",
+                  size === "primary"
+                    ? "px-2.5 py-1 text-[22px] font-medium leading-7"
+                    : "px-2 py-0.5 text-sm font-medium leading-5"
+                )}
+                style={{
+                  backgroundColor: "rgba(255,255,255,0.06)",
+                  color: PLACEHOLDER_COLOR_DARK,
+                }}
+              >
+                <span style={{ opacity: 0.65 }}>
                   {cents != null ? formatAmount(cents) : "—"}
                 </span>
-                <CurrencyChip code={baseCurrency} className="shrink-0" />
+                <CurrencyChip code={baseCurrency} className="w-11 shrink-0 px-0" />
               </span>
             ) : null;
           const requestPrimaryChange = (kind: PrimaryValueKind) => {
@@ -3573,10 +3547,10 @@ export default function AssetDetailPage() {
                           >
                             {primaryRow.label}
                           </span>
-                          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                          <div className="flex min-w-0 items-center justify-between gap-2">
                             {primaryRow.valueCents != null ? (
                               <>
-                                <span className="inline-flex items-center gap-2">
+                                <span className="inline-flex min-w-0 items-center gap-2">
                                   <span
                                     className="text-[28px] font-semibold leading-7 tabular-nums"
                                     style={{ color: ACTIVE_TEXT_DARK }}
@@ -3585,10 +3559,13 @@ export default function AssetDetailPage() {
                                   </span>
                                   <CurrencyChip
                                     code={item.currency_code ?? "RUB"}
-                                    className="shrink-0"
+                                    className="w-11 shrink-0 px-0"
                                   />
                                 </span>
-                                {renderRubEquivalent(rubCentsForKind(primaryRow.kind, primaryRow.valueCents))}
+                                {renderRubEquivalent(
+                                  rubCentsForKind(primaryRow.kind, primaryRow.valueCents),
+                                  "primary"
+                                )}
                               </>
                             ) : (
                               <span
@@ -3647,7 +3624,7 @@ export default function AssetDetailPage() {
                                     key={row.key}
                                     type="button"
                                     className={cn(
-                                      "flex w-full items-center justify-between gap-3 px-4 py-3 text-left active:opacity-90",
+                                      "flex w-full flex-col items-stretch gap-2 px-4 py-3 text-left active:opacity-90",
                                       isLast ? "rounded-b-[10px]" : "rounded-none"
                                     )}
                                     style={{ backgroundColor: MODAL_BG }}
@@ -3660,8 +3637,8 @@ export default function AssetDetailPage() {
                                       {row.label}
                                     </span>
                                     {row.valueCents != null ? (
-                                      <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-2 gap-y-0.5">
-                                        <span className="inline-flex items-center gap-2">
+                                      <div className="flex w-full min-w-0 items-center justify-between gap-2">
+                                        <span className="inline-flex min-w-0 items-center gap-2">
                                           <span
                                             className="tabular-nums"
                                             style={{
@@ -3674,14 +3651,17 @@ export default function AssetDetailPage() {
                                           </span>
                                           <CurrencyChip
                                             code={item.currency_code ?? "RUB"}
-                                            className="shrink-0"
+                                            className="w-11 shrink-0 px-0"
                                           />
                                         </span>
-                                        {renderRubEquivalent(rubCentsForKind(row.kind, row.valueCents))}
+                                        {renderRubEquivalent(
+                                          rubCentsForKind(row.kind, row.valueCents),
+                                          "secondary"
+                                        )}
                                       </div>
                                     ) : (
                                       <span
-                                        className="shrink-0 text-base font-medium"
+                                        className="text-base font-medium"
                                         style={{ color: ACTIVE_TEXT_DARK }}
                                       >
                                         —
@@ -3705,28 +3685,38 @@ export default function AssetDetailPage() {
                   style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="min-w-0 truncate text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+                    <h2 className="min-w-0 flex-1 truncate text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
                       {primaryRow.label}
                     </h2>
-                    {primaryRow.key === "market" && !item.instrument_id && !isArchived && !isClosed ? (
-                      <button
-                        type="button"
-                        aria-label="Добавить стоимость"
-                        className="grid size-9 shrink-0 place-items-center rounded-[4px] transition-transform active:scale-90"
-                        style={{ backgroundColor: ACCENT }}
-                        onClick={() => setEditMarketValueModalOpen(true)}
-                      >
-                        <NextImage
-                          src={addIconPath()}
-                          alt=""
-                          width={22}
-                          height={22}
-                          unoptimized
-                          className="size-[22px] object-contain"
-                          draggable={false}
+                    <div className="flex shrink-0 items-center gap-2">
+                      {showCostChartCurrencyToggle && item.currency_code ? (
+                        <CurrencyModeToggle
+                          value={costChartCurrency}
+                          baseCurrency={baseCurrency}
+                          currencyCode={item.currency_code.toUpperCase()}
+                          onChange={setCostChartCurrency}
                         />
-                      </button>
-                    ) : null}
+                      ) : null}
+                      {primaryRow.key === "market" && !item.instrument_id && !isArchived && !isClosed ? (
+                        <button
+                          type="button"
+                          aria-label="Добавить стоимость"
+                          className="grid size-9 shrink-0 place-items-center rounded-[4px] transition-transform active:scale-90"
+                          style={{ backgroundColor: ACCENT }}
+                          onClick={() => setEditMarketValueModalOpen(true)}
+                        >
+                          <NextImage
+                            src={addIconPath()}
+                            alt=""
+                            width={22}
+                            height={22}
+                            unoptimized
+                            className="size-[22px] object-contain"
+                            draggable={false}
+                          />
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
                   {renderCostSectionExpandedContent({
                     rowKey: primaryRow.key,
@@ -4185,8 +4175,11 @@ export default function AssetDetailPage() {
                           aria-label={card.name}
                           title={card.name}
                         >
-                          <span className="min-w-0 truncate">
-                            {formatAmount(Math.abs(cardCents))} {cardCurrency}
+                          <span className="inline-flex min-w-0 items-center gap-1.5">
+                            <span className="min-w-0 truncate">
+                              {formatAmount(Math.abs(cardCents))}
+                            </span>
+                            <CurrencyChip code={cardCurrency} className="shrink-0" />
                           </span>
                         </button>
                       );
@@ -4501,7 +4494,17 @@ export default function AssetDetailPage() {
         {isDesktop && (
         <div className={`relative rounded-lg overflow-hidden border-0 outline-none ${!isDesktop ? "w-full min-w-0" : ""}`} style={{ backgroundColor: MODAL_BG }}>
           <div className={`p-6 ${!isDesktop ? "min-w-0" : ""}`}>
-            <h3 className="text-2xl font-medium mb-4" style={{ color: ACTIVE_TEXT_DARK }}>Стоимость</h3>
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <h3 className="text-2xl font-medium" style={{ color: ACTIVE_TEXT_DARK }}>Стоимость</h3>
+              {showCostChartCurrencyToggle && item.currency_code ? (
+                <CurrencyModeToggle
+                  value={costChartCurrency}
+                  baseCurrency={baseCurrency}
+                  currencyCode={item.currency_code.toUpperCase()}
+                  onChange={setCostChartCurrency}
+                />
+              ) : null}
+            </div>
             {costs && (
               <div className="flex flex-col gap-2">
                 {/* valueCents — в валюте актива (рубли в копейках или иностранная валюта в центах) */}
@@ -4515,6 +4518,20 @@ export default function AssetDetailPage() {
                   const isHovered = costRowHover === key;
                   const isExpanded = costHistoryOpen === key;
                   const isZero = valueCents == null || valueCents === 0;
+                  const isForeignCost = Boolean(
+                    item.currency_code &&
+                      item.currency_code.toUpperCase() !== baseCurrency
+                  );
+                  const baseEquivalentCents =
+                    valueCents != null && isForeignCost
+                      ? extra?.rub ??
+                        (() => {
+                          const rate = getRateForDateKey(todayKey);
+                          return rate != null && rate > 0
+                            ? Math.round(valueCents * rate)
+                            : null;
+                        })()
+                      : null;
                   return (
                     <div
                       key={key}
@@ -4556,14 +4573,46 @@ export default function AssetDetailPage() {
                           <div className="flex-1 min-w-0" />
                           <div className="text-2xl font-medium shrink-0 text-right">
                             {valueCents != null ? (
-                              item.currency_code && item.currency_code.toUpperCase() !== baseCurrency && extra?.rub != null ? (
-                                <div className="flex flex-col items-end gap-0.5">
-                                  <AmountWithCurrency valueCents={extra.rub} currencyCode={baseCurrency} amountStyle={isPrimary ? { background: PINK_GRADIENT, WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent", backgroundClip: "text" } : { color: ACTIVE_TEXT_DARK }} />
-                                  <AmountWithCurrency valueCents={valueCents} currencyCode={item.currency_code} amountStyle={isPrimary ? { background: PINK_GRADIENT, WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent", backgroundClip: "text" } : { color: ACTIVE_TEXT_DARK }} />
-                                </div>
-                              ) : (
-                                <AmountWithCurrency valueCents={valueCents} currencyCode={item.currency_code ?? "RUB"} amountStyle={isPrimary ? { background: PINK_GRADIENT, WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent", backgroundClip: "text" } : { color: ACTIVE_TEXT_DARK }} />
-                              )
+                              <div className="flex items-center justify-end gap-2">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span
+                                    className="tabular-nums"
+                                    style={
+                                      isPrimary
+                                        ? {
+                                            background: PINK_GRADIENT,
+                                            WebkitBackgroundClip: "text",
+                                            WebkitTextFillColor: "transparent",
+                                            backgroundClip: "text",
+                                          }
+                                        : { color: ACTIVE_TEXT_DARK }
+                                    }
+                                  >
+                                    {formatAmount(valueCents)}
+                                  </span>
+                                  <CurrencyChip
+                                    code={item.currency_code ?? "RUB"}
+                                    className="w-11 shrink-0 px-0"
+                                  />
+                                </span>
+                                {baseEquivalentCents != null ? (
+                                  <span
+                                    className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[7px] px-2.5 py-1 text-[20px] font-medium leading-6 tabular-nums"
+                                    style={{
+                                      backgroundColor: "rgba(255,255,255,0.06)",
+                                      color: PLACEHOLDER_COLOR_DARK,
+                                    }}
+                                  >
+                                    <span style={{ opacity: 0.65 }}>
+                                      {formatAmount(baseEquivalentCents)}
+                                    </span>
+                                    <CurrencyChip
+                                      code={baseCurrency}
+                                      className="w-11 shrink-0 px-0"
+                                    />
+                                  </span>
+                                ) : null}
+                              </div>
                             ) : (
                               <span style={{ color: ACTIVE_TEXT_DARK }}>—</span>
                             )}

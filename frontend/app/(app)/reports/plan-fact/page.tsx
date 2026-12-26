@@ -474,6 +474,7 @@ function CategorySection({
                   </span>
                 </>
               ) : null}
+              <CurrencyChip code={baseCurrency} className="shrink-0" />
             </span>
             <span
               className={cn(
@@ -491,10 +492,11 @@ function CategorySection({
         </div>
         <div className="flex min-w-0 flex-col gap-1 pl-9">
           {refs.length > 0 ? (
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-sm leading-5 tabular-nums text-white/55">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm leading-5 tabular-nums text-white/55">
               <span className="min-w-0 truncate">
                 Остаток: {refs.join(" · ")}
               </span>
+              <CurrencyChip code={baseCurrency} className="shrink-0" />
             </div>
           ) : null}
           <div

@@ -105,7 +105,11 @@
         const photo = data.photo_data_url || null;
         const name = data.name || "Бюджет";
         const target = Number(data.amount_rub) || 0;
-        const current = Number(data.current_rub_cents) || 0;
+        const current = Number(
+          data.current_amount_cents != null ? data.current_amount_cents : data.current_rub_cents
+        ) || 0;
+        const currency = String(data.currency_code || "RUB").toUpperCase();
+        const baseCurrency = String(data.base_currency || "RUB").toUpperCase();
         const ratio = target > 0 ? current / target : 0;
         const color = progressColor(ratio, isIncome);
         const pct = Math.min(Math.max(ratio, 0), 1) * 100;
@@ -130,12 +134,17 @@
             <div class="progress-head">
               ${until}
               <span class="amounts">
-                <span style="color:${color}">${esc(formatMinor(current))}</span>
+                <span style="color:${color}">${esc(formatMinor(current))} ${esc(currency)}</span>
                 <span>/</span>
-                <span class="target">${esc(formatMinor(target))}</span>
+                <span class="target">${esc(formatMinor(target))} ${esc(currency)}</span>
               </span>
             </div>
             <div class="bar"><div style="width:${pct}%;background:${color}"></div></div>
+            ${
+              currency !== baseCurrency
+                ? `<div style="font-size:11px;text-align:right;margin-top:4px;opacity:0.7">${esc(formatMinor(Number(data.current_rub_cents) || 0))} ${esc(baseCurrency)} / ${esc(formatMinor(Number(data.amount_base) || target))} ${esc(baseCurrency)}</div>`
+                : ""
+            }
             ${data.description ? `<div class="comment">${esc(data.description)}</div>` : ""}
           </div>`;
         return true;

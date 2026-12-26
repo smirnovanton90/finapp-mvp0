@@ -14,6 +14,7 @@ import {
 
 import { ItemKind, ItemOut, CounterpartyOut } from "@/lib/api";
 import { AssetItemIcon } from "@/components/asset-item-icon";
+import { CurrencyChip } from "@/components/currency-chip";
 import { SelectionChip } from "@/components/selection-chip";
 import {
   formatAmount,
@@ -360,10 +361,7 @@ export function ItemSelector({
                 const itemKind = getItemKind ? getItemKind(item) : item.kind;
                 const signedAmount =
                   itemKind === "LIABILITY" ? `-${amount}` : amount;
-                const amountLabel = item.currency_code
-                  ? `${signedAmount} ${item.currency_code}`
-                  : signedAmount;
-                const details = [typeLabel, amountLabel]
+                const details = [typeLabel, signedAmount]
                   .filter(Boolean)
                   .join(" • ");
                 const isClosed = Boolean(item.closed_at);
@@ -430,7 +428,7 @@ export function ItemSelector({
                         {item.name}
                       </div>
                       <div
-                        className="text-xs"
+                        className="flex min-w-0 items-center gap-1.5 text-xs"
                         style={{
                           color: isClosed
                             ? "#FB4C4F"
@@ -440,7 +438,13 @@ export function ItemSelector({
                           opacity: isClosed ? 0.7 : 1,
                         }}
                       >
-                        {details}
+                        <span className="min-w-0 truncate">{details}</span>
+                        {item.currency_code ? (
+                          <CurrencyChip
+                            code={item.currency_code}
+                            className="shrink-0"
+                          />
+                        ) : null}
                       </div>
                     </div>
                   </button>

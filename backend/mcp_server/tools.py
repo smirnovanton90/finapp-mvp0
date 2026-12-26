@@ -727,6 +727,31 @@ def register_tools(mcp: FastMCP) -> None:
             db.close()
 
     @mcp.tool(
+        name="set_base_currency",
+        description=(
+            "Set the user's base display currency. Pass currency_code as a 3-letter ISO code "
+            "(RUB, USD, EUR, CNY, KZT, ...). Balances, capital, reports, plans and budgets are "
+            "converted to this currency on the fly; source items and transactions keep their "
+            "native currencies. Use when the user asks to change the display/base currency "
+            "or chooses it during onboarding."
+        ),
+    )
+    def set_base_currency(currency_code: str) -> dict[str, Any]:
+        access = _access()
+        require_scope(access, "mcp:write")
+        db = SessionLocal()
+        try:
+            user = db.get(User, int(access.subject))
+            if not user:
+                raise PermissionError("Unauthorized: user not found")
+            try:
+                return services.set_base_currency_mcp(db, user, currency_code)
+            except Exception as exc:  # noqa: BLE001
+                return _mcp_error(exc)
+        finally:
+            db.close()
+
+    @mcp.tool(
         name="set_accounting_start_date",
         description=(
             "Move the accounting start date earlier. "
@@ -1545,7 +1570,8 @@ def register_tools(mcp: FastMCP) -> None:
         name="create_goal",
         description=(
             "Create a budget (expense or income limit). Requires name, period (MONTHLY|WEEKLY|YEARLY|CUSTOM), "
-            "category_id (EXPENSE, INCOME or BOTH), amount_rub in kopecks (>=0). "
+            "category_id (EXPENSE, INCOME or BOTH), amount_rub in minor units (>=0), "
+            "currency_code (3-letter ISO code; defaults to user's base currency). "
             "For CUSTOM also custom_start_date and custom_end_date (YYYY-MM-DD)."
         ),
     )
@@ -1708,7 +1734,7 @@ def register_tools(mcp: FastMCP) -> None:
         name="update_goal",
         description=(
             "Update a budget. Payload same as create_goal: name, period, category_id, "
-            "amount_rub; CUSTOM needs custom_start_date/custom_end_date."
+            "amount_rub, currency_code; CUSTOM needs custom_start_date/custom_end_date."
         ),
     )
     def update_goal(goal_id: int, payload: dict[str, Any]) -> dict[str, Any]:

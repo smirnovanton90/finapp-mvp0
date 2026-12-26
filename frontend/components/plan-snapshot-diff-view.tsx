@@ -29,6 +29,7 @@ import {
 } from "@/lib/plan-snapshot-diff";
 import {
   budgetAmountForViewPeriod,
+  budgetStoredAmountForViewPeriod,
   isDateInPeriod,
 } from "@/lib/plan-snapshot-summary";
 
@@ -665,13 +666,18 @@ export function PlanSnapshotDiffView({
               periodType,
               periodKey
             );
+            const periodStoredAmount = budgetStoredAmountForViewPeriod(
+              budget,
+              periodType,
+              periodKey
+            );
             return (
               <PlanSnapshotBudgetCard
                 key={item.id}
                 budget={{
                   ...budget,
                   amount_base: periodAmount ?? budget.amount_base ?? budget.amount_rub,
-                  amount_rub: periodAmount ?? budget.amount_rub,
+                  amount_rub: periodStoredAmount ?? budget.amount_rub,
                 }}
                 categoryLookup={categoryLookup}
                 apiBase={apiBase}

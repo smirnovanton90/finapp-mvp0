@@ -176,6 +176,20 @@ export function budgetAmountForViewPeriod(
   return Math.max(0, baseAmount || 0) * mult;
 }
 
+/** Сумма бюджета в валюте бюджета за выбранный период (с множителем меньшей нарезки). */
+export function budgetStoredAmountForViewPeriod(
+  budget: { period: string; amount_rub: number },
+  periodType: PlanSnapshotPeriodType,
+  periodKey: string
+): number | null {
+  const period = String(budget.period || "");
+  if (!(period in PERIOD_RANK)) return null;
+  const { start, end } = periodBoundsFromKey(periodType, periodKey);
+  const mult = budgetMultiplier(period, periodType, start, end);
+  if (mult <= 0) return null;
+  return Math.max(0, Number(budget.amount_rub) || 0) * mult;
+}
+
 export type SnapshotPeriodSummary = {
   /** Доходы планов по валютам (минорные единицы). */
   plannedIncomeByCurrency: Record<string, number>;

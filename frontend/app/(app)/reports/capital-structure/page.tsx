@@ -501,7 +501,7 @@ function CapitalDonut({
           />
         )}
       </svg>
-      <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-5 text-center">
+      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-5 text-center">
         <span
           className={cn(
             "max-w-full break-words font-semibold leading-tight tabular-nums",
@@ -511,6 +511,7 @@ function CapitalDonut({
         >
           {formattedTotal}
         </span>
+        <CurrencyChip code={baseCurrency} className="shrink-0" />
       </div>
     </div>
   );

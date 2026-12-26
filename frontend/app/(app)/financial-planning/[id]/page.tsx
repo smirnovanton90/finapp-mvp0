@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
+import { BaseCurrencyChipPicker } from "@/components/base-currency-chip-picker";
 import { CalendarIcon } from "@/components/calendar-icon";
 import { CurrencyChip } from "@/components/currency-chip";
 import { useBaseCurrency } from "@/components/base-currency-context";
@@ -723,15 +724,33 @@ export default function PlanDetailPage() {
         {items.map((tx) => {
           const status = classifyPlanOp(tx, todayKey);
           const dateLabel = formatGoalDateDayMonth(txDateKey(tx.transaction_date));
-          const planned = amountInBase(tx);
+          const plannedBase = amountInBase(tx);
           const actualTx = actualByPlannedId[tx.id];
-          const actual = actualTx ? amountInBase(actualTx) : null;
-          const plannedAmount = planned.amount;
-          const actualAmount = actual?.amount;
-          const plannedCurrency = planned.currency;
-          const actualCurrency = actual?.currency ?? plannedCurrency;
+          const actualBase = actualTx ? amountInBase(actualTx) : null;
+          const plannedNativeCurrency = (
+            itemsById.get(tx.primary_item_id)?.currency_code ?? "RUB"
+          ).toUpperCase();
+          const actualNativeCurrency = actualTx
+            ? (
+                itemsById.get(actualTx.primary_item_id)?.currency_code ?? "RUB"
+              ).toUpperCase()
+            : plannedNativeCurrency;
+          const plannedNativeAmount = tx.amount;
+          const actualNativeAmount = actualTx?.amount;
+          const plannedBaseAmount =
+            plannedBase.currency === baseCurrency ? plannedBase.amount : null;
+          const actualBaseAmount =
+            actualBase && actualBase.currency === baseCurrency
+              ? actualBase.amount
+              : null;
           const showFact = status === "realized";
           const showSkipped = status === "skipped";
+          const showBaseLine =
+            plannedBaseAmount != null &&
+            (plannedNativeCurrency !== baseCurrency ||
+              (actualTx != null &&
+                actualNativeCurrency !== baseCurrency &&
+                actualBaseAmount != null));
           return (
             <button
               key={tx.id}
@@ -750,65 +769,86 @@ export default function PlanDetailPage() {
                   </span>
                 ) : null}
               </span>
-              {showFact ? (
-                <span className="flex shrink-0 items-center gap-1.5">
-                  <span
-                    className="text-sm font-medium tabular-nums leading-4"
-                    style={{ color: GREEN_TRANSACTION }}
-                  >
-                    {formatAmount(actualAmount ?? plannedAmount)}
+              <span className="flex shrink-0 flex-col items-end gap-0.5">
+                {showFact ? (
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    <span
+                      className="text-sm font-medium tabular-nums leading-4"
+                      style={{ color: GREEN_TRANSACTION }}
+                    >
+                      {formatAmount(actualNativeAmount ?? plannedNativeAmount)}
+                    </span>
+                    <CurrencyChip code={actualNativeCurrency} className="shrink-0" />
+                    <span
+                      className="text-sm font-medium leading-4"
+                      style={{ color: MUTED }}
+                    >
+                      /
+                    </span>
+                    <span
+                      className="text-sm font-medium tabular-nums leading-4"
+                      style={{ color: ACTIVE_TEXT_DARK }}
+                    >
+                      {formatAmount(plannedNativeAmount)}
+                    </span>
+                    <CurrencyChip code={plannedNativeCurrency} className="shrink-0" />
                   </span>
-                  <CurrencyChip code={actualCurrency} className="shrink-0" />
-                  <span
-                    className="text-sm font-medium leading-4"
-                    style={{ color: MUTED }}
-                  >
-                    /
+                ) : showSkipped ? (
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    <span
+                      className="text-sm font-medium tabular-nums leading-4"
+                      style={{ color: MUTED }}
+                    >
+                      {formatAmount(0)}
+                    </span>
+                    <CurrencyChip code={plannedNativeCurrency} className="shrink-0" />
+                    <span
+                      className="text-sm font-medium leading-4"
+                      style={{ color: MUTED }}
+                    >
+                      /
+                    </span>
+                    <span
+                      className="text-sm font-medium tabular-nums leading-4"
+                      style={{ color: ACTIVE_TEXT_DARK }}
+                    >
+                      {formatAmount(plannedNativeAmount)}
+                    </span>
+                    <CurrencyChip code={plannedNativeCurrency} className="shrink-0" />
                   </span>
-                  <span
-                    className="text-sm font-medium tabular-nums leading-4"
-                    style={{ color: ACTIVE_TEXT_DARK }}
-                  >
-                    {formatAmount(plannedAmount)}
+                ) : (
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    <span
+                      className="text-sm font-medium tabular-nums leading-4"
+                      style={{
+                        color: status === "overdue" ? RED : ACTIVE_TEXT_DARK,
+                      }}
+                    >
+                      {formatAmount(plannedNativeAmount)}
+                    </span>
+                    <CurrencyChip code={plannedNativeCurrency} className="shrink-0" />
                   </span>
-                  <CurrencyChip code={plannedCurrency} className="shrink-0" />
-                </span>
-              ) : showSkipped ? (
-                <span className="flex shrink-0 items-center gap-1.5">
-                  <span
-                    className="text-sm font-medium tabular-nums leading-4"
-                    style={{ color: MUTED }}
-                  >
-                    {formatAmount(0)}
+                )}
+                {showBaseLine ? (
+                  <span className="flex items-center gap-1.5 text-[11px] tabular-nums" style={{ color: MUTED }}>
+                    {showFact || showSkipped ? (
+                      <>
+                        <span>
+                          {showFact
+                            ? actualBaseAmount != null
+                              ? formatAmount(actualBaseAmount)
+                              : "—"
+                            : formatAmount(0)}
+                        </span>
+                        <CurrencyChip code={baseCurrency} className="shrink-0" />
+                        <span>/</span>
+                      </>
+                    ) : null}
+                    <span>{formatAmount(plannedBaseAmount ?? 0)}</span>
+                    <CurrencyChip code={baseCurrency} className="shrink-0" />
                   </span>
-                  <CurrencyChip code={plannedCurrency} className="shrink-0" />
-                  <span
-                    className="text-sm font-medium leading-4"
-                    style={{ color: MUTED }}
-                  >
-                    /
-                  </span>
-                  <span
-                    className="text-sm font-medium tabular-nums leading-4"
-                    style={{ color: ACTIVE_TEXT_DARK }}
-                  >
-                    {formatAmount(plannedAmount)}
-                  </span>
-                  <CurrencyChip code={plannedCurrency} className="shrink-0" />
-                </span>
-              ) : (
-                <span className="flex shrink-0 items-center gap-1.5">
-                  <span
-                    className="text-sm font-medium tabular-nums leading-4"
-                    style={{
-                      color: status === "overdue" ? RED : ACTIVE_TEXT_DARK,
-                    }}
-                  >
-                    {formatAmount(plannedAmount)}
-                  </span>
-                  <CurrencyChip code={plannedCurrency} className="shrink-0" />
-                </span>
-              )}
+                ) : null}
+              </span>
             </button>
           );
         })}
@@ -1024,6 +1064,9 @@ export default function PlanDetailPage() {
             <div className={detailHeaderContentClass(viewportIsDesktop)}>
               <div className="pointer-events-auto relative z-10 flex min-h-9 items-center justify-center">
                 <div className="absolute left-0 top-1/2 -translate-y-1/2">{backButton}</div>
+                <div className="absolute right-0 top-1/2 -translate-y-1/2">
+                  <BaseCurrencyChipPicker />
+                </div>
               </div>
               {photoUrl ? (
                 <DetailHeaderPhotoStage

@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ChevronRight } from "lucide-react";
 import { AppLoadingScreen } from "@/components/app-loading-screen";
+import { BaseCurrencyChipPicker } from "@/components/base-currency-chip-picker";
 import { CategoryCard } from "@/components/category-card";
 import { CategoryIconImage } from "@/components/category-icon-image";
 import { DetailActionsBar } from "@/components/detail-actions-bar";
@@ -567,6 +568,9 @@ export default function CategoryDetailPage() {
             <div className={detailHeaderContentClass(viewportIsDesktop)}>
               <div className="pointer-events-auto relative z-10 flex min-h-9 items-center justify-center">
                 <div className="absolute left-0 top-1/2 -translate-y-1/2">{backButton}</div>
+                <div className="absolute right-0 top-1/2 -translate-y-1/2">
+                  <BaseCurrencyChipPicker />
+                </div>
               </div>
               <div className="pointer-events-auto relative z-10 flex flex-col items-center px-2 text-center">
                 {heroIcon}

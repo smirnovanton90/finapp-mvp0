@@ -1654,27 +1654,42 @@ class PlannedDueSummaryOut(BaseModel):
 class GoalProgressPeriodOut(BaseModel):
     start_date: date
     end_date: date
+    # Факт в базовой валюте пользователя (legacy-имя поля).
     rub_cents: int
+    # Факт в валюте бюджета.
+    amount_cents: int = 0
 
 
 class GoalProgressOut(BaseModel):
     goal_id: int
+    # Валюта, в которой создан бюджет.
+    currency_code: str = "RUB"
+    base_currency: str = "RUB"
+    # Факт в базовой валюте пользователя (legacy-имя поля).
     rub_cents: int
+    # Факт в валюте бюджета.
+    amount_cents: int = 0
     history: list[GoalProgressPeriodOut] = []
 
 
 class GoalHistoryPeriodOut(BaseModel):
     start_date: date
     end_date: date
-    # Лимит, который действовал в этом периоде, в копейках.
+    # Лимит, который действовал в этом периоде, в базовой валюте (legacy-имя поля).
     plan_rub: int
-    # Факт по категории за период, в копейках.
+    # Лимит в валюте бюджета.
+    plan_amount: int = 0
+    # Факт по категории за период, в базовой валюте (legacy-имя поля).
     rub_cents: int
+    # Факт по категории за период, в валюте бюджета.
+    amount_cents: int = 0
     is_current: bool = False
 
 
 class GoalHistoryOut(BaseModel):
     goal_id: int
+    currency_code: str = "RUB"
+    base_currency: str = "RUB"
     periods: list[GoalHistoryPeriodOut] = []
 
 

@@ -188,16 +188,29 @@ def _build_summary(
         spent = _spent_by_goal(db, user, goals, today)
         lines.append("Бюджеты:")
         for goal in goals:
-            goal_amount = _goal_amount_base(
-                db,
-                user,
-                int(goal.amount_rub or 0),
-                _goal_currency(goal),
-                today,
+            goal_currency = _goal_currency(goal)
+            goal_amount = int(goal.amount_rub or 0)
+            spent_native = int(spent.get(goal.id, 0))
+            line = (
+                f"- {goal.name}: {goal_currency} {_format_amount(spent_native)} "
+                f"из {_format_amount(goal_amount)}"
             )
-            lines.append(
-                f"- {goal.name}: {base_currency} {_format_amount(spent.get(goal.id, 0))} из {_format_amount(goal_amount)}"
-            )
+            if goal_currency != base_currency:
+                goal_base = _goal_amount_base(
+                    db, user, goal_amount, goal_currency, today
+                )
+                spent_base = _convert_amount_strict(
+                    spent_native, goal_currency, base_currency, today, db
+                )
+                if spent_base is None:
+                    spent_base = _convert_amount_between_currencies(
+                        spent_native, goal_currency, base_currency, today, db
+                    )
+                line += (
+                    f" (≈ {base_currency} {_format_amount(spent_base)} "
+                    f"из {_format_amount(goal_base)})"
+                )
+            lines.append(line)
     _save_snapshot(db, user, today, net_rub)
     db.commit()
     return "\n".join(lines)

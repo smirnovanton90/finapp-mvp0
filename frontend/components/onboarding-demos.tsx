@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import Image from "next/image";
 import { ArrowUp } from "lucide-react";
 import { AiChatThinking } from "@/components/ai-chat-thinking";
+import { CardIcon } from "@/components/card-icon";
 import { CurrencyChip } from "@/components/currency-chip";
 import { GoalProgressBar } from "@/components/goal-progress-bar";
 import { NetWorthDynamicsRow } from "@/components/net-worth-dynamics-chip";
@@ -18,10 +19,12 @@ import {
   ORANGE,
   ORANGE_FILL,
   OVERDUE_FILL,
+  PLACEHOLDER_COLOR_DARK,
   RED,
   TX_HEADER_EXPENSE_BG,
   TX_HEADER_INCOME_BG,
 } from "@/lib/colors";
+import { fetchFxRates } from "@/lib/api";
 import { getGoalProgressColor } from "@/lib/goal-progress-color";
 import {
   ASSET_SECTION_GRADIENT,
@@ -47,6 +50,10 @@ export const onboardingCopy = {
   capital: {
     title: "Всё вместе.",
     body: "Финатик поможет вам увидеть свой реальный капитал и его динамику",
+  },
+  currency: {
+    title: "Все цифры - в любой валюте",
+    body: "Переключение между валютами и пересчет - на лету",
   },
   accounting: {
     title: "Учёт без мучений",
@@ -382,6 +389,300 @@ export function CapitalStage({ revealedCount }: { revealedCount: number }) {
         </div>
       ) : null}
       <NetCapitalCard amount={displayAmount} showDynamics={showDynamics} />
+    </div>
+  );
+}
+
+const CURRENCY_STAGE_CODES = ["RUB", "USD", "EUR", "CNY"] as const;
+type CurrencyStageCode = (typeof CURRENCY_STAGE_CODES)[number];
+
+/** Резервные курсы (RUB за 1 единицу валюты), если API курсов недоступен. */
+const FALLBACK_CURRENCY_STAGE_RATES: Record<CurrencyStageCode, number> = {
+  RUB: 1,
+  USD: 92,
+  EUR: 101,
+  CNY: 12.8,
+};
+
+function formatDemoNumber(value: number) {
+  const absolute = Math.abs(Math.round(value));
+  const formatted = absolute.toLocaleString("ru-RU").replace(/\u00A0/g, " ");
+  return value < 0 ? `−${formatted}` : formatted;
+}
+
+function formatConvertedAmount(amountRub: number, rate: number) {
+  return formatDemoNumber(amountRub / rate);
+}
+
+const CURRENCY_STAGE_ITEMS = [
+  {
+    id: "card",
+    title: "Дебетовая карта",
+    iconSrc: assetIconPath("bank_card", "png", "DEBIT") ?? "",
+    nativeCurrency: "RUB",
+    nativeAmount: 120_000,
+    tone: "asset" as const,
+  },
+  {
+    id: "wallet",
+    title: "Кошелек",
+    iconSrc: assetIconPath("cash", "png") ?? "",
+    nativeCurrency: "USD",
+    nativeAmount: 5_000,
+    tone: "asset" as const,
+  },
+  {
+    id: "apartment",
+    title: "Квартира",
+    iconSrc: assetIconPath("real_estate", "png") ?? "",
+    nativeCurrency: "RUB",
+    nativeAmount: 5_000_000,
+    tone: "asset" as const,
+  },
+  {
+    id: "mortgage",
+    title: "Ипотека",
+    iconSrc: assetIconPath("mortgage", "png") ?? "",
+    nativeCurrency: "RUB",
+    nativeAmount: -1_200_000,
+    tone: "liability" as const,
+  },
+] as const;
+
+export function CurrencyStage({
+  autoPlay = false,
+}: {
+  /** Автоматически перебирать валюты, пока пользователь не выбрал свою. */
+  autoPlay?: boolean;
+}) {
+  const [selected, setSelected] = useState<CurrencyStageCode>("RUB");
+  const [userPicked, setUserPicked] = useState(false);
+  const [rates, setRates] = useState<Record<CurrencyStageCode, number>>(
+    FALLBACK_CURRENCY_STAGE_RATES
+  );
+  const [displayRate, setDisplayRate] = useState(1);
+  const displayRateRef = useRef(1);
+  const targetRate = rates[selected];
+  const itemAmountsRub = CURRENCY_STAGE_ITEMS.map(
+    (item) => item.nativeAmount * rates[item.nativeCurrency]
+  );
+  const netCapitalRub = itemAmountsRub.reduce((sum, value) => sum + value, 0);
+
+  useEffect(() => {
+    let active = true;
+    fetchFxRates()
+      .then((list) => {
+        if (!active) return;
+        const next = { ...FALLBACK_CURRENCY_STAGE_RATES };
+        for (const code of CURRENCY_STAGE_CODES) {
+          const found = list.find(
+            (row) => row.char_code.toUpperCase() === code
+          );
+          if (found && Number.isFinite(found.rate) && found.rate > 0) {
+            next[code] = found.rate;
+          }
+        }
+        setRates(next);
+      })
+      .catch(() => {
+        // Если API курсов недоступен, остаются резервные значения.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!autoPlay || userPicked) return;
+    const timer = window.setInterval(() => {
+      setSelected((prev) => {
+        const index = CURRENCY_STAGE_CODES.indexOf(prev);
+        return CURRENCY_STAGE_CODES[(index + 1) % CURRENCY_STAGE_CODES.length];
+      });
+    }, 2800);
+    return () => window.clearInterval(timer);
+  }, [autoPlay, userPicked]);
+
+  useEffect(() => {
+    const reduced =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const from = displayRateRef.current;
+    const to = targetRate;
+    if (reduced || from === to) {
+      displayRateRef.current = to;
+      setDisplayRate(to);
+      return;
+    }
+    let raf = 0;
+    const started = performance.now();
+    const durationMs = 520;
+    const tick = (now: number) => {
+      const progress = Math.min(1, (now - started) / durationMs);
+      const eased = 1 - (1 - progress) ** 3;
+      const next = from + (to - from) * eased;
+      displayRateRef.current = next;
+      setDisplayRate(next);
+      if (progress < 1) {
+        raf = window.requestAnimationFrame(tick);
+      } else {
+        displayRateRef.current = to;
+        setDisplayRate(to);
+      }
+    };
+    raf = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(raf);
+  }, [targetRate]);
+
+  const pickCurrency = (code: CurrencyStageCode) => {
+    setUserPicked(true);
+    setSelected(code);
+  };
+
+  return (
+    <div className="onboarding-currency-stage flex flex-col gap-3">
+      <div className="mb-1 flex flex-col items-center gap-2">
+        <span className="text-sm font-medium leading-4 text-white/75">
+          Выберите валюту
+        </span>
+        <div
+          className="flex flex-wrap items-center justify-center gap-3"
+          role="group"
+          aria-label="Выберите валюту"
+        >
+          {CURRENCY_STAGE_CODES.map((code) => {
+            const active = selected === code;
+            return (
+              <button
+                key={code}
+                type="button"
+                aria-pressed={active}
+                aria-label={`Показать суммы в ${code}`}
+                onClick={() => pickCurrency(code)}
+                className={cn(
+                  "cursor-pointer rounded-[10px] transition-all duration-200 active:scale-95",
+                  active
+                    ? "opacity-100"
+                    : "opacity-50 hover:-translate-y-0.5 hover:opacity-85"
+                )}
+              >
+                <CurrencyChip
+                  code={code}
+                  className="h-12 min-w-[76px] rounded-[9px] px-4 text-base font-semibold"
+                />
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div
+        className="flex flex-wrap items-center justify-between gap-3 rounded-lg px-3 py-3.5 sm:px-4"
+        style={{ backgroundColor: "#4B4197" }}
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <Image
+            src="/images/dashboard-widgets/net-worth.png"
+            alt=""
+            width={36}
+            height={36}
+            unoptimized
+            className="size-9 shrink-0 object-contain"
+          />
+          <div className="min-w-0">
+            <div
+              className="text-lg font-semibold leading-5 tracking-[-0.2px]"
+              style={{ color: "rgba(255,255,255,0.95)" }}
+            >
+              Чистый капитал
+            </div>
+            <div className="mt-0.5 text-xs leading-4 text-white/55">
+              Итого в {selected}
+            </div>
+          </div>
+        </div>
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+          <span
+            key={selected}
+            className="onboarding-chip-in text-[28px] font-semibold leading-8 tracking-[-0.6px] tabular-nums"
+            style={{ color: "rgba(255,255,255,0.9)" }}
+          >
+            {formatConvertedAmount(netCapitalRub, displayRate)}
+          </span>
+          <CurrencyChip code={selected} />
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        {CURRENCY_STAGE_ITEMS.map((item, index) => {
+          const nativeAmountColor =
+            item.tone === "liability" ? RED : ACTIVE_TEXT_DARK;
+          const showConversion =
+            item.nativeCurrency.toUpperCase() !== selected;
+          const itemAmountRub = itemAmountsRub[index];
+          return (
+            <div
+              key={item.id}
+              className="rounded-[10px] p-4"
+              style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+            >
+              <div className="flex items-start gap-3">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center">
+                  <CardIcon
+                    src={item.iconSrc}
+                    alt=""
+                    size={48}
+                    shadow={false}
+                    objectFit="contain"
+                    fallbackIconColor={ACCENT}
+                  />
+                </div>
+                <div className="flex min-w-0 flex-1 items-start gap-2">
+                  <div className="flex min-h-12 min-w-0 flex-1 flex-col justify-center gap-0.5">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span
+                        className="text-[24px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
+                        style={{ color: nativeAmountColor }}
+                      >
+                        {formatDemoNumber(item.nativeAmount)}
+                      </span>
+                      <CurrencyChip
+                        code={item.nativeCurrency}
+                        className="w-11 shrink-0 px-0"
+                      />
+                    </div>
+                    <span
+                      className="text-base font-normal leading-5"
+                      style={{ color: PLACEHOLDER_COLOR_DARK }}
+                    >
+                      {item.title}
+                    </span>
+                  </div>
+                  {showConversion ? (
+                    <div className="flex shrink-0 flex-col items-end gap-1 self-start">
+                      <span
+                        className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[7px] px-2.5 py-1 text-[20px] font-medium leading-6 tabular-nums"
+                        style={{
+                          backgroundColor: "rgba(255,255,255,0.06)",
+                          color: PLACEHOLDER_COLOR_DARK,
+                        }}
+                      >
+                        <span style={{ opacity: 0.65 }}>
+                          {formatConvertedAmount(itemAmountRub, displayRate)}
+                        </span>
+                        <CurrencyChip
+                          code={selected}
+                          className="w-11 shrink-0 px-0"
+                        />
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

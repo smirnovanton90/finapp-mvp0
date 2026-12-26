@@ -235,22 +235,22 @@ def _rate_on_or_before(series: list[tuple[date_type, float]], day: date_type) ->
     return best
 
 
-def _load_rub_buckets(
+def _load_buckets_in_currency(
     db: Session,
     user: User,
     zone: ZoneInfo,
     window_start: date_type,
     window_end: date_type,
+    target_currency: str,
     category_ids: set[int] | None = None,
 ) -> dict[int, dict[date_type, dict[str, int]]]:
-    """Факт ACTUAL в базовой валюте пользователя по категории и дню. Реализованные PLANNED не входят."""
+    """Факт ACTUAL в указанной валюте по категории и дню. Реализованные PLANNED не входят."""
     from main import (
         _convert_amount_between_currencies,
         _convert_amount_strict,
-        _user_base_currency,
     )
 
-    base_currency = _user_base_currency(user)
+    target = (target_currency or "RUB").strip().upper() or "RUB"
     buckets: dict[int, dict[date_type, dict[str, int]]] = {}
     filters = [
         Transaction.user_id == user.id,
@@ -286,11 +286,11 @@ def _load_rub_buckets(
         code = (row.currency_code or "RUB").upper()
         amount = row.amount_primary_minor or 0
         converted = _convert_amount_strict(
-            amount, code, base_currency, local_day, db
+            amount, code, target, local_day, db
         )
         if converted is None:
             converted = _convert_amount_between_currencies(
-                amount, code, base_currency, local_day, db
+                amount, code, target, local_day, db
             )
         if converted == 0:
             continue
@@ -298,6 +298,28 @@ def _load_rub_buckets(
         dirs = days.setdefault(local_day, {})
         dirs[row.direction] = dirs.get(row.direction, 0) + converted
     return buckets
+
+
+def _load_rub_buckets(
+    db: Session,
+    user: User,
+    zone: ZoneInfo,
+    window_start: date_type,
+    window_end: date_type,
+    category_ids: set[int] | None = None,
+) -> dict[int, dict[date_type, dict[str, int]]]:
+    """Факт ACTUAL в базовой валюте пользователя по категории и дню."""
+    from main import _user_base_currency
+
+    return _load_buckets_in_currency(
+        db,
+        user,
+        zone,
+        window_start,
+        window_end,
+        _user_base_currency(user),
+        category_ids,
+    )
 
 
 def _budget_entry_from_budgets_json(
@@ -362,13 +384,16 @@ def goal_progress(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """Факт по целям в базовой валюте пользователя за текущий период и, по запросу, за прошлые."""
+    """Факт по целям: в валюте бюджета и дополнительно в базовой валюте пользователя."""
+    from main import _user_base_currency
+
     stmt = select(Goal).where(Goal.user_id == user.id)
     if not include_deleted:
         stmt = stmt.where(Goal.deleted_at.is_(None))
     goals = list(db.execute(stmt).scalars())
     if not goals:
         return []
+    base_currency = _user_base_currency(user)
     zone = ZoneInfo(effective_timezone(user))
     today = datetime.now(zone).date()
     scopes = {
@@ -390,11 +415,21 @@ def goal_progress(
         for start, end in ([current] if current else []) + history:
             window_start = start if window_start is None else min(window_start, start)
             window_end = end if window_end is None else max(window_end, end)
-    buckets: dict[int, dict[date_type, dict[str, int]]] = {}
-    if window_start and window_end:
-        buckets = _load_rub_buckets(db, user, zone, window_start, window_end)
 
-    def amount_for(goal: Goal, start: date_type, end: date_type) -> int:
+    currencies = {base_currency, *(_goal_currency(goal) for goal in goals)}
+    buckets_by_currency: dict[str, dict[int, dict[date_type, dict[str, int]]]] = {}
+    if window_start and window_end:
+        for currency in currencies:
+            buckets_by_currency[currency] = _load_buckets_in_currency(
+                db, user, zone, window_start, window_end, currency
+            )
+
+    def amount_for(
+        buckets: dict[int, dict[date_type, dict[str, int]]],
+        goal: Goal,
+        start: date_type,
+        end: date_type,
+    ) -> int:
         scope = scopes.get(goal.category_id)
         direction = "INCOME" if scope == "INCOME" else "EXPENSE"
         category_ids = descendants.get(goal.category_id, {goal.category_id})
@@ -405,18 +440,25 @@ def goal_progress(
                     total += dirs.get(direction, 0)
         return total
 
+    base_buckets = buckets_by_currency.get(base_currency, {})
     result: list[GoalProgressOut] = []
     for goal in goals:
         current, history = ranges_by_goal[goal.id]
+        goal_currency = _goal_currency(goal)
+        goal_buckets = buckets_by_currency.get(goal_currency, {})
         result.append(
             GoalProgressOut(
                 goal_id=goal.id,
-                rub_cents=amount_for(goal, *current) if current else 0,
+                currency_code=goal_currency,
+                base_currency=base_currency,
+                rub_cents=amount_for(base_buckets, goal, *current) if current else 0,
+                amount_cents=amount_for(goal_buckets, goal, *current) if current else 0,
                 history=[
                     GoalProgressPeriodOut(
                         start_date=start,
                         end_date=end,
-                        rub_cents=amount_for(goal, start, end),
+                        rub_cents=amount_for(base_buckets, goal, start, end),
+                        amount_cents=amount_for(goal_buckets, goal, start, end),
                     )
                     for start, end in history
                 ],
@@ -432,6 +474,12 @@ def goal_history(
     user: User = Depends(get_current_user),
 ):
     """План и факт по каждому периоду с момента создания бюджета."""
+    from main import (
+        _convert_amount_between_currencies,
+        _convert_amount_strict,
+        _user_base_currency,
+    )
+
     goal = (
         db.query(Goal)
         .filter(Goal.id == goal_id, Goal.user_id == user.id)
@@ -440,6 +488,7 @@ def goal_history(
     if not goal:
         raise HTTPException(status_code=404, detail="Goal not found")
 
+    base_currency = _user_base_currency(user)
     zone = ZoneInfo(effective_timezone(user))
     today = datetime.now(zone).date()
     created = _goal_created_day(goal, zone, today)
@@ -457,15 +506,26 @@ def goal_history(
     scope = db.query(Category.scope).filter(Category.id == goal.category_id).scalar()
     direction = "INCOME" if scope == "INCOME" else "EXPENSE"
     category_ids = _category_descendants(db).get(goal.category_id, {goal.category_id})
-    buckets: dict[int, dict[date_type, dict[str, int]]] = {}
+    buckets_base: dict[int, dict[date_type, dict[str, int]]] = {}
+    buckets_goal: dict[int, dict[date_type, dict[str, int]]] = {}
     if ranges:
         window_start = min(start for start, _end in ranges)
         window_end = max(end for _start, end in ranges)
-        buckets = _load_rub_buckets(
-            db, user, zone, window_start, window_end, category_ids
+        buckets_base = _load_buckets_in_currency(
+            db, user, zone, window_start, window_end, base_currency, category_ids
         )
+        if current_currency == base_currency:
+            buckets_goal = buckets_base
+        else:
+            buckets_goal = _load_buckets_in_currency(
+                db, user, zone, window_start, window_end, current_currency, category_ids
+            )
 
-    def amount_for(start: date_type, end: date_type) -> int:
+    def amount_for(
+        buckets: dict[int, dict[date_type, dict[str, int]]],
+        start: date_type,
+        end: date_type,
+    ) -> int:
         total = 0
         for category_id in category_ids:
             for day, dirs in buckets.get(category_id, {}).items():
@@ -473,7 +533,7 @@ def goal_history(
                     total += dirs.get(direction, 0)
         return total
 
-    def plan_amount_for(start: date_type, end: date_type) -> int:
+    def plan_amounts_for(start: date_type, end: date_type) -> tuple[int, int]:
         if start <= today <= end or start > today:
             amount, currency = current_amount, current_currency
         else:
@@ -489,20 +549,40 @@ def goal_history(
                 chosen = (current_amount, current_currency)
             amount, currency = chosen
         ref_date = today if end >= today else end
-        return _goal_amount_base(db, user, amount, currency, ref_date)
+        amount_base = _goal_amount_base(db, user, amount, currency, ref_date)
+        if currency == current_currency:
+            amount_goal = amount
+        else:
+            converted = _convert_amount_strict(
+                amount, currency, current_currency, ref_date, db
+            )
+            if converted is None:
+                converted = _convert_amount_between_currencies(
+                    amount, currency, current_currency, ref_date, db
+                )
+            amount_goal = int(converted or 0)
+        return amount_goal, amount_base
 
-    return GoalHistoryOut(
-        goal_id=goal.id,
-        periods=[
+    periods: list[GoalHistoryPeriodOut] = []
+    for start, end in ranges:
+        plan_goal, plan_base = plan_amounts_for(start, end)
+        periods.append(
             GoalHistoryPeriodOut(
                 start_date=start,
                 end_date=end,
-                plan_rub=plan_amount_for(start, end),
-                rub_cents=amount_for(start, end),
+                plan_amount=plan_goal,
+                plan_rub=plan_base,
+                amount_cents=amount_for(buckets_goal, start, end),
+                rub_cents=amount_for(buckets_base, start, end),
                 is_current=goal.deleted_at is None and start <= today <= end,
             )
-            for start, end in ranges
-        ],
+        )
+
+    return GoalHistoryOut(
+        goal_id=goal.id,
+        currency_code=current_currency,
+        base_currency=base_currency,
+        periods=periods,
     )
 
 

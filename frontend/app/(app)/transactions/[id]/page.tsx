@@ -15,7 +15,9 @@ import {
 } from "lucide-react";
 import { IconButton } from "@/components/ui/icon-button";
 import { useToast } from "@/components/ui/toast";
+import { BaseCurrencyChipPicker } from "@/components/base-currency-chip-picker";
 import { CurrencyChip } from "@/components/currency-chip";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { CHIP_SHELL_CLASS } from "@/components/selection-chip";
 import { AssetItemIcon } from "@/components/asset-item-icon";
 import { CardIcon } from "@/components/card-icon";
@@ -43,6 +45,7 @@ import {
   fetchCounterpartyTransactionCounts,
   fetchItems,
   fetchItemTransactionCounts,
+  fetchFxRatesBatch,
   fetchPlans,
   fetchTransaction,
   fetchTransactionFilterFacets,
@@ -54,11 +57,13 @@ import {
   updateTransactionStatus,
   type AssetLinkType,
   type CounterpartyOut,
+  type FxRateOut,
   type ItemOut,
   type PlanOut,
   type TransactionOut,
   type TransactionSource,
 } from "@/lib/api";
+import { convertMinorBetweenCurrencies, getCurrencyRateForDate } from "@/lib/currency";
 import { formatAmount, getEffectiveItemKind } from "@/lib/item-utils";
 import {
   ACCENT2,
@@ -66,13 +71,16 @@ import {
   ACTIVE_TEXT_DARK,
   BACKGROUND_DT,
   GREEN,
+  GREEN_FILL,
   ORANGE_FILL,
   PLACEHOLDER_COLOR_DARK,
   RED,
+  RED_FILL,
   TX_HEADER_EXPENSE_BG,
   TX_HEADER_INCOME_BG,
   TX_HEADER_TRANSFER_BG,
 } from "@/lib/colors";
+import { transactionDateKey } from "@/lib/timezone";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import {
   detailBodyClass,
@@ -222,6 +230,8 @@ export default function TransactionDetailPage() {
   const [splitScreenOpen, setSplitScreenOpen] = useState(false);
   const [linkPickerOpen, setLinkPickerOpen] = useState(false);
   const [editingField, setEditingField] = useState<TransactionFieldId | null>(null);
+  const { baseCurrency } = useBaseCurrency();
+  const [fxRatesByDate, setFxRatesByDate] = useState<Record<string, FxRateOut[]>>({});
   const loadedRef = useRef(false);
   /** Защита от гонки: устаревший load() не должен подставлять чужую связь план↔факт. */
   const loadGenRef = useRef(0);
@@ -417,6 +427,32 @@ export default function TransactionDetailPage() {
         : null;
   const counterparty =
     tx?.counterparty_id != null ? counterpartiesById.get(tx.counterparty_id) ?? null : null;
+  useEffect(() => {
+    const dates = new Set<string>();
+    for (const item of [tx, ...splitParts, parentTx, linkedRealizeTx]) {
+      if (!item || item.direction === "TRANSFER") continue;
+      const primaryId = item.primary_card_item_id ?? item.primary_item_id;
+      const code = (itemsById.get(primaryId)?.currency_code ?? "RUB").toUpperCase();
+      if (code === baseCurrency) continue;
+      const dateKey = transactionDateKey(item.transaction_date, item.timezone);
+      if (dateKey) dates.add(dateKey);
+    }
+    if (dates.size === 0) {
+      setFxRatesByDate({});
+      return;
+    }
+    let cancelled = false;
+    fetchFxRatesBatch(Array.from(dates).sort())
+      .then((rates) => {
+        if (!cancelled) setFxRatesByDate(rates ?? {});
+      })
+      .catch(() => {
+        if (!cancelled) setFxRatesByDate({});
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tx, splitParts, parentTx, linkedRealizeTx, itemsById, baseCurrency]);
   const { currentSrc, onError, showFallbackIcon } = useCounterpartyImage(counterparty, API_BASE);
   const {
     imageSrc: categoryImageSrc,
@@ -537,6 +573,22 @@ export default function TransactionDetailPage() {
   const isActualType = tx.transaction_type === "ACTUAL";
   const currencyCode = (primaryItem?.currency_code ?? "RUB").toUpperCase();
   const destinationCurrency = (destinationItem?.currency_code ?? currencyCode).toUpperCase();
+  const getBaseEquivalentCents = (
+    txLike: TransactionOut,
+    code: string
+  ): number | null => {
+    const normalized = code.toUpperCase();
+    if (txLike.direction === "TRANSFER" || normalized === baseCurrency) return null;
+    const dateKey = transactionDateKey(txLike.transaction_date, txLike.timezone);
+    if (!dateKey) return null;
+    return convertMinorBetweenCurrencies(
+      txLike.amount,
+      normalized,
+      baseCurrency,
+      (entryCode) => getCurrencyRateForDate(fxRatesByDate, dateKey, entryCode)
+    );
+  };
+  const baseAmountCents = getBaseEquivalentCents(tx, currencyCode);
   const relatedItem =
     tx.related_item_id != null ? itemsById.get(tx.related_item_id) ?? null : null;
   const assetLinkLabel = tx.asset_link_type
@@ -686,6 +738,8 @@ export default function TransactionDetailPage() {
     itemsById,
     getItemCounterparty,
     apiBase: API_BASE,
+    getRubEquivalentCents: (txLike: TransactionOut, code: string) =>
+      getBaseEquivalentCents(txLike, code),
     actionsDisabled: true as const,
   };
 
@@ -1603,6 +1657,9 @@ export default function TransactionDetailPage() {
             <div className={detailHeaderContentClass(viewportIsDesktop)}>
             <div className="pointer-events-auto relative z-10 flex items-center justify-center">
               <div className="absolute left-0 top-1/2 -translate-y-1/2">{backButton}</div>
+              <div className="absolute right-0 top-1/2 -translate-y-1/2">
+                <BaseCurrencyChipPicker />
+              </div>
               {!isPlannedType ? (
                 <div className="px-12 text-center text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
                   {heroDateLabel(tx.transaction_date)}
@@ -1643,15 +1700,36 @@ export default function TransactionDetailPage() {
                   ariaLabel="Изменить сумму"
                   disabled={!canEditAmount}
                   onClick={canEditAmount ? () => openFieldEdit("amount") : undefined}
-                  className="mt-3 inline-flex items-center justify-center gap-2"
+                  className="mt-3 inline-flex flex-col items-center justify-center gap-1.5"
                 >
-                  <span
-                    className="text-[28px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
-                    style={{ color: amountColor }}
-                  >
-                    {signedAmount}
+                  <span className="inline-flex items-center justify-center gap-2">
+                    <span
+                      className="text-[28px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
+                      style={{ color: amountColor }}
+                    >
+                      {signedAmount}
+                    </span>
+                    <CurrencyChip code={currencyCode} tone={isIncome ? "income" : "expense"} />
                   </span>
-                  <CurrencyChip code={currencyCode} tone={isIncome ? "income" : "expense"} />
+                  {baseAmountCents != null ? (
+                    <span
+                      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[8px] px-2.5 py-1 text-[20px] font-medium leading-6 tabular-nums"
+                      style={{
+                        backgroundColor: tx.deleted_at
+                          ? "rgba(255,255,255,0.06)"
+                          : isIncome
+                            ? GREEN_FILL
+                            : RED_FILL,
+                        color: tx.deleted_at ? PLACEHOLDER_COLOR_DARK : amountColor,
+                      }}
+                    >
+                      <span style={{ opacity: 0.65 }}>
+                        {amountPrefix}
+                        {formatAmount(Math.abs(baseAmountCents))}
+                      </span>
+                      <CurrencyChip code={baseCurrency} className="shrink-0" />
+                    </span>
+                  ) : null}
                 </TappableField>
               )}
               <TappableField

@@ -145,7 +145,7 @@ function ReportPreview({ id }: { id: ReportId }) {
       decoding="async"
       width={553}
       height={173}
-      className="h-full w-full select-none object-fill"
+      className="block h-auto max-h-full w-auto max-w-full select-none object-contain"
     />
   );
 }
@@ -195,7 +195,7 @@ function ReportCard({
       </div>
       <div
         className={cn(
-          "relative mt-2 w-full overflow-hidden",
+          "relative mt-2 flex w-full items-center justify-center overflow-hidden",
           isDesktop ? "h-[138px]" : "h-[126px]"
         )}
       >

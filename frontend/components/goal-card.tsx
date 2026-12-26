@@ -214,8 +214,15 @@ export interface GoalCardProps {
   categoryDescendants: Map<number, Set<number>>;
   txs: TransactionOut[];
   toRubCents?: (tx: TransactionOut) => number | null;
-  history?: { start_date: string; end_date: string; rub_cents: number }[];
+  history?: {
+    start_date: string;
+    end_date: string;
+    rub_cents: number;
+    amount_cents?: number;
+  }[];
   currentAmount: number;
+  /** Факт по бюджету в базовой валюте пользователя (для дополнительного пересчёта). */
+  currentAmountBase?: number | null;
   currentProgress: number;
   onEdit?: (goal: GoalOut) => void;
   onDelete?: (goal: GoalOut) => void;
@@ -237,6 +244,7 @@ export function GoalCard({
   toRubCents,
   history,
   currentAmount,
+  currentAmountBase,
   currentProgress,
   onEdit,
   onDelete,
@@ -247,6 +255,10 @@ export function GoalCard({
   const { baseCurrency } = useBaseCurrency();
   const [expanded, setExpanded] = useState(false);
   const isDeleted = Boolean(goal.deleted_at);
+  const goalCurrency = (goal.currency_code ?? "RUB").toUpperCase();
+  const showBaseConversion = goalCurrency !== baseCurrency;
+  const goalAmountBase = goal.amount_base ?? (showBaseConversion ? null : goal.amount);
+  const currentBaseAmount = currentAmountBase ?? (showBaseConversion ? null : currentAmount);
   const periodLabel = GOAL_PERIOD_LABELS[goal.period];
   const today = new Date();
   const currentRange = getCurrentPeriodRange(goal, today);
@@ -333,7 +345,7 @@ export function GoalCard({
                 period.end_date === range.endKey
             );
             const amount = fromHistory
-              ? fromHistory.rub_cents
+              ? (fromHistory.amount_cents ?? fromHistory.rub_cents)
               : amountInRange(
                   txs,
                   categoryIds,
@@ -342,6 +354,7 @@ export function GoalCard({
                   direction,
                   toRubCents
                 );
+            const amountBase = fromHistory?.rub_cents ?? null;
             const progress =
               goal.amount > 0
                 ? amount / goal.amount
@@ -354,10 +367,22 @@ export function GoalCard({
             );
             return (
               <div key={range.startKey} className="space-y-1">
-                <div className="flex items-center justify-between text-sm font-normal">
+                <div className="flex items-center justify-between gap-3 text-sm font-normal">
                   <span style={{ color: PLACEHOLDER_COLOR_DARK }}>{range.label}</span>
-                  <span style={{ color: ACTIVE_TEXT_DARK }}>
-                    {formatAmount(amount)} / {formatAmount(goal.amount)}
+                  <span className="flex flex-col items-end gap-0.5">
+                    <span className="inline-flex items-center gap-1.5" style={{ color: ACTIVE_TEXT_DARK }}>
+                      {formatAmount(amount)} / {formatAmount(goal.amount)}
+                      <CurrencyChip code={goalCurrency} className="shrink-0" />
+                    </span>
+                    {showBaseConversion && amountBase != null && goalAmountBase != null ? (
+                      <span
+                        className="inline-flex items-center gap-1.5 text-xs"
+                        style={{ color: ACTIVE_TEXT_DARK, opacity: 0.65 }}
+                      >
+                        {formatAmount(amountBase)} / {formatAmount(goalAmountBase)}
+                        <CurrencyChip code={baseCurrency} className="shrink-0" />
+                      </span>
+                    ) : null}
                   </span>
                 </div>
                 <GoalProgressBar
@@ -432,23 +457,48 @@ export function GoalCard({
         <div className="flex flex-col gap-3 px-4 py-3" style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
           {currentRange ? (
             <div className="flex flex-col gap-2">
-              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                <span
-                  className="text-[24px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
-                  style={{ color: currentBarColor }}
-                >
-                  {formatAmount(currentAmount)}
+              <div className="flex min-w-0 items-center justify-between gap-2">
+                <span className="inline-flex min-w-0 items-center gap-1.5">
+                  <span
+                    className="text-[24px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
+                    style={{ color: currentBarColor }}
+                  >
+                    {formatAmount(currentAmount)}
+                  </span>
+                  <span className="text-base font-medium" style={{ color: MUTED }}>
+                    /
+                  </span>
+                  <span
+                    className="text-[24px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
+                    style={{ color: ACTIVE_TEXT_DARK }}
+                  >
+                    {formatAmount(goal.amount)}
+                  </span>
+                  <CurrencyChip
+                    code={goalCurrency}
+                    tone={amountTone}
+                    className="w-11 shrink-0 px-0"
+                  />
                 </span>
-                <span className="text-base font-medium" style={{ color: MUTED }}>
-                  /
-                </span>
-                <span
-                  className="text-[24px] font-bold leading-7 tracking-[-0.4px] tabular-nums"
-                  style={{ color: ACTIVE_TEXT_DARK }}
-                >
-                  {formatAmount(goal.amount)}
-                </span>
-                <CurrencyChip code={baseCurrency} tone={amountTone} />
+                {showBaseConversion && currentBaseAmount != null && goalAmountBase != null ? (
+                  <span
+                    className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[7px] px-2.5 py-1 text-[20px] font-medium leading-6 tabular-nums"
+                    style={{
+                      backgroundColor: "rgba(255,255,255,0.06)",
+                    }}
+                  >
+                    <span className="inline-flex items-center gap-1.5" style={{ opacity: 0.65 }}>
+                      <span style={{ color: currentBarColor }}>
+                        {formatAmount(currentBaseAmount)}
+                      </span>
+                      <span style={{ color: MUTED }}>/</span>
+                      <span style={{ color: ACTIVE_TEXT_DARK }}>
+                        {formatAmount(goalAmountBase)}
+                      </span>
+                    </span>
+                    <CurrencyChip code={baseCurrency} className="w-11 shrink-0 px-0" />
+                  </span>
+                ) : null}
               </div>
               <GoalProgressBar
                 progress={currentProgress}
@@ -557,8 +607,23 @@ export function GoalCard({
                 >
                   {formatAmount(goal.amount)}
                 </span>
+                <CurrencyChip code={goalCurrency} tone={amountTone} />
               </span>
             </div>
+            {showBaseConversion && currentBaseAmount != null && goalAmountBase != null ? (
+              <div className="flex items-center justify-end gap-1.5 text-xs tabular-nums">
+                <span className="inline-flex items-center gap-1.5" style={{ opacity: 0.65 }}>
+                  <span style={{ color: currentBarColor }}>
+                    {formatAmount(currentBaseAmount)}
+                  </span>
+                  <span style={{ color: MUTED }}>/</span>
+                  <span style={{ color: ACTIVE_TEXT_DARK }}>
+                    {formatAmount(goalAmountBase)}
+                  </span>
+                </span>
+                <CurrencyChip code={baseCurrency} className="shrink-0" />
+              </div>
+            ) : null}
             <GoalProgressBar
               progress={currentProgress}
               color={currentBarColor}

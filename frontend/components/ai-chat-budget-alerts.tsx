@@ -132,7 +132,9 @@ export function AiChatBudgetAlerts({ ids }: { ids: number[] }) {
       {ids.map((id) => {
         const goal = goalsById.get(id);
         if (!goal) return null;
-        const amount = progressById.get(goal.id)?.rub_cents ?? 0;
+        const progress = progressById.get(goal.id);
+        const amount = progress?.amount_cents ?? progress?.rub_cents ?? 0;
+        const amountBase = progress?.rub_cents ?? amount;
         const scope = categoryLookup.idToScope?.get(goal.category_id);
         return (
           <GoalCard
@@ -146,6 +148,7 @@ export function AiChatBudgetAlerts({ ids }: { ids: number[] }) {
             txs={[]}
             history={progressById.get(goal.id)?.history ?? []}
             currentAmount={amount}
+            currentAmountBase={amountBase}
             currentProgress={goal.amount > 0 ? amount / goal.amount : 0}
             onOpen={(next) => router.push(`/budgets/${next.id}`)}
             variant="mobile"

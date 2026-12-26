@@ -442,7 +442,11 @@ def greet_conversation_onboarding(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    from ai_chat.chat_onboarding import GREETING_TEXT, is_active
+    from ai_chat.chat_onboarding import (
+        GREETING_QUICK_REPLIES,
+        GREETING_TEXT,
+        is_active,
+    )
 
     start_chat_onboarding(db, user)
     db.refresh(user)
@@ -467,6 +471,7 @@ def greet_conversation_onboarding(
         thread_id=thread.id,
         role="assistant",
         content=GREETING_TEXT,
+        quick_replies_json=GREETING_QUICK_REPLIES,
         persona_id="finatik",
     )
     db.add(row)

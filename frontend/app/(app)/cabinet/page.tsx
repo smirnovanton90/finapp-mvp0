@@ -12,6 +12,7 @@ import { TextField, DateField, SelectField, FormField } from "@/components/ui/fo
 import { TimeInput } from "@/components/ui/time-input";
 import { NotificationsBell3D } from "@/components/notifications-bell-3d";
 import { CurrencyChip } from "@/components/currency-chip";
+import { CurrencySelectField } from "@/components/currency-select-field";
 import { useBaseCurrency } from "@/components/base-currency-context";
 import { Clock3D } from "@/components/clock-3d";
 import { useToast } from "@/components/ui/toast";
@@ -1104,38 +1105,21 @@ export default function CabinetPage() {
           <div className="rounded-[10px] p-4" style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
             <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between md:gap-4">
               <div className="min-w-0">
-                <span className="block text-base" style={{ color: ACTIVE_TEXT_DARK }}>
-                  Валюта отображения итогов
-                </span>
-                <span className="mt-1 block text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-                  Остатки, капитал, отчёты, планы и бюджеты пересчитываются в неё.
-                  Операции и счета остаются в своих валютах.
+                <span className="block text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                  Основная валюта, используемая для отображения всех данных в приложении
                 </span>
               </div>
               <div className="min-w-0 md:w-64 md:shrink-0">
-                <SelectField
-                  label=""
+                <CurrencySelectField
+                  currencies={currencies}
                   value={baseCurrency}
-                  disabled={saving || currencies.length === 0}
-                  onValueChange={(value) => {
+                  onChange={(value) => {
                     setBaseCurrency(value);
                   }}
-                  options={
-                    currencies.length > 0
-                      ? currencies.map((currency) => ({
-                          value: currency.iso_char_code,
-                          label: (
-                            <span className="flex min-w-0 items-center gap-2">
-                              <CurrencyChip
-                                code={currency.iso_char_code}
-                                className="shrink-0"
-                              />
-                              <span className="truncate">{currency.name}</span>
-                            </span>
-                          ),
-                        }))
-                      : [{ value: baseCurrency, label: baseCurrency }]
-                  }
+                  disabled={saving || currencies.length === 0}
+                  mobile={!isDesktop}
+                  showOptionSubtitle={false}
+                  placeholder="Выберите валюту"
                 />
               </div>
             </div>

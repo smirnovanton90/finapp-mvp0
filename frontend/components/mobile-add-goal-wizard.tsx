@@ -2,6 +2,7 @@
 
 import { useToastErrorState } from "@/hooks/use-toast-error-state";
 import { useEffect, useMemo, useState } from "react";
+import { useBaseCurrency } from "@/components/base-currency-context";
 import { CreateCategoryModal } from "@/components/create-category-modal";
 import { MobileFieldFlowShell } from "@/components/mobile-field-flow-shell";
 import {
@@ -10,6 +11,7 @@ import {
   GoalAmountField,
   GoalCategoryField,
   GoalConfirmPreview,
+  GoalCurrencyField,
   GoalDatesField,
   GoalNameField,
   GoalPeriodField,
@@ -17,10 +19,15 @@ import {
 } from "@/components/mobile-goal-fields";
 import {
   createGoal,
+  fetchFxRatesBatch,
+  type CurrencyOut,
+  type FxRateOut,
   type GoalCreate,
   type GoalOut,
   type GoalPeriod,
 } from "@/lib/api";
+import { convertMinorBetweenCurrencies, getCurrencyRateForDate } from "@/lib/currency";
+import { todayDateKey } from "@/lib/timezone";
 import {
   buildCategoryLookup,
   makeCategoryPathKey,
@@ -33,9 +40,9 @@ const CATEGORY_PLACEHOLDER = "-";
 
 function buildSteps(period: GoalPeriod): GoalWizardStepId[] {
   if (period === "CUSTOM") {
-    return ["name", "period", "dates", "category", "amount", "confirm"];
+    return ["name", "period", "dates", "category", "currency", "amount", "confirm"];
   }
-  return ["name", "period", "category", "amount", "confirm"];
+  return ["name", "period", "category", "currency", "amount", "confirm"];
 }
 
 function normalizeCategoryValue(value: string) {
@@ -49,6 +56,7 @@ export function MobileAddGoalWizard({
   onClose,
   onSuccess,
   categoryNodes,
+  currencies,
   accountingStartDate,
   onCategoriesChanged,
 }: {
@@ -56,15 +64,19 @@ export function MobileAddGoalWizard({
   onClose: () => void;
   onSuccess: (goal: GoalOut) => void | Promise<void>;
   categoryNodes: CategoryNode[];
+  currencies: CurrencyOut[];
   accountingStartDate?: string | null;
   onCategoriesChanged?: () => void | Promise<void>;
 }) {
+  const { baseCurrency } = useBaseCurrency();
   const [stepIndex, setStepIndex] = useState(0);
   const [stepMotion, setStepMotion] = useState<"forward" | "back">("forward");
   const [name, setName] = useState("");
   const [period, setPeriod] = useState<GoalPeriod>("MONTHLY");
   const [customStartDate, setCustomStartDate] = useState("");
   const [customEndDate, setCustomEndDate] = useState("");
+  const [currencyCode, setCurrencyCode] = useState((baseCurrency || "RUB").toUpperCase());
+  const [fxRatesByDate, setFxRatesByDate] = useState<Record<string, FxRateOut[]>>({});
   const [amountStr, setAmountStr] = useState("");
   const [selectedPath, setSelectedPath] = useState<{ l1: string; l2: string; l3: string } | null>(null);
   const [error, setError] = useToastErrorState();
@@ -85,15 +97,36 @@ export function MobileAddGoalWizard({
     setPeriod("MONTHLY");
     setCustomStartDate("");
     setCustomEndDate("");
+    setCurrencyCode((baseCurrency || "RUB").toUpperCase());
     setAmountStr("");
     setSelectedPath(null);
     setError(null);
     setSaving(false);
-  }, [open]);
+  }, [open, baseCurrency]);
 
   useEffect(() => {
     if (stepIndex >= steps.length) setStepIndex(Math.max(0, steps.length - 1));
   }, [stepIndex, steps.length]);
+
+  useEffect(() => {
+    if (!open) return;
+    const code = currencyCode.toUpperCase();
+    if (code === (baseCurrency || "RUB").toUpperCase()) {
+      setFxRatesByDate({});
+      return;
+    }
+    let cancelled = false;
+    fetchFxRatesBatch([todayDateKey()])
+      .then((rates) => {
+        if (!cancelled) setFxRatesByDate(rates ?? {});
+      })
+      .catch(() => {
+        if (!cancelled) setFxRatesByDate({});
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, currencyCode, baseCurrency]);
 
   const resolveCategoryId = () => {
     if (!selectedPath) return null;
@@ -113,6 +146,20 @@ export function MobileAddGoalWizard({
   const isIncomeGoal =
     categoryId != null && categoryLookup.idToScope?.get(categoryId) === "INCOME";
 
+  const previewBaseAmount =
+    Number.isFinite(amountCents) && amountCents > 0
+      ? currencyCode.toUpperCase() === (baseCurrency || "RUB").toUpperCase()
+        ? amountCents
+        : (() => {
+            const dateKey = todayDateKey();
+            return convertMinorBetweenCurrencies(
+              amountCents,
+              currencyCode.toUpperCase(),
+              baseCurrency,
+              (code) => getCurrencyRateForDate(fxRatesByDate, dateKey, code)
+            );
+          })()
+      : null;
   const previewGoal: GoalOut | null =
     categoryId != null && Number.isFinite(amountCents) && amountCents > 0
       ? {
@@ -123,6 +170,10 @@ export function MobileAddGoalWizard({
           custom_end_date: period === "CUSTOM" ? customEndDate || null : null,
           category_id: categoryId,
           amount: amountCents,
+          amount_rub: amountCents,
+          amount_base: previewBaseAmount ?? undefined,
+          currency_code: currencyCode,
+          base_currency: baseCurrency,
           created_at: new Date().toISOString(),
           deleted_at: null,
           source: "MANUAL",
@@ -139,6 +190,7 @@ export function MobileAddGoalWizard({
       }
     }
     if (step === "category" && !resolveCategoryId()) return "Выберите категорию.";
+    if (step === "currency" && !currencyCode) return "Выберите валюту бюджета.";
     if (step === "amount") {
       const cents = parseRubToCents(amountStr);
       if (!Number.isFinite(cents) || cents <= 0) return "Укажите сумму бюджета.";
@@ -188,6 +240,7 @@ export function MobileAddGoalWizard({
       period: previewGoal.period,
       category_id: previewGoal.category_id,
       amount: previewGoal.amount,
+      currency_code: currencyCode,
       custom_start_date: previewGoal.custom_start_date,
       custom_end_date: previewGoal.custom_end_date,
     };
@@ -264,10 +317,21 @@ export function MobileAddGoalWizard({
             disabled={saving}
           />
         )}
+        {step === "currency" && (
+          <GoalCurrencyField
+            currencies={currencies}
+            value={currencyCode}
+            onChange={(code) => {
+              setCurrencyCode(code);
+              advanceAfterSelect();
+            }}
+          />
+        )}
         {step === "amount" && (
           <GoalAmountField
             value={amountStr}
             onChange={setAmountStr}
+            currencyCode={currencyCode}
             onSubmit={() => {
               setAmountStr((prev) => normalizeRubOnBlur(prev));
               void goNext();

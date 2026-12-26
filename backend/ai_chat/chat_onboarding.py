@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from models import User
 
 STEP_DONE = "done"
+STEP_BASE_CURRENCY = "base_currency"
 STEP_ACCOUNTS = "accounts"
 STEP_ACCOUNTS_CONFIRM = "accounts_confirm"
 STEP_ACCOUNTS_MORE = "accounts_more"
@@ -52,6 +53,7 @@ FINISH_TEXT = (
 
 ACTIVE_STEPS = frozenset(
     {
+        STEP_BASE_CURRENCY,
         STEP_ACCOUNTS,
         STEP_ACCOUNTS_CONFIRM,
         STEP_ACCOUNTS_MORE,
@@ -93,9 +95,11 @@ OPENING_MARK = "соберем, что у меня есть сейчас"
 
 GREETING_TEXT = (
     "Привет. Соберём картину на сегодня.\n"
-    "Сначала счета: карты, наличные, текущие счета. "
-    "Напиши названия и остатки или пришли скрин из банка."
+    "Сначала выбери базовую валюту — в ней будут показаны все суммы, капитал и отчёты. "
+    "Например, RUB, USD, EUR или CNY."
 )
+
+GREETING_QUICK_REPLIES = ["RUB", "USD", "EUR", "CNY"]
 
 LATER_ASSETS = (
     "Если потом что-то вспомнишь, это можно добавить на вкладке «Активы» "
@@ -115,12 +119,48 @@ LATER_BUDGETS = (
 )
 
 _MARKER_RE = re.compile(
-    r"\[\[chips:(none|confirm|more_accounts|investments|more_investments|property|more_property|debts|more_debts|"
+    r"\[\[chips:(none|accounts|confirm|more_accounts|investments|more_investments|property|more_property|debts|more_debts|"
     r"history|history_source|history_period|history_save|plans|plans_term|"
     r"reminders|budgets|budget_start|budget_amount|catalogs|card_link|actualization_freq|done)"
     r"(?::(\d{1,12}))?\]\]",
     re.IGNORECASE,
 )
+
+_CURRENCY_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("RUB", ("rub", "руб", "₽", "ruble")),
+    ("USD", ("usd", "доллар", "$", "dollar")),
+    ("EUR", ("eur", "евро", "€", "euro")),
+    ("CNY", ("cny", "юан", "¥", "yuan", "renminbi")),
+    ("GBP", ("gbp", "фунт", "£", "pound")),
+    ("CHF", ("chf", "франк", "franc")),
+    ("JPY", ("jpy", "иен", "йен", "yen")),
+    ("KZT", ("kzt", "тенге", "tenge")),
+    ("BYN", ("byn", "белорусск", "belarus")),
+    ("TRY", ("try", "лир", "lira")),
+    ("AED", ("aed", "дирхам", "dirham")),
+    ("THB", ("thb", "бат", "baht")),
+    ("INR", ("inr", "рупи", "rupee")),
+    ("KRW", ("krw", "вон", "won")),
+)
+_CURRENCY_CODE_RE = re.compile(r"(?<![A-Za-z])([A-Za-z]{3})(?![A-Za-z])")
+
+
+def extract_base_currency_code(text: str | None) -> str | None:
+    """Найти код валюты в ответе пользователя на шаге выбора базовой валюты."""
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    lowered = _norm(raw)
+    for code, aliases in _CURRENCY_ALIASES:
+        for alias in aliases:
+            if alias in lowered:
+                return code
+    # Также принимаем любой трёхбуквенный ISO-код латиницей (KZT, GEL и т.п.).
+    for match in _CURRENCY_CODE_RE.finditer(raw):
+        code = match.group(1).upper()
+        if code.isalpha():
+            return code
+    return None
 
 _CONFIRM_WORDS = (
     "верно",
@@ -166,6 +206,7 @@ class OnboardingTurn:
     step: str
     intent: str
     prompt: str
+    currency_code: str | None = None
 
 
 def is_active(step: str | None) -> bool:
@@ -178,7 +219,7 @@ def start_chat_onboarding(db: Session, user: User) -> str | None:
         return STEP_DONE
     if is_active(current):
         return current
-    user.chat_onboarding_step = STEP_ACCOUNTS
+    user.chat_onboarding_step = STEP_BASE_CURRENCY
     db.add(user)
     db.commit()
     db.refresh(user)
@@ -193,15 +234,21 @@ def prepare_turn(
 ) -> OnboardingTurn | None:
     step = (user.chat_onboarding_step or "").strip()
     if not is_active(step) and step != STEP_DONE and OPENING_MARK in _norm(user_text):
-        user.chat_onboarding_step = STEP_ACCOUNTS
-        step = STEP_ACCOUNTS
+        user.chat_onboarding_step = STEP_BASE_CURRENCY
+        step = STEP_BASE_CURRENCY
     if not is_active(step):
         return None
     intent = _intent(step, user_text, has_attachments=has_attachments)
+    currency_code = (
+        extract_base_currency_code(user_text)
+        if step == STEP_BASE_CURRENCY and intent == "base_currency"
+        else None
+    )
     return OnboardingTurn(
         step=step,
         intent=intent,
         prompt=_prompt(step, intent, user_text, has_attachments=has_attachments),
+        currency_code=currency_code,
     )
 
 
@@ -217,7 +264,12 @@ def settle_reply(
     assistant_text: str,
 ) -> tuple[str, list[str]]:
     clean, marker, amount = _strip_marker(assistant_text)
+    currency_applied = True
+    if turn.step == STEP_BASE_CURRENCY and turn.currency_code:
+        currency_applied = _apply_base_currency(db, user, turn.currency_code)
     chips, next_step = _chips_and_step(turn, clean, marker, amount)
+    if turn.step == STEP_BASE_CURRENCY and not currency_applied:
+        next_step = STEP_BASE_CURRENCY
     user.chat_onboarding_step = next_step
     db.add(user)
     db.commit()
@@ -227,12 +279,35 @@ def settle_reply(
     return clean, chips
 
 
+def _apply_base_currency(db: Session, user: User, code: str) -> bool:
+    from sqlalchemy import select
+
+    from models import Currency
+
+    normalized = (code or "").strip().upper()
+    if len(normalized) != 3:
+        return False
+    if normalized != "RUB":
+        exists = db.execute(
+            select(Currency.iso_char_code).where(
+                Currency.iso_char_code == normalized
+            )
+        ).scalar_one_or_none()
+        if exists is None:
+            return False
+    user.base_currency = normalized
+    db.add(user)
+    return True
+
+
 def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "").strip().lower().replace("ё", "е"))
 
 
 def _intent(step: str, user_text: str, *, has_attachments: bool) -> str:
     text = _norm(user_text)
+    if step == STEP_BASE_CURRENCY:
+        return "base_currency" if extract_base_currency_code(user_text) else "unclear"
     if step == STEP_ACCOUNTS and OPENING_MARK in text:
         return "kickoff"
     if has_attachments and step in {
@@ -505,6 +580,7 @@ def _chips_for(marker: str, amount: int | None) -> list[str]:
 
 def _step_for_marker(marker: str) -> str | None:
     return {
+        "accounts": STEP_ACCOUNTS,
         "confirm": None,
         "more_accounts": STEP_ACCOUNTS_MORE,
         "investments": STEP_INVESTMENTS,
@@ -577,6 +653,8 @@ def _expected_marker(turn: OnboardingTurn, assistant_text: str) -> str:
         return "none"
     if intent == "unclear":
         return "none"
+    if step == STEP_BASE_CURRENCY and intent == "base_currency":
+        return "accounts"
 
     if step in {
         STEP_ACCOUNTS,
@@ -802,6 +880,7 @@ def _prompt(
         "одним вопросом уточни частоту актуализации: раз в день, раз в неделю, раз в месяц, раз в полгода, раз в год или не актуализировать. "
         "Пока частота не названа, эти записи не создавай и не подставляй частоту сам. "
         "В одном сообщении только один вопрос. "
+        "Первым шагом выбора валюты (base_currency) нельзя создавать счета; просто примени валюту через set_base_currency. "
         "Пока шаг accounts, accounts_confirm или accounts_more, спрашивай только про карты, наличные и текущие счета. "
         "Вклады, накопительные счета, брокерские счета, акции и облигации на этих шагах не спрашивай и не создавай. "
         "Если на этом ходе видны банковские карты и про привязку ещё не спрашивал, "
@@ -816,7 +895,7 @@ def _prompt(
         "счета, операции, откаты и даты. "
         "Не пиши пользователю слова chips, marker, шаг мастера и служебные метки. "
         "В самом конце ответа, отдельной последней строкой, поставь ровно одну метку из списка: "
-        "[[chips:none]] [[chips:confirm]] [[chips:more_accounts]] "
+        "[[chips:none]] [[chips:accounts]] [[chips:confirm]] [[chips:more_accounts]] "
         "[[chips:investments]] [[chips:more_investments]] [[chips:property]] "
         "[[chips:more_property]] [[chips:debts]] [[chips:more_debts]] [[chips:history]] "
         "[[chips:history_source]] [[chips:history_save]] [[chips:plans]] [[chips:plans_term]] "
@@ -825,7 +904,7 @@ def _prompt(
         "[[chips:actualization_freq]] [[chips:done]]. "
         "Метку пользователь не увидит: интерфейс сам покажет плашки. "
         "Не перечисляй плашки списком в тексте, если метка уже закрывает вопрос. "
-        "Суммы в ответе пиши в рублях.\n\n"
+        "Суммы в ответе пиши в базовой валюте пользователя (после шага base_currency она выбрана; до выбора осторожно уточни валюту).\n\n"
         f"Текущий шаг: {step}. Намерение пользователя: {intent}. "
         f"Вложения: {'да' if has_attachments else 'нет'}.\n"
         f"Задача этого хода: {task}\n"
@@ -834,10 +913,23 @@ def _prompt(
 
 
 def _task(step: str, intent: str, *, has_attachments: bool) -> str:
+    if step == STEP_BASE_CURRENCY and intent == "base_currency":
+        code = extract_base_currency_code(user_text) or ""
+        return (
+            f"Пользователь выбрал базовую валюту {code}. "
+            f"Вызови set_base_currency с currency_code={code}, если это ещё не сделано. "
+            "Коротко подтверди выбор и одним вопросом попроси счета: карты, наличные, текущие счета. "
+            "Можно одним сообщением или скрином. Ничего не создавай. Метка [[chips:accounts]]."
+        )
+    if step == STEP_BASE_CURRENCY:
+        return (
+            "Одним вопросом уточни базовую валюту: предложи RUB, USD, EUR, CNY или другой трёхбуквенный код. "
+            "Пока ничего не меняй и не создавай. Метка [[chips:none]]."
+        )
     if intent == "kickoff":
         return (
-            "Поздоровайся и попроси счета: карты, наличные, текущие счета. "
-            "Можно одним сообщением или скрином. Ничего не создавай. Метка [[chips:none]]."
+            "Поздоровайся и первым вопросом спроси, какую валюту сделать базовой: "
+            "RUB, USD, EUR, CNY или другой код. Пока ничего не создавай. Метка [[chips:none]]."
         )
     if intent == "fix":
         return (

@@ -382,12 +382,12 @@ def send_email_now(message: OutboundEmail) -> None:
     mime.add_alternative(message.html, subtype="html")
     html_part = mime.get_body(preferencelist=("html",))
     if html_part is not None and _BRAND_ICON_PATH.is_file():
+        # Без filename/name: иначе Gmail показывает inline-иконку ещё и как файл вложения.
         html_part.add_related(
             _BRAND_ICON_PATH.read_bytes(),
             maintype="image",
             subtype="png",
             cid=f"<{BRAND_ICON_CID}>",
-            filename="finatik-icon.png",
             disposition="inline",
         )
 

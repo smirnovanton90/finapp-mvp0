@@ -1,5 +1,6 @@
 "use client";
 
+import { useToastErrorState } from "@/hooks/use-toast-error-state";
 import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import { MobileFieldFlowShell } from "@/components/mobile-field-flow-shell";
@@ -61,7 +62,7 @@ export function MobileTransactionSplitScreen({
   onSaved: () => void | Promise<void>;
 }) {
   const [parts, setParts] = useState<SplitPartDraft[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useToastErrorState();
   const [saving, setSaving] = useState(false);
 
   const categoryLookup = useMemo(() => buildCategoryLookup(categoryNodes), [categoryNodes]);

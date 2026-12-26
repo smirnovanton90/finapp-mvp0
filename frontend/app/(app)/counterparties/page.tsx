@@ -37,6 +37,8 @@ import { usePageFiltersReset } from "@/hooks/use-page-filters-reset";
 import { useCounterpartyImageField } from "@/hooks/use-counterparty-image-field";
 import { loadPageFilters, savePageFilters } from "@/lib/page-filters-persistence";
 import { useSidebar } from "@/components/ui/sidebar-context";
+import { useToast } from "@/components/ui/toast";
+import { useToastErrorState } from "@/hooks/use-toast-error-state";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { cn } from "@/lib/utils";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
@@ -83,6 +85,7 @@ function resolveImageUrl(url: string | null | undefined) {
 }
 
 export default function CounterpartiesPage() {
+  const toast = useToast();
   const { data: session } = useSession();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -93,20 +96,19 @@ export default function CounterpartiesPage() {
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [formError, setFormError] = useToastErrorState();
   const [editing, setEditing] = useState<CounterpartyOut | null>(null);
   const [findLogoBusy, setFindLogoBusy] = useState(false);
 
   const [synonymsTarget, setSynonymsTarget] = useState<CounterpartyOut | null>(null);
   const [isSynonymsDialogOpen, setIsSynonymsDialogOpen] = useState(false);
   const [defaultSynonyms, setDefaultSynonyms] = useState<string[]>([]);
-  const [synonymsFormError, setSynonymsFormError] = useState<string | null>(null);
+  const [synonymsFormError, setSynonymsFormError] = useToastErrorState();
   const [isSynonymsSubmitting, setIsSynonymsSubmitting] = useState(false);
 
   const [deleteTarget, setDeleteTarget] = useState<CounterpartyOut | null>(null);
@@ -233,7 +235,6 @@ export default function CounterpartiesPage() {
 
   const loadAll = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
-    setError(null);
     try {
       const pageData = await fetchCounterpartiesPage({
         ...counterpartyQueryParams,
@@ -243,11 +244,14 @@ export default function CounterpartiesPage() {
       setNextCursor(pageData.next_cursor);
       setHasMore(pageData.has_more);
     } catch (e: unknown) {
-      setError(describeCounterpartySaveError(e, "Не удалось загрузить контрагентов."));
+      toast.error({
+        title: "Не удалось загрузить контрагентов",
+        text: describeCounterpartySaveError(e, "Попробуйте обновить страницу."),
+      });
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [counterpartyQueryParams]);
+  }, [counterpartyQueryParams, toast]);
 
   const loadMore = useCallback(async () => {
     if (!nextCursor || loadingMore) return;
@@ -262,11 +266,14 @@ export default function CounterpartiesPage() {
       setNextCursor(pageData.next_cursor);
       setHasMore(pageData.has_more);
     } catch (e: unknown) {
-      setError(describeCounterpartySaveError(e, "Не удалось загрузить контрагентов."));
+      toast.error({
+        title: "Не удалось загрузить контрагентов",
+        text: describeCounterpartySaveError(e, "Попробуйте ещё раз."),
+      });
     } finally {
       setLoadingMore(false);
     }
-  }, [counterpartyQueryParams, nextCursor, loadingMore]);
+  }, [counterpartyQueryParams, nextCursor, loadingMore, toast]);
 
   useEffect(() => {
     if (!session || !filtersHydrated) return;
@@ -426,17 +433,17 @@ export default function CounterpartiesPage() {
   const handleDelete = async () => {
     if (!deleteTarget) return;
     setIsDeleting(true);
+    const deletedName = buildCounterpartyDisplayName(deleteTarget);
     try {
       await deleteCounterparty(deleteTarget.id);
       await loadAll();
       setDeleteTarget(null);
+      toast.success({ title: "Контрагент удалён", text: `«${deletedName}» удалён.` });
     } catch (e: unknown) {
-      setError(
-        describeCounterpartySaveError(
-          e,
-          "Не удалось удалить контрагента. Попробуйте обновить страницу."
-        )
-      );
+      toast.error({
+        title: "Не удалось удалить контрагента",
+        text: describeCounterpartySaveError(e, "Попробуйте ещё раз."),
+      });
       setDeleteTarget(null);
     } finally {
       setIsDeleting(false);
@@ -567,8 +574,6 @@ export default function CounterpartiesPage() {
 
   return (
     <main className={cn("min-h-0 pb-2 md:min-h-screen md:pb-8", isCollapsed ? "pl-0" : "pl-0")}>
-      {error && <div className="mb-4 text-sm text-red-600">{error}</div>}
-
       <MobileAddCounterpartyWizard
         open={isDialogOpen && !editing}
         onClose={() => {

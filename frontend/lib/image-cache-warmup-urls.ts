@@ -134,6 +134,10 @@ const NAV_AND_UI = [
   "/images/dashboard-widgets/cashflow.png",
   "/images/dashboard-widgets/goals.png",
   "/images/dashboard-widgets/net-worth.png",
+  "/images/toasts/error.png",
+  "/images/toasts/success.png",
+  "/images/toasts/warning.png",
+  "/images/toasts/info.png",
 ];
 
 function unique(urls: Array<string | null | undefined>): string[] {

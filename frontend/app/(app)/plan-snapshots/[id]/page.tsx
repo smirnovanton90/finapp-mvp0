@@ -21,6 +21,7 @@ import { TappableField } from "@/components/mobile-tappable-field";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { IconButton } from "@/components/ui/icon-button";
 import { useSidebar } from "@/components/ui/sidebar-context";
+import { useToast } from "@/components/ui/toast";
 import {
   API_BASE,
   deletePlanSnapshot,
@@ -34,7 +35,6 @@ import {
   ACCENT_FILL_LIGHT_SOLID,
   ACTIVE_TEXT_DARK,
   PLACEHOLDER_COLOR_DARK,
-  RED,
 } from "@/lib/colors";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import {
@@ -68,6 +68,7 @@ const MUTED = "rgba(255,255,255,0.55)";
 export default function PlanSnapshotDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
+  const toast = useToast();
   const { isDesktop: viewportIsDesktop } = useSidebar();
   const isDesktop = false;
   const snapshotId = Number(params?.id);
@@ -75,7 +76,7 @@ export default function PlanSnapshotDetailPage() {
   const [snapshot, setSnapshot] = useState<PlanSnapshotOut | null>(null);
   const [categoryNodes, setCategoryNodes] = useState<CategoryNode[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
@@ -98,12 +99,16 @@ export default function PlanSnapshotDetailPage() {
   const load = useCallback(
     async (silent = false) => {
       if (!Number.isFinite(snapshotId)) {
-        setError("Срез плана не найден");
+        toast.error({
+          title: "Срез плана не найден",
+          text: "Проверьте ссылку или выберите срез из списка.",
+        });
+        setLoadFailed(true);
         setLoading(false);
         return;
       }
       if (!silent) setLoading(true);
-      setError(null);
+      setLoadFailed(false);
       try {
         const [snap, categories] = await Promise.all([
           fetchPlanSnapshot(snapshotId),
@@ -113,12 +118,16 @@ export default function PlanSnapshotDetailPage() {
         setCategoryNodes(categories);
       } catch (e) {
         setSnapshot(null);
-        setError(e instanceof Error ? e.message : "Не удалось загрузить срез");
+        setLoadFailed(true);
+        toast.error({
+          title: "Не удалось загрузить срез",
+          text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+        });
       } finally {
         if (!silent) setLoading(false);
       }
     },
-    [snapshotId]
+    [snapshotId, toast]
   );
 
   useEffect(() => {
@@ -157,7 +166,13 @@ export default function PlanSnapshotDetailPage() {
     try {
       await deletePlanSnapshot(snapshot.id);
       setDeleteOpen(false);
+      toast.success({ title: "Срез удалён", text: "Срез плана удалён." });
       router.push("/plan-snapshots");
+    } catch (e) {
+      toast.error({
+        title: "Не удалось удалить срез",
+        text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setActionBusy(false);
     }
@@ -178,10 +193,13 @@ export default function PlanSnapshotDetailPage() {
     </IconButton>
   );
 
-  if (error && !snapshot) {
+  if (loadFailed && !snapshot) {
     return (
-      <main className={`${CONTENT_WIDTH_CLASS} py-12 text-center`} style={{ color: RED }}>
-        {error}
+      <main className={`${CONTENT_WIDTH_CLASS} py-12 text-center`} style={{ color: ACTIVE_TEXT_DARK }}>
+        <p className="text-lg font-medium">Не удалось открыть срез плана</p>
+        <p className="mt-2 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+          Вернитесь к списку срезов и попробуйте снова.
+        </p>
         <div className="mt-4 flex justify-center">{backButton}</div>
       </main>
     );

@@ -12,6 +12,7 @@ import { ConfirmModal } from "@/components/confirm-modal";
 import { Button } from "@/components/ui/button";
 import { AuthInput } from "@/components/ui/auth-input";
 import { FormField } from "@/components/ui/form-field";
+import { useToast } from "@/components/ui/toast";
 import { TbankProfileInfoBadges } from "@/components/tbank-profile-info-badges";
 import { CreateCounterpartyModal } from "@/components/create-counterparty-modal";
 import {
@@ -117,11 +118,12 @@ export function TbankInvestConnectModal({
   onFinish,
 }: TbankInvestConnectModalProps) {
   const { accountingStartDate } = useAccountingStart();
+  const toast = useToast();
   const [step, setStep] = React.useState<TbankStep>(1);
   const [tbankToken, setTbankToken] = React.useState("");
   const [tbankInfo, setTbankInfo] = React.useState<Awaited<ReturnType<typeof fetchTbankInfo>> | null>(null);
   const [tbankAccounts, setTbankAccounts] = React.useState<TbankAccountOut[]>([]);
-  const [tbankError, setTbankError] = React.useState<string | null>(null);
+  const [tbankPreviewFailed, setTbankPreviewFailed] = React.useState(false);
   const [tbankLoading, setTbankLoading] = React.useState(false);
   const [tbankProfileLoading, setTbankProfileLoading] = React.useState(false);
   const [tbankPreview, setTbankPreview] = React.useState<Awaited<ReturnType<typeof previewTbankImport>> | null>(null);
@@ -164,14 +166,14 @@ export function TbankInvestConnectModal({
   React.useEffect(() => {
     if (open) {
       setStep(1);
-      setTbankError(null);
+      setTbankPreviewFailed(false);
       return;
     }
     setTbankToken("");
     setTbankInfo(null);
     setTbankAccounts([]);
     setTbankPreview(null);
-    setTbankError(null);
+    setTbankPreviewFailed(false);
     setTbankLoading(false);
     setTbankProfileLoading(false);
     setAccountCardStates(new Map());
@@ -184,13 +186,15 @@ export function TbankInvestConnectModal({
   const applyTbankTokenForStep1 = React.useCallback(
     async (tokenTrimmed: string, loadingKind: "profile" | "next"): Promise<boolean> => {
       if (!tbankIntegrationId) {
-        setTbankError("Не выбран идентификатор интеграции.");
+        toast.error({
+          title: "Не удалось проверить токен",
+          text: "Не выбран идентификатор интеграции.",
+        });
         return false;
       }
       const seq = ++tbankProbeSeqRef.current;
       if (loadingKind === "profile") setTbankProfileLoading(true);
       else setTbankLoading(true);
-      setTbankError(null);
       try {
         await patchIntegration(tbankIntegrationId, {
           token: tokenTrimmed,
@@ -214,7 +218,10 @@ export function TbankInvestConnectModal({
         return true;
       } catch (e) {
         if (seq !== tbankProbeSeqRef.current) return false;
-        setTbankError(e instanceof Error ? e.message : "Ошибка проверки токена");
+        toast.error({
+          title: "Не удалось проверить токен",
+          text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+        });
         setTbankInfo(null);
         setTbankAccounts([]);
         setAccountCardStates(new Map());
@@ -227,7 +234,7 @@ export function TbankInvestConnectModal({
         }
       }
     },
-    [tbankIntegrationId]
+    [tbankIntegrationId, toast]
   );
 
   /** После ввода токена — с задержкой запрашиваем профиль и счета (без перехода на шаг 2). */
@@ -253,7 +260,6 @@ export function TbankInvestConnectModal({
       setTbankAccounts([]);
       setAccountCardStates(new Map());
       tbankLastSuccessfulTokenRef.current = null;
-      setTbankError(null);
       return;
     }
 
@@ -365,19 +371,27 @@ export function TbankInvestConnectModal({
 
   const runTbankCompleteImport = React.useCallback(async () => {
     if (!tbankIntegrationId) {
-      setTbankError("Не выбран идентификатор интеграции.");
+      toast.error({
+        title: "Не удалось выполнить импорт",
+        text: "Не выбран идентификатор интеграции.",
+      });
       return;
     }
     if (!accountingStartDate) {
-      setTbankError("Сначала установите дату начала учёта.");
+      toast.error({
+        title: "Не удалось выполнить импорт",
+        text: "Сначала установите дату начала учёта.",
+      });
       return;
     }
     if (!tbankAccounts.length) {
-      setTbankError("Сначала загрузите счета на шаге 1.");
+      toast.error({
+        title: "Не удалось выполнить импорт",
+        text: "Сначала загрузите счета на шаге 1.",
+      });
       return;
     }
     setIsImporting(true);
-    setTbankError(null);
     try {
       const createdIds: Record<string, number> = {};
       for (const acc of tbankAccounts) {
@@ -422,7 +436,10 @@ export function TbankInvestConnectModal({
       onOpenChange(false);
       onFinish?.();
     } catch (e) {
-      setTbankError(e instanceof Error ? e.message : "Ошибка импорта");
+      toast.error({
+        title: "Не удалось выполнить импорт",
+        text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setIsImporting(false);
     }
@@ -434,13 +451,14 @@ export function TbankInvestConnectModal({
     isoToDateKey,
     onOpenChange,
     onFinish,
+    toast,
   ]);
 
   React.useEffect(() => {
     if (!open || step !== stepConfirm || !tbankIntegrationId) return;
     let cancelled = false;
     setTbankLoading(true);
-    setTbankError(null);
+    setTbankPreviewFailed(false);
     setTbankPreview(null);
     previewTbankImport(tbankIntegrationId)
       .then((p) => {
@@ -448,7 +466,11 @@ export function TbankInvestConnectModal({
       })
       .catch((e) => {
         if (!cancelled) {
-          setTbankError(e instanceof Error ? e.message : "Не удалось получить превью");
+          setTbankPreviewFailed(true);
+          toast.error({
+            title: "Не удалось загрузить превью операций",
+            text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+          });
         }
       })
       .finally(() => {
@@ -457,17 +479,20 @@ export function TbankInvestConnectModal({
     return () => {
       cancelled = true;
     };
-  }, [open, step, stepConfirm, tbankIntegrationId]);
+  }, [open, step, stepConfirm, tbankIntegrationId, toast]);
 
   const handleNext = async () => {
     if (step === 1) {
       if (!tbankIntegrationId) {
-        setTbankError("Не выбран идентификатор интеграции.");
+        toast.error({
+          title: "Не удалось проверить токен",
+          text: "Не выбран идентификатор интеграции.",
+        });
         return;
       }
       const t = tbankToken.trim();
       if (!t) {
-        setTbankError("Введите токен.");
+        toast.error({ title: "Проверьте данные", text: "Введите токен." });
         return;
       }
       if (
@@ -483,9 +508,11 @@ export function TbankInvestConnectModal({
       return;
     }
     if (step === 2) {
-      setTbankError(null);
       if (!tbankAccounts.length) {
-        setTbankError("Сначала загрузите счета на шаге 1.");
+        toast.error({
+          title: "Не удалось перейти к импорту",
+          text: "Сначала загрузите счета на шаге 1.",
+        });
         return;
       }
       for (const account of cardAccounts) {
@@ -494,7 +521,7 @@ export function TbankInvestConnectModal({
           accountCardStates.get(key) ?? getInitialTbankAccountCardState(account);
         const error = getTbankAccountValidationError(account, state);
         if (error) {
-          setTbankError(error);
+          toast.error({ title: "Проверьте данные счетов", text: error });
           return;
         }
       }
@@ -508,7 +535,6 @@ export function TbankInvestConnectModal({
 
   const handleBack = () => {
     if (step > 1) {
-      setTbankError(null);
       setStep((s) => (s - 1) as TbankStep);
     }
   };
@@ -699,19 +725,6 @@ export function TbankInvestConnectModal({
                     параметры профиля и перейдём к сопоставлению счетов.
                   </p>
 
-                  {tbankError && (
-                    <div
-                      className="text-sm rounded-md border p-3"
-                      style={{
-                        color: "#FB4C4F",
-                        backgroundColor: "rgba(251, 76, 79, 0.08)",
-                        borderColor: "rgba(251, 76, 79, 0.3)",
-                      }}
-                    >
-                      {tbankError}
-                    </div>
-                  )}
-
                   <div className="w-full">
                     <FormField label="Токен API T‑Invest">
                       <AuthInput
@@ -757,14 +770,6 @@ export function TbankInvestConnectModal({
                       активом/обязательством — для этого включите движок «Связать»
                     </p>
                   </div>
-                  {tbankError && (
-                    <p
-                      className="text-base shrink-0"
-                      style={{ color: "#FB4C4F" }}
-                    >
-                      {tbankError}
-                    </p>
-                  )}
                   <div className="flex flex-col gap-4 overflow-auto min-w-0">
                     {cardAccounts.map((account) => {
                       const key = account.external_account_id;
@@ -802,19 +807,6 @@ export function TbankInvestConnectModal({
 
               {step === stepConfirm && (
                 <div className="flex flex-col gap-6">
-                  {tbankError && (
-                    <div
-                      className="text-sm rounded-md border p-3"
-                      style={{
-                        color: "#FB4C4F",
-                        backgroundColor: "rgba(251, 76, 79, 0.08)",
-                        borderColor: "rgba(251, 76, 79, 0.3)",
-                      }}
-                    >
-                      {tbankError}
-                    </div>
-                  )}
-
                   <div
                     className="rounded-[10px] p-5"
                     style={{ backgroundColor: BACKGROUND_DT }}
@@ -923,7 +915,7 @@ export function TbankInvestConnectModal({
                       </div>
                     )}
 
-                    {!tbankLoading && !tbankPreview && !tbankError && (
+                    {!tbankLoading && !tbankPreview && !tbankPreviewFailed && (
                       <p
                         className="text-sm mt-1"
                         style={{ color: PLACEHOLDER_COLOR_DARK }}

@@ -1,5 +1,6 @@
 "use client";
 
+import { useToastErrorState } from "@/hooks/use-toast-error-state";
 import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
 import {
   useCallback,
@@ -359,7 +360,7 @@ export function MobileTransactionPickerScreen({
   const [loading, setLoading] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [refsLoading, setRefsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useToastErrorState();
   const [busy, setBusy] = useState(false);
   const txRequestIdRef = useRef(0);
   const listScrollRef = useRef<HTMLDivElement | null>(null);
@@ -1140,12 +1141,6 @@ export function MobileTransactionPickerScreen({
             ) : null}
           </div>
         )}
-
-        {error ? (
-          <p className="pb-2 text-sm" style={{ color: "#FB4C4F" }}>
-            {error}
-          </p>
-        ) : null}
 
         <div
           ref={listScrollRef}

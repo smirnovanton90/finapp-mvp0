@@ -8,7 +8,8 @@ import { VkAuthButton } from "@/components/vk-auth-button";
 import { AuthShell, AuthTextLink, AUTH_PRIMARY_STYLE, YandexAuthButton } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
 import { AuthInput } from "@/components/ui/auth-input";
-import { ACCENT, ACCENT_FILL_LIGHT, RED } from "@/lib/colors";
+import { useToast } from "@/components/ui/toast";
+import { ACCENT } from "@/lib/colors";
 import { AuthApiError, requestRegistrationCode, resendRegistrationCode, verifyRegistrationCode } from "@/lib/auth-api";
 import { formatWaitTime } from "@/lib/wait-time";
 import {
@@ -27,13 +28,12 @@ const AUTH_WINDOW_EXPAND_MS = 920;
 
 export default function RegisterPage() {
   const router = useRouter();
+  const toast = useToast();
   const [step, setStep] = useState<"form" | "code" | "done">("form");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [code, setCode] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [info, setInfo] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLeaving, setIsLeaving] = useState(false);
   const [resendIn, setResendIn] = useState(0);
@@ -49,20 +49,18 @@ export default function RegisterPage() {
 
   async function handleRequestCode(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError(null);
-    setInfo(null);
     const normalizedEmail = normalizeEmail(email);
     if (!isValidEmail(normalizedEmail)) {
-      setError("Введите корректный адрес электронной почты");
+      toast.error({ title: "Проверьте данные", text: "Введите корректный адрес электронной почты" });
       return;
     }
     const passwordError = validatePassword(password);
     if (passwordError) {
-      setError(passwordError);
+      toast.error({ title: "Проверьте данные", text: passwordError });
       return;
     }
     if (!passwordsMatch(password, confirmPassword)) {
-      setError("Пароли не совпадают");
+      toast.error({ title: "Проверьте данные", text: "Пароли не совпадают" });
       return;
     }
     setIsSubmitting(true);
@@ -70,15 +68,18 @@ export default function RegisterPage() {
       const result = await requestRegistrationCode(normalizedEmail, password);
       setEmail(normalizedEmail);
       setCode("");
-      setInfo(result.message);
+      toast.info({
+        title: "Код отправлен",
+        text: result.message || "Мы отправили код подтверждения на почту.",
+      });
       setResendIn(result.retry_after_seconds ?? 60);
       setStep("code");
     } catch (cause) {
       if (cause instanceof AuthApiError) {
-        setError(cause.message);
+        toast.error({ title: "Не удалось отправить код", text: cause.message });
         if (cause.status === 429 && cause.retryAfterSeconds) setResendIn(cause.retryAfterSeconds);
       } else {
-        setError("Не удалось отправить код. Попробуйте ещё раз.");
+        toast.error({ title: "Не удалось отправить код", text: "Попробуйте ещё раз." });
       }
     } finally {
       setIsSubmitting(false);
@@ -87,19 +88,21 @@ export default function RegisterPage() {
 
   async function handleResend() {
     if (resendIn > 0 || isResending) return;
-    setError(null);
     setIsResending(true);
     try {
       const result = await resendRegistrationCode(email);
-      setInfo(result.message);
+      toast.info({
+        title: "Код отправлен повторно",
+        text: result.message || "Мы отправили новый код подтверждения на почту.",
+      });
       setResendIn(result.retry_after_seconds ?? 60);
       setCode("");
     } catch (cause) {
       if (cause instanceof AuthApiError) {
-        setError(cause.message);
+        toast.error({ title: "Не удалось отправить код", text: cause.message });
         if (cause.retryAfterSeconds) setResendIn(cause.retryAfterSeconds);
       } else {
-        setError("Не удалось отправить код. Попробуйте ещё раз.");
+        toast.error({ title: "Не удалось отправить код", text: "Попробуйте ещё раз." });
       }
     } finally {
       setIsResending(false);
@@ -108,9 +111,8 @@ export default function RegisterPage() {
 
   async function handleVerifyCode(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError(null);
     if (!/^\d{6}$/.test(code)) {
-      setError("Введите шестизначный код из письма");
+      toast.error({ title: "Проверьте код", text: "Введите шестизначный код из письма" });
       return;
     }
     setIsSubmitting(true);
@@ -118,7 +120,10 @@ export default function RegisterPage() {
       await verifyRegistrationCode(email, code);
     } catch (cause) {
       setIsSubmitting(false);
-      setError(cause instanceof AuthApiError ? cause.message : "Не удалось подтвердить код. Попробуйте ещё раз.");
+      toast.error({
+        title: "Не удалось подтвердить почту",
+        text: cause instanceof AuthApiError ? cause.message : "Попробуйте ещё раз.",
+      });
       return;
     }
 
@@ -144,7 +149,10 @@ export default function RegisterPage() {
     if (signInResult?.error) {
       cancelPageTransition("onboarding");
       setIsLeaving(false);
-      setError("Почта подтверждена, но автоматический вход не удался. Войдите с новым паролем.");
+      toast.error({
+        title: "Не удалось войти",
+        text: "Почта подтверждена, но автоматический вход не удался. Войдите с новым паролем.",
+      });
       setStep("done");
       return;
     }
@@ -159,11 +167,6 @@ export default function RegisterPage() {
             Регистрация
           </h2>
           <form className="flex w-full flex-col gap-[18px] md:gap-4" onSubmit={handleRequestCode}>
-            {error && (
-              <div className="w-full rounded-lg px-4 py-3 text-center" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
-                <p className="text-sm" style={{ color: RED }}>{error}</p>
-              </div>
-            )}
             <AuthInput
               autoComplete="email"
               inputMode="email"
@@ -205,7 +208,10 @@ export default function RegisterPage() {
               try {
                 await signIn("yandex", { callbackUrl: "/dashboard" });
               } catch {
-                setError("Не удалось открыть вход через Яндекс. Попробуйте ещё раз.");
+                toast.error({
+                  title: "Не удалось войти через Яндекс",
+                  text: "Попробуйте ещё раз или зарегистрируйтесь по email.",
+                });
               }
             }} />
             <VkAuthButton label="Зарегистрироваться через VK" />
@@ -219,7 +225,7 @@ export default function RegisterPage() {
             Подтверждение почты
           </h2>
           <p className="text-center text-sm leading-snug" style={{ color: "rgba(255,255,255,0.7)" }}>
-            {info ?? "Мы отправили код подтверждения на почту."}
+            Мы отправили код подтверждения на почту.
             <br />
             <span className="font-medium text-white/90">{email}</span>
           </p>
@@ -227,11 +233,6 @@ export default function RegisterPage() {
             Если у вас уже есть профиль, войдите привычным способом и привяжите новый вход в личном кабинете.
           </p>
           <form className="flex w-full flex-col gap-[18px] md:gap-4" onSubmit={handleVerifyCode}>
-            {error && (
-              <div className="w-full rounded-lg px-4 py-3 text-center" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
-                <p className="text-sm" style={{ color: RED }}>{error}</p>
-              </div>
-            )}
             <AuthOtpInput value={code} onChange={setCode} disabled={isSubmitting} />
             <Button
               variant="authPrimary"
@@ -262,8 +263,6 @@ export default function RegisterPage() {
               onClick={() => {
                 setStep("form");
                 setCode("");
-                setError(null);
-                setInfo(null);
               }}
               className="text-white/60 hover:text-white/90"
             >
@@ -280,7 +279,7 @@ export default function RegisterPage() {
             Почта подтверждена
           </h2>
           <p className="text-center text-sm leading-snug" style={{ color: "rgba(255,255,255,0.7)" }}>
-            {error ?? "Аккаунт создан. Теперь можно войти с новым паролем."}
+            Аккаунт создан. Теперь можно войти с новым паролем.
           </p>
           <Button
             variant="authPrimary"

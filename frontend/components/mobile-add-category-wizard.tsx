@@ -1,5 +1,6 @@
 "use client";
 
+import { useToastErrorState } from "@/hooks/use-toast-error-state";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { MobileFieldFlowShell } from "@/components/mobile-field-flow-shell";
 import {
@@ -59,8 +60,8 @@ export function MobileAddCategoryWizard({
   const [synonyms, setSynonyms] = useState<string[]>([]);
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
-  const [photoError, setPhotoError] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [photoError, setPhotoError] = useToastErrorState();
+  const [error, setError] = useToastErrorState();
   const [saving, setSaving] = useState(false);
   const photoPreviewUrlRef = useRef<string | null>(null);
   const pauseThen = useWizardSelectionPause();

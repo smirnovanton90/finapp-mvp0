@@ -49,7 +49,6 @@ type CategoryOption = { id: number; path: [string, string, string]; label: strin
 export type SpecialStepProps = {
   stepId: string;
   animClass: string;
-  error: string | null;
   flow: SpecialFlow;
   debtDirection: DebtDirection;
   onDebtDirection: (value: DebtDirection) => void;
@@ -120,18 +119,6 @@ export type SpecialStepProps = {
   categoryTxCounts?: Map<number, number>;
 };
 
-function StepError({ error }: { error: string | null }) {
-  if (!error) return null;
-  return (
-    <div
-      className="text-base rounded-md border p-2 mt-4"
-      style={{ color: "#FB4C4F", backgroundColor: "rgba(251, 76, 79, 0.08)", borderColor: "rgba(251, 76, 79, 0.3)" }}
-    >
-      {error}
-    </div>
-  );
-}
-
 function Question({
   children,
   description,
@@ -144,7 +131,7 @@ function Question({
 }
 
 export function MobileSpecialTransactionStep(props: SpecialStepProps) {
-  const { stepId, animClass, error } = props;
+  const { stepId, animClass } = props;
 
   const renderItemOption = (item: ItemOut) => (
     <MobileAssetSearchOption
@@ -574,7 +561,7 @@ export function MobileSpecialTransactionStep(props: SpecialStepProps) {
   return (
     <div className={animClass}>
       {body}
-      <StepError error={error} />
+
     </div>
   );
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { useToastErrorState } from "@/hooks/use-toast-error-state";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Camera, Info, Plus, RefreshCcw, Trash2, Upload, Wallet } from "lucide-react";
 import { FormModal } from "@/components/form-modal";
@@ -117,7 +118,7 @@ export function AddEditItemFormModal({
 }: AddEditItemFormModalProps) {
   const { accountingStartDate } = useAccountingStart();
   const [items, setItems] = useState<ItemOut[]>(itemsProp ?? []);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [formError, setFormError] = useToastErrorState();
   const [loading, setLoading] = useState(false);
   const [isMobileViewport, setIsMobileViewport] = useState(false);
   const [mobileStep, setMobileStep] = useState(1);
@@ -133,7 +134,7 @@ export function AddEditItemFormModal({
   const [counterparties, setCounterparties] = useState<CounterpartyOut[]>([]);
   const [counterpartyId, setCounterpartyId] = useState<number | null>(null);
   const [counterpartyLoading, setCounterpartyLoading] = useState(false);
-  const [counterpartyError, setCounterpartyError] = useState<string | null>(null);
+  const [, setCounterpartyError] = useToastErrorState();
   const [currencies, setCurrencies] = useState<CurrencyOut[]>([]);
   const [openDate, setOpenDate] = useState(() => getTodayDateKey());
   const [actualizationFrequency, setActualizationFrequency] =
@@ -153,7 +154,7 @@ export function AddEditItemFormModal({
   const [instrumentQuery, setInstrumentQuery] = useState("");
   const [instrumentOptions, setInstrumentOptions] = useState<MarketInstrumentOut[]>([]);
   const [instrumentLoading, setInstrumentLoading] = useState(false);
-  const [instrumentError, setInstrumentError] = useState<string | null>(null);
+  const [, setInstrumentError] = useToastErrorState();
   const [instrumentDropdownOpen, setInstrumentDropdownOpen] = useState(false);
   const [selectedInstrument, setSelectedInstrument] = useState<MarketInstrumentOut | null>(null);
   const [instrumentDropdownStyle, setInstrumentDropdownStyle] = useState<CSSProperties | null>(null);
@@ -196,7 +197,7 @@ export function AddEditItemFormModal({
   const [synonyms, setSynonyms] = useState<string[]>([]);
   const [itemPhotoFile, setItemPhotoFile] = useState<File | null>(null);
   const [itemPhotoPreview, setItemPhotoPreview] = useState<string | null>(null);
-  const [itemPhotoError, setItemPhotoError] = useState<string | null>(null);
+  const [, setItemPhotoError] = useToastErrorState();
   const [icon3dFormat, setIcon3dFormat] = useState<"png" | null>("png");
   const [show2dIcon, setShow2dIcon] = useState(false);
   useEffect(() => {
@@ -1882,9 +1883,6 @@ export function AddEditItemFormModal({
                     handleItemPhotoChange(file);
                   }}
                 />
-                {itemPhotoError && (
-                  <p className="text-xs mt-1" style={{ color: "#FB4C4F" }}>{itemPhotoError}</p>
-                )}
               </div>
               <div className="grid content-start gap-4">
                 {isGeneralCreate && (
@@ -1956,9 +1954,8 @@ export function AddEditItemFormModal({
                         <div className="selector-dropdown absolute z-[100] w-full overflow-auto overscroll-contain rounded-lg shadow-lg" style={instrumentDropdownStyle ?? { position: "absolute", top: "calc(100% + 4px)", left: 0, right: 0, maxHeight: 256, zIndex: 100 }}>
                           <div className="relative rounded-lg p-1" style={{ backgroundColor: DROPDOWN_BG }}>
                             {instrumentLoading && <div className="px-2 py-1 text-sm" style={{ color: SIDEBAR_TEXT_INACTIVE }}>Загружаем инструменты...</div>}
-                            {!instrumentLoading && instrumentError && <div className="px-2 py-1 text-sm text-red-600">{instrumentError}</div>}
-                            {!instrumentLoading && !instrumentError && instrumentOptions.length === 0 && <div className="px-2 py-1 text-sm" style={{ color: SIDEBAR_TEXT_INACTIVE }}>Ничего не найдено</div>}
-                            {!instrumentLoading && !instrumentError && instrumentOptions.map((option) => {
+                            {!instrumentLoading && instrumentOptions.length === 0 && <div className="px-2 py-1 text-sm" style={{ color: SIDEBAR_TEXT_INACTIVE }}>Ничего не найдено</div>}
+                            {!instrumentLoading && instrumentOptions.map((option) => {
                               const isCrypto = option.type_code === "crypto";
                               const optLabel = isCrypto ? `${option.short_name ?? option.secid} - ${option.name ?? option.secid}` : `${option.secid} - ${option.short_name || option.name || option.secid}`;
                               return (
@@ -1990,7 +1987,6 @@ export function AddEditItemFormModal({
                             : "Банк"
                     }
                     required={isCounterpartyMandatory}
-                    error={counterpartyError ?? undefined}
                   >
                     <CounterpartySelector
                       counterparties={counterparties}

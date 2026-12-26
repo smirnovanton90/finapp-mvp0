@@ -51,6 +51,7 @@ import { WidgetFilterDialog } from "@/components/widget-filter-dialog";
 import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
 import { CHIP_SHELL_CLASS } from "@/components/selection-chip";
 import { useSidebar } from "@/components/ui/sidebar-context";
+import { useToast } from "@/components/ui/toast";
 import { IconButton } from "@/components/ui/icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { QuickFilterChip } from "@/components/quick-filter-chip";
@@ -878,6 +879,7 @@ function AssetsDynamicsPlatesSkeleton() {
 }
 
 export default function AssetsDynamicsPage() {
+  const toast = useToast();
   const { data: session } = useSession();
   const { openFilters } = useSidebar();
   const { accountingStartDate } = useAccountingStart();
@@ -944,7 +946,7 @@ export default function AssetsDynamicsPage() {
   const [loading, setLoading] = useState(false);
   const [costHistoryRefreshKey, setCostHistoryRefreshKey] = useState(0);
   const [ratesLoading, setRatesLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const [tooltipLeft, setTooltipLeft] = useState<number | null>(null);
   const [clickedChartDates, setClickedChartDates] = useState<string[]>([]);
@@ -965,7 +967,7 @@ export default function AssetsDynamicsPage() {
     if (!session) return;
     let active = true;
     setLoading(true);
-    setError(null);
+    setLoadFailed(false);
 
     Promise.all([
       fetchItems({ includeClosed: true, includeArchived: true }),
@@ -984,10 +986,11 @@ export default function AssetsDynamicsPage() {
       })
       .catch((e: any) => {
         if (!active) return;
-        setError(
-          e?.message ??
-            "Не удалось загрузить список активов и транзакций."
-        );
+        setLoadFailed(true);
+        toast.error({
+          title: "Не удалось загрузить отчёт",
+          text: e?.message ?? "Попробуйте обновить страницу.",
+        });
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -996,7 +999,7 @@ export default function AssetsDynamicsPage() {
     return () => {
       active = false;
     };
-  }, [session]);
+  }, [session, toast]);
 
   const activeItems = useMemo(
     () => items.filter(isItemActive),
@@ -3036,12 +3039,12 @@ export default function AssetsDynamicsPage() {
       description="Отслеживайте изменение вашего капитала, стоимости активов, динамику долгов"
       filterBar={quickFilterBar}
     >
-      {error && !chartBusy ? (
+      {loadFailed && !chartBusy ? (
         <ReportPanel>
           <ReportEmptyState
             report="assets-dynamics"
-            title="Не удалось построить отчёт"
-            description={error}
+            title="Отчёт недоступен"
+            description="Попробуйте обновить страницу или выбрать другой период."
           />
         </ReportPanel>
       ) : null}
@@ -3050,7 +3053,7 @@ export default function AssetsDynamicsPage() {
         <AssetsDynamicsReportSkeleton />
       ) : (
       <ReportPanel padded>
-        {error ? null : effectiveSelectedItems.length === 0 ? (
+        {loadFailed ? null : effectiveSelectedItems.length === 0 ? (
           <ReportEmptyState
             report="assets-dynamics"
             title="Пока нет активов и обязательств"
@@ -3436,7 +3439,7 @@ export default function AssetsDynamicsPage() {
       )}
         {chartBusy ? (
           <AssetsDynamicsPlatesSkeleton />
-        ) : !error && effectiveSelectedItems.length > 0 && chartDataForDisplay.length > 0 ? (
+        ) : !loadFailed && effectiveSelectedItems.length > 0 && chartDataForDisplay.length > 0 ? (
           <div className={platesGridClass}>
             {visibleMetricPlates.map((plate) => {
               const values = platePoints.map(plate.getValue);

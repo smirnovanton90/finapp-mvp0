@@ -1,5 +1,6 @@
 "use client";
 
+import { useToastErrorState } from "@/hooks/use-toast-error-state";
 import { useEffect, useMemo, useState } from "react";
 import { MobileFieldFlowShell } from "@/components/mobile-field-flow-shell";
 import {
@@ -123,7 +124,7 @@ export function MobileTransactionFieldEditor({
   const [relatedItemId, setRelatedItemId] = useState<number | null>(null);
   const [assetLinkType, setAssetLinkType] = useState<AssetLinkType | null>(null);
   const [planId, setPlanId] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useToastErrorState();
   const [saving, setSaving] = useState(false);
   // Держим последнее поле, чтобы шторка успела отыграть exit после field=null.
   const [cachedField, setCachedField] = useState<TransactionFieldId | null>(field);

@@ -14,6 +14,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { IconButton } from "@/components/ui/icon-button";
+import { useToast } from "@/components/ui/toast";
 import { CurrencyChip } from "@/components/currency-chip";
 import { CHIP_SHELL_CLASS } from "@/components/selection-chip";
 import { AssetItemIcon } from "@/components/asset-item-icon";
@@ -194,6 +195,7 @@ function AccountRow({
 export default function TransactionDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
+  const toast = useToast();
   const searchParams = useSearchParams();
   const { isDesktop: viewportIsDesktop } = useSidebar();
   /** Карточка транзакции: на desktop тот же UI, что на mobile. */
@@ -210,7 +212,7 @@ export default function TransactionDetailPage() {
   const [parentTx, setParentTx] = useState<TransactionOut | null>(null);
   const [linkedRealizeTx, setLinkedRealizeTx] = useState<TransactionOut | null>(null);
   const [plans, setPlans] = useState<PlanOut[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [unlinkConfirmOpen, setUnlinkConfirmOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
@@ -226,7 +228,11 @@ export default function TransactionDetailPage() {
 
   const load = useCallback(async () => {
     if (!Number.isFinite(id) || id < 1) {
-      setError("Транзакция не найдена");
+      setLoadFailed(true);
+      toast.error({
+        title: "Транзакция не найдена",
+        text: "Проверьте ссылку или выберите транзакцию из списка.",
+      });
       return;
     }
     const gen = ++loadGenRef.current;
@@ -339,14 +345,18 @@ export default function TransactionDetailPage() {
       setLinkedRealizeTx(linked);
 
       loadedRef.current = true;
-      setError(null);
+      setLoadFailed(false);
     } catch (cause) {
       if (isStale()) return;
       if (!loadedRef.current) {
-        setError(cause instanceof Error ? cause.message : "Не удалось загрузить транзакцию");
+        setLoadFailed(true);
+        toast.error({
+          title: "Не удалось загрузить транзакцию",
+          text: cause instanceof Error ? cause.message : "Попробуйте ещё раз.",
+        });
       }
     }
-  }, [id]);
+  }, [id, toast]);
 
   useEffect(() => {
     setLinkedRealizeTx(null);
@@ -416,10 +426,20 @@ export default function TransactionDetailPage() {
     setCategoryIconFormat,
   } = useCategoryImage(tx?.category_id ?? null, categoryLookup, API_BASE);
 
-  if (error) {
+  if (loadFailed && !tx) {
     return (
-      <main className={`${CONTENT_WIDTH_CLASS} py-12 text-center`} style={{ color: RED }}>
-        {error}
+      <main className={`${CONTENT_WIDTH_CLASS} py-12 text-center`} style={{ color: ACTIVE_TEXT_DARK }}>
+        <p className="text-lg font-medium">Не удалось открыть транзакцию</p>
+        <p className="mt-2 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+          Вернитесь к списку транзакций и попробуйте снова.
+        </p>
+        <Link
+          href="/transactions"
+          className="mt-4 inline-flex text-sm font-medium underline underline-offset-4"
+          style={{ color: ACTIVE_TEXT_DARK }}
+        >
+          К списку транзакций
+        </Link>
       </main>
     );
   }
@@ -727,10 +747,10 @@ export default function TransactionDetailPage() {
           : null;
     if (!actual) return;
     setActionBusy(true);
-    setError(null);
     try {
       await unlinkActualFromPlanned(actual);
       setUnlinkConfirmOpen(false);
+      toast.success({ title: "Связь удалена", text: "Транзакции больше не связаны." });
       setLinkedRealizeTx(null);
       setTx((prev) =>
         prev
@@ -749,9 +769,10 @@ export default function TransactionDetailPage() {
       );
       await load();
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Не удалось удалить связь"
-      );
+      toast.error({
+        title: "Не удалось удалить связь",
+        text: cause instanceof Error ? cause.message : "Попробуйте ещё раз.",
+      });
       setUnlinkConfirmOpen(false);
     } finally {
       setActionBusy(false);
@@ -1118,14 +1139,15 @@ export default function TransactionDetailPage() {
   const confirmTransaction = async () => {
     if (actionBusy || isConfirmed || isDeleted) return;
     setActionBusy(true);
-    setError(null);
     try {
       const updated = await updateTransactionStatus(tx.id, "CONFIRMED");
       setTx((prev) => (prev ? { ...prev, status: updated.status } : prev));
+      toast.success({ title: "Транзакция подтверждена", text: "Статус изменён на «Подтверждена»." });
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Не удалось подтвердить транзакцию"
-      );
+      toast.error({
+        title: "Не удалось подтвердить транзакцию",
+        text: cause instanceof Error ? cause.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setActionBusy(false);
     }
@@ -1134,16 +1156,15 @@ export default function TransactionDetailPage() {
   const skipPlanned = async () => {
     if (actionBusy || !isPlanned || isDeleted) return;
     setActionBusy(true);
-    setError(null);
     try {
       const updated = await skipPlannedTransaction(tx.id);
       setTx(updated);
+      toast.info({ title: "Плановая транзакция пропущена", text: "Транзакция закрыта без платежа." });
     } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "Не удалось закрыть плановую транзакцию без платежа"
-      );
+      toast.error({
+        title: "Не удалось пропустить транзакцию",
+        text: cause instanceof Error ? cause.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setActionBusy(false);
     }
@@ -1152,16 +1173,15 @@ export default function TransactionDetailPage() {
   const unskipPlanned = async () => {
     if (actionBusy || !isPlannedSkipped || isDeleted) return;
     setActionBusy(true);
-    setError(null);
     try {
       const updated = await unskipPlannedTransaction(tx.id);
       setTx(updated);
+      toast.success({ title: "Транзакция возвращена в план", text: "Плановая транзакция снова активна." });
     } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "Не удалось вернуть плановую транзакцию в план"
-      );
+      toast.error({
+        title: "Не удалось вернуть транзакцию в план",
+        text: cause instanceof Error ? cause.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setActionBusy(false);
     }
@@ -1188,14 +1208,15 @@ export default function TransactionDetailPage() {
         void (async () => {
           if (actionBusy) return;
           setActionBusy(true);
-          setError(null);
           try {
             const restored = await restoreTransaction(tx.id);
             setTx(restored);
+            toast.success({ title: "Транзакция восстановлена", text: "Транзакция снова активна." });
           } catch (cause: unknown) {
-            setError(
-              cause instanceof Error ? cause.message : "Не удалось восстановить транзакцию"
-            );
+            toast.error({
+              title: "Не удалось восстановить транзакцию",
+              text: cause instanceof Error ? cause.message : "Попробуйте ещё раз.",
+            });
           } finally {
             setActionBusy(false);
           }
@@ -1362,13 +1383,16 @@ export default function TransactionDetailPage() {
   const confirmDelete = async () => {
     if (actionBusy) return;
     setActionBusy(true);
-    setError(null);
     try {
       await deleteTransaction(tx.id);
       setDeleteConfirmOpen(false);
+      toast.success({ title: "Транзакция удалена", text: "Транзакция перемещена в удалённые." });
       router.push("/transactions");
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : "Не удалось удалить транзакцию");
+      toast.error({
+        title: "Не удалось удалить транзакцию",
+        text: cause instanceof Error ? cause.message : "Попробуйте ещё раз.",
+      });
       setDeleteConfirmOpen(false);
     } finally {
       setActionBusy(false);

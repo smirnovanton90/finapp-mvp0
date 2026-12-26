@@ -15,6 +15,7 @@ import {
   PlanSnapshotCardSkeleton,
 } from "@/components/plan-snapshot-card";
 import { Button } from "@/components/ui/button";
+import { useToast } from "@/components/ui/toast";
 import {
   createPlanSnapshot,
   fetchPlanSnapshots,
@@ -24,7 +25,6 @@ import {
   ACCENT,
   MODAL_BG,
   PLACEHOLDER_COLOR_DARK,
-  RED,
 } from "@/lib/colors";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import { compareIconPath } from "@/lib/image-paths";
@@ -40,13 +40,13 @@ import {
 import { cn } from "@/lib/utils";
 
 export default function PlanSnapshotsPage() {
+  const toast = useToast();
   const { data: session, status } = useSession();
   const router = useRouter();
 
   const [snapshots, setSnapshots] = useState<PlanSnapshotListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [createOpen, setCreateOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [compareMode, setCompareMode] = useState(false);
@@ -59,7 +59,6 @@ export default function PlanSnapshotsPage() {
         return;
       }
       if (!silent) setLoading(true);
-      setError(null);
       try {
         const rows = await fetchPlanSnapshots({
           ensure_baselines: true,
@@ -67,12 +66,15 @@ export default function PlanSnapshotsPage() {
         });
         setSnapshots(rows);
       } catch (e) {
-        setError(e instanceof Error ? e.message : "Не удалось загрузить срезы плана");
+        toast.error({
+          title: "Не удалось загрузить срезы плана",
+          text: e instanceof Error ? e.message : "Попробуйте обновить страницу.",
+        });
       } finally {
         if (!silent) setLoading(false);
       }
     },
-    [session, status]
+    [session, status, toast]
   );
 
   useEffect(() => {
@@ -191,12 +193,6 @@ export default function PlanSnapshotsPage() {
             ) : null
           }
         />
-
-        {error ? (
-          <p className="mb-3 text-sm" style={{ color: RED }}>
-            {error}
-          </p>
-        ) : null}
 
         {loading ? (
           <div

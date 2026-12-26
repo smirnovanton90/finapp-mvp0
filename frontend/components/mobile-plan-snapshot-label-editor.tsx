@@ -1,5 +1,6 @@
 "use client";
 
+import { useToastErrorState } from "@/hooks/use-toast-error-state";
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 
@@ -45,7 +46,7 @@ export function MobilePlanSnapshotLabelEditor({
   const [commentIncluded, setCommentIncluded] = useState(false);
   const [step, setStep] = useState<CreateStep>("label");
   const [stepMotion, setStepMotion] = useState<"forward" | "back">("forward");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useToastErrorState();
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {

@@ -7,6 +7,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { ChevronRight } from "lucide-react";
 import { BrandIcon } from "@/components/brand-icon";
 import { Button } from "@/components/ui/button";
+import { useToast } from "@/components/ui/toast";
 import { useAccountingStart } from "@/components/accounting-start-context";
 import { useMobileOverlayScrollLock } from "@/hooks/use-mobile-overlay-scroll-lock";
 import { startAiChatOnboarding } from "@/lib/api";
@@ -135,12 +136,12 @@ export function FirstLoadOnboarding({
 }) {
   const router = useRouter();
   const pathname = usePathname();
+  const toast = useToast();
   const { setAccountingStartDate, setPendingDateConfirmation } = useAccountingStart();
   const [step, setStep] = useState(0);
   const mounted = useSyncExternalStore(subscribeToMount, () => true, () => false);
   const [saving, setSaving] = useState(false);
   const [leaving, setLeaving] = useState<"assistant" | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [warping, setWarping] = useState(false);
   const [arriving, setArriving] = useState(false);
   const [vortexOrigin, setVortexOrigin] = useState({ x: 50, y: 42 });
@@ -190,7 +191,6 @@ export function FirstLoadOnboarding({
         warpTimer.current = null;
       }
       setSaving(true);
-      setError(null);
       setPendingDateConfirmation(false);
       const leavingForAssistant = destination === "assistant";
       if (leavingForAssistant) {
@@ -217,10 +217,13 @@ export function FirstLoadOnboarding({
           setLeaving(null);
         }
         setSaving(false);
-        setError("Не удалось открыть кабинет. Попробуйте ещё раз.");
+        toast.error({
+          title: "Не удалось открыть кабинет",
+          text: "Попробуйте ещё раз.",
+        });
       }
     },
-    [onTransitionHoldChange, router, saving, setAccountingStartDate, setPendingDateConfirmation]
+    [onTransitionHoldChange, router, saving, setAccountingStartDate, setPendingDateConfirmation, toast]
   );
 
   const goBack = useCallback(() => {
@@ -498,11 +501,6 @@ export function FirstLoadOnboarding({
                 {current.body}
               </p>
             </div>
-          ) : null}
-          {error ? (
-            <p className="mb-3 text-sm md:text-base" style={{ color: "#FB4C4F" }} role="alert">
-              {error}
-            </p>
           ) : null}
           <Button
             type="button"

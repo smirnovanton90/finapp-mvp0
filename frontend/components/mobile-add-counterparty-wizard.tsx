@@ -1,5 +1,6 @@
 "use client";
 
+import { useToastErrorState } from "@/hooks/use-toast-error-state";
 import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import {
@@ -67,7 +68,7 @@ export function MobileAddCounterpartyWizard({
   );
   const logo = useCounterpartyImageField("logo");
   const photo = useCounterpartyImageField("photo");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useToastErrorState();
   const [saving, setSaving] = useState(false);
   const pauseThen = useWizardSelectionPause();
 

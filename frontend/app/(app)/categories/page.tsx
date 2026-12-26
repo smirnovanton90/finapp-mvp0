@@ -55,6 +55,7 @@ import { categoryIconPath } from "@/lib/image-paths";
 import { useOnboarding } from "@/components/onboarding-context";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { useSidebar } from "@/components/ui/sidebar-context";
+import { useToast } from "@/components/ui/toast";
 import {
   ACTIVE_TEXT_DARK,
   PLACEHOLDER_COLOR_DARK,
@@ -157,6 +158,7 @@ function filterTreeByFilters(
 }
 
 export default function CategoriesPage() {
+  const toast = useToast();
   const { activeStep, isWizardOpen } = useOnboarding();
   const { filtersSlotId, isDesktop, openFilters } = useSidebar();
   const router = useRouter();
@@ -165,7 +167,6 @@ export default function CategoriesPage() {
   const [categories, setCategories] = useState<CategoryNode[]>([]);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 
@@ -183,9 +184,7 @@ export default function CategoriesPage() {
   const [editIcon, setEditIcon] = useState("");
   const [editIconImage, setEditIconImage] = useState<File | null>(null);
   const [editIconImagePreview, setEditIconImagePreview] = useState<string | null>(null);
-  const [editIconImageError, setEditIconImageError] = useState<string | null>(null);
   const [editClearPhoto, setEditClearPhoto] = useState(false);
-  const [editError, setEditError] = useState<string | null>(null);
   const editIconInputRef = useRef<HTMLInputElement>(null);
   const editIconPreviewUrlRef = useRef<string | null>(null);
   const onboardingAppliedRef = useRef<string | null>(null);
@@ -207,7 +206,6 @@ export default function CategoriesPage() {
   const loadCategories = useCallback(
     async (silent?: boolean) => {
       if (!silent) setLoading(true);
-      setError(null);
       try {
         const includeArchived = showDeletedStatus;
         const data = await fetchCategories({
@@ -219,13 +217,13 @@ export default function CategoriesPage() {
         const message =
           e && typeof e === "object" && "message" in e
             ? String((e as { message: unknown }).message)
-            : "Не удалось загрузить категории.";
-        setError(message);
+            : "Попробуйте обновить страницу.";
+        toast.error({ title: "Не удалось загрузить категории", text: message });
       } finally {
         if (!silent) setLoading(false);
       }
     },
-    [showDeletedStatus]
+    [showDeletedStatus, toast]
   );
 
   useEffect(() => {
@@ -347,7 +345,6 @@ export default function CategoriesPage() {
   );
 
   const handleEditIconImageChange = useCallback((file: File | null) => {
-    setEditIconImageError(null);
     if (editIconPreviewUrlRef.current) {
       URL.revokeObjectURL(editIconPreviewUrlRef.current);
       editIconPreviewUrlRef.current = null;
@@ -358,12 +355,18 @@ export default function CategoriesPage() {
       return;
     }
     if (!ALLOWED_ICON_TYPES.includes(file.type)) {
-      setEditIconImageError("Формат: PNG, JPEG или WebP.");
+      toast.error({
+        title: "Не удалось загрузить изображение",
+        text: "Формат: PNG, JPEG или WebP.",
+      });
       setEditIconImage(null);
       return;
     }
     if (file.size > MAX_ICON_BYTES) {
-      setEditIconImageError("Размер файла не более 2 МБ.");
+      toast.error({
+        title: "Не удалось загрузить изображение",
+        text: "Размер файла не более 2 МБ.",
+      });
       setEditIconImage(null);
       return;
     }
@@ -373,7 +376,7 @@ export default function CategoriesPage() {
     setEditIconImagePreview(url);
     setEditClearPhoto(false);
     setEditIcon("");
-  }, []);
+  }, [toast]);
 
   const openEditDialog = useCallback((node: CategoryNode) => {
     setEditTarget({
@@ -391,9 +394,7 @@ export default function CategoriesPage() {
     setEditIcon(resolveCategory3dImageName(node.icon_name, null) ?? "");
     setEditIconImage(null);
     setEditIconImagePreview(null);
-    setEditIconImageError(null);
     setEditClearPhoto(false);
-    setEditError(null);
   }, []);
 
   useEffect(() => {
@@ -452,7 +453,7 @@ export default function CategoriesPage() {
   const handleDelete = async () => {
     if (!deleteTarget) return;
     setSyncing(true);
-    setError(null);
+    const targetName = deleteTarget.name;
     try {
       if (deleteTarget.ownerUserId == null) {
         await updateCategoryVisibility(deleteTarget.id, false, {
@@ -463,12 +464,13 @@ export default function CategoriesPage() {
       }
       setDeleteTarget(null);
       await loadCategories(true);
+      toast.success({ title: "Категория удалена", text: `Категория «${targetName}» удалена.` });
     } catch (e: unknown) {
       const message =
         e && typeof e === "object" && "message" in e
           ? String((e as { message: unknown }).message)
-          : "Не удалось удалить категорию.";
-      setError(message);
+          : "Попробуйте ещё раз.";
+      toast.error({ title: "Не удалось удалить категорию", text: message });
       setDeleteTarget(null);
     } finally {
       setSyncing(false);
@@ -479,8 +481,6 @@ export default function CategoriesPage() {
     event.preventDefault();
     if (!editTarget) return;
     setSyncing(true);
-    setError(null);
-    setEditError(null);
     try {
       const updates: Promise<unknown>[] = [];
       const isGlobal = editTarget.ownerUserId == null;
@@ -512,8 +512,8 @@ export default function CategoriesPage() {
           const photoMessage =
             photoErr && typeof photoErr === "object" && "message" in photoErr
               ? String((photoErr as { message: unknown }).message)
-              : "Не удалось загрузить изображение.";
-          setEditError(photoMessage);
+              : "Попробуйте ещё раз.";
+          toast.error({ title: "Не удалось загрузить изображение", text: photoMessage });
           setSyncing(false);
           return;
         }
@@ -524,8 +524,8 @@ export default function CategoriesPage() {
           const photoMessage =
             photoErr && typeof photoErr === "object" && "message" in photoErr
               ? String((photoErr as { message: unknown }).message)
-              : "Не удалось удалить изображение.";
-          setEditError(photoMessage);
+              : "Попробуйте ещё раз.";
+          toast.error({ title: "Не удалось удалить изображение", text: photoMessage });
           setSyncing(false);
           return;
         }
@@ -534,12 +534,13 @@ export default function CategoriesPage() {
         await loadCategories(true);
       }
       setEditTarget(null);
+      toast.success({ title: "Категория обновлена", text: "Изменения сохранены." });
     } catch (e: unknown) {
       const message =
         e && typeof e === "object" && "message" in e
           ? String((e as { message: unknown }).message)
-          : "Не удалось обновить категорию.";
-      setEditError(message);
+          : "Попробуйте ещё раз.";
+      toast.error({ title: "Не удалось обновить категорию", text: message });
     } finally {
       setSyncing(false);
     }
@@ -594,7 +595,6 @@ export default function CategoriesPage() {
         onOpenChange={(open) => {
           if (!open) {
             setEditTarget(null);
-            setEditError(null);
             setEditScope("BOTH");
             setEditSynonyms([]);
             setEditIcon("");
@@ -604,12 +604,11 @@ export default function CategoriesPage() {
             }
             setEditIconImage(null);
             setEditIconImagePreview(null);
-            setEditIconImageError(null);
           }
         }}
         title="Изменение категории"
         icon={<Folder className="w-8 h-8" style={{ color: ACTIVE_TEXT_DARK }} />}
-        formError={editError}
+        formError={null}
         onSubmit={handleEditSubmit}
         onCancel={() => {
           setEditTarget(null);
@@ -675,11 +674,6 @@ export default function CategoriesPage() {
                 className="hidden"
                 onChange={(e) => handleEditIconImageChange(e.target.files?.[0] ?? null)}
               />
-              {editIconImageError && (
-                <p className="text-xs mt-1" style={{ color: "#FB4C4F" }}>
-                  {editIconImageError}
-                </p>
-              )}
             </div>
             <div className="grid content-start gap-4 min-w-0">
               {editTarget?.ownerUserId != null && (
@@ -871,11 +865,6 @@ export default function CategoriesPage() {
               iconSrc={FILTER_CHIP_ICON_SRC.finatik}
             />
           </SimpleMobileFilterBar>
-          {error && (
-            <div className="mb-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-600">
-              {error}
-            </div>
-          )}
           {loading ? (
             <div className="mt-8 flex flex-col gap-3">
               {[1, 2, 3].map((idx) => (

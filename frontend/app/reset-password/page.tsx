@@ -6,18 +6,18 @@ import { useEffect, useState, type FormEvent } from "react";
 import { AuthShell, AUTH_PRIMARY_STYLE } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
 import { AuthInput } from "@/components/ui/auth-input";
-import { ACCENT_FILL_LIGHT, RED } from "@/lib/colors";
+import { useToast } from "@/components/ui/toast";
 import { AuthApiError, confirmPasswordReset, validatePasswordResetToken } from "@/lib/auth-api";
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, passwordsMatch, validatePassword } from "@/lib/auth-validation";
 
 type ResetState = "checking" | "form" | "invalid" | "success";
 
 export default function ResetPasswordPage() {
+  const toast = useToast();
   const [state, setState] = useState<ResetState>("checking");
   const [token, setToken] = useState<string | null>(null);
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
@@ -46,14 +46,13 @@ export default function ResetPasswordPage() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!token) return;
-    setError(null);
     const passwordError = validatePassword(newPassword);
     if (passwordError) {
-      setError(passwordError);
+      toast.error({ title: "Проверьте данные", text: passwordError });
       return;
     }
     if (!passwordsMatch(newPassword, confirmPassword)) {
-      setError("Пароли не совпадают");
+      toast.error({ title: "Проверьте данные", text: "Пароли не совпадают" });
       return;
     }
     setIsSubmitting(true);
@@ -72,7 +71,10 @@ export default function ResetPasswordPage() {
         window.history.replaceState(null, "", window.location.pathname);
         setState("invalid");
       } else {
-        setError(cause instanceof AuthApiError ? cause.message : "Не удалось изменить пароль. Попробуйте ещё раз.");
+        toast.error({
+          title: "Не удалось изменить пароль",
+          text: cause instanceof AuthApiError ? cause.message : "Попробуйте ещё раз.",
+        });
       }
     } finally {
       setIsSubmitting(false);
@@ -103,11 +105,6 @@ export default function ResetPasswordPage() {
             Пароль должен содержать от {PASSWORD_MIN_LENGTH} до {PASSWORD_MAX_LENGTH} символов.
           </p>
           <form className="flex w-full flex-col gap-[18px] md:gap-4" onSubmit={handleSubmit}>
-            {error && (
-              <div className="w-full rounded-lg px-4 py-3 text-center" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
-                <p className="text-sm" style={{ color: RED }}>{error}</p>
-              </div>
-            )}
             <AuthInput
               autoComplete="new-password"
               aria-describedby="new-password-requirements"

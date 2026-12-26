@@ -1,5 +1,6 @@
 "use client";
 
+import { useToastErrorState } from "@/hooks/use-toast-error-state";
 import React, { useEffect, useState, useMemo } from "react";
 import type { FormEvent } from "react";
 import { FormModal } from "@/components/form-modal";
@@ -45,7 +46,7 @@ export function EditMarketValueModal({
 
   const [valueDate, setValueDate] = useState(todayKey);
   const [amountStr, setAmountStr] = useState("");
-  const [formError, setFormError] = useState<string | null>(null);
+  const [formError, setFormError] = useToastErrorState();
   const [loading, setLoading] = useState(false);
 
   const existingForDate = useMemo(

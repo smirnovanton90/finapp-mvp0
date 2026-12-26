@@ -158,11 +158,6 @@ export function CounterpartyImageFieldControl({
           e.target.value = "";
         }}
       />
-      {image.error ? (
-        <p className="text-center text-xs" style={{ color: "#FB4C4F" }}>
-          {image.error}
-        </p>
-      ) : null}
       {onFindLogo ? (
         <Button
           type="button"

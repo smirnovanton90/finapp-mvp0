@@ -21,6 +21,7 @@ import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
 import { IconButton } from "@/components/ui/icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSidebar } from "@/components/ui/sidebar-context";
+import { useToast } from "@/components/ui/toast";
 import {
   ReportEmptyState,
   ReportFilterChipIcon,
@@ -841,6 +842,7 @@ function StructureSkeleton() {
 }
 
 export default function IncomeExpenseStructurePage() {
+  const toast = useToast();
   const { data: session } = useSession();
   const { openFilters, isDesktop } = useSidebar();
   const todayKey = todayDateKey();
@@ -1014,16 +1016,17 @@ export default function IncomeExpenseStructurePage() {
       })
       .catch((e: unknown) => {
         if (!active) return;
-        setMetaError(
+        const message =
           e instanceof Error && e.message
             ? e.message
-            : "Не удалось загрузить счета и категории."
-        );
+            : "Не удалось загрузить счета и категории.";
+        setMetaError(message);
+        toast.error({ title: "Не удалось построить отчёт", text: message });
       });
     return () => {
       active = false;
     };
-  }, [session]);
+  }, [session, toast]);
 
   useEffect(() => {
     if (!session || !meta) return;
@@ -1040,20 +1043,22 @@ export default function IncomeExpenseStructurePage() {
       })
       .catch((e: unknown) => {
         if (cancelled) return;
+        const message =
+          e instanceof Error && e.message
+            ? e.message
+            : "Не удалось загрузить операции за период.";
         setTxResult({
           key: queryKey,
           transactions: [],
           ratesByDate: {},
-          error:
-            e instanceof Error && e.message
-              ? e.message
-              : "Не удалось загрузить операции за период.",
+          error: message,
         });
+        toast.error({ title: "Не удалось построить отчёт", text: message });
       });
     return () => {
       cancelled = true;
     };
-  }, [session, meta, fetchTransactionsData, queryKey]);
+  }, [session, meta, fetchTransactionsData, queryKey, toast]);
 
   usePullToRefresh(async () => {
     if (!session) return;
@@ -1090,6 +1095,7 @@ export default function IncomeExpenseStructurePage() {
           error: message,
         });
       }
+      toast.error({ title: "Не удалось обновить отчёт", text: message });
     }
   });
 
@@ -1118,6 +1124,19 @@ export default function IncomeExpenseStructurePage() {
     itemsById,
     categoryById,
   ]);
+
+  const missingRatesWarningKey =
+    structure && !loading && structure.missingRateCount > 0
+      ? `${queryKey}|${structure.missingRateCount}`
+      : null;
+  useEffect(() => {
+    if (!missingRatesWarningKey || !structure) return;
+    const count = structure.missingRateCount;
+    toast.warning({
+      title: "Часть операций не учтена",
+      text: `Не удалось пересчитать в рубли ${count} ${pluralOperations(count)} — нет курса валюты на дату операции. Эти операции не учтены в кругах.`,
+    });
+  }, [missingRatesWarningKey, structure, toast]);
 
   const isDefaultPeriod =
     periodMode === "last_month" &&
@@ -1316,8 +1335,8 @@ export default function IncomeExpenseStructurePage() {
         <ReportPanel>
           <ReportEmptyState
             report="income-expense-structure"
-            title="Не удалось построить отчёт"
-            description={error}
+            title="Отчёт недоступен"
+            description="Попробуйте обновить страницу или изменить параметры."
           />
         </ReportPanel>
       );
@@ -1346,23 +1365,6 @@ export default function IncomeExpenseStructurePage() {
     }
     return (
       <div className="flex min-w-0 flex-col gap-4 md:gap-5">
-        {structure.missingRateCount > 0 ? (
-          <div
-            className="flex items-start gap-2 rounded-[10px] px-4 py-3 text-sm leading-5"
-            style={{
-              backgroundColor: "rgba(255,141,40,0.12)",
-              color: ORANGE,
-            }}
-          >
-            <span>
-              Не удалось пересчитать в рубли{" "}
-              {structure.missingRateCount}{" "}
-              {pluralOperations(structure.missingRateCount)} — нет курса
-              валюты на дату операции. Эти операции не учтены в кругах.
-            </span>
-          </div>
-        ) : null}
-
         {!isDesktop ? (
           <div
             className="flex min-w-0 gap-2 rounded-[10px] p-1"

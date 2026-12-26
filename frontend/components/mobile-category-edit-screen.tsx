@@ -1,5 +1,6 @@
 "use client";
 
+import { useToastErrorState } from "@/hooks/use-toast-error-state";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { MobileFieldFlowShell } from "@/components/mobile-field-flow-shell";
 import {
@@ -54,9 +55,9 @@ export function MobileCategoryEditScreen({
   const [synonyms, setSynonyms] = useState<string[]>([]);
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
-  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [photoError, setPhotoError] = useToastErrorState();
   const [clearPhoto, setClearPhoto] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useToastErrorState();
   const [saving, setSaving] = useState(false);
   const initializedId = useRef<number | null>(null);
   const photoPreviewUrlRef = useRef<string | null>(null);

@@ -73,6 +73,7 @@ import { MobileCardPress } from "@/components/mobile-card-press";
 import { MobileProfileHeader } from "@/components/mobile-profile-header";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { useSidebar } from "@/components/ui/sidebar-context";
+import { useToast } from "@/components/ui/toast";
 import { ITEM_TYPE_LABELS } from "@/lib/item-types";
 import { minorToRubCents } from "@/lib/amount-rub";
 import { getEffectiveItemKind, formatAmount, getItemPrimaryValueCents } from "@/lib/item-utils";
@@ -1563,6 +1564,7 @@ function PlannedPaymentsWidget({
 }
 
 export default function DashboardPage() {
+  const toast = useToast();
   const { isDesktop } = useSidebar();
   const { timezone: displayTimezone } = useDisplayTimezone();
   const { data: session } = useSession();
@@ -1595,7 +1597,6 @@ export default function DashboardPage() {
     {}
   );
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [incomeHover, setIncomeHover] = useState<CategorySegment | null>(null);
   const [expenseHover, setExpenseHover] = useState<CategorySegment | null>(null);
   const [mobileDetail, setMobileDetail] = useState<"structure" | null>(null);
@@ -1672,7 +1673,6 @@ export default function DashboardPage() {
     if (!session) return;
     let active = true;
     setLoading(true);
-    setError(null);
     setTxs([]);
     setTxsLoaded(false);
     setTxWindowStartKey(null);
@@ -1692,7 +1692,10 @@ export default function DashboardPage() {
       })
       .catch((e: any) => {
         if (!active) return;
-        setError(e?.message ?? "Не удалось загрузить данные");
+        toast.error({
+          title: "Не удалось загрузить данные",
+          text: e?.message ?? "Попробуйте обновить страницу.",
+        });
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -1701,7 +1704,7 @@ export default function DashboardPage() {
     return () => {
       active = false;
     };
-  }, [session]);
+  }, [session, toast]);
 
   useEffect(() => {
     if (!session || loading || !feedStartKey) return;
@@ -1716,7 +1719,10 @@ export default function DashboardPage() {
       })
       .catch((e: any) => {
         if (!active) return;
-        setError((prev) => prev ?? (e?.message ?? "Не удалось загрузить операции"));
+        toast.error({
+          title: "Не удалось загрузить операции",
+          text: e?.message ?? "Попробуйте обновить страницу.",
+        });
       })
       .finally(() => {
         if (active) setTxsLoaded(true);
@@ -1724,7 +1730,7 @@ export default function DashboardPage() {
     return () => {
       active = false;
     };
-  }, [session, feedStartKey, txWindowStartKey, loading]);
+  }, [session, feedStartKey, txWindowStartKey, loading, toast]);
 
   useEffect(() => {
     if (!session || !periodStartKey || !periodEndKey) return;
@@ -1737,7 +1743,10 @@ export default function DashboardPage() {
       .catch((e: any) => {
         if (!active) return;
         setPeriodCashflow(null);
-        setError((prev) => prev ?? (e?.message ?? "Не удалось загрузить доходы и расходы"));
+        toast.error({
+          title: "Не удалось загрузить доходы и расходы",
+          text: e?.message ?? "Попробуйте обновить страницу.",
+        });
       })
       .finally(() => {
         if (active) setCashflowLoading(false);
@@ -1745,7 +1754,7 @@ export default function DashboardPage() {
     return () => {
       active = false;
     };
-  }, [session, periodStartKey, periodEndKey]);
+  }, [session, periodStartKey, periodEndKey, toast]);
 
   useEffect(() => {
     if (!session || !twelveMonthStartKey || !twelveMonthEndKey) return;

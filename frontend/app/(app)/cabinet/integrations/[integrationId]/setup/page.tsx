@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AuthInput } from "@/components/ui/auth-input";
+import { useToast } from "@/components/ui/toast";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -91,6 +92,7 @@ function formatDate(iso: string | null) {
 export default function TbankIntegrationSetupPage() {
   const params = useParams();
   const router = useRouter();
+  const toast = useToast();
   const integrationId = Number(params.integrationId ?? "");
   const {
     checked: integrationsFeatureChecked,
@@ -100,8 +102,6 @@ export default function TbankIntegrationSetupPage() {
   const [integration, setIntegration] = useState<UserIntegrationOut | null>(null);
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
 
   // step1
   const [sandbox, setSandbox] = useState(false);
@@ -127,7 +127,6 @@ export default function TbankIntegrationSetupPage() {
     if (!integrationsFeatureChecked || !integrationsEnabled) return;
     if (!Number.isFinite(integrationId)) return;
     setLoading(true);
-    setError(null);
     try {
       const integ = await fetchIntegration(integrationId);
       setIntegration(integ);
@@ -142,11 +141,14 @@ export default function TbankIntegrationSetupPage() {
         }
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Ошибка загрузки");
+      toast.error({
+        title: "Не удалось загрузить интеграцию",
+        text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setLoading(false);
     }
-  }, [integrationsFeatureChecked, integrationsEnabled, integrationId]);
+  }, [integrationsFeatureChecked, integrationsEnabled, integrationId, toast]);
 
   useEffect(() => {
     if (integrationsFeatureChecked && integrationsEnabled) {
@@ -155,7 +157,6 @@ export default function TbankIntegrationSetupPage() {
   }, [integrationsFeatureChecked, integrationsEnabled, loadIntegration]);
 
   const goStep2 = useCallback(async () => {
-    setError(null);
     try {
       const [acc, it] = await Promise.all([
         fetchTbankAccounts(integrationId),
@@ -175,28 +176,32 @@ export default function TbankIntegrationSetupPage() {
       setMappings(next);
       setStep(2);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось загрузить счета");
+      toast.error({
+        title: "Не удалось загрузить счета",
+        text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+      });
     }
-  }, [integrationId]);
+  }, [integrationId, toast]);
 
   const goStep3 = useCallback(async () => {
-    setError(null);
     try {
       const p = await previewTbankImport(integrationId);
       setPreview(p);
       setStep(3);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось подготовить импорт");
+      toast.error({
+        title: "Не удалось подготовить импорт",
+        text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+      });
     }
-  }, [integrationId]);
+  }, [integrationId, toast]);
 
   const onSaveToken = async () => {
     if (!token.trim()) {
-      setError("Введите токен");
+      toast.error({ title: "Проверьте данные", text: "Введите токен" });
       return;
     }
     setSavingToken(true);
-    setError(null);
     try {
       const u = await patchIntegration(integrationId, {
         token: token.trim(),
@@ -206,11 +211,13 @@ export default function TbankIntegrationSetupPage() {
       const inf = await fetchTbankInfo(integrationId);
       setInfo(inf);
       setToken("");
-      setSuccess("Токен проверен");
-      setTimeout(() => setSuccess(null), 2500);
+      toast.success({ title: "Токен проверен", text: "Токен API Т-Инвестиций сохранён." });
       await goStep2();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось сохранить токен");
+      toast.error({
+        title: "Не удалось сохранить токен",
+        text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setSavingToken(false);
     }
@@ -218,7 +225,6 @@ export default function TbankIntegrationSetupPage() {
 
   const onImport = async () => {
     setImporting(true);
-    setError(null);
     try {
       const payload = {
         mappings: Object.values(mappings).map((m) => ({
@@ -229,9 +235,13 @@ export default function TbankIntegrationSetupPage() {
         })),
       };
       await completeTbankImport(integrationId, payload);
+      toast.success({ title: "Импорт завершён", text: "Операции Т-Инвестиций импортированы." });
       router.push(`/cabinet/integrations/${integrationId}`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Ошибка импорта");
+      toast.error({
+        title: "Не удалось выполнить импорт",
+        text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setImporting(false);
     }
@@ -275,17 +285,6 @@ export default function TbankIntegrationSetupPage() {
           <div className="mt-6 text-white/70">Загрузка…</div>
         ) : (
           <>
-            {error && (
-              <div className="mt-4 rounded-md border border-red-500/30 bg-red-500/10 p-3 text-sm">
-                {error}
-              </div>
-            )}
-            {success && (
-              <div className="mt-4 rounded-md border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm">
-                {success}
-              </div>
-            )}
-
             {step === 1 && (
               <div className="mt-6 space-y-4">
                 <div className="flex items-center justify-between gap-4">

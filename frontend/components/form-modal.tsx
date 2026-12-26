@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
+import { useToast } from "@/components/ui/toast";
 import { MODAL_BG, ACTIVE_TEXT_DARK } from "@/lib/colors";
 import { cn } from "@/lib/utils";
 
@@ -85,6 +86,18 @@ export function FormModal({
   children,
 }: FormModalProps) {
   const isFullscreen = variant === "fullscreen";
+  const toast = useToast();
+  const lastShownErrorRef = React.useRef<string | null>(null);
+
+  React.useEffect(() => {
+    if (formError && formError !== lastShownErrorRef.current) {
+      lastShownErrorRef.current = formError;
+      toast.error({ title: "Ошибка", text: formError });
+    }
+    if (!formError) {
+      lastShownErrorRef.current = null;
+    }
+  }, [formError, toast]);
 
   if (isFullscreen) {
     if (!open) return null;
@@ -124,18 +137,6 @@ export function FormModal({
           noValidate
           className="flex flex-col flex-1 min-h-0 gap-4 text-sm overflow-hidden"
         >
-          {formError && (
-            <div
-              className="shrink-0 text-xs rounded-md border p-2 mx-3 mt-2"
-              style={{
-                color: "#FB4C4F",
-                backgroundColor: "rgba(251, 76, 79, 0.08)",
-                borderColor: "rgba(251, 76, 79, 0.3)",
-              }}
-            >
-              {formError}
-            </div>
-          )}
           <div
             className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pt-4 flex flex-col gap-4 [&_.text-sm]:text-xs [&_.text-base]:text-sm [&_.text-lg]:text-base [&_input]:text-sm [&_button]:text-sm"
             style={{
@@ -176,19 +177,6 @@ export function FormModal({
           </DialogHeader>
 
           <form onSubmit={onSubmit} noValidate className="flex flex-col flex-1 min-h-0 gap-6">
-            {formError && (
-              <div
-                className="shrink-0 text-sm rounded-md border p-3"
-                style={{
-                  color: "#FB4C4F",
-                  backgroundColor: "rgba(251, 76, 79, 0.08)",
-                  borderColor: "rgba(251, 76, 79, 0.3)",
-                }}
-              >
-                {formError}
-              </div>
-            )}
-
             <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-2 flex flex-col gap-6">
               {children}
               <div className="flex justify-end gap-2 pt-2">

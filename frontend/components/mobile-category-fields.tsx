@@ -263,12 +263,6 @@ export function CategoryIconField({
         className="hidden"
         onChange={(e) => handlePhotoChange(e.target.files?.[0] ?? null)}
       />
-      {photoError ? (
-        <p className="text-center text-xs" style={{ color: "#FB4C4F" }}>
-          {photoError}
-        </p>
-      ) : null}
-
       <MobileSearchSelectOverlay
         value={selected}
         options={ICON_3D_SELECT_OPTIONS}

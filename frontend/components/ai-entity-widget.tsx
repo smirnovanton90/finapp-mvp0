@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { useToast } from "@/components/ui/toast";
 import { API_BASE, authFetch } from "@/lib/api";
 import { PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
 
@@ -43,25 +44,32 @@ const DEFAULT_HEIGHT: Record<string, number> = {
 };
 
 export function AiEntityWidget({ card }: { card: AiEntityCardData }) {
+  const toast = useToast();
   const [html, setHtml] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
   const [height, setHeight] = useState(DEFAULT_HEIGHT[card.kind] ?? 160);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    setError(null);
+    setFailed(false);
     loadWidgetHtml(card.kind)
       .then((doc) => {
         if (!cancelled) setHtml(doc);
       })
       .catch((e) => {
-        if (!cancelled) setError(e instanceof Error ? e.message : "Ошибка виджета");
+        if (!cancelled) {
+          setFailed(true);
+          toast.error({
+            title: "Не удалось загрузить карточку",
+            text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+          });
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [card.kind]);
+  }, [card.kind, toast]);
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -99,10 +107,10 @@ export function AiEntityWidget({ card }: { card: AiEntityCardData }) {
     return buildSrcDoc(sized, card.payload);
   }, [html, card.payload]);
 
-  if (error) {
+  if (failed) {
     return (
       <div className="rounded-[9px] px-[15px] py-[10px] text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-        {error}
+        Карточка недоступна
       </div>
     );
   }

@@ -42,6 +42,7 @@ import { PeriodRangeSheet } from "@/components/period-range-sheet";
 import { QuickFilterChip } from "@/components/quick-filter-chip";
 import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
 import { useSidebar } from "@/components/ui/sidebar-context";
+import { useToast } from "@/components/ui/toast";
 import {
   ReportEmptyState,
   ReportFilterChipIcon,
@@ -543,6 +544,7 @@ function CounterpartySettlementsSkeleton() {
 }
 
 export default function CounterpartySettlementsPage() {
+  const toast = useToast();
   const { data: session } = useSession();
   const { openFilters } = useSidebar();
   const [periodSheetOpen, setPeriodSheetOpen] = useState(false);
@@ -557,7 +559,7 @@ export default function CounterpartySettlementsPage() {
   const [rangeStart, setRangeStart] = useState(() => getMonthStartDateKey());
   const [rangeEnd, setRangeEnd] = useState(() => getRelativeDateKey(0));
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [expandedTurnover, setExpandedTurnover] = useState({
     received: false,
     paid: false,
@@ -576,7 +578,7 @@ export default function CounterpartySettlementsPage() {
     if (!session) return;
     let active = true;
     setLoading(true);
-    setError(null);
+    setLoadFailed(false);
     Promise.all([
       fetchCounterparties(),
       fetchItems({ includeClosed: true }),
@@ -595,9 +597,11 @@ export default function CounterpartySettlementsPage() {
       })
       .catch((e: unknown) => {
         if (!active) return;
-        setError(
-          e instanceof Error ? e.message : "Не удалось загрузить данные."
-        );
+        setLoadFailed(true);
+        toast.error({
+          title: "Не удалось загрузить данные отчёта",
+          text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+        });
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -605,22 +609,30 @@ export default function CounterpartySettlementsPage() {
     return () => {
       active = false;
     };
-  }, [session, rangeStartKey, rangeEndResolved]);
+  }, [session, rangeStartKey, rangeEndResolved, toast]);
 
   usePullToRefresh(async () => {
-    const [cpData, itemsData, txData, categoriesData] = await Promise.all([
-      fetchCounterparties(),
-      fetchItems({ includeClosed: true }),
-      fetchAllTransactionsPaged({
-        date_from: rangeStartKey,
-        date_to: rangeEndResolved,
-      }),
-      fetchCategories({ includeArchived: true }),
-    ]);
-    setCounterparties(cpData);
-    setItems(itemsData);
-    setTransactions(txData);
-    setCategoryNodes(categoriesData);
+    try {
+      const [cpData, itemsData, txData, categoriesData] = await Promise.all([
+        fetchCounterparties(),
+        fetchItems({ includeClosed: true }),
+        fetchAllTransactionsPaged({
+          date_from: rangeStartKey,
+          date_to: rangeEndResolved,
+        }),
+        fetchCategories({ includeArchived: true }),
+      ]);
+      setCounterparties(cpData);
+      setItems(itemsData);
+      setTransactions(txData);
+      setCategoryNodes(categoriesData);
+      setLoadFailed(false);
+    } catch (e: unknown) {
+      toast.error({
+        title: "Не удалось обновить отчёт",
+        text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+      });
+    }
   });
 
   const categoryLookup = useMemo(
@@ -910,12 +922,12 @@ export default function CounterpartySettlementsPage() {
       description="Отслеживайте полную историю расчётов с вашими контрагентами"
       filterBar={quickFilterBar}
     >
-      {error ? (
+      {loadFailed ? (
         <ReportPanel>
           <ReportEmptyState
             report="counterparty-settlements"
-            title="Не удалось построить отчёт"
-            description={error}
+            title="Отчёт недоступен"
+            description="Попробуйте обновить страницу или выбрать другой период."
           />
         </ReportPanel>
       ) : loading && !hasReport ? (

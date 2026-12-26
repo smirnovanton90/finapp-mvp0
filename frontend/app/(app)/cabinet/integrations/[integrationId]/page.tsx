@@ -15,6 +15,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { AuthInput } from "@/components/ui/auth-input";
+import { useToast } from "@/components/ui/toast";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -65,6 +66,7 @@ function formatDateTime(iso: string | null) {
 
 export default function TbankIntegrationPage() {
   const params = useParams();
+  const toast = useToast();
   const integrationId = Number(params.integrationId ?? "");
   const {
     checked: integrationsFeatureChecked,
@@ -81,8 +83,6 @@ export default function TbankIntegrationPage() {
   const [clearingToken, setClearingToken] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [savingMaps, setSavingMaps] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
   const [tbankInfo, setTbankInfo] = useState<TbankInfoOut | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
 
@@ -104,7 +104,6 @@ export default function TbankIntegrationPage() {
     if (!integrationsFeatureChecked || !integrationsEnabled) return;
     if (!Number.isFinite(integrationId)) return;
     setLoading(true);
-    setError(null);
     try {
       const [integ, ln, it] = await Promise.all([
         fetchIntegration(integrationId),
@@ -123,11 +122,14 @@ export default function TbankIntegrationPage() {
         setTbankInfo(null);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Ошибка загрузки");
+      toast.error({
+        title: "Не удалось загрузить интеграцию",
+        text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setLoading(false);
     }
-  }, [integrationsFeatureChecked, integrationsEnabled, integrationId, localMap]);
+  }, [integrationsFeatureChecked, integrationsEnabled, integrationId, localMap, toast]);
 
   useEffect(() => {
     if (integrationsFeatureChecked && integrationsEnabled) {
@@ -135,21 +137,31 @@ export default function TbankIntegrationPage() {
     }
   }, [integrationsFeatureChecked, integrationsEnabled, load]);
 
+  const lastError = integration?.last_error ?? null;
+  useEffect(() => {
+    if (!lastError) return;
+    toast.error({
+      title: "Ошибка последней синхронизации",
+      text: lastError,
+    });
+  }, [lastError, toast]);
+
   const saveToken = async () => {
     if (!tokenInput.trim()) {
-      setError("Введите токен");
+      toast.error({ title: "Проверьте данные", text: "Введите токен" });
       return;
     }
     setSavingToken(true);
-    setError(null);
     try {
       const u = await patchIntegration(integrationId, { token: tokenInput.trim() });
       setIntegration(u);
       setTokenInput("");
-      setSuccess("Токен сохранён");
-      setTimeout(() => setSuccess(null), 3000);
+      toast.success({ title: "Токен сохранён", text: "Токен API Т-Инвестиций обновлён." });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось сохранить токен");
+      toast.error({
+        title: "Не удалось сохранить токен",
+        text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setSavingToken(false);
     }
@@ -157,34 +169,36 @@ export default function TbankIntegrationPage() {
 
   const confirmDeleteToken = async () => {
     setClearingToken(true);
-    setError(null);
     try {
       const u = await deleteIntegrationToken(integrationId);
       setIntegration(u);
       setTokenInput("");
       setClearTokenOpen(false);
-      setSuccess("Токен удалён");
-      setTimeout(() => setSuccess(null), 3000);
+      toast.success({ title: "Токен удалён", text: "Сохранённый токен API удалён." });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось удалить токен");
+      toast.error({
+        title: "Не удалось удалить токен",
+        text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setClearingToken(false);
     }
   };
 
   const onSandbox = async (sandbox: boolean) => {
-    setError(null);
     try {
       const u = await patchIntegration(integrationId, { sandbox });
       setIntegration(u);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Ошибка");
+      toast.error({
+        title: "Не удалось изменить режим",
+        text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+      });
     }
   };
 
   const onSync = async () => {
     setSyncing(true);
-    setError(null);
     try {
       const u = await syncIntegration(integrationId);
       setIntegration(u);
@@ -196,10 +210,12 @@ export default function TbankIntegrationPage() {
       const ln = await fetchAccountLinks(integrationId);
       setLinks(ln);
       setItemIdByAccount(localMap(ln));
-      setSuccess("Данные обновлены");
-      setTimeout(() => setSuccess(null), 3000);
+      toast.success({ title: "Данные обновлены", text: "Синхронизация с Т-Инвестициями завершена." });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Ошибка синхронизации");
+      toast.error({
+        title: "Не удалось синхронизировать данные",
+        text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+      });
       await load();
     } finally {
       setSyncing(false);
@@ -208,7 +224,6 @@ export default function TbankIntegrationPage() {
 
   const saveMappings = async () => {
     setSavingMaps(true);
-    setError(null);
     try {
       const payload = links.map((r) => ({
         external_account_id: r.external_account_id,
@@ -217,10 +232,12 @@ export default function TbankIntegrationPage() {
       const updated = await putAccountLinks(integrationId, payload);
       setLinks(updated);
       setItemIdByAccount(localMap(updated));
-      setSuccess("Сопоставления сохранены");
-      setTimeout(() => setSuccess(null), 3000);
+      toast.success({ title: "Сопоставления сохранены", text: "Связи счетов с активами обновлены." });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Ошибка сохранения");
+      toast.error({
+        title: "Не удалось сохранить сопоставления",
+        text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setSavingMaps(false);
     }
@@ -260,35 +277,6 @@ export default function TbankIntegrationPage() {
         </p>
       </div>
 
-      {(error || success) && (
-        <div className="mb-4 space-y-2">
-          {error && (
-            <div
-              className="text-sm rounded-md border p-3"
-              style={{
-                color: "#FB4C4F",
-                backgroundColor: "rgba(251, 76, 79, 0.08)",
-                borderColor: "rgba(251, 76, 79, 0.3)",
-              }}
-            >
-              {error}
-            </div>
-          )}
-          {success && (
-            <div
-              className="text-sm rounded-md border p-3"
-              style={{
-                color: "#34D399",
-                backgroundColor: "rgba(52, 211, 153, 0.08)",
-                borderColor: "rgba(52, 211, 153, 0.3)",
-              }}
-            >
-              {success}
-            </div>
-          )}
-        </div>
-      )}
-
       <div
         className="rounded-lg overflow-hidden p-6 space-y-6"
         style={{ backgroundColor: MODAL_BG }}
@@ -305,11 +293,6 @@ export default function TbankIntegrationPage() {
                 <p className="text-base font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
                   {formatDateTime(integration.last_sync_at)}
                 </p>
-                {integration.last_error && (
-                  <p className="text-xs mt-1" style={{ color: "#FB4C4F" }}>
-                    {integration.last_error}
-                  </p>
-                )}
               </div>
               <Button
                 type="button"

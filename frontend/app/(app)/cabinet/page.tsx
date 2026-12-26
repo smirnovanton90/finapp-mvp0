@@ -12,6 +12,7 @@ import { TextField, DateField, SelectField, FormField } from "@/components/ui/fo
 import { TimeInput } from "@/components/ui/time-input";
 import { NotificationsBell3D } from "@/components/notifications-bell-3d";
 import { Clock3D } from "@/components/clock-3d";
+import { useToast } from "@/components/ui/toast";
 import { TxTimezoneField } from "@/components/mobile-transaction-fields";
 import { ArrowStepper } from "@/components/arrow-stepper";
 import {
@@ -232,6 +233,7 @@ function CabinetCard({
 
 export default function CabinetPage() {
   const router = useRouter();
+  const toast = useToast();
   const { isDesktop } = useSidebar();
   const { data: session } = useSession();
   const { refresh: refreshAccountingStart, setDateSetupComplete } = useAccountingStart();
@@ -242,8 +244,6 @@ export default function CabinetPage() {
   const [profile, setProfile] = useState<UserMeOut | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
 
   const [firstName, setFirstName] = useState("");
   const [birthDate, setBirthDate] = useState("");
@@ -254,7 +254,6 @@ export default function CabinetPage() {
 
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
-  const [photoError, setPhotoError] = useState<string | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -276,14 +275,12 @@ export default function CabinetPage() {
   const [aiKeyInput, setAiKeyInput] = useState("");
   const [aiModel, setAiModel] = useState("deepseek-chat");
   const [aiSaving, setAiSaving] = useState(false);
-  const [aiError, setAiError] = useState<string | null>(null);
 
   const [yandexConnection, setYandexConnection] = useState<AiConnectionOut | null>(null);
   const [yandexKeyInput, setYandexKeyInput] = useState("");
   const [yandexFolderId, setYandexFolderId] = useState("");
   const [yandexModel, setYandexModel] = useState("yandexgpt/latest");
   const [yandexSaving, setYandexSaving] = useState(false);
-  const [yandexError, setYandexError] = useState<string | null>(null);
   /** Независимое раскрытие плашек провайдеров AI. */
   const [expandedAiProviders, setExpandedAiProviders] = useState({
     deepseek: false,
@@ -292,7 +289,7 @@ export default function CabinetPage() {
   const aiHashExpandDoneRef = useRef(false);
   const [aiProvidersLoaded, setAiProvidersLoaded] = useState(false);
   const [aiUsage, setAiUsage] = useState<AiTokenUsageOut | null>(null);
-  const [aiUsageError, setAiUsageError] = useState<string | null>(null);
+  const [aiUsageUnavailable, setAiUsageUnavailable] = useState(false);
   const deepseekByokUsage = aiUsage?.byok_by_provider?.deepseek;
   const yandexByokUsage = aiUsage?.byok_by_provider?.yandex;
   const platformUsedCredits = Math.round((aiUsage?.platform_used_credits_micro ?? 0) / 1_000_000);
@@ -311,7 +308,6 @@ export default function CabinetPage() {
   const [notificationSettings, setNotificationSettings] =
     useState<NotificationSettingsOut | null>(null);
   const [notificationBusy, setNotificationBusy] = useState(false);
-  const [notificationError, setNotificationError] = useState<string | null>(null);
   const [pushSetupReady, setPushSetupReady] = useState(false);
   const [pushSetupFailed, setPushSetupFailed] = useState(false);
   const [pushDeviceSubscribed, setPushDeviceSubscribed] = useState<boolean | null>(null);
@@ -321,6 +317,21 @@ export default function CabinetPage() {
   const toggleAiProvider = (id: "deepseek" | "yandex") => {
     setExpandedAiProviders((prev) => ({ ...prev, [id]: !prev[id] }));
   };
+
+  const quotaExhaustedWarningShownRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!aiUsage?.quota_exhausted) {
+      quotaExhaustedWarningShownRef.current = null;
+      return;
+    }
+    const key = `${aiUsage.platform_used_credits_micro}|${aiUsage.monthly_limit_credits_micro}`;
+    if (quotaExhaustedWarningShownRef.current === key) return;
+    quotaExhaustedWarningShownRef.current = key;
+    toast.warning({
+      title: "Месячный лимит кредитов исчерпан",
+      text: "Можно сохранить свой API-ключ ниже.",
+    });
+  }, [aiUsage, toast]);
 
   useEffect(() => {
     loadProfile();
@@ -370,11 +381,15 @@ export default function CabinetPage() {
         if (cancelled) return;
         setPushSetupReady(false);
         setPushSetupFailed(true);
+        toast.error({
+          title: "Не удалось подготовить уведомления",
+          text: "Проверьте соединение и обновите страницу.",
+        });
       });
     return () => {
       cancelled = true;
     };
-  }, [vapidConfigured]);
+  }, [vapidConfigured, toast]);
 
   // Проверяем, подписано ли именно это устройство, и восстанавливаем
   // подписку на сервере, если локальная подписка осталась, а записи нет.
@@ -409,18 +424,24 @@ export default function CabinetPage() {
     // до любых сетевых await, иначе Safari не покажет запрос разрешения.
     const setup = getCachedPushSetup();
     if (!setup) {
-      setNotificationError(
-        "Подготовка ещё не завершена — подождите секунду и нажмите ещё раз."
-      );
+      toast.warning({
+        title: "Подождите немного",
+        text: "Подготовка ещё не завершена — подождите секунду и нажмите ещё раз.",
+      });
       void warmPushSetup(async () => (await fetchVapidPublicKey()).public_key)
         .then((warm) => setPushSetupReady(Boolean(warm)))
-        .catch(() => setPushSetupFailed(true));
+        .catch(() => {
+          setPushSetupFailed(true);
+          toast.error({
+            title: "Не удалось подготовить уведомления",
+            text: "Проверьте соединение и обновите страницу.",
+          });
+        });
       return;
     }
     const subscriptionPromise = subscribeBrowserPush(setup);
     void (async () => {
       setPushDeviceBusy(true);
-      setNotificationError(null);
       try {
         const subscription = await subscriptionPromise;
         const next = await subscribePush(subscription);
@@ -429,7 +450,7 @@ export default function CabinetPage() {
         setPushPermission(getPushPermission());
       } catch (e) {
         setPushPermission(getPushPermission());
-        setNotificationError(pushErrorMessage(e));
+        toast.error({ title: "Не удалось включить уведомления", text: pushErrorMessage(e) });
       } finally {
         setPushDeviceBusy(false);
       }
@@ -462,14 +483,16 @@ export default function CabinetPage() {
         .then((usage) => {
           if (cancelled) return;
           setAiUsage(usage);
-          setAiUsageError(null);
+          setAiUsageUnavailable(false);
         })
         .catch((e) => {
           if (cancelled) return;
           setAiUsage(null);
-          setAiUsageError(
-            e instanceof Error ? e.message : "Не удалось загрузить расход токенов"
-          );
+          setAiUsageUnavailable(true);
+          toast.error({
+            title: "Не удалось загрузить расход токенов",
+            text: e instanceof Error ? e.message : "Попробуйте обновить страницу позже.",
+          });
         }),
     ]).finally(() => {
       if (!cancelled) setAiProvidersLoaded(true);
@@ -477,7 +500,7 @@ export default function CabinetPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [toast]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -505,8 +528,6 @@ export default function CabinetPage() {
   const handleSaveAiKey = async () => {
     if (!aiKeyInput.trim()) return;
     setAiSaving(true);
-    setAiError(null);
-    setSuccess(null);
     try {
       const conn = await putAiDeepseekConnection({
         api_key: aiKeyInput.trim(),
@@ -514,9 +535,12 @@ export default function CabinetPage() {
       });
       setAiConnection(conn);
       setAiKeyInput("");
-      setSuccess("API-ключ DeepSeek сохранён.");
+      toast.success({ title: "Ключ сохранён", text: "API-ключ DeepSeek сохранён." });
     } catch (e) {
-      setAiError(e instanceof Error ? e.message : "Не удалось сохранить ключ");
+      toast.error({
+        title: "Не удалось сохранить ключ",
+        text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setAiSaving(false);
     }
@@ -524,14 +548,15 @@ export default function CabinetPage() {
 
   const handleDeleteAiKey = async () => {
     setAiSaving(true);
-    setAiError(null);
-    setSuccess(null);
     try {
       const conn = await deleteAiDeepseekConnection();
       setAiConnection(conn);
-      setSuccess("API-ключ DeepSeek удалён.");
+      toast.success({ title: "Ключ удалён", text: "API-ключ DeepSeek удалён." });
     } catch (e) {
-      setAiError(e instanceof Error ? e.message : "Не удалось удалить ключ");
+      toast.error({
+        title: "Не удалось удалить ключ",
+        text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setAiSaving(false);
     }
@@ -540,8 +565,6 @@ export default function CabinetPage() {
   const handleSaveYandexKey = async () => {
     if (!yandexKeyInput.trim() || !yandexFolderId.trim()) return;
     setYandexSaving(true);
-    setYandexError(null);
-    setSuccess(null);
     try {
       const conn = await putAiYandexConnection({
         api_key: yandexKeyInput.trim(),
@@ -551,9 +574,12 @@ export default function CabinetPage() {
       setYandexConnection(conn);
       setYandexKeyInput("");
       if (conn.folder_id) setYandexFolderId(conn.folder_id);
-      setSuccess("Ключ Яндекс AI Studio сохранён.");
+      toast.success({ title: "Ключ сохранён", text: "Ключ Яндекс AI Studio сохранён." });
     } catch (e) {
-      setYandexError(e instanceof Error ? e.message : "Не удалось сохранить ключ");
+      toast.error({
+        title: "Не удалось сохранить ключ",
+        text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setYandexSaving(false);
     }
@@ -561,14 +587,15 @@ export default function CabinetPage() {
 
   const handleDeleteYandexKey = async () => {
     setYandexSaving(true);
-    setYandexError(null);
-    setSuccess(null);
     try {
       const conn = await deleteAiYandexConnection();
       setYandexConnection(conn);
-      setSuccess("Ключ Яндекс AI Studio удалён.");
+      toast.success({ title: "Ключ удалён", text: "Ключ Яндекс AI Studio удалён." });
     } catch (e) {
-      setYandexError(e instanceof Error ? e.message : "Не удалось удалить ключ");
+      toast.error({
+        title: "Не удалось удалить ключ",
+        text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setYandexSaving(false);
     }
@@ -577,7 +604,6 @@ export default function CabinetPage() {
   const openResetConfirm = () => {
     setResetConfirmStep(1);
     setResetConfirmOpen(true);
-    setError(null);
   };
 
   const handleResetConfirmStep1 = () => {
@@ -586,7 +612,6 @@ export default function CabinetPage() {
 
   const handleResetConfirmStep2 = async () => {
     setResetting(true);
-    setError(null);
     try {
       await resetAllUserData();
       if (typeof sessionStorage !== "undefined") {
@@ -598,8 +623,12 @@ export default function CabinetPage() {
       setResetConfirmStep(1);
       setProfile(null);
       loadProfile();
+      toast.success({ title: "Данные сброшены", text: "Все данные учётной записи удалены." });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Ошибка сброса данных.");
+      toast.error({
+        title: "Не удалось сбросить данные",
+        text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setResetting(false);
     }
@@ -607,7 +636,6 @@ export default function CabinetPage() {
 
   const handleExportData = async () => {
     setExporting(true);
-    setError(null);
     try {
       const { csv, filename } = await buildExportCsv();
       const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
@@ -617,10 +645,12 @@ export default function CabinetPage() {
       a.download = filename;
       a.click();
       URL.revokeObjectURL(url);
-      setSuccess("Данные экспортированы.");
-      setTimeout(() => setSuccess(null), 3000);
+      toast.success({ title: "Данные экспортированы", text: "Файл с данными сохранён на устройство." });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Ошибка экспорта.");
+      toast.error({
+        title: "Не удалось экспортировать данные",
+        text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setExporting(false);
     }
@@ -629,13 +659,12 @@ export default function CabinetPage() {
   const handleSignOut = async () => {
     if (signingOut) return;
     setSigningOut(true);
-    setError(null);
     try {
       await signOut({ redirect: false });
       router.replace("/login");
     } catch {
       setSigningOut(false);
-      setError("Не удалось выйти из аккаунта.");
+      toast.error({ title: "Не удалось выйти из аккаунта", text: "Попробуйте ещё раз." });
     }
   };
 
@@ -682,7 +711,6 @@ export default function CabinetPage() {
 
   const loadProfile = async () => {
     setLoading(true);
-    setError(null);
     try {
       const me = await fetchUserMe();
       setProfile(me);
@@ -700,14 +728,20 @@ export default function CabinetPage() {
         }
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось загрузить профиль.");
+      toast.error({
+        title: "Не удалось загрузить профиль",
+        text: err instanceof Error ? err.message : "Попробуйте обновить страницу.",
+      });
     } finally {
       setLoading(false);
     }
   };
 
+  const showPhotoError = (text: string) => {
+    toast.error({ title: "Не удалось загрузить фотографию", text });
+  };
+
   const handlePhotoChange = (file: File | null) => {
-    setPhotoError(null);
     if (photoPreview?.startsWith("blob:")) {
       URL.revokeObjectURL(photoPreview);
     }
@@ -724,13 +758,13 @@ export default function CabinetPage() {
       return;
     }
     if (!ALLOWED_PHOTO_TYPES.includes(file.type)) {
-      setPhotoError("Разрешены PNG, JPG или WEBP.");
+      showPhotoError("Разрешены PNG, JPG или WEBP.");
       setPhotoFile(null);
       setPhotoPreview(getProfilePhotoPreview());
       return;
     }
     if (file.size > MAX_PHOTO_BYTES) {
-      setPhotoError(`Размер фотографии не больше ${formatSize(MAX_PHOTO_BYTES)}.`);
+      showPhotoError(`Размер фотографии не больше ${formatSize(MAX_PHOTO_BYTES)}.`);
       setPhotoFile(null);
       setPhotoPreview(getProfilePhotoPreview());
       return;
@@ -739,7 +773,7 @@ export default function CabinetPage() {
     const image = new window.Image();
     image.onload = () => {
       if (image.width > MAX_PHOTO_DIM || image.height > MAX_PHOTO_DIM) {
-        setPhotoError(`Разрешение не больше ${MAX_PHOTO_DIM}px.`);
+        showPhotoError(`Разрешение не больше ${MAX_PHOTO_DIM}px.`);
         URL.revokeObjectURL(objectUrl);
         setPhotoFile(null);
         setPhotoPreview(getProfilePhotoPreview());
@@ -749,7 +783,7 @@ export default function CabinetPage() {
       setPhotoPreview(objectUrl);
     };
     image.onerror = () => {
-      setPhotoError("Неверный формат изображения.");
+      showPhotoError("Неверный формат изображения.");
       URL.revokeObjectURL(objectUrl);
       setPhotoFile(null);
       setPhotoPreview(getProfilePhotoPreview());
@@ -759,7 +793,6 @@ export default function CabinetPage() {
 
   const uploadPhotoFile = useCallback(async (file: File) => {
     setUploadingPhoto(true);
-    setPhotoError(null);
     try {
       const updated = await uploadUserPhoto(file);
       setPhotoFile(null);
@@ -769,18 +802,20 @@ export default function CabinetPage() {
       }
       const blobUrl = await fetchUserPhotoAsBlob();
       setPhotoPreview(blobUrl ?? null);
-      setSuccess("Фотография успешно загружена.");
-      setTimeout(() => setSuccess(null), 3000);
+      toast.success({ title: "Фотография загружена", text: "Фотография профиля обновлена." });
       if (typeof window !== "undefined") {
         window.dispatchEvent(new CustomEvent("user-photo-updated"));
       }
       if (photoInputRef.current) photoInputRef.current.value = "";
     } catch (err) {
-      setPhotoError(err instanceof Error ? err.message : "Не удалось загрузить фотографию.");
+      toast.error({
+        title: "Не удалось загрузить фотографию",
+        text: err instanceof Error ? err.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setUploadingPhoto(false);
     }
-  }, [photoPreview]);
+  }, [photoPreview, toast]);
 
   useEffect(() => {
     if (!photoFile) return;
@@ -809,7 +844,6 @@ export default function CabinetPage() {
     saveProfileRef.current = setTimeout(() => {
       saveProfileRef.current = null;
       setSaving(true);
-      setError(null);
       const payload: UserProfileUpdate = {
         first_name: fn || null,
         birth_date: bd || null,
@@ -826,7 +860,10 @@ export default function CabinetPage() {
           await refreshTimezone();
         })
         .catch((err) => {
-          setError(err instanceof Error ? err.message : "Не удалось обновить профиль.");
+          toast.error({
+            title: "Не удалось обновить профиль",
+            text: err instanceof Error ? err.message : "Попробуйте ещё раз.",
+          });
         })
         .finally(() => setSaving(false));
     }, PROFILE_DEBOUNCE_MS);
@@ -892,35 +929,6 @@ export default function CabinetPage() {
           transition: "opacity 0.3s ease-in-out",
         }}
       >
-        {(error || success) && (
-          <div className="space-y-3">
-            {error && (
-              <div
-                className="text-sm rounded-md border p-3"
-                style={{
-                  color: "#FB4C4F",
-                  backgroundColor: "rgba(251, 76, 79, 0.08)",
-                  borderColor: "rgba(251, 76, 79, 0.3)",
-                }}
-              >
-                {error}
-              </div>
-            )}
-            {success && (
-              <div
-                className="text-sm rounded-md border p-3"
-                style={{
-                  color: "#34D399",
-                  backgroundColor: "rgba(52, 211, 153, 0.08)",
-                  borderColor: "rgba(52, 211, 153, 0.3)",
-                }}
-              >
-                {success}
-              </div>
-            )}
-          </div>
-        )}
-
         {/* Профиль */}
         <CabinetCard>
           <div className="flex flex-col items-stretch gap-4 md:flex-row md:items-start md:gap-6">
@@ -973,11 +981,6 @@ export default function CabinetPage() {
                 className="hidden"
                 onChange={(e) => handlePhotoChange(e.target.files?.[0] ?? null)}
               />
-              {photoError && (
-                <p className="mt-1 text-center text-xs md:text-left" style={{ color: "#FB4C4F" }}>
-                  {photoError}
-                </p>
-              )}
             </div>
 
             <div className="grid min-w-0 flex-1 gap-4">
@@ -1128,20 +1131,9 @@ export default function CabinetPage() {
                         </Button>
                       ) : null}
                     </div>
-                    {pushSetupFailed ? (
-                      <p className="text-sm" style={{ color: "#FB4C4F" }}>
-                        Не удалось подготовить push на этом устройстве. Проверьте соединение и
-                        обновите страницу.
-                      </p>
-                    ) : null}
                   </div>
                 )}
               </div>
-            ) : null}
-            {notificationError ? (
-              <p className="text-sm" style={{ color: "#FB4C4F" }}>
-                {notificationError}
-              </p>
             ) : null}
             {pushDeviceSubscribed === true ? (
               [
@@ -1181,13 +1173,13 @@ export default function CabinetPage() {
               const saveSchedule = (payload: Parameters<typeof updateNotificationSettings>[0]) => {
                 void (async () => {
                   setNotificationBusy(true);
-                  setNotificationError(null);
                   try {
                     setNotificationSettings(await updateNotificationSettings(payload));
                   } catch (e) {
-                    setNotificationError(
-                      e instanceof Error ? e.message : "Не удалось изменить уведомления"
-                    );
+                    toast.error({
+                      title: "Не удалось сохранить настройки уведомлений",
+                      text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+                    });
                   } finally {
                     setNotificationBusy(false);
                   }
@@ -1227,7 +1219,6 @@ export default function CabinetPage() {
                       : null;
                     void (async () => {
                       setNotificationBusy(true);
-                      setNotificationError(null);
                       try {
                         const next = await updateNotificationSettings({ [row.key]: checked });
                         setNotificationSettings(next);
@@ -1257,11 +1248,12 @@ export default function CabinetPage() {
                             setPushPermission(getPushPermission());
                           } catch (pushError) {
                             setPushPermission(getPushPermission());
-                            setNotificationError(
-                              pushAttempt
+                            toast.warning({
+                              title: "Уведомления не подключены",
+                              text: pushAttempt
                                 ? pushErrorMessage(pushError)
-                                : "Настройки сохранены. Чтобы подключить уведомления на этом устройстве, нажмите кнопку «Включить уведомления на этом устройстве»."
-                            );
+                                : "Настройки сохранены. Чтобы подключить уведомления на этом устройстве, нажмите кнопку «Включить уведомления на этом устройстве».",
+                            });
                           }
                         } else if (!anyEnabled && next.push_subscribed) {
                           const endpoint = await unsubscribeBrowserPush();
@@ -1271,9 +1263,10 @@ export default function CabinetPage() {
                           setPushDeviceSubscribed(false);
                         }
                       } catch (e) {
-                        setNotificationError(
-                          e instanceof Error ? e.message : "Не удалось изменить уведомления"
-                        );
+                        toast.error({
+                          title: "Не удалось изменить уведомления",
+                          text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+                        });
                       } finally {
                         setNotificationBusy(false);
                       }
@@ -1439,9 +1432,9 @@ export default function CabinetPage() {
               className="space-y-2 overflow-hidden rounded-[10px] p-4"
               style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
             >
-              {aiUsageError ? (
-                <p className="text-sm font-normal" style={{ color: "#FB4C4F" }}>
-                  {aiUsageError}
+              {aiUsageUnavailable ? (
+                <p className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                  Нет данных о расходе токенов
                 </p>
               ) : !aiProvidersLoaded ? (
                 <p className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
@@ -1499,11 +1492,6 @@ export default function CabinetPage() {
                         }}
                       />
                     </div>
-                  ) : null}
-                  {aiUsage?.quota_exhausted ? (
-                    <p className="text-sm font-normal" style={{ color: "#FB4C4F" }}>
-                      Месячный лимит кредитов исчерпан. Можно сохранить свой API-ключ ниже.
-                    </p>
                   ) : null}
                 </>
               )}
@@ -1649,11 +1637,6 @@ export default function CabinetPage() {
                       }))}
                       placeholder="Модель"
                     />
-                    {aiError ? (
-                      <p className="text-sm font-normal" style={{ color: "#FB4C4F" }}>
-                        {aiError}
-                      </p>
-                    ) : null}
                     <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
                       <Button
                         type="button"
@@ -1826,11 +1809,6 @@ export default function CabinetPage() {
                       }))}
                       placeholder="Модель"
                     />
-                    {yandexError ? (
-                      <p className="text-sm font-normal" style={{ color: "#FB4C4F" }}>
-                        {yandexError}
-                      </p>
-                    ) : null}
                     <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
                       <Button
                         type="button"
@@ -1939,7 +1917,6 @@ export default function CabinetPage() {
                     style={CABINET_AUTH_PRIMARY_STYLE}
                     onClick={async () => {
                       setTbankOpening(true);
-                      setError(null);
                       try {
                         const row = await createOrGetTbankIntegration(false);
                         setIntegrations((prev) => {
@@ -1950,9 +1927,10 @@ export default function CabinetPage() {
                         setTbankIntegrationId(row.id);
                         setTbankSetupOpen(true);
                       } catch (e) {
-                        setError(
-                          e instanceof Error ? e.message : "Не удалось открыть интеграцию."
-                        );
+                        toast.error({
+                          title: "Не удалось открыть интеграцию",
+                          text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+                        });
                       } finally {
                         setTbankOpening(false);
                       }
@@ -2128,15 +2106,6 @@ export default function CabinetPage() {
                 ) : (
                   <p>
                     Для окончательного подтверждения нажмите «Начать сначала» ещё раз.
-                  </p>
-                )}
-                {error && (
-                  <p
-                    role="alert"
-                    className="rounded-md border p-3"
-                    style={{ color: RED, backgroundColor: RED_FILL, borderColor: "rgba(251, 76, 79, 0.3)" }}
-                  >
-                    {error}
                   </p>
                 )}
               </div>

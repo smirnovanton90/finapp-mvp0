@@ -1047,11 +1047,9 @@ export function AssetSynonymsField({
 export function AssetPhotoField({
   file,
   onChange,
-  error,
 }: {
   file: File | null;
   onChange: (file: File | null, error?: string | null) => void;
-  error?: string | null;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -1133,7 +1131,6 @@ export function AssetPhotoField({
           Убрать фото
         </button>
       ) : null}
-      {error ? <p className="text-sm text-red-400">{error}</p> : null}
     </div>
   );
 }

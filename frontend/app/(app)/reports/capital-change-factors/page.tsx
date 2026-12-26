@@ -16,6 +16,7 @@ import { QuickFilterChip } from "@/components/quick-filter-chip";
 import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSidebar } from "@/components/ui/sidebar-context";
+import { useToast } from "@/components/ui/toast";
 import {
   ReportEmptyState,
   ReportFilterChipIcon,
@@ -203,6 +204,7 @@ function CapitalChangeFactorsSkeleton() {
 }
 
 export default function CapitalChangeFactorsPage() {
+  const toast = useToast();
   const { data: session } = useSession();
   const { openFilters } = useSidebar();
   const { accountingStartDate } = useAccountingStart();
@@ -258,16 +260,14 @@ export default function CapitalChangeFactorsPage() {
       setReportState({ key: queryKey, data, error: null });
       setExpandedFactorKey(undefined);
     } catch (e: unknown) {
-      setReportState({
-        key: queryKey,
-        data: null,
-        error:
-          e instanceof Error && e.message
-            ? e.message
-            : "Не удалось загрузить факторы изменения капитала.",
-      });
+      const message =
+        e instanceof Error && e.message
+          ? e.message
+          : "Не удалось загрузить факторы изменения капитала.";
+      setReportState({ key: queryKey, data: null, error: message });
+      toast.error({ title: "Не удалось построить отчёт", text: message });
     }
-  }, [startKey, endKey, selectedItemIdsList, queryKey]);
+  }, [startKey, endKey, selectedItemIdsList, queryKey, toast]);
 
   useEffect(() => {
     if (!session) return;
@@ -280,19 +280,17 @@ export default function CapitalChangeFactorsPage() {
       })
       .catch((e: unknown) => {
         if (!active) return;
-        setReportState({
-          key: queryKey,
-          data: null,
-          error:
-            e instanceof Error && e.message
-              ? e.message
-              : "Не удалось загрузить факторы изменения капитала.",
-        });
+        const message =
+          e instanceof Error && e.message
+            ? e.message
+            : "Не удалось загрузить факторы изменения капитала.";
+        setReportState({ key: queryKey, data: null, error: message });
+        toast.error({ title: "Не удалось построить отчёт", text: message });
       });
     return () => {
       active = false;
     };
-  }, [session, startKey, endKey, selectedItemIdsList, queryKey]);
+  }, [session, startKey, endKey, selectedItemIdsList, queryKey, toast]);
 
   useEffect(() => {
     if (!session) return;
@@ -537,6 +535,28 @@ export default function CapitalChangeFactorsPage() {
       ? visibleFactors[0]?.key ?? null
       : expandedFactorKey;
 
+  const unvaluedWarningKey =
+    report && unvaluedCount > 0 ? `${queryKey}|${unvaluedCount}` : null;
+  useEffect(() => {
+    if (!unvaluedWarningKey) return;
+    toast.warning({
+      title: "Часть объектов не оценена",
+      text: `Не удалось оценить ${unvaluedCount} объектов на выбранные даты — они не вошли в расчёт.`,
+    });
+  }, [unvaluedWarningKey, unvaluedCount, toast]);
+
+  const unexplainedWarningKey =
+    report && unexplainedAmount !== 0
+      ? `${queryKey}|${unexplainedAmount}`
+      : null;
+  useEffect(() => {
+    if (!unexplainedWarningKey) return;
+    toast.warning({
+      title: "Необъяснённая разница",
+      text: `Необъяснённая разница: ${formatSignedRubCents(unexplainedAmount, formatAmount)} ₽. Данных недостаточно, чтобы разложить её по факторам — подробности ниже.`,
+    });
+  }, [unexplainedWarningKey, unexplainedAmount, toast]);
+
   return (
     <>
       <ReportPage
@@ -551,8 +571,8 @@ export default function CapitalChangeFactorsPage() {
           <ReportPanel>
             <ReportEmptyState
               report="capital-change-factors"
-              title="Не удалось построить отчёт"
-              description={error}
+              title="Отчёт недоступен"
+              description="Попробуйте обновить страницу или изменить параметры."
             />
           </ReportPanel>
         ) : null}
@@ -579,21 +599,6 @@ export default function CapitalChangeFactorsPage() {
 
         {!loading && !error && report && !isEmpty ? (
           <div className="flex min-w-0 flex-col gap-4 md:gap-5">
-            {unvaluedCount > 0 ? (
-              <div
-                className="flex items-start gap-2 rounded-[10px] px-4 py-3 text-sm leading-5"
-                style={{
-                  backgroundColor: "rgba(255,141,40,0.12)",
-                  color: ORANGE,
-                }}
-              >
-                <span>
-                  Не удалось оценить {unvaluedCount} объектов на выбранные
-                  даты — они не вошли в расчёт.
-                </span>
-              </div>
-            ) : null}
-
             <MetricCard
               label={`Капитал на ${formatReportDateRu(startKey)}`}
               mobileLabel={`На ${formatFilterDateChipValue(startKey)}`}
@@ -630,25 +635,6 @@ export default function CapitalChangeFactorsPage() {
               valueRubCents={report.closing_rub_cents}
               background={SIDEBAR_SELECTED_GRADIENT}
             />
-
-            {unexplainedAmount !== 0 ? (
-              <div
-                className="flex items-start gap-2 rounded-[10px] px-4 py-3 text-sm leading-5"
-                style={{
-                  backgroundColor: "rgba(255,141,40,0.12)",
-                  color: ORANGE,
-                }}
-              >
-                <span>
-                  Необъяснённая разница:{" "}
-                  <span className="font-semibold tabular-nums">
-                    {formatSignedRubCents(unexplainedAmount, formatAmount)} ₽
-                  </span>
-                  . Данных недостаточно, чтобы разложить её по факторам —
-                  подробности ниже.
-                </span>
-              </div>
-            ) : null}
 
             {showFactors ? (
               <>

@@ -1,5 +1,6 @@
 "use client";
 
+import { useToastErrorState } from "@/hooks/use-toast-error-state";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { MobileFieldFlowShell } from "@/components/mobile-field-flow-shell";
 import {
@@ -60,7 +61,7 @@ export function MobileCounterpartyEditScreen({
   );
   const logo = useCounterpartyImageField("logo");
   const photo = useCounterpartyImageField("photo");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useToastErrorState();
   const [saving, setSaving] = useState(false);
   const initializedId = useRef<number | null>(null);
 

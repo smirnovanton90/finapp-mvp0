@@ -22,6 +22,7 @@ import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { SynonymChipsRow } from "@/components/synonym-chip";
 import { IconButton } from "@/components/ui/icon-button";
 import { useSidebar } from "@/components/ui/sidebar-context";
+import { useToast } from "@/components/ui/toast";
 import { useCounterpartyImage } from "@/hooks/use-counterparty-image";
 import {
   API_BASE,
@@ -37,7 +38,6 @@ import {
   ACCENT_FILL_LIGHT_SOLID,
   ACTIVE_TEXT_DARK,
   PLACEHOLDER_COLOR_DARK,
-  RED,
 } from "@/lib/colors";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import {
@@ -104,6 +104,7 @@ function resolveImageUrl(url: string | null | undefined) {
 export default function CounterpartyDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
+  const toast = useToast();
   const { isDesktop: viewportIsDesktop } = useSidebar();
   /** Карточка контрагента: на desktop тот же UI, что на mobile. */
   const isDesktop = false;
@@ -111,8 +112,7 @@ export default function CounterpartyDetailPage() {
 
   const [counterparty, setCounterparty] = useState<CounterpartyOut | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [findLogoBusy, setFindLogoBusy] = useState(false);
@@ -124,21 +124,29 @@ export default function CounterpartyDetailPage() {
   const load = useCallback(
     async (silent = false) => {
       if (!Number.isFinite(counterpartyId)) {
-        setError("Контрагент не найден");
+        toast.error({
+          title: "Контрагент не найден",
+          text: "Проверьте ссылку или выберите контрагента из списка.",
+        });
+        setLoadFailed(true);
         setLoading(false);
         return;
       }
       if (!silent) setLoading(true);
-      setError(null);
+      setLoadFailed(false);
       try {
         setCounterparty(await fetchCounterparty(counterpartyId));
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : "Не удалось загрузить контрагента");
+        setLoadFailed(true);
+        toast.error({
+          title: "Не удалось загрузить контрагента",
+          text: cause instanceof Error ? cause.message : "Попробуйте ещё раз.",
+        });
       } finally {
         if (!silent) setLoading(false);
       }
     },
-    [counterpartyId]
+    [counterpartyId, toast]
   );
 
   useEffect(() => {
@@ -192,14 +200,12 @@ export default function CounterpartyDetailPage() {
   }, [heroPhotoUrl]);
 
   const startFullEdit = () => {
-    setActionError(null);
     setDeleteOpen(false);
     setEditingField(null);
     setEditScreenOpen(true);
   };
 
   const openFieldEdit = (field: CounterpartyFieldId) => {
-    setActionError(null);
     setDeleteOpen(false);
     setEditScreenOpen(false);
     setEditingField(field);
@@ -208,13 +214,15 @@ export default function CounterpartyDetailPage() {
   const handleFindLogo = async () => {
     if (!counterparty || findLogoBusy) return;
     setFindLogoBusy(true);
-    setActionError(null);
     try {
       const updated = await findCounterpartyLogo(counterparty.id);
       setCounterparty(updated);
       setImageVersion((v) => v + 1);
     } catch (e: unknown) {
-      setActionError(describeCounterpartySaveError(e, "Не удалось найти картинку."));
+      toast.error({
+        title: "Не удалось найти картинку",
+        text: describeCounterpartySaveError(e, "Попробуйте ещё раз."),
+      });
     } finally {
       setFindLogoBusy(false);
     }
@@ -231,9 +239,16 @@ export default function CounterpartyDetailPage() {
     try {
       await deleteCounterparty(counterparty.id);
       setDeleteOpen(false);
+      toast.success({
+        title: "Контрагент удалён",
+        text: `«${buildCounterpartyDisplayName(counterparty)}» удалён.`,
+      });
       router.push("/counterparties");
     } catch (e: unknown) {
-      setActionError(describeCounterpartySaveError(e, "Не удалось удалить контрагента."));
+      toast.error({
+        title: "Не удалось удалить контрагента",
+        text: describeCounterpartySaveError(e, "Попробуйте ещё раз."),
+      });
     } finally {
       setActionBusy(false);
     }
@@ -254,10 +269,13 @@ export default function CounterpartyDetailPage() {
     </IconButton>
   );
 
-  if (error && !counterparty) {
+  if (loadFailed && !counterparty) {
     return (
-      <main className={`${CONTENT_WIDTH_CLASS} py-12 text-center`} style={{ color: RED }}>
-        {error}
+      <main className={`${CONTENT_WIDTH_CLASS} py-12 text-center`} style={{ color: ACTIVE_TEXT_DARK }}>
+        <p className="text-lg font-medium">Не удалось открыть контрагента</p>
+        <p className="mt-2 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+          Вернитесь к списку контрагентов и попробуйте снова.
+        </p>
         <div className="mt-4 flex justify-center">{backButton}</div>
       </main>
     );
@@ -317,19 +335,6 @@ export default function CounterpartyDetailPage() {
         confirmBusy={actionBusy}
       />
     ) : null;
-
-  const errorBanner = actionError ? (
-    <div
-      className="rounded-md border p-3 text-sm"
-      style={{
-        color: RED,
-        borderColor: "rgba(251, 76, 79, 0.4)",
-        backgroundColor: "rgba(251, 76, 79, 0.1)",
-      }}
-    >
-      {actionError}
-    </div>
-  ) : null;
 
   const canTapSynonyms = canEdit || canEditSynonymsOnly;
   const synonymsCard = (
@@ -517,7 +522,6 @@ export default function CounterpartyDetailPage() {
       {actionsBar}
       {transactionsNav}
       {synonymsCard}
-      {errorBanner}
       {metaFooter}
     </>
   );

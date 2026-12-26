@@ -3,10 +3,16 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 import Image from "next/image";
-import { AlertCircle, AlertTriangle, CheckCircle2, Info } from "lucide-react";
 
 import { useTheme } from "@/components/theme-provider";
 import { Button } from "@/components/ui/button";
+import {
+  ACCENT_FILL_LIGHT,
+  ACCENT_FILL_LIGHT_SOLID,
+  GREEN_FILL,
+  ORANGE_FILL,
+  RED_FILL,
+} from "@/lib/colors";
 import { cn } from "@/lib/utils";
 
 export type ToastVariant = "error" | "success" | "info" | "warning";
@@ -55,34 +61,19 @@ const DEFAULT_TITLES: Record<ToastVariant, string> = {
   warning: "Внимание",
 };
 
-const VARIANT_STYLES: Record<
-  ToastVariant,
-  { color: string; fill: string; border: string; Icon: React.ComponentType<{ className?: string; strokeWidth?: number }> }
-> = {
-  error: {
-    color: "#FB4C4F",
-    fill: "rgba(251, 76, 79, 0.16)",
-    border: "rgba(251, 76, 79, 0.32)",
-    Icon: AlertCircle,
-  },
-  success: {
-    color: "#34D399",
-    fill: "rgba(52, 211, 153, 0.14)",
-    border: "rgba(52, 211, 153, 0.32)",
-    Icon: CheckCircle2,
-  },
-  warning: {
-    color: "#FF8D28",
-    fill: "rgba(255, 141, 40, 0.18)",
-    border: "rgba(255, 141, 40, 0.34)",
-    Icon: AlertTriangle,
-  },
-  info: {
-    color: "#B7A8FF",
-    fill: "rgba(127, 92, 255, 0.2)",
-    border: "rgba(127, 92, 255, 0.36)",
-    Icon: Info,
-  },
+const VARIANT_ICON_SRC: Record<ToastVariant, string> = {
+  error: "/images/toasts/error.png",
+  success: "/images/toasts/success.png",
+  warning: "/images/toasts/warning.png",
+  info: "/images/toasts/info.png",
+};
+
+/** Заливки типов уведомлений из палитры приложения (lib/colors.ts). */
+const VARIANT_FILL: Record<ToastVariant, string> = {
+  error: RED_FILL,
+  success: GREEN_FILL,
+  warning: ORANGE_FILL,
+  info: ACCENT_FILL_LIGHT,
 };
 
 const ToastContext = React.createContext<ToastApi | null>(null);
@@ -217,37 +208,38 @@ function ToastCard({
   isDark: boolean;
   onDismiss: () => void;
 }) {
-  const variantStyle = VARIANT_STYLES[toast.variant];
-  const DefaultIcon = variantStyle.Icon;
   const showIcon = toast.icon !== null;
+  const variantFill = VARIANT_FILL[toast.variant];
 
   return (
     <div
       role={toast.variant === "error" ? "alert" : "status"}
       aria-live={toast.variant === "error" ? "assertive" : "polite"}
-      className="toast-enter pointer-events-auto relative flex w-full max-w-[460px] items-start gap-3 overflow-hidden rounded-[14px] border px-3.5 py-3 shadow-[0_18px_54px_rgba(0,0,0,0.5)] backdrop-blur-2xl"
+      className="toast-enter pointer-events-auto relative flex w-full max-w-[460px] items-center gap-3 overflow-hidden rounded-[14px] border px-3.5 py-3 shadow-[0_18px_54px_rgba(0,0,0,0.5)] backdrop-blur-2xl"
       style={{
-        backgroundColor: isDark ? "rgba(25, 23, 50, 0.9)" : "rgba(255, 255, 255, 0.95)",
+        backgroundColor: isDark ? ACCENT_FILL_LIGHT_SOLID : "#FFFFFF",
         borderColor: isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(0, 0, 0, 0.08)",
         backgroundImage: isDark
-          ? "linear-gradient(135deg, rgba(255,255,255,0.06) 0%, rgba(255,255,255,0) 42%)"
-          : undefined,
+          ? `linear-gradient(${variantFill}, ${variantFill}), linear-gradient(135deg, rgba(255,255,255,0.06) 0%, rgba(255,255,255,0) 42%)`
+          : `linear-gradient(${variantFill}, ${variantFill})`,
       }}
     >
       {showIcon ? (
         <span
-          className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-[10px] border"
-          style={{
-            color: variantStyle.color,
-            backgroundColor: variantStyle.fill,
-            borderColor: variantStyle.border,
-          }}
+          className="mr-1 grid size-9 shrink-0 place-items-center [&>img]:size-9 [&>svg]:size-9 [&>img]:object-contain"
           aria-hidden
         >
           {toast.icon !== undefined && toast.icon !== null ? (
             toast.icon
           ) : (
-            <DefaultIcon className="size-[18px]" strokeWidth={1.75} />
+            <Image
+              src={VARIANT_ICON_SRC[toast.variant]}
+              alt=""
+              width={36}
+              height={36}
+              unoptimized
+              className="size-9 object-contain"
+            />
           )}
         </span>
       ) : null}
@@ -278,8 +270,7 @@ function ToastCard({
         onClick={onDismiss}
         className={cn(
           // Как у IconButton в модалках приложения: 32×32, скругление 9px.
-          // mt-1 выравнивает центр кнопки по центру левой иконки 36×36 (mt-0.5).
-          "mt-1 h-8 w-8 shrink-0 rounded-[9px]",
+          "h-8 w-8 shrink-0 rounded-[9px]",
           "bg-transparent shadow-xs hover:bg-input/20 dark:bg-input/30 dark:hover:bg-input/50",
           "text-[rgba(197,191,241,0.6)]"
         )}

@@ -1,5 +1,6 @@
 "use client";
 
+import { useToastErrorState } from "@/hooks/use-toast-error-state";
 import { todayDateKey } from "@/lib/timezone";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -58,6 +59,7 @@ import { usePageFiltersReset } from "@/hooks/use-page-filters-reset";
 import { loadPageFilters, savePageFilters } from "@/lib/page-filters-persistence";
 import { GoalCard, GoalMobileCardSkeleton } from "@/components/goal-card";
 import { useSidebar } from "@/components/ui/sidebar-context";
+import { useToast } from "@/components/ui/toast";
 import { formatRubInput, normalizeRubOnBlur, parseRubToCents, formatCentsForInput } from "@/lib/format-rub";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import { ACTIVE_TEXT_DARK } from "@/lib/colors";
@@ -171,6 +173,7 @@ function getGoalRange(goal: BudgetOut, today: Date) {
 }
 
 export default function BudgetsPage() {
+  const toast = useToast();
   const { data: session } = useSession();
   const { accountingStartDate } = useAccountingStart();
   const { activeStep, isWizardOpen } = useOnboarding();
@@ -190,7 +193,6 @@ export default function BudgetsPage() {
   useEffect(() => setMounted(true), []);
   const [counterparties, setCounterparties] = useState<import("@/lib/api").CounterpartyOut[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
 
   const [filterName, setFilterName] = useState("");
   const [filterDirection, setFilterDirection] = useState<Set<BudgetDirectionFilter>>(new Set());
@@ -205,7 +207,7 @@ export default function BudgetsPage() {
 
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [formError, setFormError] = useToastErrorState();
   const [editingGoal, setEditingGoal] = useState<BudgetOut | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<BudgetOut | null>(null);
@@ -341,7 +343,6 @@ export default function BudgetsPage() {
 
   const loadAll = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
-    setError(null);
     try {
       const [goalsData, categoriesData, counterpartiesData, progressData] = await Promise.all([
         fetchBudgets({ include_deleted: true }),
@@ -355,14 +356,14 @@ export default function BudgetsPage() {
       setGoalProgress(progressData);
     } catch (e: unknown) {
       const err = e as { message?: string };
-      setError(
-        err?.message ??
-          "Не удалось загрузить бюджеты. Попробуйте обновить страницу."
-      );
+      toast.error({
+        title: "Не удалось загрузить бюджеты",
+        text: err?.message ?? "Попробуйте обновить страницу.",
+      });
     } finally {
       if (!silent) setLoading(false);
     }
-  }, []);
+  }, [toast]);
 
   useEffect(() => {
     if (!session) return;
@@ -575,12 +576,13 @@ export default function BudgetsPage() {
       await deleteBudget(deleteTarget.id);
       await loadAll();
       setDeleteTarget(null);
+      toast.success({ title: "Бюджет удалён", text: "Бюджет перемещён в раздел удалённых." });
     } catch (e: unknown) {
       const err = e as { message?: string };
-      setError(
-        err?.message ??
-          "Не удалось удалить бюджет. Попробуйте обновить страницу."
-      );
+      toast.error({
+        title: "Не удалось удалить бюджет",
+        text: err?.message ?? "Попробуйте обновить страницу.",
+      });
       setDeleteTarget(null);
     } finally {
       setIsDeleting(false);
@@ -933,12 +935,6 @@ export default function BudgetsPage() {
               iconSrc={FILTER_CHIP_ICON_SRC.finatik}
             />
           </SimpleMobileFilterBar>
-          {error && (
-            <div className="mb-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-600">
-              {error}
-            </div>
-          )}
-
           {loading ? (
             <div className="mt-8 flex flex-col gap-3" aria-busy aria-label="Загрузка бюджетов">
               {[1, 2, 3].map((idx) => (

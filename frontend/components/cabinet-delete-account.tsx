@@ -9,12 +9,12 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { TextField } from "@/components/ui/form-field";
 import { IconButton } from "@/components/ui/icon-button";
+import { useToast } from "@/components/ui/toast";
 import { AuthApiError, deleteAccount } from "@/lib/auth-api";
 import {
   ACTIVE_TEXT_DARK,
   PLACEHOLDER_COLOR_DARK,
   RED,
-  RED_FILL,
   TX_HEADER_EXPENSE_BG,
 } from "@/lib/colors";
 import { cn } from "@/lib/utils";
@@ -44,24 +44,22 @@ export function CabinetDeleteAccount({
   onReset: () => void;
 }) {
   const router = useRouter();
+  const toast = useToast();
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<1 | 2>(1);
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
 
   function close() {
     if (busy) return;
     setOpen(false);
     setStep(1);
     setPassword("");
-    setError("");
   }
 
   async function remove() {
     if (busy || (hasPassword && !password)) return;
     setBusy(true);
-    setError("");
     try {
       await deleteAccount(password || undefined);
       if (typeof sessionStorage !== "undefined") {
@@ -70,9 +68,12 @@ export function CabinetDeleteAccount({
       await signOut({ redirect: false });
       router.replace("/login");
     } catch (cause) {
-      setError(cause instanceof AuthApiError
-        ? cause.message
-        : "Не удалось удалить аккаунт. Попробуйте ещё раз.");
+      toast.error({
+        title: "Не удалось удалить аккаунт",
+        text: cause instanceof AuthApiError
+          ? cause.message
+          : "Попробуйте ещё раз.",
+      });
       setBusy(false);
     }
   }
@@ -189,15 +190,6 @@ export function CabinetDeleteAccount({
                   )}
                 </>
               )}
-              {error && (
-                <p
-                  role="alert"
-                  className="rounded-md border p-3"
-                  style={{ color: RED, backgroundColor: RED_FILL, borderColor: "rgba(251, 76, 79, 0.3)" }}
-                >
-                  {error}
-                </p>
-              )}
             </div>
           </div>
           <div className="flex shrink-0 flex-col gap-2 px-6 pb-6 pt-2 max-md:px-4 max-md:pb-[calc(12px+env(safe-area-inset-bottom,0px))] max-md:pt-3 md:flex-row md:flex-wrap md:items-center md:justify-end">
@@ -230,7 +222,7 @@ export function CabinetDeleteAccount({
                   variant="glass"
                   className={dialogButtonClass}
                   style={AUTH_GLASS_STYLE}
-                  onClick={() => { setStep(1); setPassword(""); setError(""); }}
+                  onClick={() => { setStep(1); setPassword(""); }}
                   disabled={busy}
                 >
                   Назад

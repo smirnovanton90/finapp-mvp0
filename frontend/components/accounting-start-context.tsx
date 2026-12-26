@@ -4,11 +4,11 @@ import { createContext, useCallback, useContext, useEffect, useState } from "rea
 import { useSession } from "next-auth/react";
 
 import { fetchUserMe, setAccountingStartDate as setAccountingStartDateApi } from "@/lib/api";
+import { useToast } from "@/components/ui/toast";
 
 type AccountingStartContextType = {
   accountingStartDate: string | null;
   loading: boolean;
-  error: string | null;
   refresh: () => Promise<void>;
   setAccountingStartDate: (date: string, options?: { skipLoading?: boolean }) => Promise<void>;
   /** Истина, когда нужно показать модалку подтверждения даты начала учёта */
@@ -31,9 +31,9 @@ const AccountingStartContext = createContext<AccountingStartContextType | undefi
 
 export function AccountingStartProvider({ children }: { children: React.ReactNode }) {
   const { status } = useSession();
+  const toast = useToast();
   const [accountingStartDate, setAccountingStartDate] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [pendingDateConfirmation, setPendingDateConfirmation] = useState(false);
   const [dateSetupComplete, setDateSetupComplete] = useState(getDateSetupCompletePersisted);
 
@@ -41,7 +41,6 @@ export function AccountingStartProvider({ children }: { children: React.ReactNod
     if (status === "unauthenticated") {
       setAccountingStartDate(null);
       setLoading(false);
-      setError(null);
       setDateSetupComplete(false);
       if (typeof sessionStorage !== "undefined") {
         sessionStorage.removeItem(DATE_SETUP_COMPLETE_KEY);
@@ -53,7 +52,6 @@ export function AccountingStartProvider({ children }: { children: React.ReactNod
     }
 
     setLoading(true);
-    setError(null);
     try {
       const me = await fetchUserMe();
       const date = me.accounting_start_date ?? null;
@@ -65,12 +63,15 @@ export function AccountingStartProvider({ children }: { children: React.ReactNod
         }
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load profile.");
       // Не сбрасываем accountingStartDate при ошибке — оставляем текущее значение
+      toast.error({
+        title: "Не удалось загрузить профиль",
+        text: err instanceof Error ? err.message : "Попробуйте обновить страницу.",
+      });
     } finally {
       setLoading(false);
     }
-  }, [status]);
+  }, [status, toast]);
 
   useEffect(() => {
     refresh();
@@ -84,7 +85,6 @@ export function AccountingStartProvider({ children }: { children: React.ReactNod
 
   const setDate = useCallback(async (date: string, options?: { skipLoading?: boolean }) => {
     if (!options?.skipLoading) setLoading(true);
-    setError(null);
     try {
       const me = await setAccountingStartDateApi({ accounting_start_date: date });
       setAccountingStartDate(me.accounting_start_date ?? null);
@@ -92,9 +92,6 @@ export function AccountingStartProvider({ children }: { children: React.ReactNod
       if (typeof sessionStorage !== "undefined") {
         sessionStorage.setItem(DATE_SETUP_COMPLETE_KEY, "1");
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to set accounting start date.");
-      throw err;
     } finally {
       if (!options?.skipLoading) setLoading(false);
     }
@@ -105,7 +102,6 @@ export function AccountingStartProvider({ children }: { children: React.ReactNod
       value={{
         accountingStartDate,
         loading,
-        error,
         refresh,
         setAccountingStartDate: setDate,
         pendingDateConfirmation,

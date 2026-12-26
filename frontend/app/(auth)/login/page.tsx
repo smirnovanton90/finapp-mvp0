@@ -3,16 +3,18 @@
 import { signIn } from "next-auth/react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useState, type FormEvent } from "react";
+import { Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import { AuthShell, AuthTextLink, AUTH_PRIMARY_STYLE, YandexAuthButton } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
 import { AuthInput } from "@/components/ui/auth-input";
-import { ACCENT, ACCENT_FILL_LIGHT, RED } from "@/lib/colors";
+import { useToast } from "@/components/ui/toast";
+import { ACCENT } from "@/lib/colors";
 import { isValidEmail, normalizeEmail } from "@/lib/auth-validation";
 import { VkAuthButton } from "@/components/vk-auth-button";
 
-const YANDEX_LOGIN_ERROR =
-  "Не удалось войти через Яндекс. Проверьте доступ к почте в Яндексе или войдите по email и паролю.";
+const YANDEX_LOGIN_ERROR_TITLE = "Не удалось войти через Яндекс";
+const YANDEX_LOGIN_ERROR_TEXT =
+  "Проверьте доступ к почте в Яндексе или войдите по email и паролю.";
 
 function initialLoginError(authError: string | null): string | null {
   if (authError === "vk-cancelled") return "Вход через VK отменён.";
@@ -28,30 +30,37 @@ function initialLoginError(authError: string | null): string | null {
   }
   if (authError === "vk-failed") return "Не удалось войти через VK. Попробуйте ещё раз.";
   if (authError === "SessionExpired") return "Сессия завершена. Войдите снова.";
-  if (authError && authError !== "CredentialsSignin") return YANDEX_LOGIN_ERROR;
+  if (authError && authError !== "CredentialsSignin") return YANDEX_LOGIN_ERROR_TEXT;
   return null;
 }
 
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const toast = useToast();
+  const initialErrorShownRef = useRef(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(() =>
-    initialLoginError(searchParams.get("error"))
-  );
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (initialErrorShownRef.current) return;
+    initialErrorShownRef.current = true;
+    const message = initialLoginError(searchParams.get("error"));
+    if (message) {
+      toast.error({ title: "Не удалось войти", text: message });
+    }
+  }, [searchParams, toast]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError(null);
     const normalizedEmail = normalizeEmail(email);
     if (!isValidEmail(normalizedEmail)) {
-      setError("Введите корректный адрес электронной почты");
+      toast.error({ title: "Проверьте данные", text: "Введите корректный адрес электронной почты" });
       return;
     }
     if (!password) {
-      setError("Введите пароль");
+      toast.error({ title: "Проверьте данные", text: "Введите пароль" });
       return;
     }
     setIsSubmitting(true);
@@ -66,7 +75,7 @@ function LoginForm() {
     setIsSubmitting(false);
 
     if (result?.error) {
-      setError("Неверный email или пароль");
+      toast.error({ title: "Не удалось войти", text: "Неверный email или пароль" });
       return;
     }
 
@@ -80,14 +89,6 @@ function LoginForm() {
       </h2>
 
       <form className="flex w-full flex-col gap-[18px] md:gap-4" onSubmit={handleSubmit}>
-        {error && (
-          <div className="w-full rounded-lg px-4 py-3 text-center" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
-            <p className="text-sm" style={{ color: RED }}>
-              {error}
-            </p>
-          </div>
-        )}
-
         <AuthInput
           autoComplete="email"
           inputMode="email"
@@ -128,11 +129,10 @@ function LoginForm() {
       <div className="w-full space-y-3 pt-8">
         <YandexAuthButton
           onClick={async () => {
-            setError(null);
             try {
               await signIn("yandex", { callbackUrl: "/dashboard" });
             } catch {
-              setError(YANDEX_LOGIN_ERROR);
+              toast.error({ title: YANDEX_LOGIN_ERROR_TITLE, text: YANDEX_LOGIN_ERROR_TEXT });
             }
           }}
         />

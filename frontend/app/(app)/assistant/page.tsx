@@ -39,6 +39,7 @@ import { MobileProfileHeader } from "@/components/mobile-profile-header";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { Button } from "@/components/ui/button";
 import { useSidebar } from "@/components/ui/sidebar-context";
+import { useToast } from "@/components/ui/toast";
 import { useChatUnread } from "@/components/chat-unread-context";
 import { useKeyboardOverlap } from "@/hooks/use-keyboard-overlap";
 import {
@@ -480,6 +481,7 @@ const AUTH_PRIMARY_BUTTON_STYLE = {
 } as CSSProperties;
 
 function AssistantPageInner() {
+  const toast = useToast();
   const { status } = useSession();
   const { isDesktop } = useSidebar();
   const { clearUnread, refreshUnread } = useChatUnread();
@@ -523,7 +525,6 @@ function AssistantPageInner() {
   const [pendingFiles, setPendingFiles] = useState<PendingAiChatFile[]>([]);
   const [loading, setLoading] = useState(() => assistantChatCache == null);
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [emptyStacksKey, setEmptyStacksKey] = useState(0);
   /** Кнопка «вниз», как в ChatGPT — когда лента не у низа. */
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
@@ -808,12 +809,15 @@ function AssistantPageInner() {
         });
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось подгрузить историю");
+      toast.error({
+        title: "Не удалось загрузить историю",
+        text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+      });
     } finally {
       loadingOlderRef.current = false;
       setLoadingOlder(false);
     }
-  }, [hasMoreOlder, messages]);
+  }, [hasMoreOlder, messages, toast]);
 
   useEffect(() => {
     if (status === "loading") return;
@@ -825,7 +829,6 @@ function AssistantPageInner() {
     const hadCachedChat = assistantChatCache != null;
     (async () => {
       if (!hadCachedChat) setLoading(true);
-      setError(null);
       try {
         const connections = await loadConnection();
         if (cancelled) return;
@@ -847,7 +850,12 @@ function AssistantPageInner() {
         stickToBottomRef.current = true;
         scrollInstantRef.current = true;
       } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : "Ошибка загрузки");
+        if (!cancelled) {
+          toast.error({
+            title: "Не удалось загрузить AI-чат",
+            text: e instanceof Error ? e.message : "Попробуйте обновить страницу.",
+          });
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -855,7 +863,7 @@ function AssistantPageInner() {
     return () => {
       cancelled = true;
     };
-  }, [status, loadConnection, loadConversationPage]);
+  }, [status, loadConnection, loadConversationPage, toast]);
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -1056,34 +1064,35 @@ function AssistantPageInner() {
 
   const addPendingFiles = useCallback((files: File[]) => {
     if (!files.length) return;
-    setPendingFiles((prev) => {
-      const next = [...prev];
-      const errors: string[] = [];
-      for (const file of files) {
-        if (next.length >= AI_CHAT_MAX_FILES) {
-          errors.push(`Не больше ${AI_CHAT_MAX_FILES} файлов`);
-          break;
-        }
-        const err = validateAiChatFile(file);
-        if (err) {
-          errors.push(err);
-          continue;
-        }
-        const duplicate = next.some(
-          (p) =>
-            p.file.name === file.name &&
-            p.file.size === file.size &&
-            p.file.lastModified === file.lastModified
-        );
-        if (duplicate) continue;
-        next.push(makePendingAiChatFile(file));
+    const next = [...pendingFiles];
+    const errors: string[] = [];
+    for (const file of files) {
+      if (next.length >= AI_CHAT_MAX_FILES) {
+        errors.push(`Не больше ${AI_CHAT_MAX_FILES} файлов`);
+        break;
       }
-      if (errors.length) {
-        setError(errors[0]);
+      const err = validateAiChatFile(file);
+      if (err) {
+        errors.push(err);
+        continue;
       }
-      return next;
-    });
-  }, []);
+      const duplicate = next.some(
+        (p) =>
+          p.file.name === file.name &&
+          p.file.size === file.size &&
+          p.file.lastModified === file.lastModified
+      );
+      if (duplicate) continue;
+      next.push(makePendingAiChatFile(file));
+    }
+    if (errors.length) {
+      toast.error({
+        title: "Не удалось добавить файлы",
+        text: errors.join("\n"),
+      });
+    }
+    setPendingFiles(next);
+  }, [pendingFiles, toast]);
 
   useEffect(() => {
     if (promptHandledRef.current) return;
@@ -1132,11 +1141,17 @@ function AssistantPageInner() {
           setDraft((prev) => (prev.trim() ? prev : sharedText));
         }
         if (!shared.files.length && !sharedText) {
-          setError("Не удалось получить файл из «Поделиться». Откройте приложение как PWA и попробуйте снова.");
+          toast.error({
+            title: "Не удалось получить файл",
+            text: "Откройте приложение как PWA и попробуйте снова.",
+          });
         }
       } catch {
         if (!cancelled) {
-          setError("Не удалось открыть общий файл");
+          toast.error({
+            title: "Не удалось открыть общий файл",
+            text: "Попробуйте ещё раз.",
+          });
         }
       } finally {
         router.replace("/assistant", { scroll: false });
@@ -1145,12 +1160,11 @@ function AssistantPageInner() {
     return () => {
       cancelled = true;
     };
-  }, [searchParams, addPendingFiles, router]);
+  }, [searchParams, addPendingFiles, router, toast]);
 
   /** Повторный тап «Ассистент» — к низу ленты и фокус композера. */
   const onAssistantHome = useCallback(() => {
     setEmptyStacksKey((k) => k + 1);
-    setError(null);
     stickToBottomRef.current = true;
     scrollChatToBottom("smooth");
     const el = document.querySelector<HTMLTextAreaElement>(
@@ -1179,16 +1193,17 @@ function AssistantPageInner() {
         ? isAiConnectionReady(yandexConnection)
         : isAiConnectionReady(connection);
     if (!providerReady) {
-      setError(
-        providerNow === "yandex"
-          ? "Яндекс AI Studio сейчас недоступен"
-          : "DeepSeek сейчас недоступен"
-      );
+      toast.error({
+        title: "Провайдер недоступен",
+        text:
+          providerNow === "yandex"
+            ? "Яндекс AI Studio сейчас недоступен"
+            : "DeepSeek сейчас недоступен",
+      });
       return;
     }
     sendingRef.current = true;
     setSending(true);
-    setError(null);
     stickToBottomRef.current = true;
     scrollInstantRef.current = true;
 
@@ -1210,7 +1225,10 @@ function AssistantPageInner() {
     } catch (err) {
       sendingRef.current = false;
       setSending(false);
-      setError(err instanceof Error ? err.message : "Не удалось прочитать файл");
+      toast.error({
+        title: "Не удалось подготовить файлы",
+        text: err instanceof Error ? err.message : "Попробуйте ещё раз.",
+      });
       return;
     }
 
@@ -1313,7 +1331,10 @@ function AssistantPageInner() {
       setMessages((prev) => prev.filter((m) => m.id !== optimistic.id));
       setDraft(text);
       setPendingFiles(filesToSend);
-      setError(err instanceof Error ? err.message : "Ошибка отправки");
+      toast.error({
+        title: "Не удалось отправить сообщение",
+        text: err instanceof Error ? err.message : "Попробуйте ещё раз.",
+      });
     } finally {
       sendingRef.current = false;
       setSending(false);
@@ -1501,11 +1522,6 @@ function AssistantPageInner() {
                 footer={
                   <>
                     {showThinking ? <AiChatThinking /> : null}
-                    {error ? (
-                      <div className="text-base font-normal" style={{ color: "#FB4C4F" }}>
-                        {error}
-                      </div>
-                    ) : null}
                     <div
                       aria-hidden
                       className="shrink-0"
@@ -1516,11 +1532,6 @@ function AssistantPageInner() {
                 }
               />
             )}
-            {isEmptyChat && error ? (
-              <div className="mt-3 text-base font-normal" style={{ color: "#FB4C4F" }}>
-                {error}
-              </div>
-            ) : null}
           </div>
           </div>
         </div>
@@ -1603,7 +1614,9 @@ function AssistantPageInner() {
             accept={AI_CHAT_ACCEPT}
             onFilesSelected={onPickFiles}
             onSend={() => void sendText(draft)}
-            onVoiceError={setError}
+            onVoiceError={(message) =>
+              toast.error({ title: "Голосовой ввод", text: message })
+            }
             tokenUsage={tokenUsage}
           />
         </div>

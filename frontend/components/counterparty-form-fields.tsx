@@ -79,11 +79,6 @@ export function CounterpartyFormFields({
               e.target.value = "";
             }}
           />
-          {image.error ? (
-            <p className="text-xs" style={{ color: "#FB4C4F" }}>
-              {image.error}
-            </p>
-          ) : null}
           {isLegal && onFindLogo ? (
             <Button
               type="button"

@@ -12,6 +12,7 @@ import { PlanSnapshotPeriodFilter } from "@/components/plan-snapshot-period-filt
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { IconButton } from "@/components/ui/icon-button";
 import { useSidebar } from "@/components/ui/sidebar-context";
+import { useToast } from "@/components/ui/toast";
 import {
   API_BASE,
   diffPlanSnapshots,
@@ -23,7 +24,6 @@ import { buildCategoryLookup, type CategoryNode } from "@/lib/categories";
 import {
   ACTIVE_TEXT_DARK,
   PLACEHOLDER_COLOR_DARK,
-  RED,
 } from "@/lib/colors";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import {
@@ -45,6 +45,7 @@ import { periodKeyFromDate } from "@/lib/plan-snapshot-summary";
 function PlanSnapshotsComparePageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const toast = useToast();
   const { isDesktop: viewportIsDesktop } = useSidebar();
   const fromId = Number(searchParams.get("from"));
   const toId = Number(searchParams.get("to"));
@@ -52,7 +53,7 @@ function PlanSnapshotsComparePageInner() {
   const [diff, setDiff] = useState<PlanSnapshotDiffOut | null>(null);
   const [categoryNodes, setCategoryNodes] = useState<CategoryNode[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [periodType, setPeriodType] =
     useState<PlanSnapshotPeriodType>("MONTHLY");
   const [periodKey, setPeriodKey] = useState(() =>
@@ -69,12 +70,16 @@ function PlanSnapshotsComparePageInner() {
   const load = useCallback(
     async (silent = false) => {
       if (!idsValid) {
-        setError("Выберите два разных среза для сравнения");
+        toast.error({
+          title: "Не удалось сравнить срезы",
+          text: "Выберите два разных среза для сравнения.",
+        });
+        setLoadFailed(true);
         setLoading(false);
         return;
       }
       if (!silent) setLoading(true);
-      setError(null);
+      setLoadFailed(false);
       try {
         const [nextDiff, categories] = await Promise.all([
           diffPlanSnapshots(fromId, toId),
@@ -84,14 +89,16 @@ function PlanSnapshotsComparePageInner() {
         setCategoryNodes(categories);
       } catch (e) {
         setDiff(null);
-        setError(
-          e instanceof Error ? e.message : "Не удалось сравнить срезы"
-        );
+        setLoadFailed(true);
+        toast.error({
+          title: "Не удалось сравнить срезы",
+          text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+        });
       } finally {
         if (!silent) setLoading(false);
       }
     },
-    [fromId, toId, idsValid]
+    [fromId, toId, idsValid, toast]
   );
 
   useEffect(() => {
@@ -134,13 +141,16 @@ function PlanSnapshotsComparePageInner() {
     </IconButton>
   );
 
-  if (error && !diff) {
+  if (loadFailed && !diff) {
     return (
       <main
         className={`${CONTENT_WIDTH_CLASS} py-12 text-center`}
-        style={{ color: RED }}
+        style={{ color: ACTIVE_TEXT_DARK }}
       >
-        {error}
+        <p className="text-lg font-medium">Не удалось сравнить срезы</p>
+        <p className="mt-2 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+          Вернитесь к списку срезов и выберите два разных среза.
+        </p>
         <div className="mt-4 flex justify-center">{backButton}</div>
       </main>
     );

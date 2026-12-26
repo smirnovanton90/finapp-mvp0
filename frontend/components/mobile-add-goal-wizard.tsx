@@ -1,5 +1,6 @@
 "use client";
 
+import { useToastErrorState } from "@/hooks/use-toast-error-state";
 import { useEffect, useMemo, useState } from "react";
 import { CreateCategoryModal } from "@/components/create-category-modal";
 import { MobileFieldFlowShell } from "@/components/mobile-field-flow-shell";
@@ -66,7 +67,7 @@ export function MobileAddGoalWizard({
   const [customEndDate, setCustomEndDate] = useState("");
   const [amountStr, setAmountStr] = useState("");
   const [selectedPath, setSelectedPath] = useState<{ l1: string; l2: string; l3: string } | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useToastErrorState();
   const [saving, setSaving] = useState(false);
   const [createCategoryOpen, setCreateCategoryOpen] = useState(false);
   const pauseThen = useWizardSelectionPause();

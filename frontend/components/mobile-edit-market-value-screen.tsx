@@ -1,5 +1,6 @@
 "use client";
 
+import { useToastErrorState } from "@/hooks/use-toast-error-state";
 import { useEffect, useMemo, useState } from "react";
 import { MobileFieldFlowShell } from "@/components/mobile-field-flow-shell";
 import { AssetBalanceField, AssetDateField } from "@/components/mobile-asset-fields";
@@ -35,7 +36,7 @@ export function MobileEditMarketValueScreen({
 
   const [valueDate, setValueDate] = useState(todayKey);
   const [amountStr, setAmountStr] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useToastErrorState();
   const [saving, setSaving] = useState(false);
 
   const existingForDate = useMemo(

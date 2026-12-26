@@ -22,12 +22,12 @@ import {
   AUTH_PRIMARY_STYLE,
 } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
+import { useToast } from "@/components/ui/toast";
 import {
   ACCENT,
   ACCENT_FILL_LIGHT,
   ACTIVE_TEXT_DARK,
   BACKGROUND_DT,
-  RED,
   SIDEBAR_TEXT_INACTIVE,
 } from "@/lib/colors";
 import { AppLoadingScreen } from "@/components/app-loading-screen";
@@ -107,15 +107,17 @@ function PermissionBlock({
 function McpOAuthConsentInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const toast = useToast();
   const sessionId = searchParams.get("session")?.trim() || "";
 
   const [ctx, setCtx] = useState<McpOAuthContext | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [bootFailed, setBootFailed] = useState(false);
   const [busy, setBusy] = useState<"approve" | "deny" | "switch" | null>(null);
 
   useEffect(() => {
     if (!sessionId) {
-      setError("Нет параметра session");
+      setBootFailed(true);
+      toast.error({ title: "Некорректная ссылка", text: "Нет параметра session." });
       return;
     }
     let cancelled = false;
@@ -130,50 +132,58 @@ function McpOAuthConsentInner() {
         setCtx(data);
       } catch (e) {
         if (!cancelled) {
-          setError(e instanceof Error ? e.message : "Не удалось открыть сессию");
+          setBootFailed(true);
+          toast.error({
+            title: "Не удалось открыть сессию",
+            text: e instanceof Error ? e.message : "Попробуйте запросить доступ ещё раз.",
+          });
         }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [sessionId, router]);
+  }, [sessionId, router, toast]);
 
   async function decide(decision: "approve" | "deny") {
     if (!sessionId) return;
     setBusy(decision);
-    setError(null);
     try {
       const redirectUrl = await decideMcpOAuthConsent(sessionId, decision);
       window.location.href = redirectUrl;
     } catch (e) {
       setBusy(null);
-      setError(e instanceof Error ? e.message : "Не удалось завершить авторизацию");
+      toast.error({
+        title: "Не удалось завершить авторизацию",
+        text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+      });
     }
   }
 
   async function switchAccount() {
     if (!sessionId) return;
     setBusy("switch");
-    setError(null);
     try {
       await detachMcpOAuthSession(sessionId);
       await signOut({ redirect: false });
       router.replace(`/oauth/mcp?session=${encodeURIComponent(sessionId)}&switch=1`);
     } catch (e) {
       setBusy(null);
-      setError(e instanceof Error ? e.message : "Не удалось сменить аккаунт");
+      toast.error({
+        title: "Не удалось сменить аккаунт",
+        text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+      });
     }
   }
 
-  if (error && !ctx) {
+  if (bootFailed && !ctx) {
     return (
       <AuthShell>
         <h2 className="text-center text-2xl font-semibold leading-none text-white md:text-4xl md:font-bold">
-          Ошибка
+          Не удалось открыть запрос доступа
         </h2>
         <p className="text-center text-sm" style={{ color: SIDEBAR_TEXT_INACTIVE }}>
-          {error}
+          Запросите новую ссылку из нейросети и попробуйте снова.
         </p>
       </AuthShell>
     );
@@ -252,17 +262,6 @@ function McpOAuthConsentInner() {
             неподтверждённом статусе, пока вы их не подтвердите.
           </p>
         </PermissionBlock>
-      )}
-
-      {error && (
-        <div
-          className="w-full rounded-lg px-4 py-3 text-center"
-          style={{ backgroundColor: ACCENT_FILL_LIGHT }}
-        >
-          <p className="text-sm" style={{ color: RED }}>
-            {error}
-          </p>
-        </div>
       )}
 
       <div className="flex w-full flex-col gap-2">

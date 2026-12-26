@@ -2,9 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { CabinetSettingAction, CabinetSettingTile } from "@/components/cabinet-setting-tile";
+import { useToast } from "@/components/ui/toast";
 import { AuthApiError, requestPasswordReset } from "@/lib/auth-api";
 import { formatWaitTime } from "@/lib/wait-time";
-import { ACTIVE_TEXT_DARK, RED } from "@/lib/colors";
 
 export function CabinetPasswordCard({
   email,
@@ -15,10 +15,9 @@ export function CabinetPasswordCard({
   emailVerified?: boolean;
   mode?: "add" | "change";
 }) {
+  const toast = useToast();
   const [isSending, setIsSending] = useState(false);
   const [cooldown, setCooldown] = useState(0);
-  const [linkRequested, setLinkRequested] = useState(false);
-  const [error, setError] = useState("");
   const canSend = Boolean(email && emailVerified);
   const adding = mode === "add";
 
@@ -31,18 +30,21 @@ export function CabinetPasswordCard({
   async function sendLink() {
     if (!email || !canSend || isSending || cooldown > 0) return;
     setIsSending(true);
-    setLinkRequested(false);
-    setError("");
     try {
       const result = await requestPasswordReset(email);
-      setLinkRequested(true);
+      toast.info({
+        title: adding ? "Ссылка отправлена" : "Письмо отправлено",
+        text: adding
+          ? `Отправили на ${email} ссылку для создания пароля.`
+          : "На указанный адрес электронной почты направлено письмо с инструкциями по изменению пароля.",
+      });
       setCooldown(result.retry_after_seconds ?? 60);
     } catch (cause) {
       if (cause instanceof AuthApiError) {
-        setError(cause.message);
+        toast.error({ title: "Не удалось отправить ссылку", text: cause.message });
         setCooldown(cause.retryAfterSeconds ?? 0);
       } else {
-        setError("Не удалось отправить ссылку. Попробуйте ещё раз.");
+        toast.error({ title: "Не удалось отправить ссылку", text: "Попробуйте ещё раз." });
       }
     } finally {
       setIsSending(false);
@@ -64,14 +66,6 @@ export function CabinetPasswordCard({
             : adding ? "Добавить пароль" : "Изменить пароль"}
         </CabinetSettingAction>
       )}
-    >
-      {linkRequested && (
-        <p role="status" className="text-sm" style={{ color: ACTIVE_TEXT_DARK }}>
-          {adding ? `Отправили на ${email} ссылку для создания пароля.`
-            : "На указанный выше адрес электронной почты направлено письмо с инструкциями по изменению пароля."}
-        </p>
-      )}
-      {error && <p role="alert" className="text-sm" style={{ color: RED }}>{error}</p>}
-    </CabinetSettingTile>
+    />
   );
 }

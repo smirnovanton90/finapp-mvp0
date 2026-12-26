@@ -1,5 +1,6 @@
 "use client";
 
+import { useToastErrorState } from "@/hooks/use-toast-error-state";
 import React, { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { ArrowLeftRight, Plus, Trash2 } from "lucide-react";
@@ -78,7 +79,7 @@ export function BuySellAssetModal({
   const [commissionStr, setCommissionStr] = useState("");
   const [paymentItemId, setPaymentItemId] = useState<number | null>(null);
   const [commissionItemId, setCommissionItemId] = useState<number | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [formError, setFormError] = useToastErrorState();
   const [loading, setLoading] = useState(false);
   const [categories, setCategories] = useState<CategoryNode[] | null>(null);
   const [bondAccintCents, setBondAccintCents] = useState<number | null>(null);

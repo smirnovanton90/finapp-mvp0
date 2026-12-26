@@ -4,6 +4,7 @@ import * as React from "react";
 import { FileUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { useToast } from "@/components/ui/toast";
 import { resetAllUserData } from "@/lib/api";
 import {
   parseExportCsv,
@@ -113,12 +114,11 @@ export function RestoreFromBackupModal({
   onOpenChange,
   onSuccess,
 }: RestoreFromBackupModalProps) {
+  const toast = useToast();
   const [step, setStep] = React.useState<1 | 2>(1);
   const [selectedFile, setSelectedFile] = React.useState<File | null>(null);
   const [parsedData, setParsedData] = React.useState<ParsedExport | null>(null);
-  const [parseError, setParseError] = React.useState<string | null>(null);
   const [restoring, setRestoring] = React.useState(false);
-  const [restoreError, setRestoreError] = React.useState<string | null>(null);
   const [importStageKey, setImportStageKey] = React.useState<string | null>(null);
   const [importCurrent, setImportCurrent] = React.useState(0);
   const [importTotal, setImportTotal] = React.useState(0);
@@ -128,8 +128,6 @@ export function RestoreFromBackupModal({
     setStep(1);
     setSelectedFile(null);
     setParsedData(null);
-    setParseError(null);
-    setRestoreError(null);
     setImportStageKey(null);
     setImportCurrent(0);
     setImportTotal(0);
@@ -145,11 +143,9 @@ export function RestoreFromBackupModal({
     const file = e.target.files?.[0];
     setSelectedFile(file ?? null);
     setParsedData(null);
-    setParseError(null);
-    setRestoreError(null);
     if (!file) return;
     if (!file.name.toLowerCase().endsWith(".csv")) {
-      setParseError("Выберите файл в формате .csv");
+      toast.error({ title: "Проверьте файл", text: "Выберите файл в формате .csv" });
       return;
     }
     file
@@ -158,19 +154,27 @@ export function RestoreFromBackupModal({
         try {
           const parsed = parseExportCsv(text);
           if (!hasExportData(parsed)) {
-            setParseError("В файле не найдено данных для восстановления.");
+            toast.error({
+              title: "Проверьте файл",
+              text: "В файле не найдено данных для восстановления.",
+            });
             setParsedData(null);
             return;
           }
           setParsedData(parsed);
-          setParseError(null);
         } catch (err) {
-          setParseError(err instanceof Error ? err.message : "Не удалось прочитать файл.");
+          toast.error({
+            title: "Не удалось прочитать файл",
+            text: err instanceof Error ? err.message : "Попробуйте другой файл.",
+          });
           setParsedData(null);
         }
       })
       .catch((err) => {
-        setParseError(err instanceof Error ? err.message : "Не удалось прочитать файл.");
+        toast.error({
+          title: "Не удалось прочитать файл",
+          text: err instanceof Error ? err.message : "Попробуйте другой файл.",
+        });
         setParsedData(null);
       });
   };
@@ -181,7 +185,6 @@ export function RestoreFromBackupModal({
 
   const handleBack = () => {
     setStep(1);
-    setRestoreError(null);
   };
 
   const handleRestore = async () => {
@@ -198,13 +201,13 @@ export function RestoreFromBackupModal({
         if (item.comment) parts.push(`комментарий: ${item.comment}`);
         return parts.join(", ");
       });
-      setRestoreError(
-        `В файле есть переводы без связанного актива (счёт «Куда» отсутствует или не входит в файл). Исправьте файл или удалите эти записи.\n\n${lines.join("\n")}`
-      );
+      toast.error({
+        title: "Проверьте файл",
+        text: `В файле есть переводы без связанного актива (счёт «Куда» отсутствует или не входит в файл). Исправьте файл или удалите эти записи.\n\n${lines.join("\n")}`,
+      });
       return;
     }
     setRestoring(true);
-    setRestoreError(null);
     setImportStageKey(null);
     setImportCurrent(0);
     setImportTotal(0);
@@ -220,20 +223,30 @@ export function RestoreFromBackupModal({
         setImportTotal(p.total);
       });
       if (!result.success) {
-        setRestoreError(result.error ?? "Ошибка импорта.");
+        toast.error({
+          title: "Не удалось восстановить данные",
+          text: result.error ?? "Попробуйте ещё раз.",
+        });
         setRestoring(false);
         return;
       }
+      toast.success({
+        title: "Данные восстановлены",
+        text: "Данные из резервной копии успешно загружены.",
+      });
       onSuccess?.();
       onOpenChange(false);
     } catch (err) {
-      setRestoreError(err instanceof Error ? err.message : "Ошибка восстановления.");
+      toast.error({
+        title: "Не удалось восстановить данные",
+        text: err instanceof Error ? err.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setRestoring(false);
     }
   };
 
-  const canGoNext = step === 1 && selectedFile && parsedData && !parseError;
+  const canGoNext = step === 1 && selectedFile && parsedData;
 
   return (
     <Dialog
@@ -286,12 +299,7 @@ export function RestoreFromBackupModal({
                     {selectedFile ? selectedFile.name : "Нажмите, чтобы выбрать файл .csv"}
                   </span>
                 </button>
-                {parseError && (
-                  <p className="text-sm" style={{ color: "#FB4C4F" }}>
-                    {parseError}
-                  </p>
-                )}
-                {parsedData && !parseError && (
+                {parsedData && (
                   <p className="text-xs opacity-80">{formatCounts(parsedData)}</p>
                 )}
               </div>
@@ -381,14 +389,6 @@ export function RestoreFromBackupModal({
                     })}
                   </div>
                 </>
-              )}
-              {restoreError && (
-                <p
-                  className="text-sm mt-3 overflow-auto max-h-48 whitespace-pre-line"
-                  style={{ color: "#FB4C4F" }}
-                >
-                  {restoreError}
-                </p>
               )}
             </>
           )}

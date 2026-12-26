@@ -22,14 +22,14 @@ type BudgetHistoryCardProps = {
   period: BudgetPeriod;
   periods: BudgetHistoryPeriod[];
   isIncome: boolean;
-  error?: string | null;
+  unavailable?: boolean;
 };
 
 export function BudgetHistoryCard({
   period,
   periods,
   isIncome,
-  error,
+  unavailable = false,
 }: BudgetHistoryCardProps) {
   const tone = isIncome ? "income" : "expense";
 
@@ -41,9 +41,9 @@ export function BudgetHistoryCard({
       <h2 className="text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
         История
       </h2>
-      {error ? (
+      {unavailable ? (
         <p className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-          {error}
+          История недоступна
         </p>
       ) : periods.length === 0 ? (
         <p className="text-sm font-normal" style={{ color: PLACEHOLDER_COLOR_DARK }}>

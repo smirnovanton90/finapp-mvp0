@@ -6,6 +6,7 @@ import { TimezoneProvider } from "@/components/timezone-context";
 import { OnboardingProvider } from "@/components/onboarding-context";
 import { SidebarProvider } from "@/components/ui/sidebar-context";
 import { ThemeProvider } from "@/components/theme-provider";
+import { ToastProvider } from "@/components/ui/toast";
 import { ImageCacheWarmup } from "@/components/image-cache-warmup";
 import { ChatUnreadProvider } from "@/components/chat-unread-context";
 import { PageTransitionVeil } from "@/components/page-transition-veil";
@@ -14,19 +15,21 @@ export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <SessionProvider refetchOnWindowFocus={false}>
       <ThemeProvider>
-        <SidebarProvider>
-          <AccountingStartProvider>
-            <TimezoneProvider>
-              <OnboardingProvider>
-                <ChatUnreadProvider>
-                  {children}
-                  <ImageCacheWarmup />
-                  <PageTransitionVeil />
-                </ChatUnreadProvider>
-              </OnboardingProvider>
-            </TimezoneProvider>
-          </AccountingStartProvider>
-        </SidebarProvider>
+        <ToastProvider>
+          <SidebarProvider>
+            <AccountingStartProvider>
+              <TimezoneProvider>
+                <OnboardingProvider>
+                  <ChatUnreadProvider>
+                    {children}
+                    <ImageCacheWarmup />
+                    <PageTransitionVeil />
+                  </ChatUnreadProvider>
+                </OnboardingProvider>
+              </TimezoneProvider>
+            </AccountingStartProvider>
+          </SidebarProvider>
+        </ToastProvider>
       </ThemeProvider>
     </SessionProvider>
   );

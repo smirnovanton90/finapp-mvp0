@@ -1,5 +1,6 @@
 "use client";
 
+import { useToastErrorState } from "@/hooks/use-toast-error-state";
 import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
 import {
   Fragment,
@@ -34,6 +35,7 @@ import {
 } from "@/lib/timezone";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { useSidebar } from "@/components/ui/sidebar-context";
+import { useToast } from "@/components/ui/toast";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
 import { cn } from "@/lib/utils";
 import {
@@ -2058,6 +2060,7 @@ function TransactionsView({
 }: {
   view?: TransactionsViewMode;
 }) {
+  const toast = useToast();
   const { data: session } = useSession();
   const [createCategoryOpen, setCreateCategoryOpen] = useState(false);
   const [createCounterpartyOpen, setCreateCounterpartyOpen] = useState(false);
@@ -2263,7 +2266,6 @@ function TransactionsView({
   const [banks, setBanks] = useState<BankOut[]>([]);
   const [counterparties, setCounterparties] = useState<CounterpartyOut[]>([]);
   const [counterpartyLoading, setCounterpartyLoading] = useState(false);
-  const [counterpartyError, setCounterpartyError] = useState<string | null>(null);
   const [txs, setTxs] = useState<TransactionOut[]>([]);
   const [txCursor, setTxCursor] = useState<string | null>(null);
   const [hasMoreTxs, setHasMoreTxs] = useState(false);
@@ -2271,8 +2273,7 @@ function TransactionsView({
   const [fxRatesByDate, setFxRatesByDate] = useState<Record<string, FxRateOut[]>>({});
   const [loading, setLoading] = useState(false);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [formError, setFormError] = useToastErrorState();
   const [dialogMode, setDialogMode] = useState<
     "create" | "edit" | "bulk-edit" | null
   >(null);
@@ -2489,10 +2490,6 @@ function TransactionsView({
   const [isQrCodeLoading, setIsQrCodeLoading] = useState(false);
   const qrCodeInputRef = useRef<HTMLInputElement>(null);
   const [receiptRecognizing, setReceiptRecognizing] = useState(false);
-  const [receiptMessage, setReceiptMessage] = useState<{
-    type: "success" | "suggest_create";
-    inn?: string;
-  } | null>(null);
   const receiptToolbarInputRef = useRef<HTMLInputElement>(null);
   /** На мобильной: меню выбора типа добавления (Простая транзакция / Погашение кредита / Долг / Чек) по нажатию "+". */
   const [mobileAddMenuOpen, setMobileAddMenuOpen] = useState(false);
@@ -2535,10 +2532,10 @@ function TransactionsView({
       const data = await fetchCategories();
       setCategoryNodes(data);
     } catch (err: unknown) {
-      const msg = err && typeof err === "object" && "message" in err ? String((err as { message: string }).message) : "Не удалось загрузить категории.";
-      setError(msg);
+      const msg = err && typeof err === "object" && "message" in err ? String((err as { message: string }).message) : "Попробуйте ещё раз.";
+      toast.error({ title: "Не удалось загрузить категории", text: msg });
     }
-  }, []);
+  }, [toast]);
 
   useEffect(() => {
     let cancelled = false;
@@ -2548,13 +2545,16 @@ function TransactionsView({
       })
       .catch((err: any) => {
         if (!cancelled) {
-          setError(err?.message ?? "Не удалось загрузить категории.");
+          toast.error({
+            title: "Не удалось загрузить категории",
+            text: err?.message ?? "Попробуйте ещё раз.",
+          });
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [setError]);
+  }, [toast]);
 
   useEffect(() => {
     let cancelled = false;
@@ -3177,7 +3177,6 @@ function TransactionsView({
     setComment("");
     setRelatedItemId(null);
     setAssetLinkType(null);
-    setReceiptMessage(null);
     setDebtSettlementMode("existing");
     setDebtSettlementItemId(null);
     setDebtSettlementNewName("");
@@ -3194,7 +3193,6 @@ function TransactionsView({
     setBulkEditBaseline(null);
     setIsBulkEditConfirmOpen(false);
     setIsBulkEditing(false);
-    setReceiptMessage(null);
     setSplitEnabled(false);
     setSplitParts([]);
     setSplitSectionOpen(false);
@@ -3378,7 +3376,6 @@ function TransactionsView({
     }
     setReceiptRecognizing(true);
     setFormError(null);
-    setReceiptMessage(null);
     try {
       const [qrSettled, ocrSettled] = await Promise.allSettled([
         decodeQRCode(file).then((raw) => parseReceiptQR(raw)),
@@ -3410,11 +3407,26 @@ function TransactionsView({
       if (ocrResult) {
         if (ocrResult.counterparty) {
           setCounterpartyId(ocrResult.counterparty.id);
-          setReceiptMessage({ type: "success" });
+          toast.success({
+            title: "Чек распознан",
+            text: "Контрагент по чеку выбран.",
+          });
           const fresh = await fetchCounterparties();
           setCounterparties(fresh);
         } else if (ocrResult.inn) {
-          setReceiptMessage({ type: "suggest_create", inn: ocrResult.inn });
+          const inn = ocrResult.inn;
+          toast.info({
+            title: "Контрагент не найден",
+            text: `По чеку определён ИНН ${inn}.`,
+            action: (
+              <Link
+                href={`/counterparties?create=1&inn=${encodeURIComponent(inn)}`}
+                className="text-[13px] font-semibold text-[#B7A8FF] underline underline-offset-2 hover:text-white"
+              >
+                Создать контрагента
+              </Link>
+            ),
+          });
         } else if (!qrData) {
           setFormError("На изображении не удалось определить ИНН контрагента. Попробуйте более чёткое фото чека.");
         }
@@ -3437,7 +3449,10 @@ function TransactionsView({
       const receiptData = parseReceiptQR(qrData);
       
       if (!receiptData) {
-        alert("Не удалось распарсить данные из QR-кода. Убедитесь, что это QR-код чека ФНС.");
+        toast.error({
+          title: "Не удалось распознать QR-код",
+          text: "Убедитесь, что это QR-код чека ФНС.",
+        });
         setIsQrCodeLoading(false);
         if (qrCodeInputRef.current) {
           qrCodeInputRef.current.value = "";
@@ -3485,7 +3500,10 @@ function TransactionsView({
         qrCodeInputRef.current.value = "";
       }
     } catch (error: any) {
-      alert(error?.message ?? "Не удалось обработать QR-код.");
+      toast.error({
+        title: "Не удалось обработать QR-код",
+        text: error?.message ?? "Попробуйте ещё раз.",
+      });
       if (qrCodeInputRef.current) {
         qrCodeInputRef.current.value = "";
       }
@@ -3957,7 +3975,6 @@ function TransactionsView({
       return;
     }
     setConfirmingTxId(tx.id);
-    setError(null);
     try {
       const updated = await updateTransactionStatus(tx.id, "CONFIRMED");
       setTxs((prev) => {
@@ -3977,8 +3994,12 @@ function TransactionsView({
           return next;
         });
       }
+      toast.success({ title: "Транзакция подтверждена", text: "Статус изменён на «Подтверждена»." });
     } catch (e: any) {
-      setError(e?.message ?? "Не удалось подтвердить транзакцию.");
+      toast.error({
+        title: "Не удалось подтвердить транзакцию",
+        text: e?.message ?? "Попробуйте ещё раз.",
+      });
     } finally {
       setConfirmingTxId(null);
     }
@@ -3994,7 +4015,6 @@ function TransactionsView({
       return;
     }
     setSkippingTxId(tx.id);
-    setError(null);
     try {
       const updated = await skipPlannedTransaction(tx.id);
       setTxs((prev) =>
@@ -4002,8 +4022,15 @@ function TransactionsView({
           item.id === tx.id ? { ...item, status: updated.status } : item
         )
       );
+      toast.info({
+        title: "Плановая транзакция пропущена",
+        text: "Транзакция закрыта без платежа.",
+      });
     } catch (e: any) {
-      setError(e?.message ?? "Не удалось закрыть плановую транзакцию без платежа.");
+      toast.error({
+        title: "Не удалось пропустить транзакцию",
+        text: e?.message ?? "Попробуйте ещё раз.",
+      });
     } finally {
       setSkippingTxId(null);
     }
@@ -4339,7 +4366,6 @@ function TransactionsView({
   const handleBulkConfirm = async () => {
     if (selectedConfirmableIds.length === 0) return;
     setIsBulkConfirming(true);
-    setError(null);
     const idsToConfirm = [...selectedConfirmableIds];
     try {
       const results = await Promise.allSettled(
@@ -4377,10 +4403,21 @@ function TransactionsView({
       }
 
       if (hasErrors) {
-        setError("Не удалось подтвердить часть выбранных транзакций.");
+        toast.error({
+          title: "Подтверждено не всё",
+          text: "Не удалось подтвердить часть выбранных транзакций.",
+        });
+      } else if (confirmedIds.size > 0) {
+        toast.success({
+          title: "Транзакции подтверждены",
+          text: `Подтверждено транзакций: ${confirmedIds.size}.`,
+        });
       }
     } catch (e: any) {
-      setError(e?.message ?? "Не удалось подтвердить выбранные транзакции.");
+      toast.error({
+        title: "Не удалось подтвердить транзакции",
+        text: e?.message ?? "Попробуйте ещё раз.",
+      });
     } finally {
       setIsBulkConfirming(false);
     }
@@ -4618,11 +4655,12 @@ function TransactionsView({
       });
       setItems(itemsData);
     } catch (e: any) {
-      setError(
-        e?.message ?? "گ?گç ‘?گ?г?г>г?‘?‘? гْгّг?‘?‘?гْгٌ‘'‘? ‘'‘?гّг?гْгّгَ‘إгٌгٌ."
-      );
+      toast.error({
+        title: "Не удалось загрузить активы",
+        text: e?.message ?? "Попробуйте обновить страницу.",
+      });
     }
-  }, []);
+  }, [toast]);
 
   const loadItemTransactionCounts = useCallback(async () => {
     try {
@@ -4658,18 +4696,18 @@ function TransactionsView({
 
   const loadCounterparties = useCallback(async () => {
     setCounterpartyLoading(true);
-    setCounterpartyError(null);
     try {
       const counterpartiesData = await fetchCounterparties({ include_deleted: true });
       setCounterparties(counterpartiesData);
     } catch (e: any) {
-      setCounterpartyError(
-        e?.message ?? "Не удалось загрузить контрагентов."
-      );
+      toast.error({
+        title: "Не удалось загрузить контрагентов",
+        text: e?.message ?? "Попробуйте ещё раз.",
+      });
     } finally {
       setCounterpartyLoading(false);
     }
-  }, []);
+  }, [toast]);
 
   const loadTransactions = useCallback(
     async ({
@@ -4698,7 +4736,6 @@ function TransactionsView({
         setLoading(true);
         setIsInitialLoading(true);
       }
-      setError(null);
       try {
         const useNoPagination = hasAnyFilter && showAllFiltered && !append;
         const page = await fetchTransactionsPage({
@@ -4712,9 +4749,10 @@ function TransactionsView({
         setHasMoreTxs(useNoPagination ? false : page.has_more);
       } catch (e: any) {
         if (requestId !== txRequestIdRef.current) return;
-        setError(
-          e?.message ?? "г?гç ‘?г?гّг>г?‘?‘? гْгّг?‘?‘?гْгٌ‘'‘? ‘'‘?гّг?гْгّгَ‘إгٌгٌ."
-        );
+        toast.error({
+          title: "Не удалось загрузить транзакции",
+          text: e?.message ?? "Попробуйте обновить страницу.",
+        });
       } finally {
         if (requestId !== txRequestIdRef.current) return;
         if (append) {
@@ -4725,7 +4763,7 @@ function TransactionsView({
         }
       }
     },
-    [session, txQuery, hasAnyFilter, showAllFiltered]
+    [session, txQuery, hasAnyFilter, showAllFiltered, toast]
   );
 
   const refreshAfterMutation = useCallback(async () => {
@@ -5435,16 +5473,18 @@ function TransactionsView({
   const handleRestoreTransaction = async (id: number) => {
     if (isDeleting) return;
     setIsDeleting(true);
-    setError(null);
     try {
       await restoreTransaction(id);
       await loadAll();
+      toast.success({ title: "Транзакция восстановлена", text: "Транзакция снова активна." });
     } catch (e: unknown) {
-      setError(
-        e && typeof e === "object" && "message" in e
-          ? String((e as { message: string }).message)
-          : "Не удалось восстановить транзакцию."
-      );
+      toast.error({
+        title: "Не удалось восстановить транзакцию",
+        text:
+          e && typeof e === "object" && "message" in e
+            ? String((e as { message: string }).message)
+            : "Попробуйте ещё раз.",
+      });
     } finally {
       setIsDeleting(false);
     }
@@ -5884,8 +5924,6 @@ function TransactionsView({
         isCollapsed ? "pl-0" : "pl-0"
       )}
     >
-      {error && <div className="mb-4 text-sm text-red-600">{error}</div>}
-
       {mounted && typeof document !== "undefined" && (() => {
         const el = document.getElementById(filtersSlotId);
         return el
@@ -7120,7 +7158,6 @@ function TransactionsView({
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <FormField
                           label="Где платите"
-                          error={counterpartyError ?? undefined}
                           inlineLabel
                           icon={<User className="h-5 w-5" />}
                         >
@@ -7159,7 +7196,6 @@ function TransactionsView({
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <FormField
                           label="Кто платит"
-                          error={counterpartyError ?? undefined}
                           inlineLabel
                           icon={<User className="h-5 w-5" />}
                         >
@@ -7204,7 +7240,6 @@ function TransactionsView({
                                 : "Кто платит"
                               : "Контрагент"
                           }
-                          error={counterpartyError ?? undefined}
                           inlineLabel
                           icon={<User className="h-5 w-5" />}
                         >
@@ -7219,26 +7254,6 @@ function TransactionsView({
                             apiBase={API_BASE}
                             onAddCounterparty={onAddCounterpartyMain}
                           />
-                          {receiptMessage && !isDebts && (
-                            <div className="flex flex-wrap items-center gap-2">
-                              {receiptMessage.type === "success" && (
-                                <span className="text-sm" style={{ color: GREEN }}>
-                                  Контрагент по чеку выбран.
-                                </span>
-                              )}
-                              {receiptMessage.type === "suggest_create" && receiptMessage.inn && (
-                                <span className="text-sm text-muted-foreground">
-                                  По чеку определён ИНН {receiptMessage.inn}. Контрагент не найден.{" "}
-                                  <Link
-                                    href={`/counterparties?create=1&inn=${encodeURIComponent(receiptMessage.inn)}`}
-                                    className="font-medium text-violet-600 hover:underline"
-                                  >
-                                    Создать контрагента
-                                  </Link>
-                                </span>
-                              )}
-                            </div>
-                          )}
                         </FormField>
                       </>
                     )}
@@ -8387,9 +8402,14 @@ function TransactionsView({
             }
             await loadAll();
           } catch (e: unknown) {
-            setError(e && typeof e === "object" && "message" in e ? String((e as { message: string }).message) : "Не удалось отменить разделение.");
+            toast.error({
+              title: "Не удалось отменить разделение",
+              text:
+                e && typeof e === "object" && "message" in e
+                  ? String((e as { message: string }).message)
+                  : "Попробуйте ещё раз.",
+            });
             setUnsplitConfirmTxId(null);
-            throw e;
           } finally {
             setUnsplitLoading(false);
           }
@@ -8420,10 +8440,18 @@ function TransactionsView({
             });
             setDeleteIds(null);
             await loadAll();
+            toast.success({
+              title: idsToDelete.length > 1 ? "Транзакции удалены" : "Транзакция удалена",
+              text: idsToDelete.length > 1
+                ? "Выбранные транзакции перемещены в удалённые."
+                : "Транзакция перемещена в удалённые.",
+            });
           } catch (e: any) {
-            setError(e?.message ?? "Не удалось удалить транзакции.");
+            toast.error({
+              title: "Не удалось удалить транзакции",
+              text: e?.message ?? "Попробуйте ещё раз.",
+            });
             setDeleteIds(null);
-            throw e;
           } finally {
             setIsDeleting(false);
           }

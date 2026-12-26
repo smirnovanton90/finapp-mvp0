@@ -8,7 +8,8 @@ import { AuthOtpInput } from "@/components/auth-otp-input";
 import { Mail3D } from "@/components/mail-3d";
 import { Button } from "@/components/ui/button";
 import { TextField } from "@/components/ui/form-field";
-import { ACCENT_FILL_LIGHT_SOLID, ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK, RED, RED_FILL } from "@/lib/colors";
+import { useToast } from "@/components/ui/toast";
+import { ACCENT_FILL_LIGHT_SOLID, ACTIVE_TEXT_DARK, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
 import { AuthApiError, confirmEmailChange, requestEmailChangeCode, requestPasswordReset } from "@/lib/auth-api";
 import { isValidEmail, normalizeEmail } from "@/lib/auth-validation";
 import { formatWaitTime } from "@/lib/wait-time";
@@ -23,19 +24,15 @@ export function CabinetEmailCard({
   profile: UserMeOut;
   onUpdated: (user: UserMeOut) => void;
 }) {
+  const toast = useToast();
   const [mode, setMode] = useState<Mode>("idle");
   const [newEmail, setNewEmail] = useState("");
   const [currentPassword, setCurrentPassword] = useState("");
   const [code, setCode] = useState("");
-  const [info, setInfo] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [passwordCooldown, setPasswordCooldown] = useState(0);
-  const [passwordRequested, setPasswordRequested] = useState(false);
-  const [passwordError, setPasswordError] = useState<string | null>(null);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -63,18 +60,21 @@ export function CabinetEmailCard({
   async function handleSendPasswordLink() {
     if (!profile.email || !canSendPasswordLink || passwordBusy || passwordCooldown > 0) return;
     setPasswordBusy(true);
-    setPasswordRequested(false);
-    setPasswordError(null);
     try {
       const result = await requestPasswordReset(profile.email);
-      setPasswordRequested(true);
+      toast.info({
+        title: hasPassword ? "Письмо отправлено" : "Ссылка отправлена",
+        text: hasPassword
+          ? `На ${profile.email} направлено письмо с инструкциями по изменению пароля.`
+          : `Отправили на ${profile.email} ссылку для создания пароля.`,
+      });
       setPasswordCooldown(result.retry_after_seconds ?? 60);
     } catch (cause) {
       if (cause instanceof AuthApiError) {
-        setPasswordError(cause.message);
+        toast.error({ title: "Не удалось отправить ссылку", text: cause.message });
         setPasswordCooldown(cause.retryAfterSeconds ?? 0);
       } else {
-        setPasswordError("Не удалось отправить ссылку. Попробуйте ещё раз.");
+        toast.error({ title: "Не удалось отправить ссылку", text: "Попробуйте ещё раз." });
       }
     } finally {
       setPasswordBusy(false);
@@ -86,38 +86,37 @@ export function CabinetEmailCard({
     setNewEmail("");
     setCurrentPassword("");
     setCode("");
-    setInfo(null);
-    setError(null);
     setCooldown(0);
   }
 
   async function handleRequest(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError(null);
-    setSuccess(null);
     const normalizedEmail = normalizeEmail(newEmail);
     if (!isValidEmail(normalizedEmail)) {
-      setError("Введите корректный адрес электронной почты");
+      toast.error({ title: "Проверьте данные", text: "Введите корректный адрес электронной почты" });
       return;
     }
     if (!addingVkEmail && !currentPassword) {
-      setError("Введите текущий пароль");
+      toast.error({ title: "Проверьте данные", text: "Введите текущий пароль" });
       return;
     }
     setIsSubmitting(true);
     try {
       const result = await requestEmailChangeCode(normalizedEmail, currentPassword);
       setNewEmail(normalizedEmail);
-      setInfo(result.message);
+      toast.info({
+        title: "Код отправлен",
+        text: result.message || "Мы отправили код подтверждения.",
+      });
       setCode("");
       setCooldown(result.retry_after_seconds ?? 60);
       setMode("code");
     } catch (cause) {
       if (cause instanceof AuthApiError) {
-        setError(cause.message);
+        toast.error({ title: "Не удалось отправить код", text: cause.message });
         if (cause.retryAfterSeconds) setCooldown(cause.retryAfterSeconds);
       } else {
-        setError("Не удалось отправить код. Попробуйте ещё раз.");
+        toast.error({ title: "Не удалось отправить код", text: "Попробуйте ещё раз." });
       }
     } finally {
       setIsSubmitting(false);
@@ -126,19 +125,21 @@ export function CabinetEmailCard({
 
   async function handleResend() {
     if (cooldown > 0 || isSubmitting) return;
-    setError(null);
     setIsSubmitting(true);
     try {
       const result = await requestEmailChangeCode(newEmail, currentPassword);
-      setInfo(result.message);
+      toast.info({
+        title: "Код отправлен повторно",
+        text: result.message || "Мы отправили новый код подтверждения.",
+      });
       setCooldown(result.retry_after_seconds ?? 60);
       setCode("");
     } catch (cause) {
       if (cause instanceof AuthApiError) {
-        setError(cause.message);
+        toast.error({ title: "Не удалось отправить код", text: cause.message });
         if (cause.retryAfterSeconds) setCooldown(cause.retryAfterSeconds);
       } else {
-        setError("Не удалось отправить код. Попробуйте ещё раз.");
+        toast.error({ title: "Не удалось отправить код", text: "Попробуйте ещё раз." });
       }
     } finally {
       setIsSubmitting(false);
@@ -147,9 +148,8 @@ export function CabinetEmailCard({
 
   async function handleConfirm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError(null);
     if (!/^\d{6}$/.test(code)) {
-      setError("Введите шестизначный код из письма");
+      toast.error({ title: "Проверьте код", text: "Введите шестизначный код из письма" });
       return;
     }
     setIsSubmitting(true);
@@ -158,10 +158,12 @@ export function CabinetEmailCard({
       const updated = await fetchUserMe();
       onUpdated(updated);
       resetFlow();
-      setSuccess("Почта изменена.");
-      window.setTimeout(() => setSuccess(null), 4000);
+      toast.success({ title: "Почта изменена", text: "Новый адрес электронной почты сохранён." });
     } catch (cause) {
-      setError(cause instanceof AuthApiError ? cause.message : "Не удалось подтвердить код. Попробуйте ещё раз.");
+      toast.error({
+        title: "Не удалось подтвердить почту",
+        text: cause instanceof AuthApiError ? cause.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setIsSubmitting(false);
     }
@@ -213,8 +215,6 @@ export function CabinetEmailCard({
               style={AUTH_PRIMARY_STYLE}
               className="h-11 w-full shrink-0 rounded-lg border-0 px-5 text-sm sm:w-auto"
               onClick={() => {
-                setSuccess(null);
-                setError(null);
                 setMode("form");
               }}
             >
@@ -239,33 +239,6 @@ export function CabinetEmailCard({
           )}
         </div>
       </div>
-
-      {passwordRequested && (
-        <p role="status" className="text-sm" style={{ color: ACTIVE_TEXT_DARK }}>
-          {hasPassword
-            ? `На ${profile.email} направлено письмо с инструкциями по изменению пароля.`
-            : `Отправили на ${profile.email} ссылку для создания пароля.`}
-        </p>
-      )}
-      {passwordError && (
-        <p role="alert" className="text-sm" style={{ color: RED }}>{passwordError}</p>
-      )}
-      {success && (
-        <div
-          className="rounded-md border p-3 text-sm"
-          style={{ color: "#34D399", backgroundColor: "rgba(52, 211, 153, 0.08)", borderColor: "rgba(52, 211, 153, 0.3)" }}
-        >
-          {success}
-        </div>
-      )}
-      {error && (
-        <div
-          className="rounded-md border p-3 text-sm"
-          style={{ color: RED, backgroundColor: RED_FILL, borderColor: "rgba(251, 76, 79, 0.3)" }}
-        >
-          {error}
-        </div>
-      )}
 
       {mode === "form" && (
         <form className="grid gap-4" onSubmit={handleRequest}>
@@ -310,7 +283,7 @@ export function CabinetEmailCard({
       {mode === "code" && (
         <form className="grid gap-4" onSubmit={handleConfirm}>
           <p className="text-sm leading-relaxed" style={{ color: PLACEHOLDER_COLOR_DARK }}>
-            {info ?? "Мы отправили код подтверждения."} Новый адрес:{" "}
+            Мы отправили код подтверждения. Новый адрес:{" "}
             <span className="font-medium" style={{ color: ACTIVE_TEXT_DARK }}>{newEmail}</span>
           </p>
           <div className="grid max-w-[360px] gap-2">
@@ -347,7 +320,6 @@ export function CabinetEmailCard({
               onClick={() => {
                 setMode("form");
                 setCode("");
-                setError(null);
               }}
             >
               Изменить адрес

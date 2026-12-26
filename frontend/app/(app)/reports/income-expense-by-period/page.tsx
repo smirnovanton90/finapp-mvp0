@@ -63,11 +63,13 @@ import { PopularFilterChips } from "@/components/popular-filter-chips";
 import { PeriodRangeSheet } from "@/components/period-range-sheet";
 import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
 import { useSidebar } from "@/components/ui/sidebar-context";
+import { useToast } from "@/components/ui/toast";
 import { FILTER_CHIP_ICON_SRC, QuickFilterChip } from "@/components/quick-filter-chip";
 import {
   REPORT_TABLE_HEADER_BG,
   ReportChartLegend,
   ReportChartReadout,
+  ReportEmptyState,
   ReportFilterChipIcon,
   ReportFilterPortal,
   ReportPage,
@@ -1601,6 +1603,7 @@ const CATEGORY_PLACEHOLDER = "-";
 type CategoryPathOption = { l1: string; l2: string; l3: string };
 
 export default function IncomeExpenseDynamicsPage() {
+  const toast = useToast();
   const { data: session } = useSession();
   const { openFilters } = useSidebar();
   const openFiltersPanel = useOpenReportFilters();
@@ -1615,7 +1618,7 @@ export default function IncomeExpenseDynamicsPage() {
   const [budgetProgress, setBudgetProgress] = useState<BudgetProgress[]>([]);
   const [loading, setLoading] = useState(false);
   const [chartDataLoading, setChartDataLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [periodSheetOpen, setPeriodSheetOpen] = useState(false);
 
   // Chart report settings
@@ -1693,6 +1696,14 @@ export default function IncomeExpenseDynamicsPage() {
   const [chartTxList, setChartTxList] = useState<TransactionOut[]>([]);
   const [chartRatesByDate, setChartRatesByDate] = useState<Record<string, FxRateOut[]>>({});
   const [chartMissingRates, setChartMissingRates] = useState(false);
+
+  useEffect(() => {
+    if (!chartMissingRates) return;
+    toast.warning({
+      title: "Часть операций не учтена",
+      text: "Для части транзакций не удалось получить курс валюты на дату операции.",
+    });
+  }, [chartMissingRates, toast]);
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const [tooltipLeft, setTooltipLeft] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -1717,7 +1728,7 @@ export default function IncomeExpenseDynamicsPage() {
     if (!session) return;
     let active = true;
     setLoading(true);
-    setError(null);
+    setLoadFailed(false);
 
     Promise.all([
       fetchItems({ includeClosed: true, includeArchived: true }),
@@ -1736,11 +1747,14 @@ export default function IncomeExpenseDynamicsPage() {
       })
       .catch((e: unknown) => {
         if (!active) return;
-        setError(
-          e && typeof e === "object" && "message" in e
-            ? String((e as { message: string }).message)
-            : "Не удалось загрузить транзакции и справочник активов."
-        );
+        setLoadFailed(true);
+        toast.error({
+          title: "Не удалось загрузить отчёт",
+          text:
+            e && typeof e === "object" && "message" in e
+              ? String((e as { message: string }).message)
+              : "Попробуйте обновить страницу.",
+        });
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -1749,7 +1763,7 @@ export default function IncomeExpenseDynamicsPage() {
     return () => {
       active = false;
     };
-  }, [session]);
+  }, [session, toast]);
 
   // Sync range dates when history/forecast presets change
   useEffect(() => {
@@ -3882,13 +3896,15 @@ export default function IncomeExpenseDynamicsPage() {
         description="Динамика доходов, расходов и остатка с детализацией по категориям, контрагентам и счетам"
         filterBar={quickFilterBar}
       >
-        {error && (
+        {loadFailed ? (
           <ReportPanel padded>
-            <p className="text-sm" style={{ color: RED }}>
-              {error}
-            </p>
+            <ReportEmptyState
+              report="income-expense-by-period"
+              title="Отчёт недоступен"
+              description="Попробуйте обновить страницу или выбрать другой период."
+            />
           </ReportPanel>
-        )}
+        ) : null}
 
         {chartBusy ? (
           <>
@@ -3908,18 +3924,6 @@ export default function IncomeExpenseDynamicsPage() {
         ) : (
           <>
         <ReportPanel padded>
-          {chartMissingRates && (
-            <div
-              className="mb-4 rounded-[10px] px-4 py-3 text-sm leading-5"
-              style={{
-                backgroundColor: "rgba(255,141,40,0.16)",
-                color: "#FFB15C",
-              }}
-            >
-              Для части транзакций не удалось получить курс валюты на дату операции.
-            </div>
-          )}
-
           <div className="relative w-full min-w-0">
             {!rangeStartKey || !rangeEndKey ? (
               <div
@@ -4378,7 +4382,7 @@ export default function IncomeExpenseDynamicsPage() {
           </div>
         </ReportPanel>
 
-        {chartData.length > 0 && !error ? (
+        {chartData.length > 0 && !loadFailed ? (
           <div className={platesGridClass}>
             {plateMetrics.map((metric) => {
               const values = platePeriodKeys.map((periodKey) =>

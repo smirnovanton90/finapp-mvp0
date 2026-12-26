@@ -1,12 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useToast } from "@/components/ui/toast";
 import { validateCounterpartyImageFile } from "@/lib/counterparty-form";
 
 export type CounterpartyImageField = {
   file: File | null;
   preview: string | null;
-  error: string | null;
   /** Выбрать файл (null — сбросить к исходному изображению). */
   select: (file: File | null) => Promise<void>;
   /** Сбросить состояние; baseUrl — исходное (уже сохранённое) изображение для превью. */
@@ -19,9 +19,9 @@ export type CounterpartyImageField = {
 export function useCounterpartyImageField(
   kind: "logo" | "photo"
 ): CounterpartyImageField {
+  const toast = useToast();
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const baseRef = useRef<string | null>(null);
   const blobRef = useRef<string | null>(null);
 
@@ -39,7 +39,6 @@ export function useCounterpartyImageField(
       revokeBlob();
       baseRef.current = baseUrl;
       setFile(null);
-      setError(null);
       setPreview(baseUrl);
     },
     [revokeBlob]
@@ -50,7 +49,6 @@ export function useCounterpartyImageField(
       revokeBlob();
       baseRef.current = baseUrl;
       setFile(null);
-      setError(null);
       setPreview(baseUrl);
     },
     [revokeBlob]
@@ -58,7 +56,6 @@ export function useCounterpartyImageField(
 
   const select = useCallback(
     async (next: File | null) => {
-      setError(null);
       if (!next) {
         revokeBlob();
         setFile(null);
@@ -67,7 +64,7 @@ export function useCounterpartyImageField(
       }
       const result = await validateCounterpartyImageFile(next, kind);
       if (!result.ok) {
-        setError(result.error);
+        toast.error({ title: "Не удалось загрузить изображение", text: result.error });
         return;
       }
       revokeBlob();
@@ -75,8 +72,8 @@ export function useCounterpartyImageField(
       setFile(next);
       setPreview(result.objectUrl);
     },
-    [kind, revokeBlob]
+    [kind, revokeBlob, toast]
   );
 
-  return { file, preview, error, select, reset, setBase };
+  return { file, preview, select, reset, setBase };
 }

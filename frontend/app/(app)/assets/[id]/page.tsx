@@ -147,6 +147,8 @@ import { useMobileOverlayScrollLock } from "@/hooks/use-mobile-overlay-scroll-lo
 import { useMobileSheetSlide } from "@/hooks/use-mobile-sheet-slide";
 import { useCounterpartyImage } from "@/hooks/use-counterparty-image";
 import { useSidebar } from "@/components/ui/sidebar-context";
+import { useToast } from "@/components/ui/toast";
+import { useToastErrorState } from "@/hooks/use-toast-error-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   toTxDateKey,
@@ -701,6 +703,7 @@ function MobileAssetDetailCards({
 export default function AssetDetailPage() {
   const params = useParams();
   const router = useRouter();
+  const toast = useToast();
   const { isDesktop: viewportIsDesktop } = useSidebar();
   /** Карточка актива: на desktop тот же UI, что на mobile. */
   const isDesktop = false;
@@ -709,7 +712,7 @@ export default function AssetDetailPage() {
   const [costs, setCosts] = useState<ItemCostsOut | null>(null);
   const [marketValues, setMarketValues] = useState<ItemMarketValueOut[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [savingFrequency, setSavingFrequency] = useState(false);
   const [costHistoryOpen, setCostHistoryOpen] = useState<"balance" | "acquisition" | "invested" | "market" | null>(null);
   const [pendingPrimaryKind, setPendingPrimaryKind] = useState<PrimaryValueKind | null>(null);
@@ -737,7 +740,7 @@ export default function AssetDetailPage() {
   const [counterpartyTxCounts, setCounterpartyTxCounts] = useState<Map<number, number>>(new Map());
   const [quantityHistoryTx, setQuantityHistoryTx] = useState<TransactionOut[]>([]);
   const [loadingQuantityHistory, setLoadingQuantityHistory] = useState(false);
-  const [quantityHistoryError, setQuantityHistoryError] = useState<string | null>(null);
+  const [quantityHistoryFailed, setQuantityHistoryFailed] = useState(false);
   const [costHistoryData, setCostHistoryData] = useState<ItemCostHistoryOut | null>(null);
   const [loadingCostHistory, setLoadingCostHistory] = useState(false);
   const [dynamicsTxs, setDynamicsTxs] = useState<TransactionOut[]>([]);
@@ -748,7 +751,6 @@ export default function AssetDetailPage() {
   const [dynamicsRefreshKey, setDynamicsRefreshKey] = useState(0);
   const silentDynamicsRefreshRef = useRef(false);
   const [iconFormat, setIconFormat] = useState<"png" | null>("png");
-  const [itemPhotoError, setItemPhotoError] = useState<string | null>(null);
   const [itemPhotoUploading, setItemPhotoUploading] = useState(false);
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [editScreenOpen, setEditScreenOpen] = useState(false);
@@ -783,17 +785,17 @@ export default function AssetDetailPage() {
   const { timezone: displayTimezone } = useDisplayTimezone();
   const [closeDialogOpen, setCloseDialogOpen] = useState(false);
   const [closeDate, setCloseDate] = useState(() => getTodayDateKey());
-  const [closeDialogError, setCloseDialogError] = useState<string | null>(null);
+  const [closeDialogError, setCloseDialogError] = useToastErrorState();
   const [editClosedAtOpen, setEditClosedAtOpen] = useState(false);
   const [editClosedAtDate, setEditClosedAtDate] = useState("");
-  const [editClosedAtError, setEditClosedAtError] = useState<string | null>(null);
+  const [editClosedAtError, setEditClosedAtError] = useToastErrorState();
   const [savingClosedAt, setSavingClosedAt] = useState(false);
 
   const load = useCallback(async (silent = false) => {
     if (!Number.isFinite(id)) return;
     if (!silent) setLoading(true);
-    setError(null);
-    setQuantityHistoryError(null);
+    setLoadFailed(false);
+    setQuantityHistoryFailed(false);
     try {
       const itemRes = await fetchItem(id);
       setItem(itemRes);
@@ -832,7 +834,11 @@ export default function AssetDetailPage() {
           setQuantityHistoryTx(list);
         } catch (e: unknown) {
           setQuantityHistoryTx([]);
-          setQuantityHistoryError((e as Error)?.message ?? "Не удалось загрузить историю операций");
+          setQuantityHistoryFailed(true);
+          toast.error({
+            title: "Не удалось загрузить историю операций",
+            text: (e as Error)?.message ?? "Попробуйте обновить страницу.",
+          });
         } finally {
           setLoadingQuantityHistory(false);
         }
@@ -840,11 +846,15 @@ export default function AssetDetailPage() {
         setQuantityHistoryTx([]);
       }
     } catch (e: any) {
-      setError(e?.message ?? "Ошибка загрузки");
+      setLoadFailed(true);
+      toast.error({
+        title: "Не удалось загрузить актив",
+        text: e?.message ?? "Попробуйте обновить страницу.",
+      });
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [id]);
+  }, [id, toast]);
 
   const askConfirm = useCallback((title: string, message: string): Promise<boolean> => {
     if (typeof window === "undefined") {
@@ -1551,23 +1561,26 @@ export default function AssetDetailPage() {
     );
     if (!ok) return;
     setLoading(true);
-    setError(null);
     try {
       await archiveItem(item.id);
       await load();
+      toast.success({ title: "Актив архивирован", text: `${item.name} перемещён в архив.` });
     } catch (e: any) {
-      setError(e?.message ?? "Ошибка архивации");
+      toast.error({
+        title: "Не удалось архивировать актив",
+        text: e?.message ?? "Попробуйте ещё раз.",
+      });
     } finally {
       setLoading(false);
     }
-  }, [item, askConfirm, load]);
+  }, [item, askConfirm, load, toast]);
 
   const handleCloseClick = useCallback(() => {
     if (!item) return;
     setCloseDate(getTodayDateKey());
     setCloseDialogError(null);
     setCloseDialogOpen(true);
-  }, [item]);
+  }, [item, setCloseDialogError]);
 
   const handleConfirmClose = useCallback(async () => {
     if (!item) return;
@@ -1577,12 +1590,13 @@ export default function AssetDetailPage() {
       await closeItem(item.id, { closing_date: closeDate });
       await load();
       setCloseDialogOpen(false);
+      toast.success({ title: "Актив закрыт", text: `${item.name} закрыт.` });
     } catch (e: any) {
       setCloseDialogError(e?.message ?? "Не удалось закрыть актив");
     } finally {
       setLoading(false);
     }
-  }, [item, closeDate, load]);
+  }, [item, closeDate, load, toast, setCloseDialogError]);
 
   const handleEditClosedAtOpen = useCallback(() => {
     if (!item?.closed_at) {
@@ -1602,25 +1616,31 @@ export default function AssetDetailPage() {
       const updated = await updateItemClosedAt(item.id, editClosedAtDate);
       setItem(updated);
       setEditClosedAtOpen(false);
+      toast.success({ title: "Дата закрытия сохранена", text: "Изменения сохранены." });
     } catch (e: any) {
       setEditClosedAtError(e?.message ?? "Не удалось сохранить дату закрытия");
     } finally {
       setSavingClosedAt(false);
     }
-  }, [item, editClosedAtDate]);
+  }, [item, editClosedAtDate, toast, setEditClosedAtError]);
 
   const handleItemPhotoChange = useCallback(
     (file: File | null) => {
       if (!item) return;
-      setItemPhotoError(null);
       if (!file) return;
 
       if (!(ALLOWED_PHOTO_TYPES as readonly string[]).includes(file.type)) {
-        setItemPhotoError("Разрешены PNG, JPG или WEBP.");
+        toast.error({
+          title: "Не удалось загрузить фотографию",
+          text: "Разрешены PNG, JPG или WEBP.",
+        });
         return;
       }
       if (file.size > MAX_PHOTO_BYTES) {
-        setItemPhotoError(`Размер фотографии не больше ${formatSize(MAX_PHOTO_BYTES)}.`);
+        toast.error({
+          title: "Не удалось загрузить фотографию",
+          text: `Размер фотографии не больше ${formatSize(MAX_PHOTO_BYTES)}.`,
+        });
         return;
       }
 
@@ -1629,16 +1649,23 @@ export default function AssetDetailPage() {
       image.onload = () => {
         URL.revokeObjectURL(objectUrl);
         if (image.width > MAX_PHOTO_DIM || image.height > MAX_PHOTO_DIM) {
-          setItemPhotoError(`Разрешение не больше ${MAX_PHOTO_DIM}px.`);
+          toast.error({
+            title: "Не удалось загрузить фотографию",
+            text: `Разрешение не больше ${MAX_PHOTO_DIM}px.`,
+          });
           return;
         }
         setItemPhotoUploading(true);
         uploadItemPhoto(item.id, file)
           .then((updated) => {
             setItem(updated);
+            toast.success({ title: "Фотография загружена", text: "Фотография актива обновлена." });
           })
           .catch((e: any) => {
-            setItemPhotoError(e?.message ?? "Не удалось загрузить фотографию.");
+            toast.error({
+              title: "Не удалось загрузить фотографию",
+              text: e?.message ?? "Попробуйте ещё раз.",
+            });
           })
           .finally(() => {
             setItemPhotoUploading(false);
@@ -1646,11 +1673,14 @@ export default function AssetDetailPage() {
       };
       image.onerror = () => {
         URL.revokeObjectURL(objectUrl);
-        setItemPhotoError("Не удалось прочитать изображение.");
+        toast.error({
+          title: "Не удалось загрузить фотографию",
+          text: "Не удалось прочитать изображение.",
+        });
       };
       image.src = objectUrl;
     },
-    [item]
+    [item, toast]
   );
 
   const counterpartiesById = useMemo(() => {
@@ -2745,13 +2775,15 @@ export default function AssetDetailPage() {
     if (!item || item.archived_at || item.closed_at) return;
     const next = normalizeActualizationFrequency(value);
     if (normalizeActualizationFrequency(item.actualization_frequency) === next) return;
-    setError(null);
     setSavingFrequency(true);
     try {
       const updated = await updateItemActualization(item.id, next);
       setItem(updated);
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Не удалось сохранить частоту актуализации");
+      toast.error({
+        title: "Не удалось сохранить частоту актуализации",
+        text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setSavingFrequency(false);
     }
@@ -2761,7 +2793,6 @@ export default function AssetDetailPage() {
     if (!item) return false;
     const payload = buildItemCreatePayload({ primary_value_kind: value });
     if (!payload) return false;
-    setError(null);
     try {
       const updated = await updateItem(item.id, payload);
       setItem(updated);
@@ -2777,7 +2808,10 @@ export default function AssetDetailPage() {
       }
       return true;
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Не удалось сохранить");
+      toast.error({
+        title: "Не удалось сохранить основную стоимость",
+        text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+      });
       return false;
     }
   };
@@ -2802,11 +2836,16 @@ export default function AssetDetailPage() {
     return <AppLoadingScreen />;
   }
 
-  if (error && !item) {
+  if (loadFailed && !item) {
     return (
       <main className={`min-h-screen px-8 py-8 box-border ${CONTENT_WIDTH_CLASS}`}>
         <div className="w-full">
-          <p className="text-red-600">{error}</p>
+          <p className="text-lg font-medium" style={{ color: ACTIVE_TEXT_DARK }}>
+            Не удалось открыть актив
+          </p>
+          <p className="mt-2 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+            Вернитесь к списку активов и попробуйте снова.
+          </p>
           <Button variant="outline" className="mt-4" asChild>
             <Link href="/assets">К активам</Link>
           </Button>
@@ -2919,13 +2958,16 @@ export default function AssetDetailPage() {
   const confirmDeleteAsset = async () => {
     if (actionBusy) return;
     setActionBusy(true);
-    setError(null);
     try {
       await archiveItem(item.id);
       setDeleteConfirmOpen(false);
       await load();
+      toast.success({ title: "Актив архивирован", text: `${item.name} перемещён в архив.` });
     } catch (e: any) {
-      setError(e?.message ?? "Ошибка архивации");
+      toast.error({
+        title: "Не удалось архивировать актив",
+        text: e?.message ?? "Попробуйте ещё раз.",
+      });
       setDeleteConfirmOpen(false);
     } finally {
       setActionBusy(false);
@@ -3164,8 +3206,10 @@ export default function AssetDetailPage() {
     return (
       <div className="flex flex-col gap-4">
         {renderQuantityChart()}
-        {quantityHistoryError ? (
-          <p className="text-sm text-red-500">{quantityHistoryError}</p>
+        {quantityHistoryFailed ? (
+          <p className="text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+            История операций недоступна
+          </p>
         ) : loadingQuantityHistory ? (
           <div className="space-y-2">
             <Skeleton className="h-4 w-full rounded-[9px]" />
@@ -3227,7 +3271,7 @@ export default function AssetDetailPage() {
             })}
           </div>
         )}
-        {!quantityHistoryError && !loadingQuantityHistory ? (
+        {!quantityHistoryFailed && !loadingQuantityHistory ? (
           <div className="grid grid-cols-2 gap-x-4 gap-y-3">
             {summary.map((row) => (
               <div key={row.title} className="min-w-0">
@@ -3329,11 +3373,6 @@ export default function AssetDetailPage() {
                 disabled={itemPhotoUploading}
                 onChange={(e) => handleItemPhotoChange(e.target.files?.[0] ?? null)}
               />
-              {itemPhotoError && (
-                <p className="mt-2 text-xs text-center" style={{ color: "#FB4C4F" }}>
-                  {itemPhotoError}
-                </p>
-              )}
               <div className={cn("flex w-full flex-col items-center", !photoUrl && "mt-3", photoUrl && "pt-2")}>
               <TappableField
                 ariaLabel="Изменить название"
@@ -3461,7 +3500,6 @@ export default function AssetDetailPage() {
               </span>
             ) : null;
           const requestPrimaryChange = (kind: PrimaryValueKind) => {
-            setError(null);
             if (kind !== primaryRow.kind) setPendingPrimaryKind(kind);
           };
           const checkpointsPreview = checkpointsSortedDesc.slice(0, mobileCheckpointVisibleCount);
@@ -3470,15 +3508,6 @@ export default function AssetDetailPage() {
           return (
             <div className={detailBodyClass(viewportIsDesktop, "min-w-0 gap-4")}>
               {actionsBar}
-              {error ? (
-                <div
-                  role="alert"
-                  className="w-full rounded-[9px] px-4 py-3 text-sm"
-                  style={{ backgroundColor: "rgba(251, 76, 79, 0.14)", color: "#FB4C4F" }}
-                >
-                  {error}
-                </div>
-              ) : null}
               {!costs || !primaryRow ? (
                 <Skeleton className="h-[72px] w-full rounded-[9px]" />
               ) : (
@@ -4079,11 +4108,6 @@ export default function AssetDetailPage() {
                 disabled={itemPhotoUploading}
                 onChange={(e) => handleItemPhotoChange(e.target.files?.[0] ?? null)}
               />
-              {itemPhotoError && (
-                <p className="mt-1 text-xs" style={{ color: "#FB4C4F" }}>
-                  {itemPhotoError}
-                </p>
-              )}
             </div>
             <div className="flex items-center justify-between gap-4 flex-1 min-w-0">
               <div className="flex flex-col items-center justify-center flex-1 min-w-0">
@@ -4315,8 +4339,10 @@ export default function AssetDetailPage() {
                       <div className="p-4 pt-0" style={{ backgroundColor: "transparent" }}>
                         {renderQuantityChart()}
 
-                        {quantityHistoryError ? (
-                          <p className="text-sm text-red-500 mt-4">{quantityHistoryError}</p>
+                        {quantityHistoryFailed ? (
+                          <p className="text-sm mt-4" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                            История операций недоступна
+                          </p>
                         ) : loadingQuantityHistory ? (
                           !isDesktop ? (
                             <div className="mt-4 space-y-2">
@@ -4999,15 +5025,6 @@ export default function AssetDetailPage() {
                 <p className="mt-2 text-center text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
                   Вы хотите сделать эту стоимость основной?
                 </p>
-                {error ? (
-                  <p
-                    role="alert"
-                    className="mt-3 text-center text-sm"
-                    style={{ color: "#FB4C4F" }}
-                  >
-                    {error}
-                  </p>
-                ) : null}
                 <div className="mt-5 flex flex-col gap-2">
                   <Button
                     type="button"

@@ -18,6 +18,7 @@ import { TappableField } from "@/components/mobile-tappable-field";
 import { AppLoadingScreen } from "@/components/app-loading-screen";
 import { IconButton } from "@/components/ui/icon-button";
 import { Switch } from "@/components/ui/switch";
+import { useToast } from "@/components/ui/toast";
 import { useAccountingStart } from "@/components/accounting-start-context";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import {
@@ -99,6 +100,7 @@ function heroDateTimeLabel(value: string) {
 export default function BudgetDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
+  const toast = useToast();
   const { isDesktop: viewportIsDesktop } = useSidebar();
   /** Карточка бюджета: на desktop тот же UI, что на mobile. */
   const isDesktop = false;
@@ -108,10 +110,10 @@ export default function BudgetDetailPage() {
   const [goal, setGoal] = useState<BudgetOut | null>(null);
   const [progress, setProgress] = useState<BudgetProgress | null>(null);
   const [historyPeriods, setHistoryPeriods] = useState<BudgetHistoryPeriod[]>([]);
-  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyUnavailable, setHistoryUnavailable] = useState(false);
   const [categoryNodes, setCategoryNodes] = useState<CategoryNode[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [editScreenOpen, setEditScreenOpen] = useState(false);
@@ -125,12 +127,16 @@ export default function BudgetDetailPage() {
 
   const load = useCallback(async (silent = false) => {
     if (!Number.isFinite(goalId)) {
-      setError("Бюджет не найден");
+      toast.error({
+        title: "Бюджет не найден",
+        text: "Проверьте ссылку или выберите бюджет из списка.",
+      });
+      setLoadFailed(true);
       setLoading(false);
       return;
     }
     if (!silent) setLoading(true);
-    setError(null);
+    setLoadFailed(false);
     try {
       const [goalsData, categoriesData, progressData, historyResult] = await Promise.all([
         fetchBudgets({ include_deleted: true }),
@@ -147,20 +153,36 @@ export default function BudgetDetailPage() {
       const found = goalsData.find((item) => item.id === goalId) ?? null;
       if (!found) {
         setGoal(null);
-        setError("Бюджет не найден");
+        setLoadFailed(true);
+        toast.error({
+          title: "Бюджет не найден",
+          text: "Возможно, он был удалён.",
+        });
         return;
       }
       setGoal(found);
       setCategoryNodes(categoriesData);
       setProgress(progressData.find((row) => row.goal_id === goalId) ?? null);
       setHistoryPeriods(historyResult.periods);
-      setHistoryError(historyResult.error);
+      if (historyResult.error) {
+        setHistoryUnavailable(true);
+        toast.error({
+          title: "Не удалось загрузить историю бюджета",
+          text: historyResult.error,
+        });
+      } else {
+        setHistoryUnavailable(false);
+      }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Не удалось загрузить бюджет");
+      setLoadFailed(true);
+      toast.error({
+        title: "Не удалось загрузить бюджет",
+        text: cause instanceof Error ? cause.message : "Попробуйте ещё раз.",
+      });
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [goalId]);
+  }, [goalId, toast]);
 
   useEffect(() => {
     void load();
@@ -227,7 +249,13 @@ export default function BudgetDetailPage() {
     try {
       await deleteBudget(goal.id);
       setDeleteOpen(false);
+      toast.success({ title: "Бюджет удалён", text: "Бюджет перемещён в раздел удалённых." });
       router.push("/budgets");
+    } catch (cause) {
+      toast.error({
+        title: "Не удалось удалить бюджет",
+        text: cause instanceof Error ? cause.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setActionBusy(false);
     }
@@ -266,10 +294,13 @@ export default function BudgetDetailPage() {
       />
     ) : null;
 
-  if (error && !goal) {
+  if (loadFailed && !goal) {
     return (
-      <main className={`${CONTENT_WIDTH_CLASS} py-12 text-center`} style={{ color: RED }}>
-        {error}
+      <main className={`${CONTENT_WIDTH_CLASS} py-12 text-center`} style={{ color: ACTIVE_TEXT_DARK }}>
+        <p className="text-lg font-medium">Не удалось открыть бюджет</p>
+        <p className="mt-2 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+          Вернитесь к списку бюджетов и попробуйте снова.
+        </p>
         <div className="mt-4 flex justify-center">{backButton}</div>
       </main>
     );
@@ -383,7 +414,7 @@ export default function BudgetDetailPage() {
       period={goal.period}
       periods={historyPeriods}
       isIncome={isIncomeGoal}
-      error={historyError}
+      unavailable={historyUnavailable}
     />
   );
 
@@ -533,15 +564,13 @@ export default function BudgetDetailPage() {
                 onCheckedChange={(checked) => {
                   void (async () => {
                     setRemindersBusy(true);
-                    setError(null);
                     try {
                       setGoal(await updateBudgetReminders(goal.id, checked));
                     } catch (cause) {
-                      setError(
-                        cause instanceof Error
-                          ? cause.message
-                          : "Не удалось изменить уведомления"
-                      );
+                      toast.error({
+                        title: "Не удалось изменить уведомления",
+                        text: cause instanceof Error ? cause.message : "Попробуйте ещё раз.",
+                      });
                     } finally {
                       setRemindersBusy(false);
                     }
@@ -549,11 +578,6 @@ export default function BudgetDetailPage() {
                 }}
               />
             </section>
-            {error ? (
-              <p className="px-1 text-sm" style={{ color: RED }}>
-                {error}
-              </p>
-            ) : null}
             {historyCard}
             {metaFooter}
           </div>

@@ -33,6 +33,7 @@ import {
 } from "@/components/reports/report-ui";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSidebar } from "@/components/ui/sidebar-context";
+import { useToast } from "@/components/ui/toast";
 import {
   API_BASE,
   fetchCategories,
@@ -623,6 +624,7 @@ function CategorySection({
 }
 
 export default function PlanFactReportPage() {
+  const toast = useToast();
   const { data: session, status } = useSession();
   const { openFilters } = useSidebar();
   const openFiltersPanel = useOpenReportFilters();
@@ -637,7 +639,7 @@ export default function PlanFactReportPage() {
   const [data, setData] = useState<PlanFactTableOut | null>(null);
   const [categoryNodes, setCategoryNodes] = useState<CategoryNode[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const categoryLookup = useMemo(
     () => buildCategoryLookup(categoryNodes),
@@ -690,7 +692,7 @@ export default function PlanFactReportPage() {
   const load = useCallback(async () => {
     if (status !== "authenticated" || !session) return;
     setLoading(true);
-    setError(null);
+    setLoadFailed(false);
     try {
       const period = selectedPeriod;
       if (!period) {
@@ -718,11 +720,15 @@ export default function PlanFactReportPage() {
       setCategoryNodes(cats);
     } catch (err) {
       setData(null);
-      setError(err instanceof Error ? err.message : "Не удалось загрузить отчёт");
+      setLoadFailed(true);
+      toast.error({
+        title: "Не удалось загрузить отчёт",
+        text: err instanceof Error ? err.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setLoading(false);
     }
-  }, [selectedPeriod, session, snapshotId, status]);
+  }, [selectedPeriod, session, snapshotId, status, toast]);
 
   useEffect(() => {
     void loadSnapshots();
@@ -948,12 +954,12 @@ export default function PlanFactReportPage() {
         </div>
       );
     }
-    if (error) {
+    if (loadFailed) {
       return (
         <ReportEmptyState
           report="plan-fact"
-          title="Не удалось загрузить отчёт"
-          description={error}
+          title="Отчёт недоступен"
+          description="Попробуйте обновить страницу или выбрать другой период."
         />
       );
     }

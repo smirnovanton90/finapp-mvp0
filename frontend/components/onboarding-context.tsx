@@ -10,6 +10,7 @@ import {
 } from "react";
 import { useSession } from "next-auth/react";
 
+import { useToast } from "@/components/ui/toast";
 import {
   fetchOnboardingStatus,
   updateOnboardingStatus,
@@ -46,7 +47,6 @@ export const ONBOARDING_STEPS: OnboardingStep[] = [
 type OnboardingContextType = {
   status: OnboardingStatus | null;
   loading: boolean;
-  error: string | null;
   deviceType: OnboardingDeviceType;
   stepIndex: number;
   activeStep: OnboardingStep | null;
@@ -64,33 +64,34 @@ const OnboardingContext = createContext<OnboardingContextType | undefined>(undef
 
 export function OnboardingProvider({ children }: { children: React.ReactNode }) {
   const { status: sessionStatus } = useSession();
+  const toast = useToast();
   const deviceType: OnboardingDeviceType = "WEB";
 
   const [status, setStatus] = useState<OnboardingStatus | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [stepIndex, setStepIndex] = useState(0);
 
   const refresh = useCallback(async () => {
     if (sessionStatus !== "authenticated") {
       setStatus(null);
       setLoading(false);
-      setError(null);
       setStepIndex(0);
       return;
     }
 
     setLoading(true);
-    setError(null);
     try {
       const state = await fetchOnboardingStatus(deviceType);
       setStatus(state.status);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load onboarding.");
+      toast.error({
+        title: "Не удалось загрузить онбординг",
+        text: err instanceof Error ? err.message : "Попробуйте обновить страницу.",
+      });
     } finally {
       setLoading(false);
     }
-  }, [deviceType, sessionStatus]);
+  }, [deviceType, sessionStatus, toast]);
 
   useEffect(() => {
     refresh();
@@ -109,10 +110,13 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
       try {
         await updateOnboardingStatus({ device_type: deviceType, status: nextStatus });
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to update onboarding.");
+        toast.error({
+          title: "Не удалось обновить онбординг",
+          text: err instanceof Error ? err.message : "Попробуйте ещё раз.",
+        });
       }
     },
-    [deviceType, sessionStatus]
+    [deviceType, sessionStatus, toast]
   );
 
   const startOnboarding = useCallback(async () => {
@@ -149,7 +153,6 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
     () => ({
       status,
       loading,
-      error,
       deviceType,
       stepIndex,
       activeStep,
@@ -165,7 +168,6 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
     [
       activeStep,
       deviceType,
-      error,
       loading,
       refresh,
       startOnboarding,

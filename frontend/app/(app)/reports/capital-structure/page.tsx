@@ -16,6 +16,7 @@ import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
 import { IconButton } from "@/components/ui/icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSidebar } from "@/components/ui/sidebar-context";
+import { useToast } from "@/components/ui/toast";
 import {
   ReportEmptyState,
   ReportFilterChipIcon,
@@ -753,6 +754,7 @@ function CapitalStructureSkeleton() {
 }
 
 export default function CapitalStructurePage() {
+  const toast = useToast();
   const { data: session } = useSession();
   const { openFilters, isDesktop } = useSidebar();
   const { accountingStartDate } = useAccountingStart();
@@ -808,19 +810,18 @@ export default function CapitalStructurePage() {
       })
       .catch((e: unknown) => {
         if (!active) return;
+        const message =
+          e instanceof Error && e.message
+            ? e.message
+            : "Не удалось загрузить структуру капитала.";
         setSnapshot(null);
-        setErrorState({
-          dateKey,
-          message:
-            e instanceof Error && e.message
-              ? e.message
-              : "Не удалось загрузить структуру капитала.",
-        });
+        setErrorState({ dateKey, message });
+        toast.error({ title: "Не удалось построить отчёт", text: message });
       });
     return () => {
       active = false;
     };
-  }, [session, loadReport, dateKey]);
+  }, [session, loadReport, dateKey, toast]);
 
   usePullToRefresh(async () => {
     if (!session) return;
@@ -831,13 +832,12 @@ export default function CapitalStructurePage() {
       setSnapshot(result.snapshot);
       setErrorState(null);
     } catch (e: unknown) {
-      setErrorState({
-        dateKey,
-        message:
-          e instanceof Error && e.message
-            ? e.message
-            : "Не удалось загрузить структуру капитала.",
-      });
+      const message =
+        e instanceof Error && e.message
+          ? e.message
+          : "Не удалось загрузить структуру капитала.";
+      setErrorState({ dateKey, message });
+      toast.error({ title: "Не удалось построить отчёт", text: message });
     }
   });
 
@@ -858,6 +858,20 @@ export default function CapitalStructurePage() {
   const dateBeforeAccountingStart = Boolean(
     accountingStartDate && dateKey < accountingStartDate
   );
+
+  const unvaluedWarningKey =
+    snapshot && !loading && !currentError && snapshot.unvalued_items.length > 0
+      ? `${dateKey}|${snapshot.unvalued_items.length}`
+      : null;
+  useEffect(() => {
+    if (!unvaluedWarningKey || !snapshot) return;
+    const count = snapshot.unvalued_items.length;
+    toast.warning({
+      title: "Часть объектов не оценена",
+      text: `Не удалось оценить ${count} ${pluralObjects(count)} на выбранную дату — они не вошли в круги.`,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unvaluedWarningKey, toast]);
   const dateChanged = dateKey !== todayKey;
 
   const applyDateKey = useCallback((nextDateKey: string) => {
@@ -931,8 +945,8 @@ export default function CapitalStructurePage() {
           <ReportPanel>
             <ReportEmptyState
               report="capital-structure"
-              title="Не удалось построить отчёт"
-              description={currentError}
+              title="Отчёт недоступен"
+              description="Попробуйте обновить страницу или выбрать другую дату."
             />
           </ReportPanel>
         ) : null}
@@ -963,23 +977,6 @@ export default function CapitalStructurePage() {
 
         {!loading && !currentError && snapshot && !isEmpty ? (
           <div className="flex min-w-0 flex-col gap-4 md:gap-5">
-            {snapshot.unvalued_items.length > 0 ? (
-              <div
-                className="flex items-start gap-2 rounded-[10px] px-4 py-3 text-sm leading-5"
-                style={{
-                  backgroundColor: "rgba(255,141,40,0.12)",
-                  color: ORANGE,
-                }}
-              >
-                <span>
-                  Не удалось оценить{" "}
-                  {snapshot.unvalued_items.length}{" "}
-                  {pluralObjects(snapshot.unvalued_items.length)} на выбранную
-                  дату — они не вошли в круги.
-                </span>
-              </div>
-            ) : null}
-
             {!isDesktop ? (
               <div
                 className="flex min-w-0 gap-2 rounded-[10px] p-1"

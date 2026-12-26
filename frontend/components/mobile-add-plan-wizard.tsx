@@ -1,5 +1,6 @@
 "use client";
 
+import { useToastErrorState } from "@/hooks/use-toast-error-state";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -111,7 +112,7 @@ export function MobileAddPlanWizard({
   const [direction, setDirection] = useState<PlanDirection | null>(null);
   const [name, setName] = useState("");
   const [comment, setComment] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useToastErrorState();
   const [saving, setSaving] = useState(false);
   const [attachPickerOpen, setAttachPickerOpen] = useState(false);
   const [pendingAttach, setPendingAttach] = useState<TransactionOut[]>([]);

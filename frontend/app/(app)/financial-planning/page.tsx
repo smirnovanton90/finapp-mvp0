@@ -25,6 +25,7 @@ import {
 } from "@/components/plan-card";
 import { Button } from "@/components/ui/button";
 import { useSidebar } from "@/components/ui/sidebar-context";
+import { useToast } from "@/components/ui/toast";
 import { DIRECTION_CHIP_ACTIVE_COLORS } from "@/components/mobile-filter-chips";
 import { usePageFiltersReset } from "@/hooks/use-page-filters-reset";
 import { CONTENT_WIDTH_CLASS } from "@/lib/content-width";
@@ -93,6 +94,7 @@ function normalizeCategoryValue(value: string) {
 }
 
 export default function FinancialPlanningPage() {
+  const toast = useToast();
   const { data: session } = useSession();
   const router = useRouter();
   const { activeStep, isWizardOpen } = useOnboarding();
@@ -105,7 +107,6 @@ export default function FinancialPlanningPage() {
   const [counterparties, setCounterparties] = useState<CounterpartyOut[]>([]);
   const [planTxs, setPlanTxs] = useState<TransactionOut[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
@@ -139,7 +140,6 @@ export default function FinancialPlanningPage() {
       return;
     }
     if (!silent) setLoading(true);
-    setError(null);
     try {
       const [plansData, itemsData, categoriesData, counterpartiesData] = await Promise.all([
         fetchPlans(),
@@ -164,11 +164,14 @@ export default function FinancialPlanningPage() {
         }
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось загрузить планы платежей");
+      toast.error({
+        title: "Не удалось загрузить планы платежей",
+        text: e instanceof Error ? e.message : "Попробуйте обновить страницу.",
+      });
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [session]);
+  }, [session, toast]);
 
   useEffect(() => {
     void load();
@@ -569,12 +572,6 @@ export default function FinancialPlanningPage() {
             iconSrc={FILTER_CHIP_ICON_SRC.finatik}
           />
         </SimpleMobileFilterBar>
-
-        {error ? (
-          <p className="mb-3 text-sm" style={{ color: RED }}>
-            {error}
-          </p>
-        ) : null}
 
         {showOnboardingPlanCta ? (
           <div

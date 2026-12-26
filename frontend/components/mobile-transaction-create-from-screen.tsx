@@ -1,5 +1,6 @@
 "use client";
 
+import { useToastErrorState } from "@/hooks/use-toast-error-state";
 import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
 import { useEffect, useMemo, useState } from "react";
 import { MobileFieldFlowShell } from "@/components/mobile-field-flow-shell";
@@ -116,7 +117,7 @@ export function MobileTransactionCreateFromScreen({
   const [primaryItemId, setPrimaryItemId] = useState<number | null>(null);
   const [counterpartyItemId, setCounterpartyItemId] = useState<number | null>(null);
   const [counterpartyId, setCounterpartyId] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useToastErrorState();
   const [saving, setSaving] = useState(false);
 
   const categoryLookup = useMemo(() => buildCategoryLookup(categoryNodes), [categoryNodes]);

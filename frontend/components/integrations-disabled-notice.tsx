@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowLeft, ShieldOff } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { useToast } from "@/components/ui/toast";
 import { deleteIntegrationToken } from "@/lib/api";
 import {
   ACTIVE_TEXT_DARK,
@@ -22,19 +23,22 @@ type IntegrationsDisabledNoticeProps = {
 export function IntegrationsDisabledNotice({
   integrationId,
 }: IntegrationsDisabledNoticeProps) {
+  const toast = useToast();
   const [revoking, setRevoking] = useState(false);
   const [revoked, setRevoked] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   const handleRevoke = async () => {
     if (integrationId == null) return;
     setRevoking(true);
-    setError(null);
     try {
       await deleteIntegrationToken(integrationId);
       setRevoked(true);
+      toast.success({ title: "Доступ отозван", text: "Сохранённый токен удалён." });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось отозвать доступ");
+      toast.error({
+        title: "Не удалось отозвать доступ",
+        text: e instanceof Error ? e.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setRevoking(false);
     }
@@ -75,8 +79,8 @@ export function IntegrationsDisabledNotice({
               сохранённый токен будет удалён, синхронизация не запустится.
             </p>
             {revoked ? (
-              <p className="text-sm" style={{ color: "#34D399" }}>
-                Доступ отозван. Сохранённый токен удалён.
+              <p className="text-sm" style={{ color: "rgba(197,191,241,0.6)" }}>
+                Доступ отозван
               </p>
             ) : (
               <Button
@@ -87,11 +91,6 @@ export function IntegrationsDisabledNotice({
               >
                 {revoking ? "Отзываем…" : "Отозвать доступ"}
               </Button>
-            )}
-            {error && (
-              <p className="text-sm" style={{ color: "#FB4C4F" }}>
-                {error}
-              </p>
             )}
           </div>
         )}

@@ -1,5 +1,6 @@
 "use client";
 
+import { useToastErrorState } from "@/hooks/use-toast-error-state";
 import { useEffect, useMemo, useState } from "react";
 import { MobileFieldFlowShell } from "@/components/mobile-field-flow-shell";
 import {
@@ -192,7 +193,7 @@ export function MobileAssetEditScreen({
   const [capitalization, setCapitalization] = useState<boolean | null>(true);
   const [payoutAccountId, setPayoutAccountId] = useState<number | null>(null);
   const [loanRate, setLoanRate] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useToastErrorState();
   const [saving, setSaving] = useState(false);
 
   const todayKey = getTodayDateKey();

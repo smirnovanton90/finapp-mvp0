@@ -26,6 +26,7 @@ import { TappableField } from "@/components/mobile-tappable-field";
 import { SelectField, TextField } from "@/components/ui/form-field";
 import { IconButton } from "@/components/ui/icon-button";
 import { useSidebar } from "@/components/ui/sidebar-context";
+import { useToast } from "@/components/ui/toast";
 import { openAssistantWithPrompt } from "@/lib/assistant-prompt";
 import { MobileTransactionPickerScreen } from "@/components/mobile-transaction-picker-screen";
 import {
@@ -135,6 +136,7 @@ function heroDateTimeLabel(value: string) {
 export default function PlanDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
+  const toast = useToast();
   const { isDesktop: viewportIsDesktop } = useSidebar();
   /** Карточка плана: на desktop тот же UI, что на mobile. */
   const isDesktop = false;
@@ -142,7 +144,7 @@ export default function PlanDetailPage() {
 
   const [plan, setPlan] = useState<PlanOut | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [closeOpen, setCloseOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
@@ -152,9 +154,7 @@ export default function PlanDetailPage() {
   const [editName, setEditName] = useState("");
   const [editComment, setEditComment] = useState("");
   const [editDirection, setEditDirection] = useState<PlanDirection>("EXPENSE");
-  const [editError, setEditError] = useState<string | null>(null);
   const [editBusy, setEditBusy] = useState(false);
-  const [photoError, setPhotoError] = useState<string | null>(null);
   const [photoUploading, setPhotoUploading] = useState(false);
   const [attachPickerOpen, setAttachPickerOpen] = useState(false);
   const [plannedOps, setPlannedOps] = useState<TransactionOut[]>([]);
@@ -169,12 +169,16 @@ export default function PlanDetailPage() {
   const load = useCallback(
     async (silent = false) => {
       if (!Number.isFinite(planId)) {
-        setError("План платежей не найден");
+        toast.error({
+          title: "План платежей не найден",
+          text: "Проверьте ссылку или выберите план из списка.",
+        });
+        setLoadFailed(true);
         setLoading(false);
         return;
       }
       if (!silent) setLoading(true);
-      setError(null);
+      setLoadFailed(false);
       try {
         const [planData, planned] = await Promise.all([
           fetchPlan(planId),
@@ -214,12 +218,16 @@ export default function PlanDetailPage() {
         setPlan(null);
         setPlannedOps([]);
         setActualByPlannedId({});
-        setError(cause instanceof Error ? cause.message : "Не удалось загрузить план платежей");
+        setLoadFailed(true);
+        toast.error({
+          title: "Не удалось загрузить план платежей",
+          text: cause instanceof Error ? cause.message : "Попробуйте ещё раз.",
+        });
       } finally {
         if (!silent) setLoading(false);
       }
     },
-    [planId]
+    [planId, toast]
   );
 
   useEffect(() => {
@@ -279,15 +287,20 @@ export default function PlanDetailPage() {
   const handlePhotoChange = useCallback(
     (file: File | null) => {
       if (!plan || isDeleted) return;
-      setPhotoError(null);
       if (!file) return;
 
       if (!(ALLOWED_PHOTO_TYPES as readonly string[]).includes(file.type)) {
-        setPhotoError("Разрешены PNG, JPG или WEBP.");
+        toast.error({
+          title: "Не удалось загрузить фотографию",
+          text: "Разрешены PNG, JPG или WEBP.",
+        });
         return;
       }
       if (file.size > MAX_PHOTO_BYTES) {
-        setPhotoError(`Размер фотографии не больше ${formatPhotoSize(MAX_PHOTO_BYTES)}.`);
+        toast.error({
+          title: "Не удалось загрузить фотографию",
+          text: `Размер фотографии не больше ${formatPhotoSize(MAX_PHOTO_BYTES)}.`,
+        });
         return;
       }
 
@@ -296,26 +309,36 @@ export default function PlanDetailPage() {
       image.onload = () => {
         URL.revokeObjectURL(objectUrl);
         if (image.width > MAX_PHOTO_DIM || image.height > MAX_PHOTO_DIM) {
-          setPhotoError(`Разрешение не больше ${MAX_PHOTO_DIM}px.`);
+          toast.error({
+            title: "Не удалось загрузить фотографию",
+            text: `Разрешение не больше ${MAX_PHOTO_DIM}px.`,
+          });
           return;
         }
         setPhotoUploading(true);
         uploadPlanPhoto(plan.id, file)
-          .then((updated) => setPlan(updated))
+          .then((updated) => {
+            setPlan(updated);
+            toast.success({ title: "Фотография загружена", text: "Фотография плана обновлена." });
+          })
           .catch((cause: unknown) => {
-            setPhotoError(
-              cause instanceof Error ? cause.message : "Не удалось загрузить фотографию."
-            );
+            toast.error({
+              title: "Не удалось загрузить фотографию",
+              text: cause instanceof Error ? cause.message : "Попробуйте ещё раз.",
+            });
           })
           .finally(() => setPhotoUploading(false));
       };
       image.onerror = () => {
         URL.revokeObjectURL(objectUrl);
-        setPhotoError("Не удалось прочитать изображение.");
+        toast.error({
+          title: "Не удалось загрузить фотографию",
+          text: "Не удалось прочитать изображение.",
+        });
       };
       image.src = objectUrl;
     },
-    [plan, isDeleted]
+    [plan, isDeleted, toast]
   );
 
   const backButton = (
@@ -353,11 +376,10 @@ export default function PlanDetailPage() {
     if (!plan) return;
     const name = editName.trim();
     if (!name) {
-      setEditError("Укажите название плана платежей");
+      toast.error({ title: "Проверьте данные", text: "Укажите название плана платежей" });
       return;
     }
     setEditBusy(true);
-    setEditError(null);
     try {
       const updated = await updatePlan(plan.id, {
         name,
@@ -366,8 +388,12 @@ export default function PlanDetailPage() {
       });
       setPlan(updated);
       setEditOpen(false);
+      toast.success({ title: "План обновлён", text: "Изменения сохранены." });
     } catch (cause) {
-      setEditError(cause instanceof Error ? cause.message : "Не удалось сохранить");
+      toast.error({
+        title: "Не удалось сохранить план",
+        text: cause instanceof Error ? cause.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setEditBusy(false);
     }
@@ -384,7 +410,13 @@ export default function PlanDetailPage() {
     try {
       await deletePlan(plan.id);
       setDeleteOpen(false);
+      toast.success({ title: "План удалён", text: "План платежей и его плановые операции удалены." });
       router.push("/financial-planning");
+    } catch (cause) {
+      toast.error({
+        title: "Не удалось удалить план",
+        text: cause instanceof Error ? cause.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setActionBusy(false);
     }
@@ -397,7 +429,13 @@ export default function PlanDetailPage() {
       const updated = await closePlan(plan.id);
       setPlan(updated);
       setCloseOpen(false);
+      toast.success({ title: "План закрыт", text: "План платежей больше не попадает в активные." });
       router.push("/financial-planning");
+    } catch (cause) {
+      toast.error({
+        title: "Не удалось закрыть план",
+        text: cause instanceof Error ? cause.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setActionBusy(false);
     }
@@ -409,6 +447,12 @@ export default function PlanDetailPage() {
     try {
       const updated = await reopenPlan(plan.id);
       setPlan(updated);
+      toast.success({ title: "План открыт", text: "План платежей снова активен." });
+    } catch (cause) {
+      toast.error({
+        title: "Не удалось открыть план",
+        text: cause instanceof Error ? cause.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setActionBusy(false);
     }
@@ -518,10 +562,13 @@ export default function PlanDetailPage() {
       />
     ) : null;
 
-  if (error && !plan) {
+  if (loadFailed && !plan) {
     return (
-      <main className={`${CONTENT_WIDTH_CLASS} py-12 text-center`} style={{ color: RED }}>
-        {error}
+      <main className={`${CONTENT_WIDTH_CLASS} py-12 text-center`} style={{ color: ACTIVE_TEXT_DARK }}>
+        <p className="text-lg font-medium">Не удалось открыть план платежей</p>
+        <p className="mt-2 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+          Вернитесь к списку планов и попробуйте снова.
+        </p>
         <div className="mt-4 flex justify-center">{backButton}</div>
       </main>
     );
@@ -807,7 +854,7 @@ export default function PlanDetailPage() {
       onCancel={() => setEditOpen(false)}
       submitLabel="Сохранить"
       loading={editBusy}
-      formError={editError}
+      formError={null}
     >
       <SelectField
         label="Тип"
@@ -926,11 +973,6 @@ export default function PlanDetailPage() {
               >
                 {!photoUrl ? heroIconButton : null}
                 {photoInput}
-                {photoError ? (
-                  <p className="mt-2 text-xs text-center" style={{ color: "#FB4C4F" }}>
-                    {photoError}
-                  </p>
-                ) : null}
                 <div
                   className={cn(
                     "flex w-full flex-col items-center",

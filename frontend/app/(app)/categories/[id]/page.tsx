@@ -21,6 +21,7 @@ import { SynonymChipsRow } from "@/components/synonym-chip";
 import { IconButton } from "@/components/ui/icon-button";
 import { Switch } from "@/components/ui/switch";
 import { useSidebar } from "@/components/ui/sidebar-context";
+import { useToast } from "@/components/ui/toast";
 import {
   API_BASE,
   deleteCategory,
@@ -38,7 +39,6 @@ import {
   ACCENT,
   ACTIVE_TEXT_DARK,
   PLACEHOLDER_COLOR_DARK,
-  RED,
   TX_HEADER_EXPENSE_BG,
   TX_HEADER_INCOME_BG,
   TX_HEADER_TRANSFER_BG,
@@ -84,6 +84,7 @@ function scopeHeroGradient(scope: CategoryNode["scope"]) {
 export default function CategoryDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
+  const toast = useToast();
   const { isDesktop: viewportIsDesktop } = useSidebar();
   /** Карточка категории: на desktop тот же UI, что на mobile. */
   const isDesktop = false;
@@ -91,7 +92,7 @@ export default function CategoryDetailPage() {
 
   const [categories, setCategories] = useState<CategoryNode[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteCascade, setDeleteCascade] = useState(true);
   const [actionBusy, setActionBusy] = useState(false);
@@ -112,12 +113,15 @@ export default function CategoryDetailPage() {
 
   const load = useCallback(async (silent = false) => {
     if (!Number.isFinite(categoryId)) {
-      setError("Категория не найдена");
+      toast.error({
+        title: "Категория не найдена",
+        text: "Проверьте ссылку или выберите категорию из списка.",
+      });
+      setLoadFailed(true);
       setLoading(false);
       return;
     }
     if (!silent) setLoading(true);
-    setError(null);
     try {
       const data = await fetchCategories({
         includeArchived: true,
@@ -125,16 +129,24 @@ export default function CategoryDetailPage() {
       });
       setCategories(data);
       if (!findCategoryNode(data, categoryId)) {
-        setError("Категория не найдена");
+        setLoadFailed(true);
+        toast.error({
+          title: "Категория не найдена",
+          text: "Возможно, она была удалена.",
+        });
+      } else {
+        setLoadFailed(false);
       }
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Не удалось загрузить категорию"
-      );
+      setLoadFailed(true);
+      toast.error({
+        title: "Не удалось загрузить категорию",
+        text: cause instanceof Error ? cause.message : "Попробуйте ещё раз.",
+      });
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [categoryId]);
+  }, [categoryId, toast]);
 
   useEffect(() => {
     void load();
@@ -216,7 +228,13 @@ export default function CategoryDetailPage() {
         await deleteCategory(category.id, { cascade: deleteCascade });
       }
       setDeleteOpen(false);
+      toast.success({ title: "Категория удалена", text: `Категория «${category.name}» удалена.` });
       router.push("/categories");
+    } catch (cause) {
+      toast.error({
+        title: "Не удалось удалить категорию",
+        text: cause instanceof Error ? cause.message : "Попробуйте ещё раз.",
+      });
     } finally {
       setActionBusy(false);
     }
@@ -299,10 +317,13 @@ export default function CategoryDetailPage() {
       />
     ) : null;
 
-  if (error && !category) {
+  if (loadFailed && !category) {
     return (
-      <main className={`${CONTENT_WIDTH_CLASS} py-12 text-center`} style={{ color: RED }}>
-        {error}
+      <main className={`${CONTENT_WIDTH_CLASS} py-12 text-center`} style={{ color: ACTIVE_TEXT_DARK }}>
+        <p className="text-lg font-medium">Не удалось открыть категорию</p>
+        <p className="mt-2 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+          Вернитесь к списку категорий и попробуйте снова.
+        </p>
         <div className="mt-4 flex justify-center">{backButton}</div>
       </main>
     );

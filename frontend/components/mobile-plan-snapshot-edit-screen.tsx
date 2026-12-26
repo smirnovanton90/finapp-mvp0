@@ -1,5 +1,6 @@
 "use client";
 
+import { useToastErrorState } from "@/hooks/use-toast-error-state";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { MobileFieldFlowShell } from "@/components/mobile-field-flow-shell";
@@ -37,7 +38,7 @@ export function MobilePlanSnapshotEditScreen({
 }) {
   const [label, setLabel] = useState("");
   const [comment, setComment] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useToastErrorState();
   const [saving, setSaving] = useState(false);
   const initializedId = useRef<number | null>(null);
 

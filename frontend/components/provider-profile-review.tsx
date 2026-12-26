@@ -12,8 +12,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { TextField } from "@/components/ui/form-field";
 import { IconButton } from "@/components/ui/icon-button";
 import { Switch } from "@/components/ui/switch";
+import { useToast } from "@/components/ui/toast";
 import {
-  ACTIVE_TEXT_DARK, BACKGROUND_DT, PLACEHOLDER_COLOR_DARK, RED, RED_FILL,
+  ACTIVE_TEXT_DARK, BACKGROUND_DT, PLACEHOLDER_COLOR_DARK,
 } from "@/lib/colors";
 import { cn } from "@/lib/utils";
 import {
@@ -113,6 +114,7 @@ const dialogButtonClass = "rounded-lg border-0 max-md:min-h-12 max-md:w-full max
 
 export function ProviderProfileReviewDialog({ accountId }: { accountId?: string }) {
   const { accountingStartDate, dateSetupComplete } = useAccountingStart();
+  const toast = useToast();
   const ready = Boolean(accountId && (accountingStartDate || dateSetupComplete));
   const [review, setReview] = useState<ProfileReview | null>(null);
   const [selected, setSelected] = useState<ProfileReviewField[]>([]);
@@ -120,7 +122,6 @@ export function ProviderProfileReviewDialog({ accountId }: { accountId?: string 
   const [email, setEmail] = useState<string | null>(null);
   const [code, setCode] = useState("");
   const [cooldown, setCooldown] = useState(0);
-  const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -143,19 +144,20 @@ export function ProviderProfileReviewDialog({ accountId }: { accountId?: string 
     setSelected([]);
     setEmail(null);
     setCode("");
-    setError("");
     setPassword("");
   }
 
-  function reportFailure(cause: unknown) {
-    setError(cause instanceof Error ? cause.message : "Не удалось обновить профиль.");
+  function reportFailure(cause: unknown, title: string) {
+    toast.error({
+      title,
+      text: cause instanceof Error ? cause.message : "Попробуйте ещё раз.",
+    });
     if (cause instanceof AuthApiError && cause.retryAfterSeconds) setCooldown(cause.retryAfterSeconds);
   }
 
   async function save(fields: ProfileReviewField[]) {
     if (!review || busy) return;
     setBusy(true);
-    setError("");
     try {
       const result = await applyProfileReview(review, fields, password || undefined);
       if (fields.some((field) => field !== "email")) {
@@ -167,9 +169,13 @@ export function ProviderProfileReviewDialog({ accountId }: { accountId?: string 
         setEmail(result.pending_email);
         setCode("");
         setCooldown(result.retry_after_seconds ?? 60);
+        toast.info({
+          title: "Код отправлен",
+          text: `Мы отправили код подтверждения на ${result.pending_email}.`,
+        });
       }
     } catch (cause) {
-      reportFailure(cause);
+      reportFailure(cause, "Не удалось обновить профиль");
     } finally {
       setBusy(false);
     }
@@ -179,13 +185,12 @@ export function ProviderProfileReviewDialog({ accountId }: { accountId?: string 
     event.preventDefault();
     if (busy || code.length !== 6) return;
     setBusy(true);
-    setError("");
     try {
       await confirmEmailChange(code, email ?? undefined);
       window.dispatchEvent(new Event("finatic-profile-updated"));
       close();
     } catch (cause) {
-      reportFailure(cause);
+      reportFailure(cause, "Не удалось подтвердить почту");
     } finally {
       setBusy(false);
     }
@@ -254,15 +259,6 @@ export function ProviderProfileReviewDialog({ accountId }: { accountId?: string 
             )}
             <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-6 pb-2 max-md:px-4">
               <AuthOtpInput value={code} onChange={setCode} disabled={busy} />
-              {error && (
-                <p
-                  role="alert"
-                  className="rounded-md border p-3 text-sm"
-                  style={{ color: RED, backgroundColor: RED_FILL, borderColor: "rgba(251, 76, 79, 0.3)" }}
-                >
-                  {error}
-                </p>
-              )}
             </div>
             <div className="flex shrink-0 flex-col gap-2 px-6 pb-6 pt-2 max-md:px-4 max-md:pb-[calc(12px+env(safe-area-inset-bottom,0px))] max-md:pt-3 md:flex-row md:flex-wrap md:items-center md:justify-end">
               <Button
@@ -368,15 +364,6 @@ export function ProviderProfileReviewDialog({ accountId }: { accountId?: string 
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
                 />
-              )}
-              {error && (
-                <p
-                  role="alert"
-                  className="rounded-md border p-3 text-sm"
-                  style={{ color: RED, backgroundColor: RED_FILL, borderColor: "rgba(251, 76, 79, 0.3)" }}
-                >
-                  {error}
-                </p>
               )}
             </div>
             <div className="flex shrink-0 flex-col gap-2 px-6 pb-6 pt-2 max-md:px-4 max-md:pb-[calc(12px+env(safe-area-inset-bottom,0px))] max-md:pt-3 md:flex-row md:flex-wrap md:items-center md:justify-end">

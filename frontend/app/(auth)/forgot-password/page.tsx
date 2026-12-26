@@ -5,16 +5,16 @@ import { useEffect, useState, type FormEvent } from "react";
 import { AuthShell, AuthTextLink, AUTH_PRIMARY_STYLE } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
 import { AuthInput } from "@/components/ui/auth-input";
-import { ACCENT, ACCENT_FILL_LIGHT, RED } from "@/lib/colors";
+import { useToast } from "@/components/ui/toast";
+import { ACCENT } from "@/lib/colors";
 import { AuthApiError, requestPasswordReset } from "@/lib/auth-api";
 import { isValidEmail, normalizeEmail } from "@/lib/auth-validation";
 import { formatWaitTime } from "@/lib/wait-time";
 
 export default function ForgotPasswordPage() {
+  const toast = useToast();
   const [step, setStep] = useState<"form" | "sent">("form");
   const [email, setEmail] = useState("");
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [cooldown, setCooldown] = useState(0);
 
@@ -27,19 +27,26 @@ export default function ForgotPasswordPage() {
   }, [cooldown]);
 
   async function send() {
-    setError(null);
     setIsSubmitting(true);
     try {
       const result = await requestPasswordReset(email);
-      setMessage(result.message);
+      toast.info({
+        title: "Письмо отправлено",
+        text:
+          result.message ||
+          "Если аккаунт с такой почтой существует, на неё придёт письмо со ссылкой для восстановления пароля.",
+      });
       setCooldown(result.retry_after_seconds ?? 60);
       setStep("sent");
     } catch (cause) {
       if (cause instanceof AuthApiError) {
-        setError(cause.message);
+        toast.error({ title: "Не удалось отправить письмо", text: cause.message });
         if (cause.retryAfterSeconds) setCooldown(cause.retryAfterSeconds);
       } else {
-        setError("Не удалось отправить письмо. Попробуйте ещё раз.");
+        toast.error({
+          title: "Не удалось отправить письмо",
+          text: "Попробуйте ещё раз.",
+        });
       }
     } finally {
       setIsSubmitting(false);
@@ -50,7 +57,10 @@ export default function ForgotPasswordPage() {
     event.preventDefault();
     const normalizedEmail = normalizeEmail(email);
     if (!isValidEmail(normalizedEmail)) {
-      setError("Введите корректный адрес электронной почты");
+      toast.error({
+        title: "Проверьте данные",
+        text: "Введите корректный адрес электронной почты",
+      });
       return;
     }
     setEmail(normalizedEmail);
@@ -69,11 +79,6 @@ export default function ForgotPasswordPage() {
             Укажите почту аккаунта — мы отправим одноразовую ссылку для смены пароля.
           </p>
           <form className="flex w-full flex-col gap-[18px] md:gap-4" onSubmit={handleSubmit}>
-            {error && (
-              <div className="w-full rounded-lg px-4 py-3 text-center" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
-                <p className="text-sm" style={{ color: RED }}>{error}</p>
-              </div>
-            )}
             <AuthInput
               autoComplete="email"
               inputMode="email"
@@ -98,23 +103,12 @@ export default function ForgotPasswordPage() {
 
       {step === "sent" && (
         <>
-          <div
-            className="w-full rounded-lg px-4 py-4 text-center"
-            style={{ backgroundColor: ACCENT_FILL_LIGHT }}
-          >
-            <p className="text-sm leading-relaxed" style={{ color: "rgba(255,255,255,0.9)" }}>
-              {message ||
-                "Если аккаунт с такой почтой существует, на неё придёт письмо со ссылкой для восстановления пароля."}
-            </p>
-          </div>
+          <p className="text-center text-sm leading-snug" style={{ color: "rgba(255,255,255,0.7)" }}>
+            Если аккаунт с такой почтой существует, на неё придёт письмо со ссылкой для восстановления пароля.
+          </p>
           <p className="text-center text-sm leading-snug" style={{ color: "rgba(255,255,255,0.65)" }}>
             Проверьте папку «Спам». Ссылка действует ограниченное время и срабатывает один раз.
           </p>
-          {error && (
-            <div className="w-full rounded-lg px-4 py-3 text-center" style={{ backgroundColor: ACCENT_FILL_LIGHT }}>
-              <p className="text-sm" style={{ color: RED }}>{error}</p>
-            </div>
-          )}
           <Button
             variant="authPrimary"
             className="h-[50px] w-full rounded-[10px] border-0 text-base font-medium md:h-12 md:font-bold"
@@ -133,7 +127,6 @@ export default function ForgotPasswordPage() {
             type="button"
             onClick={() => {
               setStep("form");
-              setError(null);
             }}
             className="cursor-pointer text-center text-sm font-medium"
             style={{ color: ACCENT }}

@@ -1,5 +1,6 @@
 "use client";
 
+import { useToastErrorState } from "@/hooks/use-toast-error-state";
 import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import { MobileFieldFlowShell } from "@/components/mobile-field-flow-shell";
@@ -128,7 +129,7 @@ export function MobileAddCheckpointWizard({
   const [amountStr, setAmountStr] = useState("");
   const [computedCents, setComputedCents] = useState<number | null>(null);
   const [computedLoading, setComputedLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useToastErrorState();
   const [saving, setSaving] = useState(false);
 
   const step = STEPS[Math.min(stepIndex, STEPS.length - 1)] ?? "datetime";

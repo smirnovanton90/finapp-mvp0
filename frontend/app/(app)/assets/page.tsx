@@ -58,6 +58,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { BuySellAssetModal } from "@/components/buy-sell-asset-modal";
 import { SegmentedSelector } from "@/components/ui/segmented-selector";
 import { useSidebar } from "@/components/ui/sidebar-context";
+import { useToast } from "@/components/ui/toast";
+import { useToastErrorState } from "@/hooks/use-toast-error-state";
 import { usePullToRefresh } from "@/components/mobile-pull-to-refresh";
 import { CollapsibleFormSection } from "@/components/ui/collapsible-form-section";
 import { TextField, DateField, SelectField, FormField } from "@/components/ui/form-field";
@@ -583,6 +585,7 @@ function formatSize(bytes: number) {
 }
 
 export default function Page() {
+  const toast = useToast();
   const { data: session, status: sessionStatus } = useSession();
   const { accountingStartDate } = useAccountingStart();
   const { activeStep, isWizardOpen } = useOnboarding();
@@ -600,7 +603,6 @@ export default function Page() {
   const [counterpartyTxCounts, setCounterpartyTxCounts] = useState<Map<number, number>>(new Map());
   const [countsLoaded, setCountsLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [showClosed, setShowClosed] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
 
@@ -699,7 +701,6 @@ export default function Page() {
   const [sectionId, setSectionId] = useState("");
 
   const [closeItemDialogOpen, setCloseItemDialogOpen] = useState(false);
-  const [closeDialogError, setCloseDialogError] = useState<string | null>(null);
   const [createCounterpartyOpen, setCreateCounterpartyOpen] = useState(false);
   const [closingItem, setClosingItem] = useState<ItemOut | null>(null);
   const [buySellAsset, setBuySellAsset] = useState<ItemOut | null>(null);
@@ -751,11 +752,10 @@ export default function Page() {
   const [counterparties, setCounterparties] = useState<CounterpartyOut[]>([]);
   const [counterpartyId, setCounterpartyId] = useState<number | null>(null);
   const [counterpartyLoading, setCounterpartyLoading] = useState(false);
-  const [counterpartyError, setCounterpartyError] = useState<string | null>(null);
   const [instrumentQuery, setInstrumentQuery] = useState("");
   const [instrumentOptions, setInstrumentOptions] = useState<MarketInstrumentOut[]>([]);
   const [instrumentLoading, setInstrumentLoading] = useState(false);
-  const [instrumentError, setInstrumentError] = useState<string | null>(null);
+  const [, setInstrumentError] = useToastErrorState();
   const [instrumentDropdownOpen, setInstrumentDropdownOpen] = useState(false);
   const [selectedInstrument, setSelectedInstrument] = useState<MarketInstrumentOut | null>(
     null
@@ -797,7 +797,7 @@ export default function Page() {
   const onboardingAppliedRef = useRef<string | null>(null);
   const [itemPhotoFile, setItemPhotoFile] = useState<File | null>(null);
   const [itemPhotoPreview, setItemPhotoPreview] = useState<string | null>(null);
-  const [itemPhotoError, setItemPhotoError] = useState<string | null>(null);
+  const [, setItemPhotoError] = useToastErrorState();
   const itemPhotoInputRef = useRef<HTMLInputElement | null>(null);
   const [icon3dFormat, setIcon3dFormat] = useState<"png" | null>("png");
   const [show2dIcon, setShow2dIcon] = useState(false);
@@ -2004,14 +2004,16 @@ export default function Page() {
   async function loadItems(silent = false) {
     if (!silent) {
       setLoading(true);
-      setError(null);
       setItems([]);
     }
     try {
       const data = await fetchItems({ includeArchived: true, includeClosed: true });
       setItems(data);
     } catch (e: any) {
-      setError(e?.message ?? "Ошибка загрузки");
+      toast.error({
+        title: "Не удалось загрузить активы",
+        text: e?.message ?? "Попробуйте обновить страницу.",
+      });
     } finally {
       if (!silent) setLoading(false);
     }
@@ -2045,18 +2047,23 @@ export default function Page() {
       const data = await fetchCurrencies();
       setCurrencies(data);
     } catch (e: any) {
-      setError(e?.message ?? "Не удалось загрузить список валют.");
+      toast.error({
+        title: "Не удалось загрузить список валют",
+        text: e?.message ?? "Попробуйте ещё раз.",
+      });
     }
   }
 
   async function loadCounterparties() {
     setCounterpartyLoading(true);
-    setCounterpartyError(null);
     try {
       const counterpartiesData = await fetchCounterparties();
       setCounterparties(counterpartiesData);
     } catch (e: any) {
-      setCounterpartyError(e?.message ?? "Не удалось загрузить список контрагентов.");
+      toast.error({
+        title: "Не удалось загрузить контрагентов",
+        text: e?.message ?? "Попробуйте ещё раз.",
+      });
     } finally {
       setCounterpartyLoading(false);
     }
@@ -2067,7 +2074,10 @@ export default function Page() {
       const data = await fetchFxRates();
       setFxRates(data);
     } catch (e: any) {
-      setError(e?.message ?? "Не удалось загрузить курсы валют.");
+      toast.error({
+        title: "Не удалось загрузить курсы валют",
+        text: e?.message ?? "Попробуйте ещё раз.",
+      });
     }
   }
 
@@ -2654,7 +2664,6 @@ export default function Page() {
   
   async function onArchive(item: ItemOut) {
     setLoading(true);
-    setError(null);
     try {
       if (false) {
         const confirmed = await askConfirm(
@@ -2668,8 +2677,12 @@ export default function Page() {
       }
       await archiveItem(item.id);
       await loadItems();
+      toast.success({ title: "Актив архивирован", text: `${item.name} перемещён в архив.` });
     } catch (e: any) {
-      setError(e?.message ?? "Ошибка архивации");
+      toast.error({
+        title: "Не удалось архивировать актив",
+        text: e?.message ?? "Попробуйте ещё раз.",
+      });
     } finally {
       setLoading(false);
     }
@@ -2686,8 +2699,6 @@ export default function Page() {
   }
 
   function onClose(item: ItemOut) {
-    setError(null);
-    setCloseDialogError(null);
     setClosingItem(item);
     setClosingDate(getTodayDateKey());
     setCloseTransferItemId("");
@@ -2695,13 +2706,11 @@ export default function Page() {
     setCloseItemDialogOpen(true);
   }
 
-  async function onConfirmClose(errorSetter?: (msg: string | null) => void) {
+  async function onConfirmClose() {
     if (!closingItem) return;
     const hasBalance = hasNonZeroBalance(closingItem);
-    const setErr = errorSetter ?? setError;
 
     setLoading(true);
-    setErr(null);
     try {
       const payload: { closing_date: string; closeCards?: boolean; write_off?: boolean; transfer_to_item_id?: number } = {
         closing_date: closingDate,
@@ -2713,7 +2722,10 @@ export default function Page() {
         } else if (closeTransferItemId) {
           payload.transfer_to_item_id = Number(closeTransferItemId);
         } else {
-          setErr("Выберите способ обработки остатка: перевод или списание");
+          toast.error({
+            title: "Проверьте данные",
+            text: "Выберите способ обработки остатка: перевод или списание",
+          });
           setLoading(false);
           return;
         }
@@ -2730,8 +2742,15 @@ export default function Page() {
       await loadItems();
       setCloseItemDialogOpen(false);
       setClosingItem(null);
+      toast.success({
+        title: "Счёт закрыт",
+        text: `${closingItem.name} закрыт.`,
+      });
     } catch (e: any) {
-      setErr(e?.message ?? "Не удалось закрыть счет");
+      toast.error({
+        title: "Не удалось закрыть счёт",
+        text: e?.message ?? "Попробуйте ещё раз.",
+      });
     } finally {
       setLoading(false);
     }
@@ -3388,20 +3407,18 @@ export default function Page() {
           if (!open) {
             setCloseItemDialogOpen(false);
             setClosingItem(null);
-            setCloseDialogError(null);
           }
         }}
         title="Закрытие актива/обязательства"
         icon={<Archive className="w-8 h-8" style={{ color: ACTIVE_TEXT_DARK }} />}
-        formError={closeDialogError}
+        formError={null}
         onSubmit={(e) => {
           e.preventDefault();
-          onConfirmClose(setCloseDialogError);
+          void onConfirmClose();
         }}
         onCancel={() => {
           setCloseItemDialogOpen(false);
           setClosingItem(null);
-          setCloseDialogError(null);
         }}
         submitLabel={loading ? "Закрываем..." : "Закрыть"}
         cancelLabel="Отмена"
@@ -3471,8 +3488,6 @@ export default function Page() {
           setCounterpartyId(created.id);
         }}
       />
-
-      {error && <div className="mb-4 text-sm text-red-600">{error}</div>}
 
       {mounted && typeof document !== "undefined" && (() => {
         const el = document.getElementById(filtersSlotId);

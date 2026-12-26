@@ -1,5 +1,6 @@
 "use client";
 
+import { useToastErrorState } from "@/hooks/use-toast-error-state";
 import { buildCounterpartyDisplayName } from "@/lib/counterparty-utils";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
@@ -207,8 +208,7 @@ export function MobileAddTransactionWizard({
   const [step, setStep] = useState(2);
   const [flowStepId, setFlowStepId] = useState("type");
   const [stepMotion, setStepMotion] = useState<"forward" | "back">("forward");
-  const [formError, setFormError] = useState<string | null>(null);
-  const [formErrorStep, setFormErrorStep] = useState<number | null>(null);
+  const [formError, setFormError] = useToastErrorState();
   const [submitting, setSubmitting] = useState(false);
 
   const { timezone: displayTimezone } = useDisplayTimezone();
@@ -266,7 +266,6 @@ export function MobileAddTransactionWizard({
       setStep(2);
       setStepMotion("forward");
       setFormError(null);
-      setFormErrorStep(null);
       setAmountStr("");
       setAmountCounterpartyStr("");
       const now = nowInTimezone(displayTimezone);
@@ -574,7 +573,6 @@ export function MobileAddTransactionWizard({
     setStep(2);
     setFlowStepId("type");
     setFormError(null);
-    setFormErrorStep(null);
     setSplitOpened(false);
   }, []);
 
@@ -583,7 +581,6 @@ export function MobileAddTransactionWizard({
     setFlowType("SIMPLE");
     setStep(2);
     setFormError(null);
-    setFormErrorStep(null);
   }, [onClose]);
 
   const handleSelectLoanRepayment = useCallback(() => {
@@ -593,7 +590,6 @@ export function MobileAddTransactionWizard({
     setFlowStepId("type");
     setStepMotion("forward");
     setFormError(null);
-    setFormErrorStep(null);
     setSelectedCategoryPath(null);
   }, []);
 
@@ -605,7 +601,6 @@ export function MobileAddTransactionWizard({
     setFlowStepId("type");
     setStepMotion("forward");
     setFormError(null);
-    setFormErrorStep(null);
     setSelectedCategoryPath(null);
   }, []);
 
@@ -621,7 +616,6 @@ export function MobileAddTransactionWizard({
 
   const returnToExtras = useCallback(() => {
     setFormError(null);
-    setFormErrorStep(null);
     setStepMotion("back");
     if (flowType === "LOAN_REPAYMENT" || flowType === "DEBTS") {
       setFlowStepId("extras");
@@ -632,7 +626,6 @@ export function MobileAddTransactionWizard({
 
   const advanceFromStep = useCallback((fromStep: number) => {
     setFormError(null);
-    setFormErrorStep(null);
     if (OPTIONAL_SIMPLE_STEPS.has(fromStep)) {
       setStepMotion("back");
       setStep(STEP_EXTRAS);
@@ -660,7 +653,6 @@ export function MobileAddTransactionWizard({
     const idx = steps.indexOf(fromStep);
     if (idx >= 0 && idx < steps.length - 1) {
       setFormError(null);
-      setFormErrorStep(null);
       setStepMotion("forward");
       setFlowStepId(steps[idx + 1]);
     }
@@ -689,14 +681,12 @@ export function MobileAddTransactionWizard({
       ];
     });
     setFormError(null);
-    setFormErrorStep(null);
     setStepMotion("forward");
     setStep(STEP_SPLIT);
   }, [amountStr, cat1, cat2, cat3, comment, resolveCategoryId]);
 
   const goNext = useCallback(() => {
     setFormError(null);
-    setFormErrorStep(null);
     if (flowType === "LOAN_REPAYMENT" || flowType === "DEBTS") {
       if (flowStepId === "comment") {
         returnToExtras();
@@ -722,7 +712,6 @@ export function MobileAddTransactionWizard({
 
   const goBack = useCallback(() => {
     setFormError(null);
-    setFormErrorStep(null);
     if (flowType === "LOAN_REPAYMENT" || flowType === "DEBTS") {
       if (flowStepId === "comment") {
         returnToExtras();
@@ -835,10 +824,8 @@ export function MobileAddTransactionWizard({
   const handleSubmit = useCallback(async () => {
     if (flowType !== "SIMPLE" || step !== STEP_PREVIEW) return;
     setFormError(null);
-    setFormErrorStep(null);
     const fail = (message: string, errorStep: number) => {
       setFormError(message);
-      setFormErrorStep(errorStep);
       setStepMotion("back");
       setStep(errorStep);
     };
@@ -927,7 +914,6 @@ export function MobileAddTransactionWizard({
         onCreateSuccess();
       } catch (e: unknown) {
         setFormError((e && typeof e === "object" && "message" in e ? String((e as { message: string }).message) : "Не удалось создать транзакцию."));
-        setFormErrorStep(STEP_PREVIEW);
       } finally {
         setSubmitting(false);
       }
@@ -941,7 +927,6 @@ export function MobileAddTransactionWizard({
       onCreateSuccess();
     } catch (e: unknown) {
       setFormError((e && typeof e === "object" && "message" in e ? String((e as { message: string }).message) : "Не удалось создать транзакцию."));
-      setFormErrorStep(STEP_PREVIEW);
     } finally {
       setSubmitting(false);
     }
@@ -1025,23 +1010,18 @@ export function MobileAddTransactionWizard({
       if (!canGoNext()) {
         if (step === 4) {
           setFormError("Выберите актив.");
-          setFormErrorStep(4);
         } else if (step === STEP_ASSET_TO) {
           setFormError(
             counterpartyItemId != null && counterpartyItemId === primaryItemId
               ? "Выберите другой актив."
               : "Выберите, куда зачислить."
           );
-          setFormErrorStep(STEP_ASSET_TO);
         } else if (step === 5) {
           setFormError("Введите сумму.");
-          setFormErrorStep(5);
         } else if (step === 6 && !isTransfer) {
           setFormError("Выберите категорию.");
-          setFormErrorStep(6);
         } else if (step === 10) {
           setFormError("Сумма частей должна совпадать с суммой транзакции.");
-          setFormErrorStep(10);
         }
         return;
       }
@@ -1132,7 +1112,6 @@ export function MobileAddTransactionWizard({
             key={flowStepId}
             stepId={flowStepId}
             animClass={stepAnimClass}
-            error={formError}
             flow={flowType}
             debtDirection={debtDirection}
             onDebtDirection={(value) => {
@@ -1585,18 +1564,6 @@ export function MobileAddTransactionWizard({
               </WizardAutoFocus>
             )}
           </div>
-            {formError && formErrorStep === 4 && (
-              <div
-                className="text-base rounded-md border p-2 mt-2"
-                style={{
-                  color: "#FB4C4F",
-                  backgroundColor: "rgba(251, 76, 79, 0.08)",
-                  borderColor: "rgba(251, 76, 79, 0.3)",
-                }}
-              >
-                {formError}
-              </div>
-            )}
           </div>
         )}
 
@@ -1712,14 +1679,6 @@ export function MobileAddTransactionWizard({
                 </WizardAutoFocus>
               )}
             </div>
-            {formError && formErrorStep === STEP_ASSET_TO && (
-              <div
-                className="text-base rounded-md border p-2 mt-4"
-                style={{ color: "#FB4C4F", backgroundColor: "rgba(251, 76, 79, 0.08)", borderColor: "rgba(251, 76, 79, 0.3)" }}
-              >
-                {formError}
-              </div>
-            )}
           </div>
         )}
 
@@ -1756,18 +1715,6 @@ export function MobileAddTransactionWizard({
                 </div>
               )}
             </div>
-            {formError && formErrorStep === 5 && (
-              <div
-                className="text-base rounded-md border p-2 mt-2"
-                style={{
-                  color: "#FB4C4F",
-                  backgroundColor: "rgba(251, 76, 79, 0.08)",
-                  borderColor: "rgba(251, 76, 79, 0.3)",
-                }}
-              >
-                {formError}
-              </div>
-            )}
           </div>
         )}
 
@@ -1833,18 +1780,6 @@ export function MobileAddTransactionWizard({
             />
             </MobileTapScale>
           </FormField>
-            {formError && formErrorStep === 6 && (
-              <div
-                className="text-base rounded-md border p-2 mt-2"
-                style={{
-                  color: "#FB4C4F",
-                  backgroundColor: "rgba(251, 76, 79, 0.08)",
-                  borderColor: "rgba(251, 76, 79, 0.3)",
-                }}
-              >
-                {formError}
-              </div>
-            )}
           </div>
         )}
 
@@ -2006,18 +1941,6 @@ export function MobileAddTransactionWizard({
 
         {flowType === "SIMPLE" && step === STEP_SPLIT && (
           <div className={stepAnimClass}>
-          {formError && formErrorStep === STEP_SPLIT && (
-            <div
-              className="text-base rounded-md border p-2 mb-2"
-              style={{
-                color: "#FB4C4F",
-                backgroundColor: "rgba(251, 76, 79, 0.08)",
-                borderColor: "rgba(251, 76, 79, 0.3)",
-              }}
-            >
-              {formError}
-            </div>
-          )}
           <MobileWizardStepHeader
             title="Как разделить?"
             description="Несколько категорий и сумм в одной операции."
@@ -2211,14 +2134,6 @@ export function MobileAddTransactionWizard({
               title="Проверьте транзакцию"
               description="Так она появится в списке."
             />
-            {formError && formErrorStep === STEP_PREVIEW && (
-              <div
-                className="text-base rounded-md border p-2 mb-4"
-                style={{ color: "#FB4C4F", backgroundColor: "rgba(251, 76, 79, 0.08)", borderColor: "rgba(251, 76, 79, 0.3)" }}
-              >
-                {formError}
-              </div>
-            )}
             {(() => {
               const primaryAmountCents = Math.max(0, parseRubToCents(normalizeRubOnBlur(amountStr)) ?? 0);
               const counterpartyAmountCents = isCrossCurrencyTransfer

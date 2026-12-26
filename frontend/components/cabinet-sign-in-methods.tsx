@@ -8,16 +8,17 @@ import { CabinetEmailCard } from "@/components/cabinet-email-card";
 import { VkIdIcon, YandexIdIcon } from "@/components/oauth-provider-icon";
 import { Button } from "@/components/ui/button";
 import { TextField } from "@/components/ui/form-field";
+import { useToast } from "@/components/ui/toast";
 import { fetchUserMe, type UserMeOut } from "@/lib/api";
 import { unlinkProvider } from "@/lib/auth-api";
 import { ACCOUNT_LINK_PATH } from "@/lib/account-link-path";
-import { ACCENT_FILL_LIGHT_SOLID, ACTIVE_TEXT_DARK, RED, RED_FILL } from "@/lib/colors";
+import { ACCENT_FILL_LIGHT_SOLID, ACTIVE_TEXT_DARK } from "@/lib/colors";
 
 const LABELS = { vk: "VK", yandex: "Яндекс" } as const;
 type Provider = keyof typeof LABELS;
 type UnlinkOperation = `unlink-${Provider}`;
 type Operation = Provider | UnlinkOperation;
-type Notice = { kind: "status" | "error"; title?: string; text: string };
+type Notice = { kind: "success" | "error" | "info"; title?: string; text: string };
 
 const PROVIDER_BRAND = {
   yandex: {
@@ -69,11 +70,22 @@ export function CabinetSignInMethods({ profile, onUpdated }: {
   profile: UserMeOut;
   onUpdated: (profile: UserMeOut) => void;
 }) {
+  const toast = useToast();
   const [available, setAvailable] = useState<Record<Provider, boolean> | null>(null);
   const [password, setPassword] = useState("");
   const [pending, setPending] = useState(false);
-  const [notice, setNotice] = useState<Notice | null>(null);
   const [operation, setOperation] = useState<Operation | null>(null);
+
+  const showNotice = (notice: Notice | null) => {
+    if (!notice) return;
+    if (notice.kind === "error") {
+      toast.error({ title: notice.title, text: notice.text });
+    } else if (notice.kind === "success") {
+      toast.success({ title: notice.title, text: notice.text });
+    } else {
+      toast.info({ title: notice.title, text: notice.text });
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -92,14 +104,23 @@ export function CabinetSignInMethods({ profile, onUpdated }: {
     const [rawProvider, ...reasonParts] = result.split("-");
     const reason = reasonParts.join("-");
     if ((rawProvider === "vk" || rawProvider === "yandex") && reason === "account-in-use") {
-      setNotice(AUTH_ACCOUNT_IN_USE(rawProvider));
+      showNotice(AUTH_ACCOUNT_IN_USE(rawProvider));
     } else {
       const text = MESSAGES[reason] ?? "";
-      setNotice(text ? {
-        kind: reason === "linked" || reason === "cancelled" ? "status" : "error",
-        text,
-      } : null);
+      if (!text) return;
+      const providerLabel = rawProvider === "vk" || rawProvider === "yandex" ? LABELS[rawProvider] : null;
+      if (reason === "linked") {
+        toast.success({ title: "Способ входа привязан", text: text });
+      } else if (reason === "cancelled") {
+        toast.info({ title: "Привязка отменена", text: text });
+      } else {
+        toast.error({
+          title: providerLabel ? `Ошибка подключения ${providerLabel}` : "Ошибка подключения",
+          text,
+        });
+      }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const hasPassword = Boolean(profile.has_password);
@@ -110,13 +131,12 @@ export function CabinetSignInMethods({ profile, onUpdated }: {
     const isUnlink = action.startsWith("unlink-");
     const provider = operationProvider(action);
     setPending(true);
-    setNotice(null);
     try {
       if (isUnlink) {
         const otherLinked = provider === "vk" ? profile.yandex_linked : profile.vk_linked;
         await unlinkProvider(provider, otherLinked ? undefined : currentPassword);
         onUpdated(await fetchUserMe());
-        setNotice({ kind: "status", text: `${LABELS[provider]} отключён.` });
+        toast.success({ title: "Способ входа отключён", text: `${LABELS[provider]} отключён.` });
         setOperation(null);
       } else {
         const response = await accountLink({ action: "prepare", provider });
@@ -132,8 +152,7 @@ export function CabinetSignInMethods({ profile, onUpdated }: {
         await signIn(`${provider}-link`, { callbackUrl: `/cabinet?link=${provider}-linked` });
       }
     } catch (error) {
-      setNotice({
-        kind: "error",
+      toast.error({
         title: isUnlink ? `Не удалось отключить ${LABELS[provider]}` : `Ошибка подключения ${LABELS[provider]}`,
         text: error instanceof Error ? error.message : MESSAGES.failed,
       });
@@ -162,11 +181,9 @@ export function CabinetSignInMethods({ profile, onUpdated }: {
     const toggleOperation = () => {
       setOperation(expanded ? null : activeOperation);
       setPassword("");
-      setNotice(null);
     };
     const connectProvider = () => {
       setOperation(null);
-      setNotice(null);
       void runOperation(provider, "");
     };
 
@@ -297,18 +314,6 @@ export function CabinetSignInMethods({ profile, onUpdated }: {
         {renderProvider("yandex")}
         {renderProvider("vk")}
       </div>
-      {notice && (notice.kind === "error" ? (
-        <div
-          role="alert"
-          className="space-y-1 rounded-md border p-3 text-sm"
-          style={{ color: RED, backgroundColor: RED_FILL, borderColor: "rgba(251, 76, 79, 0.3)" }}
-        >
-          {notice.title && <p className="font-medium">{notice.title}</p>}
-          <p>{notice.text}</p>
-        </div>
-      ) : (
-        <p role="status" className="text-sm" style={{ color: ACTIVE_TEXT_DARK }}>{notice.text}</p>
-      ))}
     </div>
   );
 }

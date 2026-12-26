@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
+import { useToast } from "@/components/ui/toast";
 import { MobileAppOverlayFrame } from "@/components/mobile-app-overlay-frame";
 import { MobileTapScale } from "@/components/mobile-tap-scale";
 import { useMobileWizardOpen } from "@/components/mobile-wizard-open-context";
@@ -142,12 +143,24 @@ export function MobileFieldFlowShell({
 }) {
   const mobileWizard = useMobileWizardOpen();
   const setMobileWizardOpen = mobileWizard?.setMobileWizardOpen;
+  const toast = useToast();
+  const lastShownErrorRef = useRef<string | null>(null);
   const [mounted, setMounted] = useState(false);
   const { shouldRender, panelClassName, durationMs } = useMobileSheetSlide(open);
 
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  useEffect(() => {
+    if (error && error !== lastShownErrorRef.current) {
+      lastShownErrorRef.current = error;
+      toast.error({ title: "Ошибка", text: error });
+    }
+    if (!error) {
+      lastShownErrorRef.current = null;
+    }
+  }, [error, toast]);
 
   // Только открытая шторка держит wizard-open; закрытые инстансы не сбрасывают чужой true.
   useEffect(() => {
@@ -212,9 +225,6 @@ export function MobileFieldFlowShell({
             {(title || description) && (
               <MobileWizardStepHeader title={title} description={description} />
             )}
-            {error ? (
-              <p className="mb-3 text-center text-xs text-red-300">{error}</p>
-            ) : null}
             {children}
           </div>
         </div>

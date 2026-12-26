@@ -64,14 +64,14 @@ import {
 } from "@/lib/web-push";
 import { DEEPSEEK_MODELS, YANDEX_MODELS } from "@/lib/ai-chat-providers";
 import { useAccountingStart } from "@/components/accounting-start-context";
+import { AUTH_GLASS_STYLE } from "@/components/auth-shell";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { RestoreFromBackupModal } from "@/components/restore-from-backup-modal";
 import { CabinetSignInMethods } from "@/components/cabinet-sign-in-methods";
-import { CabinetDeleteAccount } from "@/components/cabinet-delete-account";
+import { CabinetDeleteAccount, DANGER_PRIMARY_STYLE } from "@/components/cabinet-delete-account";
 import { TbankInvestConnectModal } from "@/components/tbank-invest-connect-modal";
 import { buildExportCsv } from "@/lib/data-export-import";
 import {
-  MODAL_BG,
   ACCENT_FILL_LIGHT_SOLID,
   ACCENT,
   ACTIVE_TEXT_DARK,
@@ -174,6 +174,16 @@ const CABINET_AUTH_PRIMARY_STYLE = {
   "--auth-primary-bg-hover":
     "linear-gradient(315deg, #9487F3 0%, #6C5DD7 57%, #6C5DD7 79%, #483BA6 100%)",
 } as CSSProperties;
+
+const RESET_DIALOG_CLASS = cn(
+  "w-full border-0 gap-0 overflow-hidden flex flex-col p-0",
+  "bg-black md:bg-[#25243F]",
+  "sm:max-w-[600px] max-h-[90vh] rounded-[9px]",
+  "max-md:fixed max-md:inset-0 max-md:z-50 max-md:m-0 max-md:h-dvh max-md:max-h-none max-md:max-w-none",
+  "max-md:rounded-none max-md:shadow-none",
+);
+
+const RESET_DIALOG_BUTTON_CLASS = "rounded-lg border-0 max-md:min-h-12 max-md:w-full max-md:text-base";
 
 const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
 const MAX_PHOTO_DIM = 1024;
@@ -2065,50 +2075,93 @@ export default function CabinetPage() {
         {/* Подтверждение сброса данных: 2 шага */}
         <Dialog open={resetConfirmOpen} onOpenChange={(open) => { if (!resetting) { setResetConfirmOpen(open); if (!open) setResetConfirmStep(1); } }}>
           <DialogContent
-            showCloseButton={!resetting}
+            showCloseButton={false}
             title={resetConfirmStep === 1 ? "Начать сначала?" : "Подтвердите ещё раз"}
-            className={cn("border-0 rounded-[9px] max-w-md")}
-            style={{ backgroundColor: MODAL_BG }}
+            containerClassName="max-md:flex max-md:flex-col max-md:overflow-hidden"
+            contentWrapperClassName="max-md:min-h-0 max-md:flex-1 max-md:py-0"
+            className={RESET_DIALOG_CLASS}
           >
-            <div className="space-y-4" style={{ color: ACTIVE_TEXT_DARK }}>
-              {resetConfirmStep === 1 ? (
-                <>
-                  <p className="text-sm">
-                    Будут безвозвратно удалены все ваши данные: активы и обязательства, транзакции и планы,
-                    добавленные контрагенты и категории, изменения контрагентов и категорий, загруженные картинки,
-                    дата начала учета. Вы вернётесь к окну онбординга.
-                  </p>
-                  <p className="text-sm font-medium" style={{ color: "#FB4C4F" }}>
-                    Продолжить?
-                  </p>
-                </>
-              ) : (
-                <>
-                  <p className="text-sm">
+            <DialogHeader className="shrink-0 gap-2 px-6 pb-4 pt-6 text-left max-md:px-4 max-md:pb-3 max-md:pt-[calc(1rem+env(safe-area-inset-top,0px))]">
+              <div className="flex items-start justify-between gap-3">
+                <DialogTitle
+                  className="min-w-0 flex-1 text-2xl font-medium leading-tight md:text-[32px]"
+                  style={{ color: ACTIVE_TEXT_DARK }}
+                >
+                  {resetConfirmStep === 1 ? "Начать сначала?" : "Подтвердите ещё раз"}
+                </DialogTitle>
+                <div className="shrink-0">
+                  <IconButton
+                    type="button"
+                    aria-label="Закрыть модальное окно"
+                    disabled={resetting}
+                    onClick={() => {
+                      if (resetting) return;
+                      setResetConfirmOpen(false);
+                      setResetConfirmStep(1);
+                    }}
+                  >
+                    <Image
+                      src="/images/chat-controls/close.png"
+                      alt=""
+                      width={20}
+                      height={20}
+                      unoptimized
+                      className="size-5 object-contain"
+                    />
+                  </IconButton>
+                </div>
+              </div>
+            </DialogHeader>
+            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-6 pb-2 max-md:px-4">
+              <div className="space-y-4 text-sm" style={{ color: PLACEHOLDER_COLOR_DARK }}>
+                {resetConfirmStep === 1 ? (
+                  <>
+                    <p>
+                      Будут безвозвратно удалены все ваши данные: активы и обязательства, транзакции и планы,
+                      добавленные контрагенты и категории, изменения контрагентов и категорий, загруженные картинки,
+                      дата начала учета. Вы вернётесь к окну онбординга.
+                    </p>
+                    <p className="font-medium" style={{ color: RED }}>
+                      Продолжить?
+                    </p>
+                  </>
+                ) : (
+                  <p>
                     Для окончательного подтверждения нажмите «Начать сначала» ещё раз.
                   </p>
-                </>
-              )}
+                )}
+                {error && (
+                  <p
+                    role="alert"
+                    className="rounded-md border p-3"
+                    style={{ color: RED, backgroundColor: RED_FILL, borderColor: "rgba(251, 76, 79, 0.3)" }}
+                  >
+                    {error}
+                  </p>
+                )}
+              </div>
             </div>
-            <div className="flex justify-end gap-2 pt-4">
+            <div className="flex shrink-0 flex-col gap-2 px-6 pb-6 pt-2 max-md:px-4 max-md:pb-[calc(12px+env(safe-area-inset-bottom,0px))] max-md:pt-3 md:flex-row md:flex-wrap md:items-center md:justify-end">
               {resetConfirmStep === 1 ? (
                 <>
                   <Button
                     type="button"
-                    variant="ghost"
-                    className="rounded-lg"
-                    onClick={() => setResetConfirmOpen(false)}
+                    variant="glass"
+                    className={RESET_DIALOG_BUTTON_CLASS}
+                    style={AUTH_GLASS_STYLE}
+                    onClick={() => {
+                      setResetConfirmOpen(false);
+                      setResetConfirmStep(1);
+                    }}
                     disabled={resetting}
                   >
                     Отмена
                   </Button>
                   <Button
                     type="button"
-                    className="rounded-lg border-0"
-                    style={{
-                      backgroundColor: "rgba(239, 68, 68, 0.2)",
-                      color: "#EF4444",
-                    }}
+                    variant="authPrimary"
+                    className={RESET_DIALOG_BUTTON_CLASS}
+                    style={DANGER_PRIMARY_STYLE}
                     onClick={handleResetConfirmStep1}
                   >
                     Продолжить
@@ -2118,8 +2171,9 @@ export default function CabinetPage() {
                 <>
                   <Button
                     type="button"
-                    variant="ghost"
-                    className="rounded-lg"
+                    variant="glass"
+                    className={RESET_DIALOG_BUTTON_CLASS}
+                    style={AUTH_GLASS_STYLE}
                     onClick={() => setResetConfirmStep(1)}
                     disabled={resetting}
                   >
@@ -2127,11 +2181,9 @@ export default function CabinetPage() {
                   </Button>
                   <Button
                     type="button"
-                    className="rounded-lg border-0"
-                    style={{
-                      backgroundColor: "#EF4444",
-                      color: "#fff",
-                    }}
+                    variant="authPrimary"
+                    className={RESET_DIALOG_BUTTON_CLASS}
+                    style={DANGER_PRIMARY_STYLE}
                     onClick={handleResetConfirmStep2}
                     disabled={resetting}
                   >

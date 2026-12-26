@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useState } from "react";
 import { signOut } from "next-auth/react";
 import { useRouter } from "next/navigation";
@@ -9,7 +10,13 @@ import { TextField } from "@/components/ui/form-field";
 import { AuthApiError, deleteAccount } from "@/lib/auth-api";
 import { ACTIVE_TEXT_DARK, MODAL_BG, RED, TX_HEADER_EXPENSE_BG } from "@/lib/colors";
 
-export function CabinetDeleteAccount({ hasPassword }: { hasPassword: boolean }) {
+export function CabinetDeleteAccount({
+  hasPassword,
+  onReset,
+}: {
+  hasPassword: boolean;
+  onReset: () => void;
+}) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<1 | 2>(1);
@@ -51,25 +58,51 @@ export function CabinetDeleteAccount({ hasPassword }: { hasPassword: boolean }) 
         style={{ backgroundColor: TX_HEADER_EXPENSE_BG }}
       >
         <div className="min-w-0 space-y-1">
-          <p className="text-base" style={{ color: RED }}>Удалить аккаунт</p>
+          <p className="text-base" style={{ color: RED }}>Удаление данных</p>
           <p className="text-sm" style={{ color: RED }}>
-            Безвозвратно удалить профиль, способы входа и все его данные.
+            Безвозвратно удалить все данные учетной записи или удалить учетную запись полностью и выйти из приложения.
           </p>
         </div>
-        <Button
-          type="button"
-          className="h-11 w-full shrink-0 rounded-lg border-0 px-5 text-sm text-white hover:opacity-90 sm:w-auto"
-          style={{ backgroundColor: RED }}
-          onClick={() => setOpen(true)}
-        >
-          Удалить аккаунт
-        </Button>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <Button
+            type="button"
+            className="h-11 w-full shrink-0 rounded-lg border-0 px-5 text-sm text-white hover:opacity-90 sm:w-auto"
+            style={{ backgroundColor: RED }}
+            onClick={onReset}
+          >
+            <Image
+              src="/images/ui/data-reset.png"
+              width={24}
+              height={24}
+              alt=""
+              unoptimized
+              className="size-6 shrink-0 object-contain"
+            />
+            Начать сначала
+          </Button>
+          <Button
+            type="button"
+            className="h-11 w-full shrink-0 rounded-lg border-0 px-5 text-sm text-white hover:opacity-90 sm:w-auto"
+            style={{ backgroundColor: RED }}
+            onClick={() => setOpen(true)}
+          >
+            <Image
+              src="/images/ui/delete.png"
+              width={24}
+              height={24}
+              alt=""
+              unoptimized
+              className="size-6 shrink-0 object-contain"
+            />
+            Удалить учетную запись
+          </Button>
+        </div>
       </div>
 
       <Dialog open={open} onOpenChange={(next) => { if (!next) close(); }}>
         <DialogContent
           showCloseButton={!busy}
-          title={step === 1 ? "Удалить аккаунт?" : "Подтвердите удаление"}
+          title={step === 1 ? "Удалить учетную запись?" : "Подтвердите удаление"}
           className="border-0 rounded-[9px] max-w-md"
           style={{ backgroundColor: MODAL_BG }}
         >
@@ -77,8 +110,8 @@ export function CabinetDeleteAccount({ hasPassword }: { hasPassword: boolean }) 
             {step === 1 ? (
               <>
                 <p className="text-sm">
-                  Аккаунт, все способы входа и все данные будут удалены без возможности восстановления.
-                  Если этот аккаунт привязан к VK ID или Яндекс ID, после удаления этот способ входа можно
+                  Учетная запись, все способы входа и все данные будут удалены без возможности восстановления.
+                  Если эта запись привязана к VK ID или Яндекс ID, после удаления этот способ входа можно
                   будет привязать к другому профилю.
                 </p>
                 <p className="text-sm font-medium" style={{ color: RED }}>Продолжить?</p>
@@ -86,7 +119,7 @@ export function CabinetDeleteAccount({ hasPassword }: { hasPassword: boolean }) 
             ) : (
               <>
                 <p className="text-sm">
-                  Для окончательного подтверждения нажмите «Удалить аккаунт» ещё раз.
+                  Для окончательного подтверждения нажмите «Удалить учетную запись» ещё раз.
                 </p>
                 {hasPassword && (
                   <TextField
@@ -134,7 +167,7 @@ export function CabinetDeleteAccount({ hasPassword }: { hasPassword: boolean }) 
                   onClick={() => void remove()}
                   disabled={busy || (hasPassword && !password)}
                 >
-                  {busy ? "Удаление..." : "Удалить аккаунт"}
+                  {busy ? "Удаление..." : "Удалить учетную запись"}
                 </Button>
               </>
             )}

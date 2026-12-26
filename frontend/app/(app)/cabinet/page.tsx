@@ -84,7 +84,6 @@ import {
   RED,
   RED_FILL,
   TBANK,
-  TX_HEADER_EXPENSE_BG,
 } from "@/lib/colors";
 import { CHIP_SHELL_CLASS } from "@/components/selection-chip";
 import { cn } from "@/lib/utils";
@@ -2088,43 +2087,14 @@ export default function CabinetPage() {
               </Button>
             </div>
 
-            <div
-              className="flex flex-col gap-3 overflow-hidden rounded-[10px] p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
-              style={{ backgroundColor: TX_HEADER_EXPENSE_BG }}
-            >
-              <div className="min-w-0 space-y-1">
-                <p className="text-base" style={{ color: RED }}>
-                  Начать сначала
-                </p>
-                <p className="text-sm" style={{ color: RED }}>
-                  Безвозвратно удалить все данные и вернуться к онбордингу.
-                </p>
-              </div>
-              <Button
-                type="button"
-                className="h-11 w-full shrink-0 rounded-lg border-0 px-5 text-sm text-white hover:opacity-90 sm:w-auto"
-                style={{ backgroundColor: RED }}
-                onClick={openResetConfirm}
-              >
-                <Image
-                  src="/images/ui/data-reset.png"
-                  width={24}
-                  height={24}
-                  alt=""
-                  unoptimized
-                  className="size-6 shrink-0 object-contain"
-                />
-                Начать сначала
-              </Button>
-            </div>
+            {profile && (
+              <CabinetDeleteAccount
+                hasPassword={Boolean(profile.has_password)}
+                onReset={openResetConfirm}
+              />
+            )}
           </div>
         </CabinetCard>
-
-        {profile && (
-          <CabinetCard title="Удаление аккаунта">
-            <CabinetDeleteAccount hasPassword={Boolean(profile.has_password)} />
-          </CabinetCard>
-        )}
 
         {/* Подтверждение сброса данных: 2 шага */}
         <Dialog open={resetConfirmOpen} onOpenChange={(open) => { if (!resetting) { setResetConfirmOpen(open); if (!open) setResetConfirmStep(1); } }}>

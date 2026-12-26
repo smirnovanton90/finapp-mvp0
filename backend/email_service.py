@@ -37,6 +37,11 @@ CODE_BG = "#2B2354"
 CODE_BORDER = "#4B3B91"
 CODE_TEXT = "#FFFFFF"
 
+# Стандартные радиусы приложения: крупная карточка 24px, кнопка 10px.
+CARD_RADIUS = "24px"
+BUTTON_RADIUS = "10px"
+CODE_RADIUS = "12px"
+
 _BRAND_FONT_STACK = "'CodecProVariable', 'Segoe UI', Arial, Helvetica, sans-serif"
 _BODY_FONT_STACK = "Arial, Helvetica, sans-serif"
 
@@ -79,12 +84,12 @@ def _brand_header_html() -> str:
 def _button_html(url: str, label: str) -> str:
     safe_url = html.escape(url, quote=True)
     return f"""
-    <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;margin:0 0 20px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;margin:0 0 20px;">
       <tr>
         <td align="center" bgcolor="{BUTTON_BG}"
-            style="background-color:{BUTTON_BG};border:1px solid {BUTTON_BORDER};border-radius:10px;mso-padding-alt:14px 22px;">
+            style="width:100%;background-color:{BUTTON_BG};border:1px solid {BUTTON_BORDER};border-radius:{BUTTON_RADIUS};mso-padding-alt:14px 22px;">
           <a href="{safe_url}" target="_blank" rel="noopener"
-             style="display:inline-block;padding:14px 22px;border-radius:10px;background-color:{BUTTON_BG};color:#FFFFFF;font-family:{_BODY_FONT_STACK};font-size:15px;line-height:20px;font-weight:700;text-decoration:none;">
+             style="display:block;width:100%;box-sizing:border-box;padding:14px 22px;border-radius:{BUTTON_RADIUS};background-color:{BUTTON_BG};color:#FFFFFF;font-family:{_BODY_FONT_STACK};font-size:15px;line-height:20px;font-weight:700;text-align:center;text-decoration:none;">
             {html.escape(label)}
           </a>
         </td>
@@ -121,27 +126,27 @@ def _layout(title: str, body_html: str) -> str:
            bgcolor="{OUTER_BG}" style="width:100%;background-color:{OUTER_BG};border-collapse:collapse;">
       <tr>
         <td align="center" style="padding:24px 12px;">
-          <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0"
-                 bgcolor="{CARD_BG}"
-                 style="width:100%;max-width:600px;background-color:{CARD_BG};border:1px solid {CARD_BORDER};border-radius:16px;border-collapse:separate;">
-            <tr>
-              <td bgcolor="{CARD_BG}" style="padding:32px 32px 0 32px;background-color:{CARD_BG};">
-                {_brand_header_html()}
-              </td>
-            </tr>
-            <tr>
-              <td bgcolor="{CARD_BG}"
-                  style="padding:24px 32px 0 32px;background-color:{CARD_BG};color:{TEXT};font-family:{_BODY_FONT_STACK};font-size:15px;line-height:1.55;">
-                {body_html}
-              </td>
-            </tr>
-            <tr>
-              <td bgcolor="{CARD_BG}"
-                  style="padding:24px 32px 32px 32px;background-color:{CARD_BG};color:{FOOTER};font-family:{_BODY_FONT_STACK};font-size:12px;line-height:1.5;">
-                Это автоматическое письмо. Не отвечайте на него.
-              </td>
-            </tr>
-          </table>
+          <!-- Заливка, рамка и скругление — на одном внешнем блоке.
+               Внутренние ячейки без фона, иначе Gmail рисует квадратные углы. -->
+          <div style="width:100%;max-width:600px;margin:0 auto;background-color:{CARD_BG};border:1px solid {CARD_BORDER};border-radius:{CARD_RADIUS};box-sizing:border-box;overflow:hidden;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
+              <tr>
+                <td style="padding:32px 32px 0 32px;">
+                  {_brand_header_html()}
+                </td>
+              </tr>
+              <tr>
+                <td style="padding:24px 32px 0 32px;color:{TEXT};font-family:{_BODY_FONT_STACK};font-size:15px;line-height:1.55;">
+                  {body_html}
+                </td>
+              </tr>
+              <tr>
+                <td style="padding:24px 32px 32px 32px;color:{FOOTER};font-family:{_BODY_FONT_STACK};font-size:12px;line-height:1.5;">
+                  Это автоматическое письмо. Не отвечайте на него.
+                </td>
+              </tr>
+            </table>
+          </div>
         </td>
       </tr>
     </table>
@@ -166,7 +171,7 @@ def _code_html(
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;margin:0 0 20px;">
       <tr>
         <td align="center" bgcolor="{CODE_BG}"
-            style="padding:16px 8px;background-color:{CODE_BG};border:1px solid {CODE_BORDER};border-radius:12px;font-family:{_BODY_FONT_STACK};font-size:34px;line-height:40px;font-weight:700;letter-spacing:8px;color:{CODE_TEXT};mso-line-height-rule:exactly;">
+            style="padding:16px 8px;background-color:{CODE_BG};border:1px solid {CODE_BORDER};border-radius:{CODE_RADIUS};font-family:{_BODY_FONT_STACK};font-size:34px;line-height:40px;font-weight:700;letter-spacing:8px;color:{CODE_TEXT};mso-line-height-rule:exactly;">
           {html.escape(code)}
         </td>
       </tr>

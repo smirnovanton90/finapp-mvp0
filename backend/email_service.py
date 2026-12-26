@@ -116,7 +116,7 @@ def _layout(title: str, body_html: str) -> str:
   <!-- Gmail iOS/Android не должен принудительно инвертировать письмо:
        meta "light only" отключает инверсию; CSS color-scheme сообщает
        Apple Mail и другим клиентам, что можно использовать их тёмную тему.
-       Внешний фон не задаём — остаётся только карточка на фоне клиента. -->
+       Внешний фон по умолчанию прозрачный — остаётся только карточка. -->
   <meta name="color-scheme" content="light only">
   <title>{html.escape(title)}</title>
   <style>
@@ -130,6 +130,41 @@ def _layout(title: str, body_html: str) -> str:
       font-style: normal;
       font-display: swap;
     }}
+    /* Клиенты с поддержкой prefers-color-scheme (Apple Mail, Thunderbird):
+       в тёмной теме заливаем внешний фон системным тёмным цветом, чтобы
+       он сливался с фоном клиента и вокруг оставалась только карточка. */
+    @media (prefers-color-scheme: dark) {{
+      html.email-root,
+      body.email-body,
+      center.email-outer,
+      table.email-outer-table,
+      td.email-outer-cell {{
+        background-color: #1C1C1E !important;
+      }}
+    }}
+    /* Gmail iOS/Android удаляет prefers-color-scheme и при meta "light only"
+       рисует белый холст. На мобильной ширине заливаем внешний фон цветом
+       тёмного интерфейса Gmail — на тёмной теме он сливается с ним. */
+    @media (max-width: 600px) {{
+      html.email-root,
+      body.email-body,
+      center.email-outer,
+      table.email-outer-table,
+      td.email-outer-cell {{
+        background-color: #1C1C1E !important;
+      }}
+    }}
+    /* В мобильной светлой теме клиентов, поддерживающих color-scheme,
+       оставляем фон прозрачным (Gmail эти media-запросы не применяет). */
+    @media (max-width: 600px) and (prefers-color-scheme: light) {{
+      html.email-root,
+      body.email-body,
+      center.email-outer,
+      table.email-outer-table,
+      td.email-outer-cell {{
+        background-color: transparent !important;
+      }}
+    }}
   </style>
 </head>
 <body class="email-body" style="margin:0;padding:0;background-color:transparent;font-family:{_BODY_FONT_STACK};color:{TEXT};">
@@ -137,7 +172,7 @@ def _layout(title: str, body_html: str) -> str:
     <table class="email-outer-table" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
            style="width:100%;background-color:transparent;border-collapse:collapse;">
       <tr>
-        <td align="center" style="padding:24px 12px;">
+        <td class="email-outer-cell" align="center" style="padding:24px 12px;">
           <!-- Заливка, рамка и скругление — на одном внешнем блоке.
                Внутренние ячейки без фона, иначе Gmail рисует квадратные углы. -->
           <div class="email-card" style="width:100%;max-width:600px;margin:0 auto;background-color:{CARD_BG};border:1px solid {CARD_BORDER};border-radius:{CARD_RADIUS};box-sizing:border-box;overflow:hidden;">

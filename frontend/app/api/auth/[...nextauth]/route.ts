@@ -160,7 +160,7 @@ async function handler(request: NextRequest, context: { params: Promise<{ nextau
           checks: ["state"],
         }),
         id: "yandex-link",
-        name: "Привязать Яндекс ID",
+        name: "Привязать Яндекс",
       }] : []),
     ],
     callbacks: {

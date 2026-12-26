@@ -1,21 +1,37 @@
 "use client";
 
+import Image from "next/image";
 import { getProviders, signIn } from "next-auth/react";
 import { useEffect, useState, type FormEvent } from "react";
+import { AUTH_GLASS_STYLE, AUTH_PRIMARY_STYLE } from "@/components/auth-shell";
+import { CabinetEmailCard } from "@/components/cabinet-email-card";
+import { VkIdIcon, YandexIdIcon } from "@/components/oauth-provider-icon";
 import { Button } from "@/components/ui/button";
 import { TextField } from "@/components/ui/form-field";
 import { fetchUserMe, type UserMeOut } from "@/lib/api";
 import { unlinkProvider } from "@/lib/auth-api";
-import { CabinetPasswordCard } from "@/components/cabinet-password-card";
-import { CabinetSettingAction, CabinetSettingTile } from "@/components/cabinet-setting-tile";
 import { ACCOUNT_LINK_PATH } from "@/lib/account-link-path";
 import { ACTIVE_TEXT_DARK, RED, RED_FILL } from "@/lib/colors";
+import { cn } from "@/lib/utils";
 
-const LABELS = { vk: "VK ID", yandex: "Яндекс ID" } as const;
+const LABELS = { vk: "VK", yandex: "Яндекс" } as const;
 type Provider = keyof typeof LABELS;
 type UnlinkOperation = `unlink-${Provider}`;
 type Operation = Provider | UnlinkOperation;
 type Notice = { kind: "status" | "error"; title?: string; text: string };
+
+const PROVIDER_BRAND = {
+  yandex: {
+    background: "linear-gradient(135deg, #7F1709 0%, #C9280F 55%, #FC3F1D 100%)",
+    mutedBackground: "linear-gradient(135deg, #3A2828 0%, #4C2B28 55%, #5C312B 100%)",
+    Icon: YandexIdIcon,
+  },
+  vk: {
+    background: "linear-gradient(135deg, #0043A8 0%, #0077FF 55%, #57A9FF 100%)",
+    mutedBackground: "linear-gradient(135deg, #1E2A40 0%, #233552 55%, #284269 100%)",
+    Icon: VkIdIcon,
+  },
+} as const;
 
 const MESSAGES: Record<string, string> = {
   linked: "Способ входа привязан.",
@@ -47,7 +63,7 @@ function AUTH_ACCOUNT_IN_USE(provider: Provider): Notice {
     kind: "error",
     title: `Ошибка подключения ${LABELS[provider]}`,
     text: `Этот аккаунт ${LABELS[provider]} уже привязан к другому профилю ФИНАТИК. `
-      + `Войдите в тот профиль через ${LABELS[provider]}, удалите его кнопкой «Удалить аккаунт» `
+      + `Войдите в тот профиль через ${LABELS[provider]}, удалите его кнопкой «Удалить учетную запись» `
       + "в личном кабинете и повторите подключение.",
   };
 }
@@ -103,7 +119,7 @@ export function CabinetSignInMethods({ profile, onUpdated }: {
         const otherLinked = provider === "vk" ? profile.yandex_linked : profile.vk_linked;
         await unlinkProvider(provider, otherLinked ? undefined : currentPassword);
         onUpdated(await fetchUserMe());
-        setNotice({ kind: "status", text: `${LABELS[provider]} отвязан.` });
+        setNotice({ kind: "status", text: `${LABELS[provider]} отключён.` });
         setOperation(null);
       } else {
         const response = await accountLink({ action: "prepare", provider, password: currentPassword });
@@ -121,7 +137,7 @@ export function CabinetSignInMethods({ profile, onUpdated }: {
     } catch (error) {
       setNotice({
         kind: "error",
-        title: isUnlink ? `Не удалось отвязать ${LABELS[provider]}` : `Ошибка подключения ${LABELS[provider]}`,
+        title: isUnlink ? `Не удалось отключить ${LABELS[provider]}` : `Ошибка подключения ${LABELS[provider]}`,
         text: error instanceof Error ? error.message : MESSAGES.failed,
       });
     } finally {
@@ -146,6 +162,8 @@ export function CabinetSignInMethods({ profile, onUpdated }: {
     const expanded = operation === activeOperation;
     const unlinkPasswordRequired = expanded && unlinkNeedsPassword;
     const passwordRequired = operation === activeOperation && (linked ? unlinkPasswordRequired : hasPassword);
+    const brand = PROVIDER_BRAND[provider];
+    const BrandIcon = brand.Icon;
     const toggleOperation = () => {
       setOperation(expanded ? null : activeOperation);
       setPassword("");
@@ -153,41 +171,89 @@ export function CabinetSignInMethods({ profile, onUpdated }: {
     };
 
     return (
-      <CabinetSettingTile
+      <div
         key={provider}
-        title={LABELS[provider]}
-        status={(
-          <>
-            <p>{linked ? "Подключён" : "Не подключён"}</p>
-            {!linked && available?.[provider] === false && <p>Подключение пока недоступно.</p>}
-            {linked && !canUnlink && (
-              <p>
-                {!profile.email_verified && !hasPassword
-                  ? `Подтвердите почту и добавьте пароль, чтобы отвязать ${LABELS[provider]}.`
-                  : !profile.email_verified
-                    ? `Подтвердите почту, чтобы отвязать ${LABELS[provider]}.`
-                    : `Добавьте пароль, чтобы отвязать ${LABELS[provider]}.`}
-              </p>
-            )}
-          </>
-        )}
-        action={(!linked || canUnlink) && (
-          <CabinetSettingAction
-            disabled={pending || (!linked && !available?.[provider])}
-            aria-label={`${linked ? "Отвязать" : "Подключить"} ${LABELS[provider]}`}
-            aria-expanded={directVkLink ? undefined : expanded}
-            onClick={directVkLink ? () => {
-              setOperation(null);
-              setNotice(null);
-              void runOperation("vk", "");
-            } : toggleOperation}
-          >
-            {linked ? "Отвязать" : "Подключить"}
-          </CabinetSettingAction>
-        )}
+        className="space-y-3 rounded-[10px] p-4"
+        style={{ background: linked ? brand.background : brand.mutedBackground }}
       >
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <BrandIcon className={cn("size-10 shrink-0", !linked && "opacity-75")} />
+            <div className="min-w-0 space-y-1">
+              <p
+                className="flex items-center gap-2 text-[22px] font-semibold leading-[23px] tracking-[-0.3px] md:text-2xl md:font-medium md:leading-normal md:tracking-normal"
+                style={{ color: linked ? "#FFFFFF" : "rgba(255, 255, 255, 0.85)" }}
+              >
+                <span className="min-w-0">{LABELS[provider]}</span>
+                {linked && (
+                  <Image
+                    src="/images/transaction-status/confirmed.png"
+                    alt=""
+                    width={24}
+                    height={24}
+                    unoptimized
+                    aria-hidden
+                    className="size-6 shrink-0 object-contain"
+                  />
+                )}
+              </p>
+              {linked && !canUnlink && (
+                <div className="break-words text-sm" style={{ color: "rgba(255, 255, 255, 0.85)" }}>
+                  <p>
+                    {!profile.email_verified && !hasPassword
+                      ? `Подтвердите почту и добавьте пароль, чтобы отключить ${LABELS[provider]}.`
+                      : !profile.email_verified
+                        ? `Подтвердите почту, чтобы отключить ${LABELS[provider]}.`
+                        : `Добавьте пароль, чтобы отключить ${LABELS[provider]}.`}
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+          {(!linked || canUnlink) && (
+            linked ? (
+              <Button
+                type="button"
+                variant="authPrimary"
+                style={AUTH_PRIMARY_STYLE}
+                className="h-11 w-full shrink-0 rounded-lg border-0 px-5 text-sm sm:w-auto"
+                disabled={pending}
+                aria-label={`Отключить ${LABELS[provider]}`}
+                aria-expanded={expanded}
+                onClick={toggleOperation}
+              >
+                Отключить
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="authPrimary"
+                style={AUTH_PRIMARY_STYLE}
+                className="h-11 w-full shrink-0 rounded-lg border-0 px-5 text-sm sm:w-auto"
+                disabled={pending || available?.[provider] === false}
+                aria-label={`Подключить ${LABELS[provider]}`}
+                aria-expanded={directVkLink ? undefined : expanded}
+                onClick={directVkLink ? () => {
+                  setOperation(null);
+                  setNotice(null);
+                  void runOperation("vk", "");
+                } : toggleOperation}
+              >
+                <Image
+                  src="/images/navigation/add.png"
+                  alt=""
+                  width={24}
+                  height={24}
+                  unoptimized
+                  className="size-6 shrink-0 object-contain"
+                />
+                Подключить
+              </Button>
+            )
+          )}
+        </div>
         {expanded && (
-          <form className="flex flex-col gap-3" onSubmit={submit}>
+          <form className="flex flex-col gap-3" onSubmit={submit} style={{ color: "#FFFFFF" }}>
             {operation === provider && provider === "yandex" && (
               <p className="text-sm">
                 Подтвердите вход через {LABELS[provider]}. Если этот вход уже связан с другим профилем ФИНАТИК, сначала войдите в тот профиль и удалите его.
@@ -196,8 +262,8 @@ export function CabinetSignInMethods({ profile, onUpdated }: {
             {operation === unlinkOperation(provider) && (
               <p className="text-sm">
                 {unlinkNeedsPassword
-                  ? "После отвязки останется вход по почте и паролю. Для подтверждения введите текущий пароль."
-                  : `После отвязки останется вход через ${LABELS[otherProvider]}. Пароль не требуется.`}
+                  ? "После отключения останется вход по почте и паролю. Для подтверждения введите текущий пароль."
+                  : `После отключения останется вход через ${LABELS[otherProvider]}. Пароль не требуется.`}
               </p>
             )}
             {passwordRequired && (
@@ -210,28 +276,41 @@ export function CabinetSignInMethods({ profile, onUpdated }: {
               />
             )}
             <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={pending || (passwordRequired && !password)}>
+              <Button
+                type="submit"
+                variant="authPrimary"
+                style={AUTH_PRIMARY_STYLE}
+                className="rounded-lg border-0 text-sm"
+                disabled={pending || (passwordRequired && !password)}
+              >
                 {operation === unlinkOperation(provider)
-                  ? `Отвязать ${LABELS[provider]}`
+                  ? `Отключить ${LABELS[provider]}`
                   : `Продолжить через ${LABELS[provider]}`}
               </Button>
-              <Button type="button" disabled={pending} onClick={toggleOperation}>Отмена</Button>
+              <Button
+                type="button"
+                variant="glass"
+                style={AUTH_GLASS_STYLE}
+                className="rounded-lg border-0 text-sm"
+                disabled={pending}
+                onClick={toggleOperation}
+              >
+                Отмена
+              </Button>
             </div>
           </form>
         )}
-      </CabinetSettingTile>
+      </div>
     );
   }
 
   return (
     <div className="space-y-3">
-      {hasPassword ? (
-        <CabinetSettingTile title="Электронная почта и пароль" status={`Пароль задан${profile.email ? ` · ${profile.email}` : ""}`} />
-      ) : (
-        <CabinetPasswordCard key={profile.email} mode="add" email={profile.email} emailVerified={profile.email_verified} />
-      )}
-      {renderProvider("yandex")}
-      {renderProvider("vk")}
+      <CabinetEmailCard profile={profile} onUpdated={onUpdated} />
+      <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-2">
+        {renderProvider("yandex")}
+        {renderProvider("vk")}
+      </div>
       {notice && (notice.kind === "error" ? (
         <div
           role="alert"

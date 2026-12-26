@@ -46,7 +46,7 @@ export function vkProvider(
 ): OAuthConfig<FinaticProfile> {
   return {
     id: linking ? "vk-link" : "vk",
-    name: linking ? "Привязать VK ID" : "VK ID",
+    name: linking ? "Привязать VK" : "VK",
     type: "oauth",
     clientId: VK_CLIENT_ID,
     checks: ["pkce", "state"],

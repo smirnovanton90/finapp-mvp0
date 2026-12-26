@@ -205,10 +205,10 @@ export default function RegisterPage() {
               try {
                 await signIn("yandex", { callbackUrl: "/dashboard" });
               } catch {
-                setError("Не удалось открыть вход через Яндекс ID. Попробуйте ещё раз.");
+                setError("Не удалось открыть вход через Яндекс. Попробуйте ещё раз.");
               }
             }} />
-            <VkAuthButton label="Зарегистрироваться через VK ID" />
+            <VkAuthButton label="Зарегистрироваться через VK" />
           </div>
         </>
       )}

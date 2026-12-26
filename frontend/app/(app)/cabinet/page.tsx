@@ -12,8 +12,6 @@ import { TextField, DateField, SelectField, FormField } from "@/components/ui/fo
 import { TimeInput } from "@/components/ui/time-input";
 import { NotificationsBell3D } from "@/components/notifications-bell-3d";
 import { Clock3D } from "@/components/clock-3d";
-import { Key3D } from "@/components/key-3d";
-import { Mail3D } from "@/components/mail-3d";
 import { TxTimezoneField } from "@/components/mobile-transaction-fields";
 import { ArrowStepper } from "@/components/arrow-stepper";
 import {
@@ -68,9 +66,7 @@ import { DEEPSEEK_MODELS, YANDEX_MODELS } from "@/lib/ai-chat-providers";
 import { useAccountingStart } from "@/components/accounting-start-context";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { RestoreFromBackupModal } from "@/components/restore-from-backup-modal";
-import { CabinetEmailCard } from "@/components/cabinet-email-card";
 import { CabinetSignInMethods } from "@/components/cabinet-sign-in-methods";
-import { CabinetPasswordCard } from "@/components/cabinet-password-card";
 import { CabinetDeleteAccount } from "@/components/cabinet-delete-account";
 import { TbankInvestConnectModal } from "@/components/tbank-invest-connect-modal";
 import { buildExportCsv } from "@/lib/data-export-import";
@@ -997,38 +993,8 @@ export default function CabinetPage() {
         </CabinetCard>
 
         {profile && (
-          <CabinetCard
-            title={
-              <>
-                <Mail3D className="size-7 shrink-0" />
-                Электронная почта
-              </>
-            }
-          >
-            <CabinetEmailCard profile={profile} onUpdated={setProfile} />
-          </CabinetCard>
-        )}
-
-        {profile && (
           <CabinetCard title="Способы входа">
             <CabinetSignInMethods key={profile.id} profile={profile} onUpdated={setProfile} />
-          </CabinetCard>
-        )}
-
-        {profile?.has_password && (
-          <CabinetCard
-            title={
-              <>
-                <Key3D className="size-7 shrink-0" />
-                Пароль
-              </>
-            }
-          >
-            <CabinetPasswordCard
-              key={`${profile.id}:${profile.email ?? ""}`}
-              email={profile.email}
-              emailVerified={profile.email_verified}
-            />
           </CabinetCard>
         )}
 

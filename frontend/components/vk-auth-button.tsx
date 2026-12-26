@@ -16,7 +16,7 @@ export function useVkIdAvailable() {
 }
 
 export function VkAuthButton({
-  label = "Войти через VK ID",
+  label = "Войти через VK",
   callbackUrl = "/dashboard",
 }: {
   label?: string;
@@ -44,11 +44,11 @@ export function VkAuthButton({
           }
         }}
       >
-        {pending ? "Переходим в VK ID…" : label}
+        {pending ? "Переходим в VK…" : label}
       </button>
-      {failed && <p role="alert" className="text-center text-sm text-red-300">Не удалось открыть VK ID.</p>}
+      {failed && <p role="alert" className="text-center text-sm text-red-300">Не удалось открыть VK.</p>}
       <p className="text-center text-xs text-white/70">
-        VK ID передаёт ФИНАТИК идентификатор аккаунта, имя и адрес почты, если он доступен.
+        VK передаёт ФИНАТИК идентификатор аккаунта, имя и адрес почты, если он доступен.
       </p>
     </div>
   );

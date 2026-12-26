@@ -193,7 +193,7 @@ export function ProviderProfileReviewDialog({ accountId }: { accountId?: string 
 
   if (!review) return null;
   const needsPassword = selected.includes("email") && review.password_required;
-  const providerName = review.provider === "vk" ? "VK ID" : "Яндекс ID";
+  const providerName = review.provider === "vk" ? "VK" : "Яндекс";
 
   function handleOpenChange(open: boolean) {
     if (!open && !busy) {

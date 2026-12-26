@@ -614,63 +614,69 @@ export function AssetCard({
                   : `-${formatAmount(Math.abs(displayBalanceCents))}`}
               </span>
               <CurrencyChip code={currencyCode || "RUB"} className="w-11 shrink-0 px-0" />
-              {showRubEquivalent && currencyCode && currencyCode !== baseCurrency ? (
-                <span
-                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[7px] px-2.5 py-1 text-[20px] font-medium leading-6 tabular-nums"
-                  style={{
-                    backgroundColor: "rgba(255,255,255,0.06)",
-                    color: PLACEHOLDER_COLOR_DARK,
-                  }}
-                >
-                  <span style={{ opacity: 0.65 }}>
-                    {rubEquivalent != null
-                      ? isAsset
-                        ? hasNegativeBalance
-                          ? `-${formatAmount(Math.abs(rubEquivalent))}`
-                          : formatAmount(rubEquivalent)
-                        : `-${formatAmount(Math.abs(rubEquivalent))}`
-                      : "—"}
-                  </span>
-                  <CurrencyChip code={baseCurrency} className="w-11 shrink-0 px-0" />
-                </span>
-              ) : null}
               {isFinatikSource(item.source) ? <FinatikMark size={28} /> : null}
+              <div className="ml-auto flex shrink-0 items-center justify-end">
+                {showRubEquivalent && currencyCode && currencyCode !== baseCurrency ? (
+                  <span
+                    className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[7px] px-2.5 py-1 text-[20px] font-medium leading-6 tabular-nums"
+                    style={{
+                      backgroundColor: "rgba(255,255,255,0.06)",
+                      color: PLACEHOLDER_COLOR_DARK,
+                    }}
+                  >
+                    <span style={{ opacity: 0.65 }}>
+                      {rubEquivalent != null
+                        ? isAsset
+                          ? hasNegativeBalance
+                            ? `-${formatAmount(Math.abs(rubEquivalent))}`
+                            : formatAmount(rubEquivalent)
+                          : `-${formatAmount(Math.abs(rubEquivalent))}`
+                        : "—"}
+                    </span>
+                    <CurrencyChip code={baseCurrency} className="w-11 shrink-0 px-0" />
+                  </span>
+                ) : null}
+              </div>
             </div>
             <div className="flex min-w-0 items-start gap-2">
-              <span
-                className="min-w-0 flex-1 text-base font-normal break-words whitespace-normal line-clamp-2"
-                style={{ color: PLACEHOLDER_COLOR_DARK }}
-              >
-                {item.name}
-              </span>
-              {dailyPrimaryValueRubCents != null &&
-              dailyPrimaryValueRubCents.length > 1 ? (
-                <div className="flex w-[72px] shrink-0 items-center justify-end">
-                  <AssetCardMiniChart
-                    series={dailyPrimaryValueRubCents}
-                    itemId={item.id}
-                    strokeColor={ACCENT}
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <span
+                  className="min-w-0 text-base font-normal break-words whitespace-normal line-clamp-2"
+                  style={{ color: PLACEHOLDER_COLOR_DARK }}
+                >
+                  {item.name}
+                </span>
+                {item.synonyms && item.synonyms.length > 0 ? (
+                  <SynonymChipsRow
+                    synonyms={item.synonyms}
+                    className="self-start"
                   />
-                </div>
-              ) : null}
-            </div>
-            {latestCheckpoint ? (
-              <div className="flex" onClick={(e) => e.stopPropagation()}>
-                <CheckpointDaysBadge checkpoint={latestCheckpoint} />
+                ) : null}
+                <LinkedBrokerageAccountsMeta
+                  links={item.linked_brokerage_accounts}
+                  counterpartiesById={counterpartiesById}
+                  align="left"
+                  className="self-start w-full min-w-0"
+                />
               </div>
-            ) : null}
-            {item.synonyms && item.synonyms.length > 0 ? (
-              <SynonymChipsRow
-                synonyms={item.synonyms}
-                className="self-start"
-              />
-            ) : null}
-            <LinkedBrokerageAccountsMeta
-              links={item.linked_brokerage_accounts}
-              counterpartiesById={counterpartiesById}
-              align="left"
-              className="self-start w-full min-w-0"
-            />
+              <div className="flex shrink-0 flex-col items-end gap-1">
+                {dailyPrimaryValueRubCents != null &&
+                dailyPrimaryValueRubCents.length > 1 ? (
+                  <div className="flex w-[72px] shrink-0 items-center justify-end">
+                    <AssetCardMiniChart
+                      series={dailyPrimaryValueRubCents}
+                      itemId={item.id}
+                      strokeColor={ACCENT}
+                    />
+                  </div>
+                ) : null}
+                {latestCheckpoint ? (
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <CheckpointDaysBadge checkpoint={latestCheckpoint} />
+                  </div>
+                ) : null}
+              </div>
+            </div>
           </div>
         </TableCell>
       </TableRow>

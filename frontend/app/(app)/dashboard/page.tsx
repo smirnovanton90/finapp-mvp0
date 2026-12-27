@@ -3386,13 +3386,14 @@ export default function DashboardPage() {
             {hasChildren ? (
               <button
                 type="button"
+                data-card-press-ignore
                 aria-expanded={isExpanded}
                 aria-label={
                   isExpanded
                     ? "Свернуть подкатегории"
                     : "Развернуть подкатегории"
                 }
-                className="grid size-7 shrink-0 place-items-center rounded-[6px] active:scale-95"
+                className="grid size-11 -mx-2 shrink-0 place-items-center rounded-[8px] active:scale-95 active:bg-white/5"
                 onClick={(event) => {
                   event.preventDefault();
                   event.stopPropagation();
@@ -3402,18 +3403,18 @@ export default function DashboardPage() {
                 <Image
                   src="/images/navigation/expand.png"
                   alt=""
-                  width={18}
-                  height={18}
+                  width={20}
+                  height={20}
                   unoptimized
                   draggable={false}
                   className={cn(
-                    "size-[18px] object-contain transition-transform",
+                    "size-5 object-contain transition-transform",
                     isExpanded && "rotate-180"
                   )}
                 />
               </button>
             ) : (
-              <span className="size-7 shrink-0" aria-hidden />
+              <span className="-mx-2 size-11 shrink-0" aria-hidden />
             )}
             <Link
               href={href}
@@ -3556,9 +3557,10 @@ export default function DashboardPage() {
           </button>
           <button
             type="button"
+            data-card-press-ignore
             onClick={() => toggleCashflowExpand(direction)}
             aria-label={expanded ? "Свернуть категории" : "Показать категории"}
-            className="grid size-9 shrink-0 place-items-center text-white/85"
+            className="grid size-11 shrink-0 place-items-center rounded-[8px] text-white/85 active:bg-white/10"
           >
             <Image
               src="/images/navigation/expand.png"

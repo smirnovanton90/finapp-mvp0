@@ -3520,48 +3520,42 @@ export default function AssetsDynamicsPage() {
                   </h3>
                   {isExpandable ? (
                     <div
-                      role="button"
-                      tabIndex={0}
-                      onClick={toggleExpanded}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" || event.key === " ") {
-                          event.preventDefault();
-                          toggleExpanded();
-                        }
-                      }}
-                      aria-expanded={isExpanded}
-                      className="w-full cursor-pointer rounded-lg px-4 py-3 text-left transition-transform active:scale-[0.995] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                      className="flex w-full min-w-0 items-center gap-3 rounded-lg px-4 py-3"
                       style={{ background: plate.gradient }}
                     >
-                      <div className="flex min-w-0 items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        onClick={toggleExpanded}
+                        aria-expanded={isExpanded}
+                        aria-label={plate.title}
+                        className="flex min-w-0 flex-1 items-center rounded-[6px] text-left transition-transform active:scale-[0.995] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                      >
                         {amountFlow}
-                        <IconButton
-                          type="button"
-                          aria-label={
-                            isExpanded
-                              ? `Свернуть ${plate.title.toLowerCase()}`
-                              : `Раскрыть ${plate.title.toLowerCase()}`
-                          }
-                          aria-expanded={isExpanded}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            toggleExpanded();
-                          }}
-                        >
-                          <Image
-                            src="/images/navigation/expand.png"
-                            width={20}
-                            height={20}
-                            alt=""
-                            unoptimized
-                            draggable={false}
-                            className={`size-5 shrink-0 object-contain transition-transform ${
-                              isExpanded ? "rotate-180" : ""
-                            }`}
-                            aria-hidden
-                          />
-                        </IconButton>
-                      </div>
+                      </button>
+                      <IconButton
+                        type="button"
+                        className="size-11 shrink-0"
+                        aria-label={
+                          isExpanded
+                            ? `Свернуть ${plate.title.toLowerCase()}`
+                            : `Раскрыть ${plate.title.toLowerCase()}`
+                        }
+                        aria-expanded={isExpanded}
+                        onClick={toggleExpanded}
+                      >
+                        <Image
+                          src="/images/navigation/expand.png"
+                          width={20}
+                          height={20}
+                          alt=""
+                          unoptimized
+                          draggable={false}
+                          className={`size-5 shrink-0 object-contain transition-transform ${
+                            isExpanded ? "rotate-180" : ""
+                          }`}
+                          aria-hidden
+                        />
+                      </IconButton>
                     </div>
                   ) : (
                     <div

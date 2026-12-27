@@ -307,25 +307,20 @@ function GroupPlate({
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <div
-        role="button"
-        tabIndex={0}
-        aria-expanded={selected}
-        aria-label={`${label}: ${formatAmount(group.total_rub_cents)} ${baseCurrency}, ${share} от ${kindGenitiveLabel}`}
-        onClick={onToggle}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            onToggle();
-          }
-        }}
+        className="flex w-full min-w-0 items-center gap-2 rounded-lg px-4 py-3 sm:gap-3"
+        style={{ background: gradient }}
         onMouseEnter={() => onHover(group.type_code)}
         onMouseLeave={() => onHover(null)}
-        onFocus={() => onHover(group.type_code)}
-        onBlur={() => onHover(null)}
-        className="w-full cursor-pointer rounded-lg px-4 py-3 text-left transition-transform active:scale-[0.995] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
-        style={{ background: gradient }}
       >
-        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+        <button
+          type="button"
+          aria-expanded={selected}
+          aria-label={`${label}: ${formatAmount(group.total_rub_cents)} ${baseCurrency}, ${share} от ${kindGenitiveLabel}`}
+          onClick={onToggle}
+          onFocus={() => onHover(group.type_code)}
+          onBlur={() => onHover(null)}
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-[6px] text-left transition-transform active:scale-[0.995] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 sm:gap-3"
+        >
           <span
             className="h-6 w-1 shrink-0 rounded-full"
             style={{ backgroundColor: group.color }}
@@ -370,35 +365,34 @@ function GroupPlate({
                 {share}
               </span>
             </span>
-            <IconButton
-              type="button"
-              className="max-[359px]:hidden"
-              aria-label={
-                selected
-                  ? `Свернуть ${label.toLowerCase()}`
-                  : `Раскрыть ${label.toLowerCase()}`
-              }
-              aria-expanded={selected}
-              onClick={(event) => {
-                event.stopPropagation();
-                onToggle();
-              }}
-            >
-              <Image
-                src="/images/navigation/expand.png"
-                width={20}
-                height={20}
-                alt=""
-                unoptimized
-                draggable={false}
-                className={`size-5 shrink-0 object-contain transition-transform ${
-                  selected ? "rotate-180" : ""
-                }`}
-                aria-hidden
-              />
-            </IconButton>
           </div>
-        </div>
+        </button>
+        <IconButton
+          type="button"
+          className="size-11 shrink-0 max-[359px]:hidden"
+          aria-label={
+            selected
+              ? `Свернуть ${label.toLowerCase()}`
+              : `Раскрыть ${label.toLowerCase()}`
+          }
+          aria-expanded={selected}
+          onFocus={() => onHover(group.type_code)}
+          onBlur={() => onHover(null)}
+          onClick={onToggle}
+        >
+          <Image
+            src="/images/navigation/expand.png"
+            width={20}
+            height={20}
+            alt=""
+            unoptimized
+            draggable={false}
+            className={`size-5 shrink-0 object-contain transition-transform ${
+              selected ? "rotate-180" : ""
+            }`}
+            aria-hidden
+          />
+        </IconButton>
       </div>
       {selected ? (
         <div className="flex flex-col gap-2 pt-1">

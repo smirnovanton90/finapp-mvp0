@@ -36,7 +36,16 @@ export function MobileCardPress({
       )}
       onPointerDown={(event) => {
         if (event.pointerType === "mouse" && event.button !== 0) return;
-        if ((event.target as HTMLElement | null)?.closest("[data-card-press-ignore]")) return;
+        if (
+          (event.target as HTMLElement | null)?.closest(
+            "[data-card-press-ignore]"
+          )
+        ) {
+          clearPressTimer();
+          pointRef.current = null;
+          movedRef.current = false;
+          return;
+        }
         pointRef.current = { x: event.clientX, y: event.clientY, id: event.pointerId };
         movedRef.current = false;
         clearPressTimer();
@@ -59,7 +68,9 @@ export function MobileCardPress({
         }
       }}
       onPointerUp={(event) => {
-        if (pointRef.current && event.pointerId !== pointRef.current.id) return;
+        const start = pointRef.current;
+        if (!start) return;
+        if (event.pointerId !== start.id) return;
         clearPressTimer();
         pointRef.current = null;
         if (!movedRef.current) {

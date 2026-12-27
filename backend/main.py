@@ -4269,20 +4269,266 @@ def _capital_structure_unvalued_item(
     )
 
 
+def _capital_structure_budget_net_delta(
+    db: Session,
+    user: User,
+    report_date: date_type,
+    today: date_type,
+    zone: ZoneInfo,
+    base_currency: str,
+    items_by_id: dict[int, Item],
+    planned_txs: list[Transaction],
+    *,
+    include_fact: bool,
+    include_planned: bool,
+    include_overdue: bool,
+) -> int:
+    """Нетто-эффект слоя «Бюджеты» на капитал на дату (доходы − расходы).
+
+    Считаем остатки периодических бюджетов (месяц/неделя/год) за все вхождения,
+    пересекающие интервал [сегодня, выбранная дата]. Факт и планы вычитаются
+    только для включённых слоёв — та же семантика, что у дашборда.
+    """
+    if report_date < today:
+        return 0
+    goals = list(
+        db.query(Goal)
+        .filter(Goal.user_id == user.id, Goal.deleted_at.is_(None))
+        .all()
+    )
+    if not goals:
+        return 0
+
+    category_rows = db.query(Category.id, Category.parent_id, Category.scope).all()
+    parent_of: dict[int, int | None] = {}
+    scope_by_id: dict[int, str] = {}
+    children: dict[int, list[int]] = {}
+    for row in category_rows:
+        category_id = int(row.id)
+        parent_of[category_id] = row.parent_id
+        scope_by_id[category_id] = (row.scope or "").upper()
+        if row.parent_id is not None:
+            children.setdefault(int(row.parent_id), []).append(category_id)
+
+    descendants_cache: dict[int, set[int]] = {}
+
+    def descendants_of(category_id: int) -> set[int]:
+        cached = descendants_cache.get(category_id)
+        if cached is not None:
+            return cached
+        found = {category_id}
+        for child_id in children.get(category_id, []):
+            found |= descendants_of(child_id)
+        descendants_cache[category_id] = found
+        return found
+
+    def goal_created_day(goal: Goal) -> date_type:
+        created = getattr(goal, "created_at", None)
+        if created is None:
+            return today
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        return created.astimezone(zone).date()
+
+    def month_end(day: date_type) -> date_type:
+        if day.month == 12:
+            return date_type(day.year, 12, 31)
+        return date_type(day.year, day.month + 1, 1) - timedelta(days=1)
+
+    def occurrence_ranges(
+        goal: Goal,
+    ) -> list[tuple[date_type, date_type]]:
+        period = (goal.period or "").upper()
+        if period == "CUSTOM":
+            start = getattr(goal, "custom_start_date", None)
+            end = getattr(goal, "custom_end_date", None)
+            if start is None or end is None:
+                return []
+            if start <= report_date and end >= today:
+                return [(start, end)]
+            return []
+        created = goal_created_day(goal)
+        ranges: list[tuple[date_type, date_type]] = []
+        if period == "MONTHLY":
+            year, month = today.year, today.month
+            if (year, month) < (created.year, created.month):
+                year, month = created.year, created.month
+            while (year, month) <= (report_date.year, report_date.month):
+                start = date_type(year, month, 1)
+                end = month_end(start)
+                if end >= today and start <= report_date and end >= created:
+                    ranges.append((start, end))
+                month += 1
+                if month == 13:
+                    month = 1
+                    year += 1
+        elif period == "WEEKLY":
+            start = today - timedelta(days=today.weekday())
+            created_week = created - timedelta(days=created.weekday())
+            if start < created_week:
+                start = created_week
+            while start <= report_date:
+                end = start + timedelta(days=6)
+                if end >= today and end >= created:
+                    ranges.append((start, end))
+                start += timedelta(days=7)
+        elif period == "YEARLY":
+            year = max(today.year, created.year)
+            while year <= report_date.year:
+                start = date_type(year, 1, 1)
+                end = date_type(year, 12, 31)
+                if end >= today and start <= report_date and end >= created:
+                    ranges.append((start, end))
+                year += 1
+        return ranges
+
+    goal_occurrences: list[tuple[Goal, date_type, date_type]] = []
+    for goal in goals:
+        for start, end in occurrence_ranges(goal):
+            goal_occurrences.append((goal, start, end))
+
+    if not goal_occurrences:
+        return 0
+
+    earliest_start = min(start for _goal, start, _end in goal_occurrences)
+    latest_fact_end = min(max(end for _goal, _start, end in goal_occurrences), today)
+
+    actual_txs: list[Transaction] = []
+    if include_fact and earliest_start <= latest_fact_end:
+        try:
+            actual_txs = (
+                db.query(Transaction)
+                .filter(
+                    Transaction.user_id == user.id,
+                    Transaction.transaction_type == "ACTUAL",
+                    Transaction.deleted_at.is_(None),
+                    Transaction.is_split_parent.is_(False),
+                    Transaction.direction.in_(("INCOME", "EXPENSE")),
+                    Transaction.category_id.isnot(None),
+                    Transaction.transaction_date
+                    >= datetime.combine(earliest_start, time.min) - timedelta(days=2),
+                    Transaction.transaction_date
+                    <= datetime.combine(latest_fact_end, time.max) + timedelta(days=2),
+                )
+                .all()
+            )
+        except Exception as exc:
+            logging.warning("capital structure budget actuals failed: %s", exc)
+            actual_txs = []
+
+    def tx_local_day(tx: Transaction) -> date_type:
+        return transaction_instant(
+            tx.transaction_date, getattr(tx, "timezone", None)
+        ).astimezone(zone).date()
+
+    def tx_base_cents(tx: Transaction, day: date_type) -> int:
+        item = items_by_id.get(int(tx.primary_item_id))
+        currency = ((getattr(item, "currency_code", None) or "RUB")).upper()
+        amount = int(getattr(tx, "amount_primary_minor", 0) or 0)
+        if amount <= 0:
+            return 0
+        try:
+            converted = _convert_amount_between_currencies(
+                amount, currency, base_currency, day, db
+            )
+        except Exception:
+            converted = amount
+        return max(0, int(converted))
+
+    planned_by_id: list[tuple[Transaction, date_type, date_type]] = []
+    for tx in planned_txs:
+        raw_day = tx_local_day(tx)
+        is_overdue = raw_day < today
+        if is_overdue and not include_overdue:
+            continue
+        if not is_overdue and not include_planned:
+            continue
+        if (getattr(tx, "direction", "") or "") not in ("INCOME", "EXPENSE"):
+            continue
+        if getattr(tx, "category_id", None) is None:
+            continue
+        effective_day = today if is_overdue else raw_day
+        if effective_day <= report_date:
+            planned_by_id.append((tx, raw_day, effective_day))
+
+    income_gap_total = 0
+    expense_gap_total = 0
+    for goal, start, end in goal_occurrences:
+        scope = scope_by_id.get(int(goal.category_id))
+        direction = "INCOME" if scope == "INCOME" else "EXPENSE"
+        category_ids = descendants_of(int(goal.category_id))
+        currency = (getattr(goal, "currency_code", None) or "RUB").upper()
+        try:
+            budget_amount = _convert_amount_between_currencies(
+                int(goal.amount_rub or 0), currency, base_currency, today, db
+            )
+        except Exception:
+            budget_amount = int(goal.amount_rub or 0)
+        fact_cents = 0
+        if include_fact:
+            for tx in actual_txs:
+                if getattr(tx, "direction", None) != direction:
+                    continue
+                if int(tx.category_id) not in category_ids:
+                    continue
+                day = tx_local_day(tx)
+                if day < start or day > end or day > today:
+                    continue
+                fact_cents += tx_base_cents(tx, day)
+        planned_cents = 0
+        overdue_cents = 0
+        for tx, raw_day, effective_day in planned_by_id:
+            if getattr(tx, "direction", None) != direction:
+                continue
+            if int(tx.category_id) not in category_ids:
+                continue
+            if effective_day < start or effective_day > end:
+                continue
+            cents = tx_base_cents(tx, raw_day)
+            if raw_day < today:
+                overdue_cents += cents
+            else:
+                planned_cents += cents
+        if not include_fact and not include_planned and not include_overdue:
+            gap = max(0, budget_amount)
+        else:
+            subtract = (
+                (max(0, fact_cents) if include_fact else 0)
+                + (max(0, planned_cents) if include_planned else 0)
+                + (max(0, overdue_cents) if include_overdue else 0)
+            )
+            gap = max(0, budget_amount - subtract)
+        if gap <= 0:
+            continue
+        if direction == "INCOME":
+            income_gap_total += gap
+        else:
+            expense_gap_total += gap
+    return income_gap_total - expense_gap_total
+
+
 def build_capital_structure(
     db: Session,
     user: User,
     report_date: date_type,
+    *,
+    include_fact: bool = True,
+    include_planned: bool = False,
+    include_overdue: bool = False,
+    include_budgets: bool = False,
 ) -> CapitalStructureOut:
     """Снимок структуры капитала на дату по правилам оценки «Динамики капитала».
 
-    Берём фактические значения на дату: для рыночных активов — последнюю оценку/цену
+    Берём значения на дату: для рыночных активов — последнюю оценку/цену
     на дату или раньше, для остальных — рыночную стоимость при наличии, иначе баланс.
-    Стоимость в валюте пересчитываем в рубли по курсу на дату (или ближайший предыдущий).
+    Стоимость в валюте пересчитываем в базовую валюту по курсу на дату.
     Привязанные к счёту карты не дублируем: их показывает счёт.
-    Плановые операции и бюджеты не включаются — это структура фактического капитала.
+    Слои «План», «Просрочка» и «Бюджеты» для будущих дат проецируют капитал:
+    плановые операции меняют остатки счетов, а остатки бюджетов добавляются
+    отдельной группой «Бюджеты» (доходы увеличивают активы, расходы — обязательства).
     """
     zone_name = effective_timezone(user)
+    zone = ZoneInfo(zone_name)
     today = today_in_timezone(zone_name).date()
     accounting_start = getattr(user, "accounting_start_date", None)
     base_currency = _user_base_currency(user)
@@ -4310,6 +4556,77 @@ def build_capital_structure(
         .all()
     )
     items = sorted(items, key=lambda it: it.id)
+    items_by_id = {item.id: item for item in items}
+
+    # Открытые плановые операции для будущей/текущей даты.
+    active_planned_txs: list[Transaction] = []
+    if report_date >= today and (include_planned or include_overdue or include_budgets):
+        try:
+            active_planned_txs = (
+                db.query(Transaction)
+                .filter(
+                    Transaction.user_id == user.id,
+                    Transaction.transaction_type == "PLANNED",
+                    Transaction.deleted_at.is_(None),
+                    Transaction.is_split_parent.is_(False),
+                    Transaction.status.notin_(("REALIZED", "SKIPPED")),
+                )
+                .all()
+            )
+        except Exception as exc:
+            logging.warning("capital structure planned transactions failed: %s", exc)
+            active_planned_txs = []
+    planned_deltas_by_item: dict[int, int] = {}
+    if report_date >= today and (include_planned or include_overdue):
+        for tx in active_planned_txs:
+            raw_day = transaction_instant(
+                tx.transaction_date, getattr(tx, "timezone", None)
+            ).astimezone(zone).date()
+            is_overdue = raw_day < today
+            if is_overdue and not include_overdue:
+                continue
+            if not is_overdue and not include_planned:
+                continue
+            effective_day = today if is_overdue else raw_day
+            if effective_day > report_date:
+                continue
+            primary_id = getattr(tx, "primary_item_id", None)
+            if primary_id is not None:
+                delta = signed_item_delta(tx, int(primary_id), items_by_id)
+                if delta:
+                    planned_deltas_by_item[int(primary_id)] = (
+                        planned_deltas_by_item.get(int(primary_id), 0) + delta
+                    )
+            counter_id = getattr(tx, "counterparty_item_id", None)
+            if (
+                getattr(tx, "direction", None) == "TRANSFER"
+                and counter_id is not None
+            ):
+                delta = signed_item_delta(tx, int(counter_id), items_by_id)
+                if delta:
+                    planned_deltas_by_item[int(counter_id)] = (
+                        planned_deltas_by_item.get(int(counter_id), 0) + delta
+                    )
+
+    budget_net_delta = 0
+    if report_date >= today and include_budgets:
+        try:
+            budget_net_delta = _capital_structure_budget_net_delta(
+                db,
+                user,
+                report_date,
+                today,
+                zone,
+                base_currency,
+                items_by_id,
+                active_planned_txs,
+                include_fact=include_fact,
+                include_planned=include_planned,
+                include_overdue=include_overdue,
+            )
+        except Exception as exc:
+            logging.warning("capital structure budgets layer failed: %s", exc)
+            budget_net_delta = 0
 
     grouped: dict[tuple[str, str], list[CapitalStructureItemOut]] = {}
     unvalued: list[CapitalStructureItemOut] = []
@@ -4344,8 +4661,13 @@ def build_capital_structure(
             unvalued.append(_capital_structure_unvalued_item(item))
             continue
 
-        value_currency_cents = (
+        raw_value_currency_cents = (
             point.market_rub if point.market_rub is not None else point.balance_rub
+        )
+        if not include_fact:
+            raw_value_currency_cents = 0
+        value_currency_cents = raw_value_currency_cents + planned_deltas_by_item.get(
+            item.id, 0
         )
         if value_currency_cents == 0:
             continue
@@ -4399,6 +4721,23 @@ def build_capital_structure(
         )
         grouped.setdefault((effective_kind, group_code), []).append(out_item)
 
+    if budget_net_delta != 0:
+        budget_kind = "ASSET" if budget_net_delta > 0 else "LIABILITY"
+        budget_magnitude = abs(int(budget_net_delta))
+        grouped.setdefault((budget_kind, "budget_gap"), []).append(
+            CapitalStructureItemOut(
+                id=-1,
+                name="Остатки бюджетов",
+                kind=budget_kind,
+                type_code="budget_gap",
+                card_kind=None,
+                counterparty_id=None,
+                currency_code=base_currency,
+                value_rub_cents=budget_magnitude,
+                value_currency_cents=budget_magnitude,
+            )
+        )
+
     def build_side(kind: str) -> CapitalStructureSideOut:
         groups: list[CapitalStructureGroupOut] = []
         for (group_kind, group_code), group_items in grouped.items():
@@ -4441,12 +4780,24 @@ def build_capital_structure(
 @app.get("/reports/capital-structure", response_model=CapitalStructureOut)
 def get_capital_structure_report(
     on_date: date_type | None = Query(default=None, alias="date"),
+    include_fact: bool = Query(default=True, alias="fact"),
+    include_planned: bool = Query(default=False, alias="planned"),
+    include_overdue: bool = Query(default=False, alias="overdue"),
+    include_budgets: bool = Query(default=False, alias="budgets"),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     """Графический отчёт «Структура капитала — круговые диаграммы» на дату."""
     report_date = on_date or today_in_timezone(effective_timezone(user)).date()
-    return build_capital_structure(db, user, report_date)
+    return build_capital_structure(
+        db,
+        user,
+        report_date,
+        include_fact=include_fact,
+        include_planned=include_planned,
+        include_overdue=include_overdue,
+        include_budgets=include_budgets,
+    )
 
 
 def build_capital_change_factors(

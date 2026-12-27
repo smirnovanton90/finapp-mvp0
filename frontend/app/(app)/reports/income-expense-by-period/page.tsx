@@ -17,6 +17,7 @@ import {
   type CashflowPresetBucket,
 } from "@/lib/cashflow-buckets";
 import {
+  budgetMatchesExactPeriod,
   getCurrentBudgetRange,
   type CurrentBudgetGapEntry,
 } from "@/lib/report-budget-layers";
@@ -2400,35 +2401,72 @@ export default function IncomeExpenseDynamicsPage() {
     const inputsByPeriod = new Map<string, BudgetLayerInput[]>();
     budgets.forEach((budget) => {
       if (budget.deleted_at) return;
-      const range = getCurrentBudgetRange(budget, todayKey);
-      if (!range) return;
-      const matchedPeriod = chartPeriodPoints.find((point) => {
-        const periodRange = getPeriodDateRange(point.periodKey, granularity);
-        return (
-          periodRange != null &&
-          rangesExactlyMatch(
-            range.startKey,
-            range.endKey,
-            periodRange.startKey,
-            periodRange.endKey
-          )
-        );
-      });
-      if (!matchedPeriod) return;
+      const currentRange = getCurrentBudgetRange(budget, todayKey);
       const direction: "INCOME" | "EXPENSE" =
         categoryLookup.idToScope.get(budget.category_id) === "INCOME"
           ? "INCOME"
           : "EXPENSE";
-      const list = inputsByPeriod.get(matchedPeriod.periodKey) ?? [];
-      list.push({
-        id: budget.id,
-        amount: budget.amount_base ?? budget.amount,
-        factRubCents: progressById.get(budget.id) ?? 0,
-        topLevelLabel: topLabelOf(budget.category_id),
-        direction,
-        overlapsDashboardPeriod: true,
+      const categoryIds =
+        categoryDescendantsMap.get(budget.category_id) ??
+        new Set<number>([budget.category_id]);
+
+      chartPeriodPoints.forEach((point) => {
+        const periodRange = getPeriodDateRange(point.periodKey, granularity);
+        if (!periodRange) return;
+        // Месячный/недельный/годовой бюджет действует во всех своих периодах,
+        // а не только в текущем (иначе январь оставался без месячного бюджета).
+        if (
+          !budgetMatchesExactPeriod(
+            budget,
+            periodRange.startKey,
+            periodRange.endKey
+          )
+        ) {
+          return;
+        }
+        let factRubCents = 0;
+        if (reportLayers.fact) {
+          const isCurrentPeriod =
+            currentRange != null &&
+            rangesExactlyMatch(
+              currentRange.startKey,
+              currentRange.endKey,
+              periodRange.startKey,
+              periodRange.endKey
+            );
+          if (isCurrentPeriod) {
+            factRubCents = progressById.get(budget.id) ?? 0;
+          } else {
+            visibleChartTxList.forEach((tx) => {
+              if (tx.transaction_type !== "ACTUAL") return;
+              if (tx.is_split_parent) return;
+              if (tx.direction !== direction) return;
+              if (tx.category_id == null || !categoryIds.has(tx.category_id)) {
+                return;
+              }
+              const dateKey = toTxDateKey(tx.transaction_date, tx.timezone);
+              if (
+                !dateKey ||
+                dateKey < periodRange.startKey ||
+                dateKey > periodRange.endKey
+              ) {
+                return;
+              }
+              factRubCents += sumTxToRubCents(tx);
+            });
+          }
+        }
+        const list = inputsByPeriod.get(point.periodKey) ?? [];
+        list.push({
+          id: budget.id,
+          amount: budget.amount_base ?? budget.amount,
+          factRubCents,
+          topLevelLabel: topLabelOf(budget.category_id),
+          direction,
+          overlapsDashboardPeriod: true,
+        });
+        inputsByPeriod.set(point.periodKey, list);
       });
-      inputsByPeriod.set(matchedPeriod.periodKey, list);
     });
 
     const rootCategoryIdByLabel = new Map<string, number>();
@@ -2478,6 +2516,7 @@ export default function IncomeExpenseDynamicsPage() {
     reportLayers,
     todayKey,
     categoryLookup,
+    categoryDescendantsMap,
     visibleChartTxList,
     chartPeriodPoints,
     granularity,

@@ -33,12 +33,18 @@ import {
   ReportPeriodChip,
 } from "@/components/reports/report-ui";
 import {
+  WidgetFilterDialog,
+  type WidgetFilterOption,
+} from "@/components/widget-filter-dialog";
+import {
   API_BASE,
+  fetchBudgets,
   fetchCategories,
   fetchCounterparties,
   fetchFxRatesBatch,
   fetchItems,
   fetchTransactionsPage,
+  type BudgetOut,
   type CategoryNode,
   type CounterpartyOut,
   type FxRateOut,
@@ -46,9 +52,12 @@ import {
   type TransactionOut,
 } from "@/lib/api";
 import {
+  buildCategoryDescendants,
   buildCategoryLookup,
   type CategoryLookup,
 } from "@/lib/categories";
+import { CASHFLOW_LAYER_FILTER_OPTIONS } from "@/lib/dashboard-layers";
+import { isOpenPlannedTransaction } from "@/lib/forecast-plan";
 import {
   ACCENT,
   ACTIVE_TEXT_DARK,
@@ -71,13 +80,37 @@ import {
   buildIncomeExpenseStructure,
   getCurrentCalendarMonthRange,
   getLastFullCalendarMonthRange,
+  getOperationRubCents,
   type IncomeExpenseDirection,
+  type StructureBudgetEntry,
   type StructureSector,
   type StructureSubcategory,
 } from "@/lib/income-expense-structure";
+import { parseDateKey, toDateKey } from "@/lib/report-period-utils";
+import { buildBudgetGapEntriesForRange } from "@/lib/report-budget-layers";
 import { formatAmount, getItemPrimaryValueCents, isItemActive } from "@/lib/item-utils";
 import { transactionDateKey, todayDateKey } from "@/lib/timezone";
 import { cn } from "@/lib/utils";
+
+type ReportLayerKey = "fact" | "planned" | "overdue" | "budgets";
+type ReportLayers = Record<ReportLayerKey, boolean>;
+
+const DEFAULT_REPORT_LAYERS: ReportLayers = {
+  fact: true,
+  planned: true,
+  overdue: true,
+  budgets: true,
+};
+
+const REPORT_LAYER_FILTER_OPTIONS: WidgetFilterOption[] =
+  CASHFLOW_LAYER_FILTER_OPTIONS;
+
+function shiftDateKey(dateKey: string, days: number): string {
+  const date = parseDateKey(dateKey);
+  if (Number.isNaN(date.getTime())) return "";
+  date.setDate(date.getDate() + days);
+  return toDateKey(date);
+}
 
 const INCOME_PALETTE = [
   "#34D399",
@@ -865,6 +898,7 @@ export default function IncomeExpenseStructurePage() {
     items: ItemOut[];
     categories: CategoryNode[];
     counterparties: CounterpartyOut[];
+    budgets: BudgetOut[];
   } | null>(null);
   const [metaError, setMetaError] = useState<string | null>(null);
   const [txResult, setTxResult] = useState<{
@@ -890,6 +924,42 @@ export default function IncomeExpenseStructurePage() {
   const [selectedExpenseKey, setSelectedExpenseKey] = useState<string | null>(
     null
   );
+  const [reportLayers, setReportLayers] =
+    useState<ReportLayers>(DEFAULT_REPORT_LAYERS);
+  const [layersFilterOpen, setLayersFilterOpen] = useState(false);
+  const reportLayersSelectedKeys = useMemo(
+    () =>
+      new Set<string>(
+        (Object.keys(DEFAULT_REPORT_LAYERS) as ReportLayerKey[]).filter(
+          (key) => reportLayers[key]
+        )
+      ),
+    [reportLayers]
+  );
+  const reportLayersFilterActive = useMemo(
+    () =>
+      (Object.keys(DEFAULT_REPORT_LAYERS) as ReportLayerKey[]).some(
+        (key) => DEFAULT_REPORT_LAYERS[key] !== reportLayers[key]
+      ),
+    [reportLayers]
+  );
+  const toggleReportLayerKey = useCallback((key: string) => {
+    if (
+      key !== "fact" &&
+      key !== "planned" &&
+      key !== "overdue" &&
+      key !== "budgets"
+    ) {
+      return;
+    }
+    setReportLayers((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      if (!next.fact && !next.planned && !next.overdue && !next.budgets) {
+        return prev;
+      }
+      return next;
+    });
+  }, []);
 
   const rangeStartKey =
     periodMode === "last_month"
@@ -932,6 +1002,10 @@ export default function IncomeExpenseStructurePage() {
     () => buildCategoryLookup(categories),
     [categories]
   );
+  const categoryDescendantsMap = useMemo(
+    () => buildCategoryDescendants(categories),
+    [categories]
+  );
 
   const { itemFilterIds, cardItemFilterIds } = useMemo(() => {
     if (selectedItemIds.size === 0) {
@@ -950,30 +1024,68 @@ export default function IncomeExpenseStructurePage() {
     return { itemFilterIds: itemIds.sort((a, b) => a - b), cardItemFilterIds: cardIds.sort((a, b) => a - b) };
   }, [selectedItemIds, itemsById]);
 
-  const queryKey = `${rangeStartKey}|${rangeEndKey}|${itemFilterIds.join(",")}|${cardItemFilterIds.join(",")}|${baseCurrency}`;
+  const layersQueryKey = `${reportLayers.fact ? 1 : 0}${reportLayers.planned ? 1 : 0}${reportLayers.overdue ? 1 : 0}${reportLayers.budgets ? 1 : 0}`;
+  const queryKey = `${rangeStartKey}|${rangeEndKey}|${itemFilterIds.join(",")}|${cardItemFilterIds.join(",")}|${baseCurrency}|${layersQueryKey}|${todayKey}`;
 
   const fetchTransactionsData = useCallback(
     async (itemsList: ItemOut[]) => {
+      const transactionTypes: TransactionOut["transaction_type"][] = [];
+      if (reportLayers.fact) transactionTypes.push("ACTUAL");
+      if (reportLayers.planned || reportLayers.overdue) {
+        transactionTypes.push("PLANNED");
+      }
       const all: TransactionOut[] = [];
-      let cursor: string | null = null;
-      for (;;) {
-        const page = await fetchTransactionsPage({
-          limit: 200,
-          cursor,
+      const fetchAllPages = async (
+        filters: Parameters<typeof fetchTransactionsPage>[0]
+      ) => {
+        let cursor: string | null = null;
+        for (;;) {
+          const page = await fetchTransactionsPage({
+            limit: 200,
+            cursor,
+            ...filters,
+          });
+          all.push(...page.items);
+          if (!page.has_more || !page.next_cursor) break;
+          cursor = page.next_cursor;
+        }
+      };
+      if (transactionTypes.length > 0) {
+        await fetchAllPages({
           date_from: rangeStartKey,
           date_to: rangeEndKey,
           direction: ["INCOME", "EXPENSE"],
-          transaction_type: ["ACTUAL"],
+          transaction_type: transactionTypes,
           status: ["CONFIRMED", "UNCONFIRMED"],
           item_ids: itemFilterIds.length ? itemFilterIds : undefined,
           card_item_ids: cardItemFilterIds.length
             ? cardItemFilterIds
             : undefined,
         });
-        all.push(...page.items);
-        if (!page.has_more || !page.next_cursor) break;
-        cursor = page.next_cursor;
+        if (reportLayers.overdue) {
+          const dayBeforeStart = shiftDateKey(rangeStartKey, -1);
+          if (dayBeforeStart) {
+            await fetchAllPages({
+              date_to: dayBeforeStart,
+              direction: ["INCOME", "EXPENSE"],
+              transaction_type: ["PLANNED"],
+              status: ["CONFIRMED", "UNCONFIRMED"],
+              item_ids: itemFilterIds.length ? itemFilterIds : undefined,
+              card_item_ids: cardItemFilterIds.length
+                ? cardItemFilterIds
+                : undefined,
+            });
+          }
+        }
       }
+      const seenTxIds = new Set<number>();
+      const merged = all.filter((tx) => {
+        if (seenTxIds.has(tx.id)) return false;
+        seenTxIds.add(tx.id);
+        return true;
+      });
+      all.length = 0;
+      all.push(...merged);
       const itemMap = new Map(itemsList.map((item) => [item.id, item]));
       const foreignDates = new Set<string>();
       all.forEach((tx) => {
@@ -1001,6 +1113,7 @@ export default function IncomeExpenseStructurePage() {
       itemFilterIds,
       cardItemFilterIds,
       baseCurrency,
+      reportLayers,
     ]
   );
 
@@ -1012,15 +1125,24 @@ export default function IncomeExpenseStructurePage() {
       fetchItems({ includeClosed: true, includeArchived: true }),
       fetchCategories(),
       fetchCounterparties().catch(() => [] as CounterpartyOut[]),
+      fetchBudgets().catch(() => [] as BudgetOut[]),
     ])
-      .then(([itemsData, categoriesData, counterpartiesData]) => {
-        if (!active) return;
-        setMeta({
-          items: itemsData,
-          categories: categoriesData,
-          counterparties: counterpartiesData,
-        });
-      })
+      .then(
+        ([
+          itemsData,
+          categoriesData,
+          counterpartiesData,
+          budgetsData,
+        ]) => {
+          if (!active) return;
+          setMeta({
+            items: itemsData,
+            categories: categoriesData,
+            counterparties: counterpartiesData,
+            budgets: budgetsData,
+          });
+        }
+      )
       .catch((e: unknown) => {
         if (!active) return;
         const message =
@@ -1070,16 +1192,23 @@ export default function IncomeExpenseStructurePage() {
   usePullToRefresh(async () => {
     if (!session) return;
     try {
-      const [itemsData, categoriesData, counterpartiesData] = await Promise.all([
+      const [
+        itemsData,
+        categoriesData,
+        counterpartiesData,
+        budgetsData,
+      ] = await Promise.all([
         fetchItems({ includeClosed: true, includeArchived: true }),
         fetchCategories(),
         fetchCounterparties().catch(() => [] as CounterpartyOut[]),
+        fetchBudgets().catch(() => [] as BudgetOut[]),
       ]);
       const result = await fetchTransactionsData(itemsData);
       setMeta({
         items: itemsData,
         categories: categoriesData,
         counterparties: counterpartiesData,
+        budgets: budgetsData,
       });
       setTxResult({
         key: queryKey,
@@ -1112,6 +1241,85 @@ export default function IncomeExpenseStructurePage() {
   const loading =
     !error && (!session || !meta || txResult?.key !== queryKey);
 
+  const resolveStructureTransactionDateKey = useCallback(
+    (tx: TransactionOut): string | null => {
+      if (tx.transaction_type === "ACTUAL") {
+        return reportLayers.fact
+          ? transactionDateKey(tx.transaction_date, tx.timezone)
+          : null;
+      }
+      if (tx.transaction_type !== "PLANNED" || !isOpenPlannedTransaction(tx)) {
+        return null;
+      }
+      const rawDateKey = transactionDateKey(tx.transaction_date, tx.timezone);
+      if (!rawDateKey) return null;
+      if (rawDateKey < todayKey) {
+        if (!reportLayers.overdue) return null;
+        if (todayKey >= rangeStartKey && todayKey <= rangeEndKey) {
+          return todayKey;
+        }
+        if (rangeStartKey > todayKey) return rangeStartKey;
+        return null;
+      }
+      if (!reportLayers.planned) return null;
+      return rawDateKey;
+    },
+    [reportLayers, todayKey, rangeStartKey, rangeEndKey]
+  );
+
+  const structureBudgetEntries = useMemo<StructureBudgetEntry[]>(() => {
+    if (
+      !meta ||
+      !txResult ||
+      txResult.key !== queryKey ||
+      !reportLayers.budgets
+    ) {
+      return [];
+    }
+    const gapEntries = buildBudgetGapEntriesForRange({
+      budgets: meta.budgets,
+      layers: reportLayers,
+      todayKey,
+      rangeStartKey,
+      rangeEndKey,
+      categoryLookup,
+      categoryDescendantsMap,
+      transactions: txResult.transactions,
+      resolvePlannedDateKey: (tx) =>
+        tx.transaction_type === "PLANNED"
+          ? resolveStructureTransactionDateKey(tx)
+          : null,
+      toRubCents: (tx) => {
+        const cents = getOperationRubCents(
+          tx,
+          itemsById,
+          txResult.ratesByDate,
+          baseCurrency
+        );
+        return cents == null ? null : Math.abs(cents);
+      },
+    });
+    return gapEntries.map((entry) => ({
+      budgetId: entry.budgetId,
+      categoryId: entry.categoryId,
+      direction: entry.direction,
+      amountRubCents: entry.gapCents,
+    }));
+  }, [
+    meta,
+    txResult,
+    queryKey,
+    reportLayers,
+    todayKey,
+    rangeStartKey,
+    rangeEndKey,
+    categoryLookup,
+    categoryDescendantsMap,
+    resolveStructureTransactionDateKey,
+    itemsById,
+    baseCurrency,
+  ]);
+
   const structure = useMemo(() => {
     if (!meta || !txResult || txResult.key !== queryKey) return null;
     return buildIncomeExpenseStructure({
@@ -1122,6 +1330,8 @@ export default function IncomeExpenseStructurePage() {
       categoryById,
       ratesByDate: txResult.ratesByDate,
       baseCurrency,
+      resolveTransactionDateKey: resolveStructureTransactionDateKey,
+      budgetEntries: structureBudgetEntries,
     });
   }, [
     meta,
@@ -1132,6 +1342,8 @@ export default function IncomeExpenseStructurePage() {
     itemsById,
     categoryById,
     baseCurrency,
+    resolveStructureTransactionDateKey,
+    structureBudgetEntries,
   ]);
 
   const missingRatesWarningKey =
@@ -1159,7 +1371,8 @@ export default function IncomeExpenseStructurePage() {
     rangeEndKey === currentMonthRange.endKey;
   const dateChanged = !isDefaultPeriod;
   const accountsChanged = selectedItemIds.size > 0;
-  const hasAnyFilter = dateChanged || accountsChanged;
+  const hasAnyFilter =
+    dateChanged || accountsChanged || reportLayersFilterActive;
 
   const clearSelections = useCallback(() => {
     setSelectedIncomeKey(null);
@@ -1199,6 +1412,7 @@ export default function IncomeExpenseStructurePage() {
     setCustomStart("");
     setCustomEnd("");
     setSelectedItemIds(new Set());
+    setReportLayers(DEFAULT_REPORT_LAYERS);
     clearSelections();
   }, [clearSelections]);
 
@@ -1250,6 +1464,14 @@ export default function IncomeExpenseStructurePage() {
           <ReportFilterChipIcon src="/images/assistant-prompts/scheduled.png" />
         }
       />
+      <QuickFilterChip
+        label="Слои"
+        active={reportLayersFilterActive}
+        showChevron
+        onClick={() => setLayersFilterOpen(true)}
+        ariaLabel="Фильтр сумм отчёта: факт, планы и бюджеты"
+        iconSrc="/images/ui/filter.png"
+      />
     </SimpleMobileFilterBar>
   );
 
@@ -1285,6 +1507,34 @@ export default function IncomeExpenseStructurePage() {
             onClick={() => setPeriodSheetOpen(true)}
             iconSrc="/images/assistant-prompts/scheduled.png"
           />
+        </div>
+      </FilterSectionTitle>
+
+      <FilterSectionTitle
+        title="Слои"
+        iconSrc="/images/ui/filter.png"
+        showReset={reportLayersFilterActive}
+        onReset={() => setReportLayers(DEFAULT_REPORT_LAYERS)}
+      >
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Слои сумм">
+          {REPORT_LAYER_FILTER_OPTIONS.map((option) => (
+            <QuickFilterChip
+              key={option.key}
+              label={option.label}
+              ariaLabel={option.description}
+              active={reportLayers[option.key as ReportLayerKey]}
+              onClick={() => toggleReportLayerKey(option.key)}
+              iconSrc={
+                option.key === "fact"
+                  ? "/images/transaction-type/actual.png"
+                  : option.key === "budgets"
+                    ? "/images/dashboard-widgets/goals.png"
+                    : option.key === "overdue"
+                      ? "/images/transaction-status/unconfirmed.png"
+                      : "/images/transaction-type/planned.png"
+              }
+            />
+          ))}
         </div>
       </FilterSectionTitle>
 
@@ -1489,6 +1739,14 @@ export default function IncomeExpenseStructurePage() {
         }}
         title="Период"
         selectionMode="range"
+      />
+      <WidgetFilterDialog
+        open={layersFilterOpen}
+        onOpenChange={setLayersFilterOpen}
+        title="Слои сумм"
+        options={REPORT_LAYER_FILTER_OPTIONS}
+        selectedKeys={reportLayersSelectedKeys}
+        onToggleKey={toggleReportLayerKey}
       />
     </>
   );

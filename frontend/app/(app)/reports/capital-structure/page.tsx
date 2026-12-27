@@ -14,6 +14,10 @@ import { PeriodRangeSheet } from "@/components/period-range-sheet";
 import { QuickFilterChip } from "@/components/quick-filter-chip";
 import { CHIP_SHELL_CLASS } from "@/components/selection-chip";
 import { SimpleMobileFilterBar } from "@/components/simple-mobile-filter-bar";
+import {
+  WidgetFilterDialog,
+  type WidgetFilterOption,
+} from "@/components/widget-filter-dialog";
 import { IconButton } from "@/components/ui/icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSidebar } from "@/components/ui/sidebar-context";
@@ -49,6 +53,7 @@ import {
   ORANGE,
   PLACEHOLDER_COLOR_DARK,
 } from "@/lib/colors";
+import { CASHFLOW_LAYER_FILTER_OPTIONS } from "@/lib/dashboard-layers";
 import { formatFilterDateChipValue } from "@/lib/date-chip-label";
 import {
   ASSET_SECTION_GRADIENT,
@@ -94,6 +99,21 @@ const DONUT_CENTER = 120;
 const DONUT_OUTER_RADIUS = 104;
 const DONUT_INNER_RADIUS = 72;
 
+type ReportLayerKey = "fact" | "planned" | "overdue" | "budgets";
+type ReportLayers = Record<ReportLayerKey, boolean>;
+
+const DEFAULT_REPORT_LAYERS: ReportLayers = {
+  fact: true,
+  planned: true,
+  overdue: true,
+  budgets: true,
+};
+
+const REPORT_LAYER_FILTER_OPTIONS: WidgetFilterOption[] =
+  CASHFLOW_LAYER_FILTER_OPTIONS;
+
+const BUDGET_GROUP_TYPE_CODE = "budget_gap";
+
 type GroupWithColor = CapitalStructureGroupOut & { color: string };
 
 function parseDateKey(dateKey: string) {
@@ -135,6 +155,7 @@ function formatSharePercent(value: number, total: number) {
 }
 
 function getTypeLabel(typeCode: string) {
+  if (typeCode === BUDGET_GROUP_TYPE_CODE) return "Бюджеты";
   return ITEM_TYPE_LABELS[typeCode] ?? typeCode;
 }
 
@@ -532,80 +553,92 @@ function ItemDetailsRow({
   const valueRubCents = item.value_rub_cents ?? 0;
   const valueCurrencyCents = item.value_currency_cents ?? valueRubCents;
   const currencyCode = item.currency_code ?? "RUB";
+  const className =
+    "block rounded-[10px] px-4 py-3 text-left transition-[transform,filter] hover:brightness-110 active:scale-[0.995] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50";
+  const content = (
+    <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+      <div
+        className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-md"
+        style={{ color: ACTIVE_TEXT_DARK }}
+      >
+        {sourceItem ? (
+          <AssetItemIcon
+            item={sourceItem}
+            counterparty={counterparty}
+            apiBase={API_BASE}
+            size={28}
+            className="size-7 rounded-md object-contain"
+            fallbackIconColor={ACTIVE_TEXT_DARK}
+            alt={item.name}
+          />
+        ) : FallbackIcon ? (
+          <FallbackIcon className="size-5" />
+        ) : (
+          <span
+            className="size-2 rounded-full"
+            style={{ backgroundColor: PLACEHOLDER_COLOR_DARK }}
+          />
+        )}
+      </div>
+      <div
+        className="min-w-0 flex-1 overflow-hidden"
+        style={{
+          WebkitMaskImage:
+            "linear-gradient(to right, #000 calc(100% - 20px), transparent 100%)",
+          maskImage:
+            "linear-gradient(to right, #000 calc(100% - 20px), transparent 100%)",
+        }}
+      >
+        <span
+          className="block overflow-hidden whitespace-nowrap text-base font-medium"
+          style={{ color: ACTIVE_TEXT_DARK }}
+          title={item.name}
+        >
+          {item.name}
+        </span>
+      </div>
+      <div
+        className="flex min-w-0 shrink flex-wrap items-center justify-end gap-x-1.5 gap-y-1 text-base font-medium tabular-nums"
+        style={{ color: ACTIVE_TEXT_DARK }}
+      >
+        <span className="whitespace-nowrap">
+          {formatAmount(valueCurrencyCents)}
+        </span>
+        {currencyCode ? (
+          <CurrencyChip code={currencyCode} className="shrink-0" />
+        ) : null}
+        <span
+          className={cn(CHIP_SHELL_CLASS, "tabular-nums")}
+          style={{
+            backgroundColor: "rgba(148, 163, 184, 0.22)",
+            color: "rgba(255, 255, 255, 0.75)",
+          }}
+          title="Доля внутри вида"
+        >
+          <span
+            className="font-semibold"
+            style={{ color: "rgba(255, 255, 255, 0.75)" }}
+          >
+            {formatSharePercent(valueRubCents, groupTotalRubCents)}
+          </span>
+        </span>
+      </div>
+    </div>
+  );
+  if (item.id < 0) {
+    return (
+      <div className={className} style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}>
+        {content}
+      </div>
+    );
+  }
   return (
     <Link
       href={`/assets/${item.id}`}
-      className="block rounded-[10px] px-4 py-3 text-left transition-[transform,filter] hover:brightness-110 active:scale-[0.995] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+      className={className}
       style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
     >
-      <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
-        <div
-          className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-md"
-          style={{ color: ACTIVE_TEXT_DARK }}
-        >
-          {sourceItem ? (
-            <AssetItemIcon
-              item={sourceItem}
-              counterparty={counterparty}
-              apiBase={API_BASE}
-              size={28}
-              className="size-7 rounded-md object-contain"
-              fallbackIconColor={ACTIVE_TEXT_DARK}
-              alt={item.name}
-            />
-          ) : FallbackIcon ? (
-            <FallbackIcon className="size-5" />
-          ) : (
-            <span
-              className="size-2 rounded-full"
-              style={{ backgroundColor: PLACEHOLDER_COLOR_DARK }}
-            />
-          )}
-        </div>
-        <div
-          className="min-w-0 flex-1 overflow-hidden"
-          style={{
-            WebkitMaskImage:
-              "linear-gradient(to right, #000 calc(100% - 20px), transparent 100%)",
-            maskImage:
-              "linear-gradient(to right, #000 calc(100% - 20px), transparent 100%)",
-          }}
-        >
-          <span
-            className="block overflow-hidden whitespace-nowrap text-base font-medium"
-            style={{ color: ACTIVE_TEXT_DARK }}
-            title={item.name}
-          >
-            {item.name}
-          </span>
-        </div>
-        <div
-          className="flex min-w-0 shrink flex-wrap items-center justify-end gap-x-1.5 gap-y-1 text-base font-medium tabular-nums"
-          style={{ color: ACTIVE_TEXT_DARK }}
-        >
-          <span className="whitespace-nowrap">
-            {formatAmount(valueCurrencyCents)}
-          </span>
-          {currencyCode ? (
-            <CurrencyChip code={currencyCode} className="shrink-0" />
-          ) : null}
-          <span
-            className={cn(CHIP_SHELL_CLASS, "tabular-nums")}
-            style={{
-              backgroundColor: "rgba(148, 163, 184, 0.22)",
-              color: "rgba(255, 255, 255, 0.75)",
-            }}
-            title="Доля внутри вида"
-          >
-            <span
-              className="font-semibold"
-              style={{ color: "rgba(255, 255, 255, 0.75)" }}
-            >
-              {formatSharePercent(valueRubCents, groupTotalRubCents)}
-            </span>
-          </span>
-        </div>
-      </div>
+      {content}
     </Link>
   );
 }
@@ -767,9 +800,12 @@ export default function CapitalStructurePage() {
   const [mobileSide, setMobileSide] = useState<CapitalStructureSide>("ASSET");
   const [items, setItems] = useState<ItemOut[]>([]);
   const [counterparties, setCounterparties] = useState<CounterpartyOut[]>([]);
-  const [snapshot, setSnapshot] = useState<CapitalStructureOut | null>(null);
+  const [snapshotState, setSnapshotState] = useState<{
+    key: string;
+    data: CapitalStructureOut;
+  } | null>(null);
   const [errorState, setErrorState] = useState<{
-    dateKey: string;
+    key: string;
     message: string;
   } | null>(null);
   const [selectedAssetType, setSelectedAssetType] = useState<string | null>(
@@ -778,13 +814,55 @@ export default function CapitalStructurePage() {
   const [selectedLiabilityType, setSelectedLiabilityType] = useState<
     string | null
   >(null);
+  const [reportLayers, setReportLayers] =
+    useState<ReportLayers>(DEFAULT_REPORT_LAYERS);
+  const [layersFilterOpen, setLayersFilterOpen] = useState(false);
+
+  const reportLayersSelectedKeys = useMemo(
+    () =>
+      new Set<string>(
+        (Object.keys(DEFAULT_REPORT_LAYERS) as ReportLayerKey[]).filter(
+          (key) => reportLayers[key]
+        )
+      ),
+    [reportLayers]
+  );
+  const reportLayersFilterActive = useMemo(
+    () =>
+      (Object.keys(DEFAULT_REPORT_LAYERS) as ReportLayerKey[]).some(
+        (key) => DEFAULT_REPORT_LAYERS[key] !== reportLayers[key]
+      ),
+    [reportLayers]
+  );
+  const toggleReportLayerKey = useCallback((key: string) => {
+    if (
+      key !== "fact" &&
+      key !== "planned" &&
+      key !== "overdue" &&
+      key !== "budgets"
+    ) {
+      return;
+    }
+    setReportLayers((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      if (!next.fact && !next.planned && !next.overdue && !next.budgets) {
+        return prev;
+      }
+      return next;
+    });
+    setSelectedAssetType(null);
+    setSelectedLiabilityType(null);
+  }, []);
 
   const todayKey = todayDateKey();
   const reportDateLabel = formatFullDateLabel(dateKey);
+  const layersKey = `${reportLayers.fact ? 1 : 0}${reportLayers.planned ? 1 : 0}${reportLayers.overdue ? 1 : 0}${reportLayers.budgets ? 1 : 0}`;
+  const queryKey = `${dateKey}|${layersKey}`;
+  const snapshot = snapshotState?.data ?? null;
   const currentError =
-    errorState && errorState.dateKey === dateKey ? errorState.message : null;
+    errorState && errorState.key === queryKey ? errorState.message : null;
   const loading =
-    !session || (!currentError && snapshot?.date !== dateKey);
+    !session || (!currentError && snapshotState?.key !== queryKey);
 
   const loadReport = useCallback(async () => {
     const [itemsData, counterpartiesData, snapshotData] = await Promise.all([
@@ -792,14 +870,14 @@ export default function CapitalStructurePage() {
         () => [] as ItemOut[]
       ),
       fetchCounterparties().catch(() => [] as CounterpartyOut[]),
-      fetchCapitalStructure(dateKey),
+      fetchCapitalStructure(dateKey, reportLayers),
     ]);
     return {
       items: itemsData,
       counterparties: counterpartiesData,
       snapshot: snapshotData,
     };
-  }, [dateKey]);
+  }, [dateKey, reportLayers]);
 
   useEffect(() => {
     if (!session) return;
@@ -809,7 +887,7 @@ export default function CapitalStructurePage() {
         if (!active) return;
         setItems(result.items);
         setCounterparties(result.counterparties);
-        setSnapshot(result.snapshot);
+        setSnapshotState({ key: queryKey, data: result.snapshot });
         setErrorState(null);
       })
       .catch((e: unknown) => {
@@ -818,14 +896,14 @@ export default function CapitalStructurePage() {
           e instanceof Error && e.message
             ? e.message
             : "Не удалось загрузить структуру капитала.";
-        setSnapshot(null);
-        setErrorState({ dateKey, message });
+        setSnapshotState(null);
+        setErrorState({ key: queryKey, message });
         toast.error({ title: "Не удалось построить отчёт", text: message });
       });
     return () => {
       active = false;
     };
-  }, [session, loadReport, dateKey, toast]);
+  }, [session, loadReport, queryKey, toast]);
 
   usePullToRefresh(async () => {
     if (!session) return;
@@ -833,14 +911,14 @@ export default function CapitalStructurePage() {
       const result = await loadReport();
       setItems(result.items);
       setCounterparties(result.counterparties);
-      setSnapshot(result.snapshot);
+      setSnapshotState({ key: queryKey, data: result.snapshot });
       setErrorState(null);
     } catch (e: unknown) {
       const message =
         e instanceof Error && e.message
           ? e.message
           : "Не удалось загрузить структуру капитала.";
-      setErrorState({ dateKey, message });
+      setErrorState({ key: queryKey, message });
       toast.error({ title: "Не удалось построить отчёт", text: message });
     }
   });
@@ -865,7 +943,7 @@ export default function CapitalStructurePage() {
 
   const unvaluedWarningKey =
     snapshot && !loading && !currentError && snapshot.unvalued_items.length > 0
-      ? `${dateKey}|${snapshot.unvalued_items.length}`
+      ? `${queryKey}|${snapshot.unvalued_items.length}`
       : null;
   useEffect(() => {
     if (!unvaluedWarningKey || !snapshot) return;
@@ -877,6 +955,7 @@ export default function CapitalStructurePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unvaluedWarningKey, toast]);
   const dateChanged = dateKey !== todayKey;
+  const hasAnyFilter = dateChanged || reportLayersFilterActive;
 
   const applyDateKey = useCallback((nextDateKey: string) => {
     if (!nextDateKey) return;
@@ -889,9 +968,14 @@ export default function CapitalStructurePage() {
     applyDateKey(todayDateKey());
   }, [applyDateKey]);
 
+  const resetAllFilters = useCallback(() => {
+    applyDateKey(todayDateKey());
+    setReportLayers(DEFAULT_REPORT_LAYERS);
+  }, [applyDateKey]);
+
   const quickFilterBar = (
     <SimpleMobileFilterBar
-      filtersActive={dateChanged}
+      filtersActive={hasAnyFilter}
       onOpenFilters={openFilters}
     >
       <ReportPeriodChip
@@ -904,35 +988,77 @@ export default function CapitalStructurePage() {
           <ReportFilterChipIcon src="/images/assistant-prompts/scheduled.png" />
         }
       />
+      <QuickFilterChip
+        label="Слои"
+        active={reportLayersFilterActive}
+        showChevron
+        onClick={() => setLayersFilterOpen(true)}
+        ariaLabel="Фильтр сумм отчёта: факт, планы и бюджеты"
+        iconSrc="/images/ui/filter.png"
+      />
     </SimpleMobileFilterBar>
   );
 
   const settingsForm = (
-    <FilterSectionTitle
-      title="Дата"
-      iconSrc="/images/assistant-prompts/scheduled.png"
-      showReset={dateChanged}
-      onReset={resetDate}
-    >
-      <div className="flex flex-wrap gap-2">
-        <QuickFilterChip
-          label="Сегодня"
-          active={!dateChanged}
-          onClick={resetDate}
-          iconSrc="/images/assistant-prompts/scheduled.png"
-        />
-        <ReportPeriodChip
-          startKey={dateKey}
-          endKey={dateKey}
-          label={`На ${formatFilterDateChipValue(dateKey)}`}
-          active={dateChanged}
-          onClick={() => setDateSheetOpen(true)}
-          icon={
-            <ReportFilterChipIcon src="/images/assistant-prompts/scheduled.png" />
-          }
-        />
-      </div>
-    </FilterSectionTitle>
+    <>
+      <FilterSectionTitle
+        title="Дата"
+        iconSrc="/images/assistant-prompts/scheduled.png"
+        showReset={dateChanged}
+        onReset={resetDate}
+      >
+        <div className="flex flex-wrap gap-2">
+          <QuickFilterChip
+            label="Сегодня"
+            active={!dateChanged}
+            onClick={resetDate}
+            iconSrc="/images/assistant-prompts/scheduled.png"
+          />
+          <ReportPeriodChip
+            startKey={dateKey}
+            endKey={dateKey}
+            label={`На ${formatFilterDateChipValue(dateKey)}`}
+            active={dateChanged}
+            onClick={() => setDateSheetOpen(true)}
+            icon={
+              <ReportFilterChipIcon src="/images/assistant-prompts/scheduled.png" />
+            }
+          />
+        </div>
+      </FilterSectionTitle>
+
+      <FilterSectionTitle
+        title="Слои"
+        iconSrc="/images/ui/filter.png"
+        showReset={reportLayersFilterActive}
+        onReset={() => {
+          setReportLayers(DEFAULT_REPORT_LAYERS);
+          setSelectedAssetType(null);
+          setSelectedLiabilityType(null);
+        }}
+      >
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Слои сумм">
+          {REPORT_LAYER_FILTER_OPTIONS.map((option) => (
+            <QuickFilterChip
+              key={option.key}
+              label={option.label}
+              ariaLabel={option.description}
+              active={reportLayers[option.key as ReportLayerKey]}
+              onClick={() => toggleReportLayerKey(option.key)}
+              iconSrc={
+                option.key === "fact"
+                  ? "/images/transaction-type/actual.png"
+                  : option.key === "budgets"
+                    ? "/images/dashboard-widgets/goals.png"
+                    : option.key === "overdue"
+                      ? "/images/transaction-status/unconfirmed.png"
+                      : "/images/transaction-type/planned.png"
+              }
+            />
+          ))}
+        </div>
+      </FilterSectionTitle>
+    </>
   );
 
   return (
@@ -966,9 +1092,9 @@ export default function CapitalStructurePage() {
                   : `На ${reportDateLabel} нет активов и обязательств. Выберите другую дату или добавьте активы.`
               }
               action={
-                dateChanged ? (
+                hasAnyFilter ? (
                   <ReportGhostButton
-                    onClick={resetDate}
+                    onClick={resetAllFilters}
                     className="px-3 text-white/85"
                   >
                     Вернуться к сегодня
@@ -1069,7 +1195,7 @@ export default function CapitalStructurePage() {
         ) : null}
       </ReportPage>
 
-      <ReportFilterPortal active={dateChanged} onReset={resetDate}>
+      <ReportFilterPortal active={hasAnyFilter} onReset={resetAllFilters}>
         {settingsForm}
       </ReportFilterPortal>
 
@@ -1083,6 +1209,14 @@ export default function CapitalStructurePage() {
         }}
         title="На дату"
         selectionMode="single"
+      />
+      <WidgetFilterDialog
+        open={layersFilterOpen}
+        onOpenChange={setLayersFilterOpen}
+        title="Слои сумм"
+        options={REPORT_LAYER_FILTER_OPTIONS}
+        selectedKeys={reportLayersSelectedKeys}
+        onToggleKey={toggleReportLayerKey}
       />
     </>
   );

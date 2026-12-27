@@ -3842,11 +3842,24 @@ export type CapitalStructureOut = {
   unvalued_items: CapitalStructureItemOut[];
 };
 
+export type CapitalStructureLayers = {
+  fact: boolean;
+  planned: boolean;
+  overdue: boolean;
+  budgets: boolean;
+};
+
 /** Структура капитала на выбранную дату: активы и обязательства по видам. */
 export async function fetchCapitalStructure(
-  dateKey: string
+  dateKey: string,
+  layers?: Partial<CapitalStructureLayers>
 ): Promise<CapitalStructureOut> {
   const qs = new URLSearchParams({ date: dateKey });
+  if (layers) {
+    (["fact", "planned", "overdue", "budgets"] as const).forEach((key) => {
+      if (layers[key] != null) qs.set(key, layers[key] ? "true" : "false");
+    });
+  }
   const res = await authFetch(`${API_BASE}/reports/capital-structure?${qs}`);
   if (!res.ok) throw new Error(await readError(res));
   return res.json() as Promise<CapitalStructureOut>;

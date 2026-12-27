@@ -45,6 +45,13 @@ export type IncomeExpenseStructure = {
   missingRateCount: number;
 };
 
+export type StructureBudgetEntry = {
+  budgetId: number;
+  categoryId: number;
+  direction: IncomeExpenseDirection;
+  amountRubCents: number;
+};
+
 export type CalendarMonthRange = {
   startKey: string;
   endKey: string;
@@ -179,7 +186,9 @@ function buildSide(
   ratesByDate: Record<string, FxRateOut[]>,
   resolveTrail: (categoryId: number) => CategoryNode[],
   onMissingRate: () => void,
-  baseCurrency: string
+  baseCurrency: string,
+  resolveTransactionDateKey: ((tx: TransactionOut) => string | null) | undefined,
+  budgetEntries: StructureBudgetEntry[]
 ): IncomeExpenseSideStructure {
   type MutableSector = {
     key: string;
@@ -212,7 +221,8 @@ function buildSide(
   const addSubcategoryValue = (
     sector: MutableSector,
     trail: CategoryNode[],
-    rubCents: number
+    rubCents: number,
+    operationsDelta = 1
   ) => {
     let levelMap = sector.subRootById;
     for (const node of trail) {
@@ -222,7 +232,7 @@ function buildSide(
         levelMap.set(node.id, sub);
       }
       sub.totalRubCents += rubCents;
-      sub.operationsCount += 1;
+      sub.operationsCount += operationsDelta;
       levelMap = sub.childById;
     }
   };
@@ -230,8 +240,12 @@ function buildSide(
   transactions.forEach((tx) => {
     if (tx.is_split_parent) return;
     if (tx.direction !== direction) return;
-    if (tx.transaction_type !== "ACTUAL") return;
-    const dateKey = transactionDateKey(tx.transaction_date, tx.timezone);
+    if (!resolveTransactionDateKey && tx.transaction_type !== "ACTUAL") {
+      return;
+    }
+    const dateKey = resolveTransactionDateKey
+      ? resolveTransactionDateKey(tx)
+      : transactionDateKey(tx.transaction_date, tx.timezone);
     if (!dateKey || dateKey < rangeStartKey || dateKey > rangeEndKey) return;
     const rubCents = getOperationRubCents(
       tx,
@@ -270,6 +284,20 @@ function buildSide(
 
     if (trail.length > 1) {
       addSubcategoryValue(sector, trail.slice(1), amount);
+    }
+  });
+
+  budgetEntries.forEach((entry) => {
+    if (entry.direction !== direction) return;
+    const amount = Math.abs(entry.amountRubCents);
+    if (amount <= 0) return;
+    const trail = resolveTrail(entry.categoryId);
+    if (trail.length === 0) return;
+    const top = trail[0]!;
+    const sector = getSector(top.id, top.name);
+    sector.totalRubCents += amount;
+    if (trail.length > 1) {
+      addSubcategoryValue(sector, trail.slice(1), amount, 0);
     }
   });
 
@@ -313,6 +341,8 @@ export function buildIncomeExpenseStructure(params: {
   categoryById: Map<number, CategoryNode>;
   ratesByDate: Record<string, FxRateOut[]>;
   baseCurrency?: string;
+  resolveTransactionDateKey?: (tx: TransactionOut) => string | null;
+  budgetEntries?: StructureBudgetEntry[];
 }): IncomeExpenseStructure {
   const {
     transactions,
@@ -322,6 +352,8 @@ export function buildIncomeExpenseStructure(params: {
     categoryById,
     ratesByDate,
     baseCurrency = "RUB",
+    resolveTransactionDateKey,
+    budgetEntries = [],
   } = params;
   const resolveTrail = buildCategoryTrailResolver(categoryById);
   let missingRateCount = 0;
@@ -337,7 +369,9 @@ export function buildIncomeExpenseStructure(params: {
     ratesByDate,
     resolveTrail,
     onMissingRate,
-    baseCurrency
+    baseCurrency,
+    resolveTransactionDateKey,
+    budgetEntries
   );
   const expense = buildSide(
     "EXPENSE",
@@ -348,7 +382,9 @@ export function buildIncomeExpenseStructure(params: {
     ratesByDate,
     resolveTrail,
     onMissingRate,
-    baseCurrency
+    baseCurrency,
+    resolveTransactionDateKey,
+    budgetEntries
   );
   return { income, expense, missingRateCount };
 }

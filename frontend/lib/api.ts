@@ -3809,6 +3809,132 @@ export async function fetchPlanFactTable(params: {
   return res.json() as Promise<PlanFactTableOut>;
 }
 
+export type CategoryPlanFactPlannedSummary = {
+  scheduled_count: number;
+  scheduled_amount_rub: number;
+  realized_count: number;
+  realized_planned_amount_rub: number;
+  realized_actual_amount_rub: number;
+  skipped_count: number;
+  skipped_amount_rub: number;
+  overdue_in_period_count: number;
+  overdue_in_period_amount_rub: number;
+  upcoming_count: number;
+  upcoming_amount_rub: number;
+  overdue_total_count: number;
+  overdue_total_amount_rub: number;
+  overdue_before_period_count: number;
+  overdue_before_period_amount_rub: number;
+};
+
+export type CategoryPlanFactActualSummary = {
+  total_count: number;
+  total_amount_rub: number;
+  linked_count: number;
+  linked_amount_rub: number;
+  linked_to_period_planned_count: number;
+  linked_to_period_planned_amount_rub: number;
+  linked_to_overdue_planned_count: number;
+  linked_to_overdue_planned_amount_rub: number;
+  linked_to_other_planned_count: number;
+  linked_to_other_planned_amount_rub: number;
+  linked_late_count: number;
+  linked_late_amount_rub: number;
+  unlinked_count: number;
+  unlinked_amount_rub: number;
+};
+
+export type CategoryPlanFactBudgetItem = {
+  id: number;
+  name: string;
+  period: string;
+  category_id: number;
+  category_name: string;
+  is_longer_period: boolean;
+  period_start: string;
+  period_end: string;
+  target_rub: number;
+  actual_rub: number;
+  remaining_rub: number;
+  excess_rub: number;
+  execution_percent: number;
+};
+
+export type CategoryPlanFactPlannedItem = {
+  id: number;
+  planned_date: string;
+  amount_rub: number;
+  category_id: number | null;
+  category_name: string | null;
+  comment: string | null;
+  status: string;
+  state: "realized" | "skipped" | "overdue" | "upcoming";
+  in_selected_period: boolean;
+  linked_actual_id: number | null;
+  linked_actual_date: string | null;
+  linked_actual_amount_rub: number | null;
+};
+
+export type CategoryPlanFactActualItem = {
+  id: number;
+  actual_date: string;
+  amount_rub: number;
+  category_id: number | null;
+  category_name: string | null;
+  comment: string | null;
+  link_kind: "period" | "overdue" | "future" | "unlinked";
+  linked_planned_id: number | null;
+  linked_planned_date: string | null;
+  linked_planned_amount_rub: number | null;
+  is_late: boolean;
+};
+
+export type CategoryPlanFactOut = {
+  category: {
+    id: number;
+    name: string;
+    scope: string;
+    direction: "INCOME" | "EXPENSE";
+  };
+  period_type: PlanSnapshotPeriodType;
+  period_key: string;
+  start_date: string;
+  end_date: string;
+  fact_end_date: string;
+  today: string;
+  base_currency: string;
+  planned: CategoryPlanFactPlannedSummary;
+  actual: CategoryPlanFactActualSummary;
+  budgets: {
+    period_budgets: CategoryPlanFactBudgetItem[];
+    longer_budgets: CategoryPlanFactBudgetItem[];
+  };
+  planned_items: CategoryPlanFactPlannedItem[];
+  overdue_items: CategoryPlanFactPlannedItem[];
+  actual_items: CategoryPlanFactActualItem[];
+};
+
+/** План-факт по одной категории: планы, просрочка, бюджеты и факт. */
+export async function fetchCategoryPlanFact(params: {
+  categoryId: number;
+  periodType?: PlanSnapshotPeriodType;
+  periodKey?: string;
+  dateFrom?: string;
+  dateTo?: string;
+}): Promise<CategoryPlanFactOut> {
+  const qs = new URLSearchParams({ category_id: String(params.categoryId) });
+  if (params.dateFrom && params.dateTo) {
+    qs.set("date_from", params.dateFrom);
+    qs.set("date_to", params.dateTo);
+  } else if (params.periodType && params.periodKey) {
+    qs.set("period_type", params.periodType);
+    qs.set("period_key", params.periodKey);
+  }
+  const res = await authFetch(`${API_BASE}/reports/category-plan-fact?${qs}`);
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json() as Promise<CategoryPlanFactOut>;
+}
+
 export type CapitalStructureItemOut = {
   id: number;
   name: string;

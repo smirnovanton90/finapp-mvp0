@@ -1935,6 +1935,115 @@ class PlanFactTableOut(BaseModel):
     totals: PlanFactTableRow
 
 
+class CategoryPlanFactCategoryOut(BaseModel):
+    id: int
+    name: str
+    scope: str
+    direction: Literal["INCOME", "EXPENSE"]
+
+
+class CategoryPlanFactPlannedSummaryOut(BaseModel):
+    scheduled_count: int = 0
+    scheduled_amount_rub: int = 0
+    realized_count: int = 0
+    realized_planned_amount_rub: int = 0
+    realized_actual_amount_rub: int = 0
+    skipped_count: int = 0
+    skipped_amount_rub: int = 0
+    overdue_in_period_count: int = 0
+    overdue_in_period_amount_rub: int = 0
+    upcoming_count: int = 0
+    upcoming_amount_rub: int = 0
+    overdue_total_count: int = 0
+    overdue_total_amount_rub: int = 0
+    overdue_before_period_count: int = 0
+    overdue_before_period_amount_rub: int = 0
+
+
+class CategoryPlanFactActualSummaryOut(BaseModel):
+    total_count: int = 0
+    total_amount_rub: int = 0
+    linked_count: int = 0
+    linked_amount_rub: int = 0
+    linked_to_period_planned_count: int = 0
+    linked_to_period_planned_amount_rub: int = 0
+    linked_to_overdue_planned_count: int = 0
+    linked_to_overdue_planned_amount_rub: int = 0
+    linked_to_other_planned_count: int = 0
+    linked_to_other_planned_amount_rub: int = 0
+    linked_late_count: int = 0
+    linked_late_amount_rub: int = 0
+    unlinked_count: int = 0
+    unlinked_amount_rub: int = 0
+
+
+class CategoryPlanFactBudgetItemOut(BaseModel):
+    id: int
+    name: str
+    period: str
+    category_id: int
+    category_name: str
+    is_longer_period: bool = False
+    period_start: date
+    period_end: date
+    target_rub: int = 0
+    actual_rub: int = 0
+    remaining_rub: int = 0
+    excess_rub: int = 0
+    execution_percent: float = 0.0
+
+
+class CategoryPlanFactBudgetsOut(BaseModel):
+    period_budgets: list[CategoryPlanFactBudgetItemOut] = Field(default_factory=list)
+    longer_budgets: list[CategoryPlanFactBudgetItemOut] = Field(default_factory=list)
+
+
+class CategoryPlanFactPlannedItemOut(BaseModel):
+    id: int
+    planned_date: date
+    amount_rub: int = 0
+    category_id: int | None = None
+    category_name: str | None = None
+    comment: str | None = None
+    status: str
+    state: Literal["realized", "skipped", "overdue", "upcoming"]
+    in_selected_period: bool = False
+    linked_actual_id: int | None = None
+    linked_actual_date: date | None = None
+    linked_actual_amount_rub: int | None = None
+
+
+class CategoryPlanFactActualItemOut(BaseModel):
+    id: int
+    actual_date: date
+    amount_rub: int = 0
+    category_id: int | None = None
+    category_name: str | None = None
+    comment: str | None = None
+    link_kind: Literal["period", "overdue", "future", "unlinked"]
+    linked_planned_id: int | None = None
+    linked_planned_date: date | None = None
+    linked_planned_amount_rub: int | None = None
+    is_late: bool = False
+
+
+class CategoryPlanFactOut(BaseModel):
+    category: CategoryPlanFactCategoryOut
+    period_type: PlanSnapshotPeriodType
+    period_key: str
+    start_date: date
+    end_date: date
+    fact_end_date: date
+    today: date
+    base_currency: str = "RUB"
+    planned: CategoryPlanFactPlannedSummaryOut
+    actual: CategoryPlanFactActualSummaryOut
+    budgets: CategoryPlanFactBudgetsOut
+    planned_items: list[CategoryPlanFactPlannedItemOut] = Field(default_factory=list)
+    overdue_items: list[CategoryPlanFactPlannedItemOut] = Field(default_factory=list)
+    actual_items: list[CategoryPlanFactActualItemOut] = Field(default_factory=list)
+
+
 class CounterpartyPageOut(BaseModel):
     items: list[CounterpartyOut]
     next_cursor: str | None = None

@@ -97,6 +97,7 @@ from transactions import (
 )
 from plans import router as plans_router
 from plan_snapshots import router as plan_snapshots_router
+from category_plan_fact import router as category_plan_fact_router
 from categories import router as categories_router, invalidate_category_cache
 from goals import router as goals_router
 from counterparties import router as counterparties_router
@@ -220,6 +221,7 @@ app.include_router(auth_router)
 app.include_router(transactions_router)
 app.include_router(plans_router)
 app.include_router(plan_snapshots_router)
+app.include_router(category_plan_fact_router)
 app.include_router(categories_router)
 app.include_router(goals_router, prefix="/budgets")
 app.include_router(goals_router, prefix="/goals", include_in_schema=False)  # alias

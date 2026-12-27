@@ -13,6 +13,7 @@ export const FILTER_PAGES = [
   "/categories",
   "/counterparties",
   "/reports/plan-fact",
+  "/reports/category-plan-fact",
   "/reports/income-expense-by-period",
   "/reports/income-expense-structure",
   "/reports/cashflow-sankey",

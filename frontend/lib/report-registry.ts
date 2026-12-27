@@ -6,6 +6,7 @@ export type ReportId =
   | "cashflow-sankey"
   | "income-expense-by-period"
   | "plan-fact"
+  | "category-plan-fact"
   | "counterparty-settlements";
 
 export const REPORT_ICON_PATHS: Record<ReportId, string> = {
@@ -16,5 +17,6 @@ export const REPORT_ICON_PATHS: Record<ReportId, string> = {
   "cashflow-sankey": "/icons-3d/cash.png",
   "income-expense-by-period": "/images/dashboard-widgets/cashflow.png",
   "plan-fact": "/images/dashboard-widgets/goals.png",
+  "category-plan-fact": "/images/dashboard-widgets/goals.png",
   "counterparty-settlements": "/images/navigation/contacts.png",
 };

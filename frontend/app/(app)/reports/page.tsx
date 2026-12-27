@@ -74,6 +74,13 @@ const REPORTS: ReportListItem[] = [
       "Анализ выполнения запланированных доходов и расходов за нужный период",
   },
   {
+    id: "category-plan-fact",
+    href: "/reports/category-plan-fact",
+    title: "План-факт по категории",
+    description:
+      "Разбивка плана и факта по одной категории: плановые и просроченные операции, бюджеты и их исполнение",
+  },
+  {
     id: "counterparty-settlements",
     href: "/reports/counterparty-settlements",
     title: "Расчёты с контрагентом",
@@ -108,7 +115,7 @@ const REPORT_SECTIONS: {
   {
     id: "planning",
     title: "Планирование",
-    reportIds: ["plan-fact"],
+    reportIds: ["plan-fact", "category-plan-fact"],
   },
   {
     id: "other",
@@ -128,6 +135,7 @@ const REPORT_PREVIEW_SRC: Record<ReportId, string | null> = {
   "income-expense-by-period":
     "/images/report-previews/income-expense-by-period.png",
   "plan-fact": "/images/report-previews/plan-fact.png",
+  "category-plan-fact": "/images/report-previews/plan-fact.png",
   "counterparty-settlements":
     "/images/report-previews/counterparty-settlements.png",
 };

@@ -15,16 +15,6 @@ import { useBaseCurrency } from "@/components/base-currency-context";
 import { Table, TableBody } from "@/components/ui/table";
 import {
   API_BASE,
-  fetchBalanceCheckpointsForItems,
-  fetchBudgets,
-  fetchBudgetProgress,
-  fetchCategories,
-  fetchCounterparties,
-  fetchFxRates,
-  fetchItem,
-  fetchItems,
-  fetchPlan,
-  fetchTransaction,
   type AiEntityCard,
   type BalanceCheckpointWithItemOut,
   type BudgetOut,
@@ -35,6 +25,19 @@ import {
   type PlanOut,
   type TransactionOut,
 } from "@/lib/api";
+import {
+  loadAiChatBalanceCheckpoints,
+  loadAiChatBudgetProgress,
+  loadAiChatBudgets,
+  loadAiChatCategories,
+  loadAiChatCounterparties,
+  loadAiChatFxRates,
+  loadAiChatItem,
+  loadAiChatItems,
+  loadAiChatPlan,
+  loadAiChatTransaction,
+} from "@/lib/ai-chat-card-data";
+import { cachedRequest } from "@/lib/request-cache";
 import { BANK_CARD_TYPE_CODES, getPrimaryValueLabel } from "@/lib/asset-item-form-constants";
 import {
   buildCategoryDescendants,
@@ -126,6 +129,9 @@ async function fetchCreatedCardsData(refs: CreatedCardRef[]): Promise<LoadedCard
   const needItems = kinds.has("item") || kinds.has("transaction");
   const needCategories = kinds.has("transaction") || kinds.has("goal") || kinds.has("category");
   const needCounterparties = kinds.has("item") || kinds.has("transaction") || kinds.has("counterparty");
+  const itemIds = refs.filter((ref) => ref.kind === "item").map((ref) => ref.id);
+  const transactionRefs = refs.filter((ref) => ref.kind === "transaction");
+  const planRefs = refs.filter((ref) => ref.kind === "plan");
 
   const [
     items,
@@ -138,37 +144,35 @@ async function fetchCreatedCardsData(refs: CreatedCardRef[]): Promise<LoadedCard
     transactions,
     plans,
   ] = await Promise.all([
-    needItems ? fetchItems({ includeArchived: true, includeClosed: true, fresh: true }) : Promise.resolve([] as ItemOut[]),
+    needItems ? loadAiChatItems() : Promise.resolve([] as ItemOut[]),
     needCounterparties
-      ? fetchCounterparties({ include_deleted: true, fresh: true })
+      ? loadAiChatCounterparties()
       : Promise.resolve([] as CounterpartyOut[]),
-    needCategories ? fetchCategories({ fresh: true }) : Promise.resolve([] as CategoryNode[]),
-    needItems ? fetchFxRates() : Promise.resolve([] as FxRateOut[]),
-    kinds.has("item")
-      ? fetchBalanceCheckpointsForItems(
-          refs.filter((ref) => ref.kind === "item").map((ref) => ref.id)
-        )
+    needCategories ? loadAiChatCategories() : Promise.resolve([] as CategoryNode[]),
+    needItems ? loadAiChatFxRates() : Promise.resolve([] as FxRateOut[]),
+    itemIds.length
+      ? loadAiChatBalanceCheckpoints(itemIds)
       : Promise.resolve([] as BalanceCheckpointWithItemOut[]),
-    kinds.has("goal") ? fetchBudgets({ include_deleted: true }) : Promise.resolve([] as BudgetOut[]),
-    kinds.has("goal") ? fetchBudgetProgress({ include_deleted: true, include_history: true }) : Promise.resolve([] as BudgetProgress[]),
+    kinds.has("goal") ? loadAiChatBudgets() : Promise.resolve([] as BudgetOut[]),
+    kinds.has("goal")
+      ? loadAiChatBudgetProgress()
+      : Promise.resolve([] as BudgetProgress[]),
     Promise.all(
-      refs
-        .filter((ref) => ref.kind === "transaction")
-        .map((ref) => fetchTransaction(ref.id).catch(() => null))
+      transactionRefs.map((ref) =>
+        loadAiChatTransaction(ref.id).catch(() => null)
+      )
     ),
-    Promise.all(
-      refs.filter((ref) => ref.kind === "plan").map((ref) => fetchPlan(ref.id).catch(() => null))
-    ),
+    Promise.all(planRefs.map((ref) => loadAiChatPlan(ref.id).catch(() => null))),
   ]);
 
   const itemsById = new Map(items.map((item) => [item.id, item]));
   if (kinds.has("item")) {
     await Promise.all(
-      refs
-        .filter((ref) => ref.kind === "item" && !itemsById.has(ref.id))
-        .map(async (ref) => {
+      itemIds
+        .filter((id) => !itemsById.has(id))
+        .map(async (id) => {
           try {
-            itemsById.set(ref.id, await fetchItem(ref.id));
+            itemsById.set(id, await loadAiChatItem(id));
           } catch {
             /* сущность могли удалить */
           }
@@ -195,14 +199,27 @@ async function fetchCreatedCardsData(refs: CreatedCardRef[]): Promise<LoadedCard
   };
 }
 
+function getCreatedCardsData(refs: CreatedCardRef[]): Promise<LoadedCards> {
+  const key = createdCardsKey(refs);
+  const cached = createdCardsCache.get(key);
+  if (cached) return Promise.resolve(cached);
+  return cachedRequest(
+    `ai-chat:created-cards:${key}`,
+    async () => {
+      const data = await fetchCreatedCardsData(refs);
+      createdCardsCache.set(key, data);
+      return data;
+    },
+    10_000
+  );
+}
+
 /** Прогревает данные карточек до показа ленты, чтобы карточки не появлялись скачком. */
 export async function preloadAiChatCreatedCards(cards: AiEntityCard[] | undefined) {
   const refs = cardRefs(cards);
   if (!refs.length) return;
-  const key = createdCardsKey(refs);
-  if (createdCardsCache.has(key)) return;
   try {
-    createdCardsCache.set(key, await fetchCreatedCardsData(refs));
+    await getCreatedCardsData(refs);
   } catch {
     /* ошибки игнорируем — компонент повторит загрузку сам */
   }
@@ -216,26 +233,30 @@ export function AiChatCreatedCards({ cards }: { cards: AiEntityCard[] | undefine
   const { timezone } = useDisplayTimezone();
   const { baseCurrency } = useBaseCurrency();
   const refsKey = createdCardsKey(refs);
-  const [loaded, setLoaded] = useState<(LoadedCards & { key: string }) | null>(
-    () => {
-      const cached = createdCardsCache.get(refsKey);
-      return cached ? { ...cached, key: refsKey } : null;
-    }
-  );
+  const [loadedState, setLoadedState] = useState<{
+    key: string;
+    data: LoadedCards;
+  } | null>(() => {
+    const cached = createdCardsCache.get(refsKey);
+    return cached ? { key: refsKey, data: cached } : null;
+  });
+  const loaded =
+    loadedState?.key === refsKey
+      ? loadedState.data
+      : createdCardsCache.get(refsKey) ?? null;
 
   useEffect(() => {
     if (!refs.length) return;
+    if (createdCardsCache.has(refsKey)) return;
     let cancelled = false;
-    void (async () => {
-      try {
-        const loadedData = await fetchCreatedCardsData(refs);
+    void getCreatedCardsData(refs)
+      .then((loadedData) => {
         if (cancelled) return;
-        createdCardsCache.set(refsKey, loadedData);
-        setLoaded({ key: refsKey, ...loadedData });
-      } catch {
-        if (!cancelled && !createdCardsCache.has(refsKey)) setLoaded(null);
-      }
-    })();
+        setLoadedState({ key: refsKey, data: loadedData });
+      })
+      .catch(() => {
+        if (!cancelled && !createdCardsCache.has(refsKey)) setLoadedState(null);
+      });
 
     return () => {
       cancelled = true;
@@ -251,7 +272,7 @@ export function AiChatCreatedCards({ cards }: { cards: AiEntityCard[] | undefine
     [loaded?.categories]
   );
 
-  if (!refs.length || !loaded || loaded.key !== refsKey) return null;
+  if (!refs.length || !loaded) return null;
 
   const itemName = (id: number | null | undefined) => {
     if (!id) return "-";

@@ -10,12 +10,15 @@ import { useDisplayTimezone } from "@/components/timezone-context";
 import { useCounterpartyImage } from "@/hooks/use-counterparty-image";
 import {
   API_BASE,
-  fetchCounterparties,
-  fetchItems,
   type AiEntityCard,
   type CounterpartyOut,
   type ItemOut,
 } from "@/lib/api";
+import {
+  loadAiChatCounterparties,
+  loadAiChatItems,
+} from "@/lib/ai-chat-card-data";
+import { cachedRequest } from "@/lib/request-cache";
 import { TYPE_ICON_BY_CODE } from "@/lib/asset-icons";
 import { ACTIVE_TEXT_DARK, ACCENT, PLACEHOLDER_COLOR_DARK } from "@/lib/colors";
 import { assetIconPath } from "@/lib/image-paths";
@@ -228,6 +231,23 @@ type ActualizationCache = {
 
 const actualizationCache = new Map<string, ActualizationCache>();
 
+function getActualizationData(idsKey: string): Promise<ActualizationCache> {
+  return cachedRequest(
+    `ai-chat:actualization:${idsKey}`,
+    async () => {
+      const [items, counterparties] = await Promise.all([
+        loadAiChatItems(),
+        loadAiChatCounterparties(),
+      ]);
+      return {
+        itemsById: new Map(items.map((item) => [item.id, item])),
+        counterpartiesById: new Map(counterparties.map((row) => [row.id, row])),
+      };
+    },
+    10_000
+  );
+}
+
 /** Прогревает данные списка актуализации до показа ленты. */
 export async function preloadAiChatActualization(payload: ActualizationPayload) {
   const idsKey = [...payload.today, ...payload.overdue]
@@ -236,14 +256,7 @@ export async function preloadAiChatActualization(payload: ActualizationPayload) 
     .join(",");
   if (actualizationCache.has(idsKey)) return;
   try {
-    const [items, counterparties] = await Promise.all([
-      fetchItems({ includeClosed: true }),
-      fetchCounterparties(),
-    ]);
-    actualizationCache.set(idsKey, {
-      itemsById: new Map(items.map((item) => [item.id, item])),
-      counterpartiesById: new Map(counterparties.map((row) => [row.id, row])),
-    });
+    actualizationCache.set(idsKey, await getActualizationData(idsKey));
   } catch {
     /* ошибки игнорируем */
   }
@@ -266,25 +279,25 @@ export function AiChatActualizationList({ payload }: { payload: ActualizationPay
     Map<number, CounterpartyOut>
   >(() => actualizationCache.get(idsKey)?.counterpartiesById ?? new Map());
   useEffect(() => {
+    const apply = (next: ActualizationCache) => {
+      setItemsById(next.itemsById);
+      setCounterpartiesById(next.counterpartiesById);
+    };
+    const cached = actualizationCache.get(idsKey);
+    if (cached) {
+      apply(cached);
+      return;
+    }
     let cancelled = false;
-    void (async () => {
-      try {
-        const [items, counterparties] = await Promise.all([
-          fetchItems({ includeClosed: true }),
-          fetchCounterparties(),
-        ]);
+    void getActualizationData(idsKey)
+      .then((next) => {
         if (cancelled) return;
-        const next: ActualizationCache = {
-          itemsById: new Map(items.map((item) => [item.id, item])),
-          counterpartiesById: new Map(counterparties.map((row) => [row.id, row])),
-        };
         actualizationCache.set(idsKey, next);
-        setItemsById(next.itemsById);
-        setCounterpartiesById(next.counterpartiesById);
-      } catch {
+        apply(next);
+      })
+      .catch(() => {
         // Иконка типа остаётся запасным вариантом, если карточки не загрузились.
-      }
-    })();
+      });
     return () => {
       cancelled = true;
     };

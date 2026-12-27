@@ -135,22 +135,28 @@ const SUGGESTION_PROMPTS: {
 
 /** Прогревает данные карточек сущностей до показа ленты, чтобы они не появлялись рывком. */
 async function preloadEntityCardsForMessages(messages: AiMessageOut[]) {
-  const tasks: Promise<void>[] = [];
   for (const message of messages) {
     const cards = message.ui_cards;
     if (!cards?.length) continue;
     const actualization = actualizationPayload(cards);
-    if (actualization) tasks.push(preloadAiChatActualization(actualization));
+    if (actualization) {
+      await preloadAiChatActualization(actualization).catch(() => undefined);
+    }
     const planned = plannedPaymentsPayload(cards);
-    if (planned) tasks.push(preloadAiChatPlannedPayments(planned));
+    if (planned) {
+      await preloadAiChatPlannedPayments(planned).catch(() => undefined);
+    }
     const upcoming = upcomingPaymentsPayload(cards);
     if (upcoming) {
-      tasks.push(
-        preloadAiChatPlannedPayments({ today: upcoming.ids, overdue: [] })
-      );
+      await preloadAiChatPlannedPayments({
+        today: upcoming.ids,
+        overdue: [],
+      }).catch(() => undefined);
     }
     const alerts = budgetAlertIds(cards);
-    if (alerts) tasks.push(preloadAiChatBudgetAlerts(alerts));
+    if (alerts) {
+      await preloadAiChatBudgetAlerts(alerts).catch(() => undefined);
+    }
     const createdCards = cards.filter(
       (card) =>
         card.kind !== "actualization" &&
@@ -160,10 +166,9 @@ async function preloadEntityCardsForMessages(messages: AiMessageOut[]) {
         card.kind !== "deposit_reminders"
     );
     if (createdCards.length) {
-      tasks.push(preloadAiChatCreatedCards(createdCards));
+      await preloadAiChatCreatedCards(createdCards).catch(() => undefined);
     }
   }
-  await Promise.allSettled(tasks);
 }
 
 /** Последняя загруженная лента чата — при повторном открытии показываем её сразу, без лоадера. */
@@ -909,11 +914,16 @@ function AssistantPageInner() {
         if (cancelled || sendingRef.current) return;
         const incoming = Array.isArray(page.items) ? page.items : [];
         if (!incoming.length) return;
+        const seen = new Set(messagesRef.current.map((m) => m.id));
+        const extra = incoming.filter((m) => !seen.has(m.id));
+        if (!extra.length) return;
+        await preloadEntityCardsForMessages(extra);
+        if (cancelled || sendingRef.current) return;
         setMessages((prev) => {
-          const seen = new Set(prev.map((m) => m.id));
-          const extra = incoming.filter((m) => !seen.has(m.id));
-          if (!extra.length) return prev;
-          const next = [...prev, ...extra];
+          const seenNow = new Set(prev.map((m) => m.id));
+          const fresh = extra.filter((m) => !seenNow.has(m.id));
+          if (!fresh.length) return prev;
+          const next = [...prev, ...fresh];
           messagesRef.current = next;
           return next;
         });

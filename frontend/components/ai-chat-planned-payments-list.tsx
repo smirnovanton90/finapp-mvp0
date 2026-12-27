@@ -7,21 +7,24 @@ import { useBaseCurrency } from "@/components/base-currency-context";
 import { TransactionMobileCard } from "@/components/transaction-mobile-card";
 import {
   API_BASE,
-  fetchAllTransactionsPaged,
-  fetchCategories,
-  fetchCounterparties,
-  fetchFxRates,
-  fetchItems,
   type AiEntityCard,
   type CounterpartyOut,
   type ItemOut,
   type TransactionOut,
 } from "@/lib/api";
 import {
+  loadAiChatCategories,
+  loadAiChatCounterparties,
+  loadAiChatFxRates,
+  loadAiChatItems,
+  loadAiChatPlannedTransactions,
+} from "@/lib/ai-chat-card-data";
+import {
   buildCategoryLookup,
   type CategoryNode,
 } from "@/lib/categories";
 import { ACTIVE_TEXT_DARK } from "@/lib/colors";
+import { cachedRequest } from "@/lib/request-cache";
 
 const CATEGORY_PLACEHOLDER = "-";
 
@@ -151,7 +154,7 @@ type PlannedPaymentsCache = {
   rateByCode: Record<string, number>;
 };
 
-function buildRateByCode(rates: Awaited<ReturnType<typeof fetchFxRates>>): Record<string, number> {
+function buildRateByCode(rates: Awaited<ReturnType<typeof loadAiChatFxRates>>): Record<string, number> {
   const map: Record<string, number> = { RUB: 1 };
   rates.forEach((rate) => {
     map[rate.char_code] = rate.rate;
@@ -161,28 +164,45 @@ function buildRateByCode(rates: Awaited<ReturnType<typeof fetchFxRates>>): Recor
 
 const plannedPaymentsCache = new Map<string, PlannedPaymentsCache>();
 
+function plannedPaymentLoadIds(idsKey: string): number[] {
+  return idsKey
+    .split(",")
+    .map((value) => Number(value))
+    .filter((id) => Number.isFinite(id) && id > 0);
+}
+
+function getPlannedPaymentsData(idsKey: string): Promise<PlannedPaymentsCache> {
+  const loadIds = plannedPaymentLoadIds(idsKey);
+  return cachedRequest(
+    `ai-chat:planned-payments:${idsKey}`,
+    async () => {
+      const [transactions, items, counterparties, categories, rates] = await Promise.all([
+        loadAiChatPlannedTransactions(loadIds),
+        loadAiChatItems(),
+        loadAiChatCounterparties(),
+        loadAiChatCategories(),
+        loadAiChatFxRates(),
+      ]);
+      return {
+        transactionsById: new Map(transactions.map((row) => [row.id, row])),
+        itemsById: new Map(items.map((item) => [item.id, item])),
+        counterpartiesById: new Map(counterparties.map((row) => [row.id, row])),
+        categories,
+        rateByCode: buildRateByCode(rates),
+      };
+    },
+    10_000
+  );
+}
+
 /** Прогревает данные плановых платежей до показа ленты. */
 export async function preloadAiChatPlannedPayments(payload: PlannedPaymentPayload) {
   const ids = [...payload.today, ...payload.overdue];
   const idsKey = ids.join(",");
   if (!idsKey || ids.length > CHAT_CARD_LIMIT || plannedPaymentsCache.has(idsKey)) return;
-  const loadIds = ids.filter((id) => Number.isFinite(id) && id > 0);
-  if (!loadIds.length) return;
+  if (!plannedPaymentLoadIds(idsKey).length) return;
   try {
-    const [transactions, items, counterparties, categories, rates] = await Promise.all([
-      fetchAllTransactionsPaged({ ids: loadIds, transaction_type: ["PLANNED"] }),
-      fetchItems({ includeArchived: true, includeClosed: true }),
-      fetchCounterparties({ include_deleted: true }),
-      fetchCategories(),
-      fetchFxRates(),
-    ]);
-    plannedPaymentsCache.set(idsKey, {
-      transactionsById: new Map(transactions.map((row) => [row.id, row])),
-      itemsById: new Map(items.map((item) => [item.id, item])),
-      counterpartiesById: new Map(counterparties.map((row) => [row.id, row])),
-      categories,
-      rateByCode: buildRateByCode(rates),
-    });
+    plannedPaymentsCache.set(idsKey, await getPlannedPaymentsData(idsKey));
   } catch {
     /* ошибки игнорируем */
   }
@@ -219,42 +239,32 @@ export function AiChatPlannedPaymentsList({
   const { baseCurrency } = useBaseCurrency();
 
   useEffect(() => {
-    let cancelled = false;
     if (overLimit || !idsKey) return;
-    const loadIds = idsKey
-      .split(",")
-      .map((value) => Number(value))
-      .filter((id) => Number.isFinite(id) && id > 0);
-    if (!loadIds.length) return;
-    void (async () => {
-      try {
-        const [transactions, items, counterparties, nextCategories, rates] = await Promise.all([
-          fetchAllTransactionsPaged({ ids: loadIds, transaction_type: ["PLANNED"] }),
-          fetchItems({ includeArchived: true, includeClosed: true }),
-          fetchCounterparties({ include_deleted: true }),
-          fetchCategories(),
-          fetchFxRates(),
-        ]);
+    if (!plannedPaymentLoadIds(idsKey).length) return;
+    const apply = (next: PlannedPaymentsCache) => {
+      setTransactionsById(next.transactionsById);
+      setItemsById(next.itemsById);
+      setCounterpartiesById(next.counterpartiesById);
+      setCategories(next.categories);
+      setRateByCode(next.rateByCode);
+    };
+    const cached = plannedPaymentsCache.get(idsKey);
+    if (cached) {
+      apply(cached);
+      return;
+    }
+    let cancelled = false;
+    void getPlannedPaymentsData(idsKey)
+      .then((next) => {
         if (cancelled) return;
-        const next: PlannedPaymentsCache = {
-          transactionsById: new Map(transactions.map((row) => [row.id, row])),
-          itemsById: new Map(items.map((item) => [item.id, item])),
-          counterpartiesById: new Map(counterparties.map((row) => [row.id, row])),
-          categories: nextCategories,
-          rateByCode: buildRateByCode(rates),
-        };
         plannedPaymentsCache.set(idsKey, next);
-        setTransactionsById(next.transactionsById);
-        setItemsById(next.itemsById);
-        setCounterpartiesById(next.counterpartiesById);
-        setCategories(next.categories);
-        setRateByCode(next.rateByCode);
-      } catch {
+        apply(next);
+      })
+      .catch(() => {
         if (!cancelled && !plannedPaymentsCache.has(idsKey)) {
           setTransactionsById(new Map());
         }
-      }
-    })();
+      });
     return () => {
       cancelled = true;
     };

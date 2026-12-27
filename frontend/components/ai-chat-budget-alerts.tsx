@@ -7,18 +7,21 @@ import { AiChatViewLink, CHAT_CARD_LIMIT } from "@/components/ai-chat-card-limit
 import { GoalCard } from "@/components/goal-card";
 import {
   API_BASE,
-  fetchBudgetProgress,
-  fetchBudgets,
-  fetchCategories,
   type AiEntityCard,
   type BudgetOut,
   type BudgetProgress,
 } from "@/lib/api";
 import {
+  loadAiChatBudgetProgress,
+  loadAiChatBudgets,
+  loadAiChatCategories,
+} from "@/lib/ai-chat-card-data";
+import {
   buildCategoryDescendants,
   buildCategoryLookup,
   type CategoryNode,
 } from "@/lib/categories";
+import { cachedRequest } from "@/lib/request-cache";
 
 const CATEGORY_PLACEHOLDER = "-";
 
@@ -53,21 +56,31 @@ type BudgetAlertsCache = {
 
 const budgetAlertsCache = new Map<string, BudgetAlertsCache>();
 
+function getBudgetAlertsData(idsKey: string): Promise<BudgetAlertsCache> {
+  return cachedRequest(
+    `ai-chat:budget-alerts:${idsKey}`,
+    async () => {
+      const [goals, progress, categories] = await Promise.all([
+        loadAiChatBudgets(),
+        loadAiChatBudgetProgress(),
+        loadAiChatCategories(),
+      ]);
+      return {
+        goals,
+        progressById: new Map(progress.map((row) => [row.goal_id, row])),
+        categories,
+      };
+    },
+    10_000
+  );
+}
+
 /** Прогревает данные бюджетных алертов до показа ленты. */
 export async function preloadAiChatBudgetAlerts(ids: number[]) {
   const idsKey = ids.join(",");
   if (ids.length > CHAT_CARD_LIMIT || budgetAlertsCache.has(idsKey)) return;
   try {
-    const [goals, progress, categories] = await Promise.all([
-      fetchBudgets({ include_deleted: true }),
-      fetchBudgetProgress({ include_deleted: true, include_history: true }),
-      fetchCategories(),
-    ]);
-    budgetAlertsCache.set(idsKey, {
-      goals,
-      progressById: new Map(progress.map((row) => [row.goal_id, row])),
-      categories,
-    });
+    budgetAlertsCache.set(idsKey, await getBudgetAlertsData(idsKey));
   } catch {
     /* ошибки игнорируем */
   }
@@ -88,29 +101,27 @@ export function AiChatBudgetAlerts({ ids }: { ids: number[] }) {
   );
 
   useEffect(() => {
-    let cancelled = false;
     if (overLimit) return;
-    void (async () => {
-      try {
-        const [nextGoals, progress, nextCategories] = await Promise.all([
-          fetchBudgets({ include_deleted: true }),
-          fetchBudgetProgress({ include_deleted: true, include_history: true }),
-          fetchCategories(),
-        ]);
+    const apply = (next: BudgetAlertsCache) => {
+      setGoals(next.goals);
+      setProgressById(next.progressById);
+      setCategories(next.categories);
+    };
+    const cached = budgetAlertsCache.get(idsKey);
+    if (cached) {
+      apply(cached);
+      return;
+    }
+    let cancelled = false;
+    void getBudgetAlertsData(idsKey)
+      .then((next) => {
         if (cancelled) return;
-        const next: BudgetAlertsCache = {
-          goals: nextGoals,
-          progressById: new Map(progress.map((row) => [row.goal_id, row])),
-          categories: nextCategories,
-        };
         budgetAlertsCache.set(idsKey, next);
-        setGoals(next.goals);
-        setProgressById(next.progressById);
-        setCategories(next.categories);
-      } catch {
+        apply(next);
+      })
+      .catch(() => {
         if (!cancelled && !budgetAlertsCache.has(idsKey)) setGoals([]);
-      }
-    })();
+      });
     return () => {
       cancelled = true;
     };

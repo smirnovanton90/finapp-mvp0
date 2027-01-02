@@ -97,6 +97,8 @@ export type ItemOut = {
   photo_updated_at: string | null;
   actualization_frequency?: ActualizationFrequency;
   last_actualized_at?: string | null;
+  /** Пора ли актуализировать актив по частоте и действующим правилам. */
+  actualization_due?: boolean;
   primary_value_kind?: PrimaryValueKind | null;
   /** Последняя рыночная стоимость (копейки), для primary_value_kind=MARKET. Заполняется API в list/get. */
   latest_market_value_rub?: number | null;

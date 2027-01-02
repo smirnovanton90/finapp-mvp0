@@ -74,7 +74,7 @@ import {
   loadAssetsFilters,
   saveAssetsFilters,
 } from "@/lib/assets-filters-persistence";
-import { ACCENT, ACCENT2, PLACEHOLDER_COLOR_DARK, ACTIVE_TEXT_DARK, SIDEBAR_TEXT_ACTIVE, SIDEBAR_TEXT_INACTIVE, DROPDOWN_BG, BACKGROUND_DT, ACCENT_FILL_LIGHT_SOLID, RED } from "@/lib/colors";
+import { ACCENT, ACCENT2, ACTUALIZATION_DUE_FILL, PLACEHOLDER_COLOR_DARK, ACTIVE_TEXT_DARK, SIDEBAR_TEXT_ACTIVE, SIDEBAR_TEXT_INACTIVE, DROPDOWN_BG, BACKGROUND_DT, ACCENT_FILL_LIGHT_SOLID, RED } from "@/lib/colors";
 import { PINK_GRADIENT } from "@/lib/gradients";
 import { cn } from "@/lib/utils";
 import { openAssistantWithPrompt } from "@/lib/assistant-prompt";
@@ -127,7 +127,6 @@ import {
   fetchMarketInstrumentPrices,
   fetchTransactionsPage,
     fetchItemsCostsBatch,
-  fetchBalanceCheckpointsForItems,
   createItem,
   createItemMarketValue,
   updateItem,
@@ -148,7 +147,6 @@ import {
   TransactionOut,
   ItemCostsOut,
   PrimaryValueKind,
-  type BalanceCheckpointWithItemOut,
 } from "@/lib/api";
 
 import {
@@ -162,9 +160,6 @@ import { getEffectiveItemKind, formatAmount, getItemPhotoUrl, getItemPrimaryValu
 import { resolveApiImageUrlToBase } from "@/lib/api-image-url";
 import { getItemTypeLabel, ITEM_TYPE_LABELS } from "@/lib/item-types";
 import { assetIconPath } from "@/lib/image-paths";
-import { daysAgoInTimezone } from "@/lib/timezone";
-import { useDisplayTimezone } from "@/components/timezone-context";
-import type { CheckpointDaysInfo } from "@/components/checkpoint-days-badge";
 
 
 /* ------------------ справочники ------------------ */
@@ -594,7 +589,6 @@ export default function Page() {
   const { data: session, status: sessionStatus } = useSession();
   const { accountingStartDate } = useAccountingStart();
   const { activeStep, isWizardOpen } = useOnboarding();
-  const { timezone: displayTimezone } = useDisplayTimezone();
   const { baseCurrency } = useBaseCurrency();
   const router = useRouter();
   const pathname = usePathname();
@@ -604,7 +598,6 @@ export default function Page() {
   const [currencies, setCurrencies] = useState<CurrencyOut[]>([]);
   const [fxRates, setFxRates] = useState<FxRateOut[]>([]);
   const [editTxs, setEditTxs] = useState<TransactionOut[]>([]);
-  const [checkpoints, setCheckpoints] = useState<BalanceCheckpointWithItemOut[]>([]);
   const [itemTxCounts, setItemTxCounts] = useState<Map<number, number>>(new Map());
   const [counterpartyTxCounts, setCounterpartyTxCounts] = useState<Map<number, number>>(new Map());
   const [countsLoaded, setCountsLoaded] = useState(false);
@@ -2169,24 +2162,6 @@ export default function Page() {
   }, [sessionStatus]);
 
   useEffect(() => {
-    if (sessionStatus !== "authenticated") return;
-    let cancelled = false;
-    fetchBalanceCheckpointsForItems(undefined, {
-      includeClosed: true,
-      includeArchived: true,
-    })
-      .then((list) => {
-        if (!cancelled) setCheckpoints(list);
-      })
-      .catch(() => {
-        if (!cancelled) setCheckpoints([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [sessionStatus]);
-
-  useEffect(() => {
     if (!editingItem) {
       setEditTxs([]);
       return;
@@ -3375,24 +3350,6 @@ export default function Page() {
     return map;
   }, [isDesktop, itemCostsByItemId, itemsById, rateByCode, baseCurrency]);
 
-  const latestCheckpointByItemId = useMemo(() => {
-    const newest = new Map<number, BalanceCheckpointWithItemOut>();
-    for (const cp of checkpoints) {
-      const prev = newest.get(cp.item_id);
-      if (!prev || prev.checkpoint_at < cp.checkpoint_at) {
-        newest.set(cp.item_id, cp);
-      }
-    }
-    const map = new Map<number, CheckpointDaysInfo>();
-    for (const [itemId, cp] of newest) {
-      map.set(itemId, {
-        status: cp.status,
-        daysAgo: daysAgoInTimezone(cp.checkpoint_at, displayTimezone),
-      });
-    }
-    return map;
-  }, [checkpoints, displayTimezone]);
-
   usePullToRefresh(async () => {
     await Promise.all([
       loadItems(true),
@@ -3400,12 +3357,6 @@ export default function Page() {
       loadCurrencies(),
       loadFxRates(),
       loadCounterparties(),
-      fetchBalanceCheckpointsForItems(undefined, {
-        includeClosed: true,
-        includeArchived: true,
-      })
-        .then((list) => setCheckpoints(list))
-        .catch(() => setCheckpoints([])),
     ]);
   });
 
@@ -3770,9 +3721,6 @@ export default function Page() {
                                       totalExpenseCents={
                                         itemIncomeExpenseCentsByItemId.get(asset.id)?.expenseCents
                                       }
-                                      latestCheckpoint={
-                                        latestCheckpointByItemId.get(asset.id) ?? null
-                                      }
                                     />
                                   </TableBody>
                                 </Table>
@@ -3789,7 +3737,11 @@ export default function Page() {
                                       "w-full overflow-hidden border-0 outline-none p-4",
                                       linkedCardRadiusClass[radius]
                                     )}
-                                    style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+                                    style={{
+                                      backgroundColor: card.actualization_due
+                                        ? ACTUALIZATION_DUE_FILL
+                                        : ACCENT_FILL_LIGHT_SOLID,
+                                    }}
                                   >
                                     {renderMobileAssetCard(card)}
                                   </div>
@@ -3798,7 +3750,11 @@ export default function Page() {
                                 <MobileTapScale className="block w-full">
                                   <div
                                     className="overflow-hidden rounded-[10px] border-0 outline-none p-4"
-                                    style={{ backgroundColor: ACCENT_FILL_LIGHT_SOLID }}
+                                    style={{
+                                      backgroundColor: item.actualization_due
+                                        ? ACTUALIZATION_DUE_FILL
+                                        : ACCENT_FILL_LIGHT_SOLID,
+                                    }}
                                   >
                                     {renderMobileAssetCard(item)}
                                   </div>

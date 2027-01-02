@@ -10,13 +10,11 @@ import { CounterpartyMobileCard } from "@/components/counterparty-mobile-card";
 import { GoalCard } from "@/components/goal-card";
 import { PlanCard } from "@/components/plan-card";
 import { TransactionMobileCard } from "@/components/transaction-mobile-card";
-import { useDisplayTimezone } from "@/components/timezone-context";
 import { useBaseCurrency } from "@/components/base-currency-context";
 import { Table, TableBody } from "@/components/ui/table";
 import {
   API_BASE,
   type AiEntityCard,
-  type BalanceCheckpointWithItemOut,
   type BudgetOut,
   type BudgetProgress,
   type CounterpartyOut,
@@ -26,7 +24,6 @@ import {
   type TransactionOut,
 } from "@/lib/api";
 import {
-  loadAiChatBalanceCheckpoints,
   loadAiChatBudgetProgress,
   loadAiChatBudgets,
   loadAiChatCategories,
@@ -45,9 +42,8 @@ import {
   findCategoryNode,
   type CategoryNode,
 } from "@/lib/categories";
-import { MODAL_BG } from "@/lib/colors";
+import { ACTUALIZATION_DUE_FILL, MODAL_BG } from "@/lib/colors";
 import { getItemPrimaryValueCents } from "@/lib/item-utils";
-import { daysAgoInTimezone } from "@/lib/timezone";
 
 const CARD_LIMIT = 5;
 const CATEGORY_PLACEHOLDER = "-";
@@ -66,7 +62,6 @@ type LoadedCards = {
   goalsById: Map<number, BudgetOut>;
   progressById: Map<number, BudgetProgress>;
   rateByCode: Record<string, number>;
-  checkpoints: BalanceCheckpointWithItemOut[];
 };
 
 function cardRefs(cards: AiEntityCard[] | undefined): CreatedCardRef[] {
@@ -138,7 +133,6 @@ async function fetchCreatedCardsData(refs: CreatedCardRef[]): Promise<LoadedCard
     counterparties,
     categories,
     rates,
-    checkpoints,
     goals,
     progress,
     transactions,
@@ -150,9 +144,6 @@ async function fetchCreatedCardsData(refs: CreatedCardRef[]): Promise<LoadedCard
       : Promise.resolve([] as CounterpartyOut[]),
     needCategories ? loadAiChatCategories() : Promise.resolve([] as CategoryNode[]),
     needItems ? loadAiChatFxRates() : Promise.resolve([] as FxRateOut[]),
-    itemIds.length
-      ? loadAiChatBalanceCheckpoints(itemIds)
-      : Promise.resolve([] as BalanceCheckpointWithItemOut[]),
     kinds.has("goal") ? loadAiChatBudgets() : Promise.resolve([] as BudgetOut[]),
     kinds.has("goal")
       ? loadAiChatBudgetProgress()
@@ -195,7 +186,6 @@ async function fetchCreatedCardsData(refs: CreatedCardRef[]): Promise<LoadedCard
     goalsById: new Map(goals.map((goal) => [goal.id, goal])),
     progressById: new Map(progress.map((row) => [row.goal_id, row])),
     rateByCode,
-    checkpoints,
   };
 }
 
@@ -230,7 +220,6 @@ export function AiChatCreatedCards({ cards }: { cards: AiEntityCard[] | undefine
   const refs = useMemo(() => cardRefs(cards), [cards]);
   const router = useRouter();
   const { accountingStartDate } = useAccountingStart();
-  const { timezone } = useDisplayTimezone();
   const { baseCurrency } = useBaseCurrency();
   const refsKey = createdCardsKey(refs);
   const [loadedState, setLoadedState] = useState<{
@@ -322,19 +311,6 @@ export function AiChatCreatedCards({ cards }: { cards: AiEntityCard[] | undefine
     }
     return getItemPrimaryValueCents(item, loaded.rateByCode[item.currency_code ?? "RUB"]);
   };
-  const latestCheckpoint = (itemId: number) => {
-    let newest: BalanceCheckpointWithItemOut | null = null;
-    for (const checkpoint of loaded.checkpoints) {
-      if (checkpoint.item_id !== itemId) continue;
-      if (!newest || newest.checkpoint_at < checkpoint.checkpoint_at) newest = checkpoint;
-    }
-    if (!newest) return null;
-    return {
-      status: newest.status,
-      daysAgo: daysAgoInTimezone(newest.checkpoint_at, timezone),
-    };
-  };
-
   return (
     <div className="flex flex-col gap-3 pt-1">
       {refs.map((ref) => {
@@ -349,7 +325,11 @@ export function AiChatCreatedCards({ cards }: { cards: AiEntityCard[] | undefine
             <div
               key={`item-${ref.id}`}
               className="w-full overflow-hidden rounded-[10px] p-4"
-              style={{ backgroundColor: MODAL_BG }}
+              style={{
+                backgroundColor: item.actualization_due
+                  ? ACTUALIZATION_DUE_FILL
+                  : MODAL_BG,
+              }}
             >
               <Table className="table-fixed w-full border-separate border-spacing-0 [&_tr]:border-b-0">
                 <TableBody className="[&_tr]:bg-transparent [&_tr:hover]:bg-transparent">
@@ -364,7 +344,6 @@ export function AiChatCreatedCards({ cards }: { cards: AiEntityCard[] | undefine
                     counterparty={counterparty}
                     counterpartiesById={loaded.counterpartiesById}
                     getItemDisplayBalanceCents={getItemDisplayBalanceCents}
-                    latestCheckpoint={latestCheckpoint(item.id)}
                     onNavigate={(next) => router.push(`/assets/${next.id}`)}
                   />
                 </TableBody>

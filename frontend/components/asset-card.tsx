@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import Image from "next/image";
 import type { CSSProperties } from "react";
 import { MoreVertical, Pencil, Trash2, Archive, TrendingUp, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -27,9 +28,10 @@ import {
   ACCENT2,
   ACCENT,
   ACCENT_FILL_LIGHT,
+  ACTUALIZATION_DUE_FILL,
 } from "@/lib/colors";
 import { User, Building2 } from "lucide-react";
-import { assetIconPath } from "@/lib/image-paths";
+import { actualizationWarningIconPath, assetIconPath } from "@/lib/image-paths";
 import { TYPE_ICON_BY_CODE } from "@/lib/asset-icons";
 import { useCounterpartyImage } from "@/hooks/use-counterparty-image";
 import { CardIcon } from "@/components/card-icon";
@@ -42,10 +44,6 @@ import { SynonymChipsRow } from "@/components/synonym-chip";
 import { TableRow, TableCell } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { LinkedBrokerageAccountsMeta } from "@/components/linked-brokerage-accounts-meta";
-import {
-  CheckpointDaysBadge,
-  type CheckpointDaysInfo,
-} from "@/components/checkpoint-days-badge";
 
 const MOEX_TYPE_CODES = ["securities", "bonds", "etf", "bpif", "pif"];
 const isCryptoItem = (item: ItemOut) => item.type_code === "crypto";
@@ -131,12 +129,25 @@ interface AssetCardProps {
   totalExpenseCents?: number | null;
   /** Банковские карты, привязанные к этому счёту — чипы внизу карточки. */
   linkedCards?: ItemOut[];
-  /** Последняя контрольная точка по этому активу/обязательству. */
-  latestCheckpoint?: CheckpointDaysInfo | null;
 }
 
 // Simplified industry icon mapping (can be expanded if needed)
 const COUNTERPARTY_LEGAL_FALLBACK_ICON = Building2;
+
+/** 3D-восклицательный знак справа от суммы: актив пора актуализировать. */
+function ActualizationWarningIcon({ className }: { className?: string }) {
+  return (
+    <Image
+      src={actualizationWarningIconPath()}
+      alt="Требуется актуализация"
+      title="Требуется актуализация"
+      width={22}
+      height={22}
+      unoptimized
+      className={cn("size-5 shrink-0 object-contain md:size-[22px]", className)}
+    />
+  );
+}
 
 function formatRate(value: number) {
   return new Intl.NumberFormat("ru-RU", {
@@ -367,7 +378,6 @@ export function AssetCard({
   totalIncomeCents,
   totalExpenseCents,
   linkedCards = [],
-  latestCheckpoint = null,
 }: AssetCardProps) {
   const { baseCurrency } = useBaseCurrency();
   const isArchived = Boolean(item.archived_at);
@@ -457,7 +467,11 @@ export function AssetCard({
     hasCalledOnReady.current = false;
   }, [item.id]);
 
-  const cardBg = isDeleted ? BACKGROUND_DT : MODAL_BG;
+  const cardBg = isDeleted
+    ? BACKGROUND_DT
+    : item.actualization_due
+      ? ACTUALIZATION_DUE_FILL
+      : MODAL_BG;
   const textColor = isDeleted ? PLACEHOLDER_COLOR_DARK : ACTIVE_TEXT_DARK;
   const badgeColor = isDeleted ? PLACEHOLDER_COLOR_DARK : undefined;
 
@@ -539,6 +553,11 @@ export function AssetCard({
           "border-b border-border bg-transparent hover:bg-transparent [&:last-child]:border-b",
           onNavigate && "cursor-pointer"
         )}
+        style={
+          item.actualization_due && !isDeleted
+            ? { backgroundColor: ACTUALIZATION_DUE_FILL }
+            : undefined
+        }
         onClick={() => onNavigate?.(item)}
         role={onNavigate ? "button" : undefined}
       >
@@ -614,6 +633,9 @@ export function AssetCard({
                   : `-${formatAmount(Math.abs(displayBalanceCents))}`}
               </span>
               <CurrencyChip code={currencyCode || "RUB"} className="w-11 shrink-0 px-0" />
+              {item.actualization_due && !isDeleted ? (
+                <ActualizationWarningIcon />
+              ) : null}
               {isFinatikSource(item.source) ? <FinatikMark size={28} /> : null}
               <div className="ml-auto flex shrink-0 items-center justify-end">
                 {showRubEquivalent && currencyCode && currencyCode !== baseCurrency ? (
@@ -659,23 +681,16 @@ export function AssetCard({
                   className="self-start w-full min-w-0"
                 />
               </div>
-              <div className="flex shrink-0 flex-col items-end gap-1">
-                {dailyPrimaryValueRubCents != null &&
-                dailyPrimaryValueRubCents.length > 1 ? (
-                  <div className="flex w-[72px] shrink-0 items-center justify-end">
-                    <AssetCardMiniChart
-                      series={dailyPrimaryValueRubCents}
-                      itemId={item.id}
-                      strokeColor={ACCENT}
-                    />
-                  </div>
-                ) : null}
-                {latestCheckpoint ? (
-                  <div onClick={(e) => e.stopPropagation()}>
-                    <CheckpointDaysBadge checkpoint={latestCheckpoint} />
-                  </div>
-                ) : null}
-              </div>
+              {dailyPrimaryValueRubCents != null &&
+              dailyPrimaryValueRubCents.length > 1 ? (
+                <div className="flex w-[72px] shrink-0 items-center justify-end">
+                  <AssetCardMiniChart
+                    series={dailyPrimaryValueRubCents}
+                    itemId={item.id}
+                    strokeColor={ACCENT}
+                  />
+                </div>
+              ) : null}
             </div>
           </div>
         </TableCell>
@@ -820,6 +835,9 @@ export function AssetCard({
                   className="w-11 shrink-0 px-0"
                   style={badgeColor ? { color: badgeColor, backgroundColor: `${badgeColor}20` } : undefined}
                 />
+                {item.actualization_due && !isDeleted ? (
+                  <ActualizationWarningIcon />
+                ) : null}
               </span>
               {showRubEquivalent && currencyCode && currencyCode.toUpperCase() !== baseCurrency.toUpperCase() ? (
                 <span
@@ -849,14 +867,6 @@ export function AssetCard({
               >
                 {formatMoexPositionLotsShort(item.position_lots)}
               </span>
-            ) : null}
-            {latestCheckpoint ? (
-              <div
-                className="mt-1.5"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <CheckpointDaysBadge checkpoint={latestCheckpoint} />
-              </div>
             ) : null}
           </div>
           {menuDropdown}
@@ -998,14 +1008,6 @@ export function AssetCard({
                 </span>
               </div>
             )}
-            {latestCheckpoint ? (
-              <div
-                className="mt-1 flex justify-center"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <CheckpointDaysBadge checkpoint={latestCheckpoint} />
-              </div>
-            ) : null}
           </div>
 
           {menuDropdown}
@@ -1194,6 +1196,9 @@ export function AssetCard({
                         code={currencyCode || "RUB"}
                         style={badgeColor ? { color: badgeColor, backgroundColor: `${badgeColor}20` } : undefined}
                       />
+                      {item.actualization_due && !isDeleted ? (
+                        <ActualizationWarningIcon />
+                      ) : null}
                     </>
                   )}
               </div>
@@ -1238,6 +1243,9 @@ export function AssetCard({
                   code={currencyCode || "RUB"}
                   style={badgeColor ? { color: badgeColor, backgroundColor: `${badgeColor}20` } : undefined}
                 />
+                {item.actualization_due && !isDeleted ? (
+                  <ActualizationWarningIcon />
+                ) : null}
               </div>
             </>
           )}

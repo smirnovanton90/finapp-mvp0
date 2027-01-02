@@ -141,6 +141,11 @@ export function calculatorIconPath(): string {
   return `${IMAGES_BASE}/ui/calculator.png`;
 }
 
+/** 3D-иконка восклицательного знака для требующих актуализации карточек. */
+export function actualizationWarningIconPath(): string {
+  return `${IMAGES_BASE}/toasts/warning.png`;
+}
+
 /** 3D-иконка раздела/фильтра контрагентов. */
 export function contactsIconPath(): string {
   return `${IMAGES_BASE}/navigation/contacts.png`;

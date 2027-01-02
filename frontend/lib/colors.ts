@@ -50,6 +50,9 @@ export const GREEN_TRANSACTION = "#009A62";
 export const ORANGE = "#FF8D28";
 export const ORANGE_FILL = "rgba(255, 141, 40, 0.22)";
 
+/** Тревожная заливка карточек, требующих актуализации: тёплый янтарно-горчичный. */
+export const ACTUALIZATION_DUE_FILL = "#383318";
+
 /** Заливка тела карточки просроченных — тот же оттенок, что у overdue shimmer. */
 export const OVERDUE_FILL = "rgba(223, 30, 104, 0.22)";
 

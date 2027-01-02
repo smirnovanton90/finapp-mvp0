@@ -122,6 +122,7 @@ from timezones import (
     transaction_instant,
     validate_timezone,
 )
+from actualization import item_actualization_due
 from cashflow_forecast import (
     OpenPlanBucket,
     classify_open_plan_for_period,
@@ -1479,10 +1480,17 @@ def _item_out_for_user(
     """Единый ответ ItemOut для всех эндпоинтов: агрегаты пересчитаны в базовую валюту."""
     base = base_currency or _user_base_currency(user)
     today = today or date_type.today()
+    tz_name = effective_timezone(user)
+    actualization_today = today_in_timezone(tz_name).date()
     _populate_latest_market_value(db, item, user, base, today)
     bc, br = _item_balance_currency_and_rub_consistent(db, user.id, item, today, base)
     setattr(item, "balance_currency_cents", bc)
     setattr(item, "balance_rub_cents", br)
+    setattr(
+        item,
+        "actualization_due",
+        item_actualization_due(item, tz_name, actualization_today),
+    )
     _apply_item_photo_url(item)
     return _finalize_item_out(item, base, br)
 
@@ -1577,7 +1585,14 @@ def list_items(
             needs_commit = True
     if needs_commit:
         db.commit()
+    tz_name = effective_timezone(user)
+    actualization_today = today_in_timezone(tz_name).date()
     for item in items:
+        setattr(
+            item,
+            "actualization_due",
+            item_actualization_due(item, tz_name, actualization_today),
+        )
         _apply_item_photo_url(item)
     _enrich_items_linked_brokerage_accounts(db, user.id, items)
     return [
@@ -1651,6 +1666,13 @@ def get_item(
     )
     setattr(item, "balance_currency_cents", bc)
     setattr(item, "balance_rub_cents", br)
+    tz_name = effective_timezone(user)
+    actualization_today = today_in_timezone(tz_name).date()
+    setattr(
+        item,
+        "actualization_due",
+        item_actualization_due(item, tz_name, actualization_today),
+    )
     _apply_item_photo_url(item)
     _enrich_items_linked_brokerage_accounts(db, user.id, [item])
     return _finalize_item_out(item, base_currency, br)

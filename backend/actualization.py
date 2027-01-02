@@ -90,6 +90,26 @@ def item_in_reminder_scope(item: Item) -> bool:
     return True
 
 
+def item_actualization_state(
+    item: Item, tz_name: str, today: date
+) -> tuple[bool, bool]:
+    """Возвращает (пора ли актуализировать, просрочено ли), по действующим правилам."""
+    if not item_in_reminder_scope(item):
+        return False, False
+    if (item.actualization_frequency or "MONTHLY").upper() == "NEVER":
+        return False, False
+    due_on = next_due_date(item, tz_name)
+    if today < due_on:
+        return False, False
+    return True, today > due_on
+
+
+def item_actualization_due(item: Item, tz_name: str, today: date) -> bool:
+    """Нужно ли показывать бейдж «Требуется актуализация» у актива."""
+    due, _overdue = item_actualization_state(item, tz_name, today)
+    return due
+
+
 def due_items_for_user(db: Session, user: User, today: date) -> list[tuple[Item, bool]]:
     tz_name = effective_timezone(user)
     rows = (
@@ -104,13 +124,9 @@ def due_items_for_user(db: Session, user: User, today: date) -> list[tuple[Item,
     )
     due: list[tuple[Item, bool]] = []
     for item in rows:
-        if not item_in_reminder_scope(item):
-            continue
-        if (item.actualization_frequency or "MONTHLY").upper() == "NEVER":
-            continue
-        due_on = next_due_date(item, tz_name)
-        if today >= due_on:
-            due.append((item, today > due_on))
+        is_due, is_overdue = item_actualization_state(item, tz_name, today)
+        if is_due:
+            due.append((item, is_overdue))
     return due
 
 

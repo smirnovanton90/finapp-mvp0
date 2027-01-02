@@ -588,6 +588,8 @@ class ItemOut(BaseModel):
     """MANUAL | AI | IMPORTED — происхождение записи."""
     actualization_frequency: ActualizationFrequency = "MONTHLY"
     last_actualized_at: datetime | None = None
+    actualization_due: bool = False
+    """Пора ли актуализировать актив по частоте и действующим правилам."""
 
 
     @field_validator("synonyms", mode="before")

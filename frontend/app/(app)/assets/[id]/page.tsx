@@ -742,7 +742,7 @@ export default function AssetDetailPage() {
   const [costHistoryData, setCostHistoryData] = useState<ItemCostHistoryOut | null>(null);
   const [loadingCostHistory, setLoadingCostHistory] = useState(false);
   const [dynamicsTxs, setDynamicsTxs] = useState<TransactionOut[]>([]);
-  /** Есть плановые по активу (включая будущие даты — для плашки «Плановые операции»). */
+  /** Есть открытые плановые по активу (включая будущие даты — для плашки «Плановые операции»). */
   const [hasPlannedOpsForAsset, setHasPlannedOpsForAsset] = useState(false);
   const [fxRatesByDate, setFxRatesByDate] = useState<Record<string, FxRateOut[]>>({});
   const [loadingDynamics, setLoadingDynamics] = useState(false);
@@ -1038,7 +1038,15 @@ export default function AssetDetailPage() {
         ]).then((chunks) => {
           const byId = new Map<number, (typeof chunks)[0][number]>();
           chunks.flat().forEach((tx) => {
-            if (tx.deleted_at == null) byId.set(tx.id, tx);
+            if (
+              tx.deleted_at == null &&
+              tx.transaction_type === "PLANNED" &&
+              tx.status !== "REALIZED" &&
+              tx.status !== "SKIPPED" &&
+              tx.realizing_actual_id == null
+            ) {
+              byId.set(tx.id, tx);
+            }
           });
           return byId.size > 0;
         }),

@@ -3,6 +3,7 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 import Image from "next/image";
+import { usePathname } from "next/navigation";
 
 import { useTheme } from "@/components/theme-provider";
 import { Button } from "@/components/ui/button";
@@ -100,8 +101,20 @@ function normalizeToastInput(
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const { theme } = useTheme();
   const isDark = theme !== "light";
+  const pathname = usePathname();
+  const screenKey = pathname ?? "";
+  const [renderedScreenKey, setRenderedScreenKey] = React.useState(screenKey);
   const [toasts, setToasts] = React.useState<ToastItem[]>([]);
   const [mounted, setMounted] = React.useState(false);
+
+  // Уведомления принадлежат экрану, на котором были показаны: при переходе
+  // убираем тосты предыдущего экрана и не возвращаем их при навигации назад.
+  // Сбрасываем состояние во время рендера, до рендера нового экрана, чтобы
+  // новые тосты, показанные в его эффектах, не были удалены следом.
+  if (renderedScreenKey !== screenKey) {
+    setRenderedScreenKey(screenKey);
+    setToasts([]);
+  }
 
   React.useEffect(() => {
     setMounted(true);

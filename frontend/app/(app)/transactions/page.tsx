@@ -2218,13 +2218,11 @@ function TransactionsView({
     ? true
     : isPlanPreset
       ? planFilterPreset === "realized" || planFilterPreset === "total"
-      : isOverduePreset || isTodayPlannedPreset
+      : isOverduePreset || isTodayPlannedPreset || isPlannedPreset
         ? false
-        : isPlannedPreset
-          ? true
-          : cashflowPresetActive
-            ? false // реализованные PLANNED не входят ни в факт, ни в план cashflow
-            : defaultShowPlannedRealized;
+        : cashflowPresetActive
+          ? false // реализованные PLANNED не входят ни в факт, ни в план cashflow
+          : defaultShowPlannedRealized;
   const initialShowPlannedUnrealized = isIdsPreset
     ? true
     : isPlanPreset
@@ -4967,6 +4965,16 @@ function TransactionsView({
       });
     }
 
+    if (isPlannedPreset) {
+      return enriched.filter((tx) => {
+        if (tx.isDeleted || tx.is_split_parent) return false;
+        if (tx.transaction_type !== "PLANNED") return false;
+        if (tx.status === "REALIZED" || tx.status === "SKIPPED") return false;
+        if (tx.realizing_actual_id != null) return false;
+        return true;
+      });
+    }
+
     if (
       cashflowPresetActive &&
       cashflowDirection &&
@@ -5032,6 +5040,7 @@ function TransactionsView({
     realizeLinkFilter,
     dueFilter,
     isTodayPlannedPreset,
+    isPlannedPreset,
     cashflowPresetActive,
     cashflowDirection,
     cashflowBucket,
